@@ -113,6 +113,7 @@ __all__ = [
     "Attached",
     "attach",
     "attached_build",
+    "attached_output",
     "build_ref",
     "failed_refs",
 ]
@@ -614,6 +615,32 @@ def _attached(
             row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
         }
     return AttachedBuild(target, receipt, outputs)
+
+
+def attached_output(store: Store, project_id: str, build: AttachedBuild, role: str, cap: int) -> bytes | None:
+    """The bytes of the output ``role`` of the whole attached ``build`` (:func:`attached_build`), held to the
+    sha256 and size its receipt lists: the blob at that role of the build commit's tree, or the ``<C>/large/`` file
+    its pointer names, opened with no link followed. None when the receipt lists no such output, when it is over
+    ``cap`` bytes, or when the bytes found aren't the listed ones. Nothing is written (design-v8.7 §8, §11; M4.4)"""
+    rows = [row for row in build.receipt["outputs"] if row["role"] == role]
+    if len(rows) != 1 or rows[0]["size"] > cap:
+        return None
+    size, sha256 = rows[0]["size"], rows[0]["sha256"]
+    commit = store.repo.get(build.commit)
+    if not isinstance(commit, pygit2.Commit):
+        return None
+    try:
+        blob = _blob(store.repo, commit.tree, role, max(size, _POINTER_CAP))
+        if blob.size == size and hashlib.sha256(blob.data).hexdigest() == sha256:
+            return blob.data
+        pointer = LargePointer.model_validate_json(blob.data, strict=True)
+        if (pointer.sha256, pointer.size) != (sha256, size):
+            return None
+        with _large_folder(store, project_id, create=False) as large:
+            data = None if large is None else _read(large, sha256, size)
+    except (_Invalid, _Changed, ValidationError):
+        return None
+    return data if data is not None and hashlib.sha256(data).hexdigest() == sha256 else None
 
 
 def _committed_receipt(

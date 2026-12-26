@@ -1080,7 +1080,8 @@ def test_an_oversized_part_build_record_is_refused(pointer: str, value: Any, key
     ("instance", "keyword"),
     [
         ({"parts": [{"pn": "LMP-0001", "state": "added"}] * 10001}, "properties/parts/maxItems"),
-        ({"a": "v" + "1" * 16}, "$defs/DiffVersion/maxLength"),
+        # Three members since model/diff 0.4.0, so the refusal is reported at the selector's oneOf
+        ({"a": "v" + "1" * 16}, "$defs/DiffVersionSelector/oneOf"),
     ],
 )
 def test_an_oversized_diff_result_is_refused(instance: dict[str, Any], keyword: str) -> None:
@@ -1512,6 +1513,10 @@ def test_model_export_takes_a_sealed_label_or_a_staged_job_id(version: Any, vali
 
 VERSIONS = [
     ("v4", True),
+    ("0.1.0", True),
+    ("1.2.3-lamp.2", True),
+    ("01.1.0", False),
+    ("0.1", False),
     ({"staged": "build-01JDQ4"}, True),
     ("latest", False),
     ("v0", False),
@@ -1525,8 +1530,8 @@ VERSIONS = [
     ({}, False),
     (4, False),
 ]
-"""Version selectors, each with whether model.diff and model.export accept it: a sealed label, a staged build by its
-job id, and malformed labels of either kind."""
+"""Version selectors, each with whether model.diff accepts it: a sealed label, a saved version's name, a staged build
+by its job id, and malformed ones of each kind."""
 
 
 @pytest.mark.parametrize(("version", "valid"), VERSIONS)
@@ -1558,6 +1563,14 @@ def test_the_diff_job_id_is_the_jobs_job_id() -> None:
         k: v for k, v in _schema("model/diff.schema.json")["$defs"]["DiffJobId"].items() if k != "description"
     }
     assert copy_of == _schema("jobs/job.schema.json")["$defs"]["JobId"]
+
+
+def test_the_diff_saved_version_is_the_manifest_semver() -> None:
+    """Bead bhn-hdcaj.4: model.diff names a saved version as store/manifest names it, bounded."""
+    copy_of = _schema("model/diff.schema.json")["$defs"]["DiffSavedVersion"]
+    semver = _schema("store/manifest.schema.json")["$defs"]["ManifestSemver"]
+    assert copy_of["pattern"] == semver["pattern"]
+    assert copy_of["maxLength"] == 256  # noqa: PLR2004 - the bound version.diff's sides have
 
 
 def test_sdk_describe_takes_no_argument_and_lists_each_functions_kernels() -> None:
