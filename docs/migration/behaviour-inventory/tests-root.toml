@@ -89,6 +89,11 @@ disposition = "keep"
 reason = "docs diagram render check"
 
 [[module]]
+path = "tests/test_argument_bounds.py"
+disposition = "keep"
+reason = "new v8 test module: the longest call each tool schema allows fits the default chain and request bounds (bead bhn-04j49)"
+
+[[module]]
 path = "tests/test_assembly_contract.py"
 disposition = "port"
 bead = "M1.3"

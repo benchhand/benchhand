@@ -109,7 +109,9 @@ from benchhand_core.providers.environments.store import (
 
 log = logging.getLogger("benchhand.providers")
 
-# The registry's defaults; STUB(bhn-ut5o): the resolved values later. A caller passes the resolved ones.
+# The registry's defaults, for a builder made with none; the edge passes the limits in force for the project
+# (``cli/edge._builder``). ``providers.download_*`` bound the downloads of a provider environment's pinned files, not
+# ``setup``'s FreeCAD download, which has the fixed ``env.limits.DOWNLOAD_*``.
 BUILD_TIMEOUT_SECONDS = float(ENTRIES["providers.build_timeout_s"].default)
 LOCK_WAIT_SECONDS = float(ENTRIES["providers.build_lock_wait_s"].default)
 DOWNLOAD_TIMEOUT_SECONDS = float(ENTRIES["providers.download_timeout_s"].default)

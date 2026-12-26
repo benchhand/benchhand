@@ -11,6 +11,7 @@ registry loads ``LIMITS``; this module registers nothing."""
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Final
 
 from benchhand_contracts.models.config.limits_schema import LimitUnit
@@ -31,6 +32,9 @@ LIMITS: tuple[LimitEntry, ...] = (
 """The result bound (FR-037), the result store's three entries (FR-048) and the two of the ``result_handles`` rows
 (FR-040), in research R19's order."""
 
+ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
+"""Each entry by its name."""
+
 RESULT_BOUND_BYTES: Final = EnvelopeSettings().result_bound_bytes
 """The bound on a result on the MCP surface until a caller passes ``envelope.result_bound_bytes``: the contract's
 default, 20,000 bytes (minimum 16,384, ceiling 320,000)."""
@@ -46,10 +50,6 @@ STORE_SESSION_MAX_BYTES: Final = EnvelopeSettings().store_max_session_bytes
 STORE_SESSION_MAX_RESULTS: Final = EnvelopeSettings().store_max_session_results
 """The most results and markers one session holds until a caller passes ``envelope.store_max_session_results``:
 the contract's default, 256."""
-
-HANDLE_RETENTION_DAYS: Final = EnvelopeSettings().handle_retention_days
-"""The days a ``result_handles`` row is kept until a caller passes ``envelope.handle_retention_days``: the contract's
-default, 14 (ceiling 224)."""
 
 HANDLE_MAX_ROWS: Final = EnvelopeSettings().handle_max_rows
 """The newest ``result_handles`` rows kept until a caller passes ``envelope.handle_max_rows``: the contract's

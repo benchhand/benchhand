@@ -91,6 +91,7 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
 )
 from pydantic import ValidationError
 
+from benchhand_core.config import in_force
 from benchhand_core.env import limits as env_limits
 from benchhand_core.env.probe import ProbeLimits, ProbeOutcome
 from benchhand_core.freecad import findings
@@ -311,7 +312,7 @@ def _install(
         version,
         download,
         fetch_https if transport is None else transport,
-        probe or ProbeLimits(timeout_s=LIMITS[0].default, max_output_bytes=VERSION_READ_MAX_BYTES),
+        probe or ProbeLimits(timeout_s=in_force.value(LIMITS[0]), max_output_bytes=VERSION_READ_MAX_BYTES),
     )
     deadline = time.monotonic() + env_limits.DOWNLOAD_TIMEOUT_S
     notes: list[Finding] = []

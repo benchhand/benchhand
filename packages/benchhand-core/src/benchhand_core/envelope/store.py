@@ -51,13 +51,14 @@ from typing import NewType
 from benchhand_contracts import Envelope
 from pydantic import TypeAdapter
 
+from benchhand_core.config import in_force
 from benchhand_core.envelope.handle_rows import HandleRows
-from benchhand_core.envelope.limits import (
-    STORE_RESULT_MAX_BYTES,
-    STORE_SESSION_MAX_BYTES,
-    STORE_SESSION_MAX_RESULTS,
-)
+from benchhand_core.envelope.limits import ENTRIES
 from benchhand_core.middleware.step import CallContext, JsonObject
+
+RESULT_ENTRY = ENTRIES["envelope.store_max_result_bytes"]
+SESSION_ENTRY = ENTRIES["envelope.store_max_session_bytes"]
+COUNT_ENTRY = ENTRIES["envelope.store_max_session_results"]
 
 RetrieveHandle = NewType("RetrieveHandle", str)
 """An opaque handle: 32 lowercase hexadecimal characters (the contract's ``RetrieveHandle`` scalar)."""
@@ -176,18 +177,18 @@ class ResultStore:
     def __init__(
         self,
         *,
-        max_result_bytes: int = STORE_RESULT_MAX_BYTES,
-        max_session_bytes: int = STORE_SESSION_MAX_BYTES,
-        max_session_results: int = STORE_SESSION_MAX_RESULTS,
+        max_result_bytes: int | None = None,
+        max_session_bytes: int | None = None,
+        max_session_results: int | None = None,
         serialise: Serialise = serialise_whole,
         rows: HandleRows | None = None,
     ) -> None:
-        if max_session_bytes < MARKER_BYTES:
+        if max_session_bytes is not None and max_session_bytes < MARKER_BYTES:
             msg = f"the session budget {max_session_bytes} is under one marker ({MARKER_BYTES} bytes)"
             raise ValueError(msg)
-        self._max_result = max_result_bytes
-        self._max_session = max_session_bytes
-        self._max_count = max_session_results
+        # A limit given here is the store's own. One left out is the ``envelope.store_max_*`` limit in force for the
+        # call that saves (``config.in_force``: the project's, as bound), else its default (bead bhn-04j49).
+        self._given = (max_result_bytes, max_session_bytes, max_session_results)
         self._serialise = serialise
         self.rows = HandleRows() if rows is None else rows
         """The ``result_handles`` table the store writes a row to for each result it saves."""
@@ -220,13 +221,27 @@ class ResultStore:
         self.rows.write(context, handle, tool, arguments)
         return handle
 
+    def _max_result(self) -> int:
+        """The most bytes of one saved result."""
+        return self._given[0] or in_force.value(RESULT_ENTRY)
+
+    def _max_session(self) -> int:
+        """The most bytes one session's saved results and markers hold. A limit in force under one marker's size
+        holds no marker either: each result saved under it is expired at once, never kept over the limit."""
+        return self._given[1] or in_force.value(SESSION_ENTRY)
+
+    def _max_count(self) -> int:
+        """The most results and markers one session holds; an explicit 0 holds none."""
+        given = self._given[2]
+        return in_force.value(COUNT_ENTRY) if given is None else given
+
     def _saved(
         self, context: CallContext, whole: Envelope, serialised: bytes | None, tool: str | None
     ) -> RetrieveHandle:
         data = self._kept(whole, serialised)
         with self._lock:
             size = MARKER_BYTES if data is None else len(data)
-            if self._max_count < 1:
+            if self._max_count() < 1 or size > self._max_session():
                 return self._expired(context)
             session = self._sessions.setdefault(context.session_id, _Session())
             self._admit(session, size, marker=data is None)
@@ -259,6 +274,11 @@ class ResultStore:
             session = self._sessions[entry.session]
             result = entry.result
             size = MARKER_BYTES if data is None else len(data)
+            if (
+                size > self._max_session()
+            ):  # not even its marker fits: the result is dropped, its handles expired
+                self._drop(session, next(key for key, held in session.results.items() if held is result))
+                return
             session.size += size - result.size
             result.data, result.size = data, size
             if data is None:
@@ -329,7 +349,7 @@ class ResultStore:
             )
         except Exception:  # noqa: BLE001 - FR-048: any failed save keeps a marker only, never a half result.
             return None
-        if len(data) > min(self._max_result, self._max_session):
+        if len(data) > min(self._max_result(), self._max_session()):
             return None
         return data
 
@@ -339,7 +359,7 @@ class ResultStore:
         while marker and len(session.markers) >= MARKERS_MAX:
             self._drop(session, min(session.markers))
         while session.results and (
-            len(session.results) + 1 > self._max_count or session.size + size > self._max_session
+            len(session.results) + 1 > self._max_count() or session.size + size > self._max_session()
         ):
             self._drop(session, next(iter(session.results)))
 

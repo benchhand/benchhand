@@ -22,7 +22,7 @@ Diagram 1 has no relationships.
 | `decision_id` | `ProjectDecisionId` | no | The decision to update. Absent writes a new one |
 | `sha256` | `FileSha256` | no | The sha256 of the decision file's bytes that the update starts from, in lowercase hex |
 | `title` | `ProjectNonblankText` | no | One line, the title the slug comes from |
-| `body` | `string` | no | The decision's Markdown body, which replaces the one it has |
+| `body` | `string` | no | The decision's Markdown body, which replaces the one it has: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes) when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character |
 | `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | no | proposed; accepted and rejected need record.approve_decision |
 | `supersedes` | `ProjectDecisionId[0..100]` | no | The decisions it supersedes |
 | `affects` | `ProjectDecisionAffects[0..100]` | no | What it affects: part numbers, requirement ids, or flow |

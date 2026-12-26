@@ -50,7 +50,7 @@ from benchhand_core.cel.rules_compile import (
     provider_unreported,
     provider_unstampable,
 )
-from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
+from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED, in_force
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
     REGISTRY,
@@ -114,6 +114,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
+from benchhand.cli.binding import ProjectLimits
 from benchhand.cli.output import NO_PROVIDER, print_envelope
 from benchhand.cli.read_commands import RETIRED_ON_V8, V8_READ_ONLY_COMMANDS
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
@@ -345,6 +346,9 @@ class EdgeInputs:
     client: ClientState = field(default_factory=NoClientState)
     """What the calling client's host reports, which ``project.open`` gives as ``read_only``: for ``benchhand mcp``
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
+    settle_binding: Callable[[Path], tuple[Finding, ...]] | None = None
+    """For a server, how ``project.open`` reads the settings of a folder it would newly bind as that binding's
+    snapshot (``ProjectLimits.read``): the findings that refuse the folder, or none. None for a command."""
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -366,8 +370,9 @@ class EdgeInputs:
         path that name the path the loader resolved and read, with the digest of the bytes it parsed (FR-058). The
         path is never resolved again. A file deleted since the load can't be stamped, so the call keeps running and
         its result carries no stamp, with ``chain.provenance.not_stamped``. One outside the roots raises
-        ``InputOutsideRoots``."""
-        for read in self.config_files:
+        ``InputOutsideRoots``. A call on a project bound after start reports the files its binding's snapshot was read
+        from (``config.in_force.reads``)."""
+        for read in in_force.reads(self.config_files):
             root, path = _place(call.context, read.resolved)
             try:
                 call.report.pre_read_input(root, path, sha256=read.sha256)
@@ -437,6 +442,9 @@ class Edge:
     runtime: ServerRuntime | None = None
     """``benchhand mcp``'s job thread, its provider host of a project bound after start and its build runner, which
     ``close`` ends; None for a command."""
+    bound_limits: ProjectLimits | None = None
+    """The binding snapshot of each project the run's calls are on, which the transport reads the request bound of
+    the bound project from (``ProjectLimits.request_bound``); None for an edge built without them."""
     working_directory: Path | None = None
     """For ``benchhand mcp`` started with no ``--project``, the working directory, which binds once the client's
     roots are known or unavailable and no root holds a record (spec 014, FR-026); None otherwise."""
@@ -789,6 +797,8 @@ def build_edge(
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
+    bound_limits = ProjectLimits(loaded, limits, project, paths, cli_limits)
+    settle = _settle_bindings(session, bound_limits)
     package_roots = tuple(
         dict.fromkeys(
             _resolved(each)
@@ -800,11 +810,11 @@ def build_edge(
         )
     )
     roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
-    providers = _provider_host(loaded, roots, host, limits)
+    providers = _provider_host(loaded, roots, host, limits, cli_limits)
     search = _search(loaded, host, providers)
     authorized: set[str] = set()
     jobs_wanted = server or (tuple(command) == DEBUG_CALL and session.binding() is not None)
-    runtime = _runtime(session, (paths, roots, host), limits) if jobs_wanted else None
+    runtime = _runtime(session, (paths, roots, host), bound_limits) if jobs_wanted else None
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -823,10 +833,11 @@ def build_edge(
         ),
         **_runtime_inputs(runtime, providers, server=server),
         settings_written=_settings_written(paths, project, providers) if server else None,
+        settle_binding=settle,
     )
     try:
         registry, chain = _chain(
-            inputs, host.registry_folder, _slots(limits, _stamp_host(providers, runtime))
+            inputs, host.registry_folder, _slots(bound_limits, _stamp_host(providers, runtime))
         )
     except EdgeFailed:
         if runtime is not None:
@@ -851,6 +862,7 @@ def build_edge(
         authorized=authorized,
         project_marker=PROJECT_FILE if v8 else f"{RECORD_FOLDER}/ folder",
         runtime=runtime,
+        bound_limits=bound_limits,
         **_server_fields(server, given, host),
     )
     if server and runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
@@ -859,28 +871,50 @@ def build_edge(
     return edge
 
 
+def _settle_bindings(
+    session: ProjectSession, limits: ProjectLimits
+) -> Callable[[Path], tuple[Finding, ...]] | None:
+    """How a binding after start reads its folder's settings as the snapshot it publishes (``ProjectLimits.read``;
+    spec 014, FR-040, FR-056): set on a server's session for the root discovery, and given to ``project.open``. None
+    for a command, whose session binds nothing after start."""
+    if not isinstance(session, ServerSession):
+        return None
+    session.settle_with(limits.read)
+    limits.discovery_refusal = lambda: tuple(
+        finding for finding in session.refusal() if isinstance(finding, Finding)
+    )
+    return lambda folder: tuple(finding for finding in session.settle(folder) if isinstance(finding, Finding))
+
+
 def _runtime(
-    session: ProjectSession, start: tuple[ConfigPaths, InputRoots, Host], limits: ResolvedLimits
+    session: ProjectSession, start: tuple[ConfigPaths, InputRoots, Host], limits: ProjectLimits
 ) -> ServerRuntime:
     """``benchhand mcp``'s job port over the session's bound project, the provider host of a project bound after
     start, over that project's configuration, and the runner of the versions an open queues (design-v8.7 §5 Build,
-    Open step 5). The job service opens on the first job operation, with the limits ``jobs.log_max_bytes`` and
-    ``jobs.max_running_jobs`` the run resolved."""
-    paths, roots, host = start
-
-    def value(name: str) -> int | None:
-        found = limits.values.get(name)
-        return None if found is None else found.value
+    Open step 5). The job service opens on the first job operation, and the host is made on the first call that asks
+    for it, each from the snapshot its project's binding published (``ProjectLimits``): the chain's own. A project
+    whose settings can't be known gets neither, and each is made again on the next ask (``LimitsRefused``)."""
+    _paths, roots, host = start
 
     def open_service(root: Path) -> JobService:
+        held = limits.bound(root).limits
+
+        def value(name: str) -> int:
+            return held.values[name].value
+
         return project_job_service(
-            root, log_max_bytes=value("jobs.log_max_bytes"), max_running_jobs=value("jobs.max_running_jobs")
+            root,
+            log_max_bytes=value("jobs.log_max_bytes"),
+            max_running_jobs=value("jobs.max_running_jobs"),
+            writer_hold_ms=value("jobs.writer_hold_ms"),
+            writer_wait_ms=value("jobs.writer_wait_ms"),
+            journal_max_rows=value("jobs.journal_max_rows"),
+            journal_retention_days=value("jobs.journal_retention_days"),
         )
 
     def make_host(root: Path) -> ProviderHost | None:
-        bound = ConfigPaths(user_file=paths.user_file, project_file=root / CONFIG_FILE, home=paths.home)
-        loaded = load_config(bound, limit_paths=REGISTRY.key_paths())
-        return _provider_host(loaded, replace(roots, project=root), host, limits)
+        bound = limits.bound(root)
+        return _provider_host(bound.loaded, replace(roots, project=root), host, bound.limits, limits.cli)
 
     return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
 
@@ -936,7 +970,11 @@ def _core_commands() -> frozenset[str]:
 
 
 def _provider_host(
-    loaded: LoadedConfig[BenchhandConfig], roots: InputRoots, host: Host, limits: ResolvedLimits
+    loaded: LoadedConfig[BenchhandConfig],
+    roots: InputRoots,
+    host: Host,
+    limits: ResolvedLimits,
+    cli: Mapping[str, int] | None = None,
 ) -> ProviderHost | None:
     """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
     roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
@@ -955,6 +993,7 @@ def _provider_host(
         builder=_builder(host, limits),
         input_roots=roots,
         uv_missing=host.uv is None,
+        cli_limits=cli,
     )
 
 
@@ -1172,13 +1211,14 @@ def _stamp_host(providers: ProviderHost | None, runtime: ServerRuntime | None) -
     return runtime.hosts
 
 
-def _slots(limits: ResolvedLimits, providers: StampHost | None = None) -> ChainSlots:
+def _slots(limits: ProjectLimits, providers: StampHost | None = None) -> ChainSlots:
     """The chain's limits in force: the bounds on a call's arguments, the audit's retention and rotation, and the
-    bound on a result the MCP surface sends (spec 008 FR-037), and the provider host the provenance step asks for
-    the providers a call used (spec 010, FR-066)."""
+    bound on a result the MCP surface sends (spec 008 FR-037) from the start's limits, and by project from
+    ``limits`` (``ChainSlots.limits_for``: the limits a server resolves when a project binds), and the provider host
+    the provenance step asks for the providers a call used (spec 010, FR-066)."""
 
     def value(name: str) -> int:
-        return limits.values[name].value
+        return limits.start.limits.values[name].value
 
     return ChainSlots(
         arguments=ArgumentBounds(
@@ -1189,6 +1229,7 @@ def _slots(limits: ResolvedLimits, providers: StampHost | None = None) -> ChainS
         ),
         result_bound=value("envelope.result_bound_bytes"),
         providers=providers,
+        limits_for=limits,
     )
 
 

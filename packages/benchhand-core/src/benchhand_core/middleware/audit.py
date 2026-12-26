@@ -48,6 +48,7 @@ from benchhand_contracts import AuditEntry
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 
+from benchhand_core.config import in_force
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.limits import ENTRIES
@@ -66,6 +67,8 @@ AUDIT_PATH = AUDIT_LOGS
 """The audit folder, relative to the project root; ``logs/audit/`` under the user state directory for a call with
 no project (FR-045)."""
 
+RETENTION_ENTRY = ENTRIES["audit.retention_days"]
+ROTATE_ENTRY = ENTRIES["audit.rotate_bytes"]
 RETENTION_DAYS = ENTRIES["audit.retention_days"].default
 RETENTION_DAYS_CEILING = ENTRIES["audit.retention_days"].ceiling
 ROTATE_BYTES = ENTRIES["audit.rotate_bytes"].default
@@ -139,27 +142,46 @@ class AuditStep:
         with open_zone(call.context, AUDIT_FOLDER, refused=call.refused_folder) as zone:
             self._append_at(call, zone.path, zone.descriptor, day, line)
 
+    def _rotate(self) -> int:
+        """The rotation size of this call: the limit in force for it (``config.in_force``), else the step's own."""
+        found = in_force.current()
+        return (
+            self._rotate_bytes
+            if found is None
+            else min(found.values[ROTATE_ENTRY.name].value, ROTATE_BYTES_CEILING)
+        )
+
+    def _retention(self) -> int:
+        """The retention of this call, as ``_rotate`` gives the rotation size."""
+        found = in_force.current()
+        return (
+            self._retention_days
+            if found is None
+            else min(found.values[RETENTION_ENTRY.name].value, RETENTION_DAYS_CEILING)
+        )
+
     def _append_at(self, call: CallState, folder: Path, descriptor: int, day: str, line: bytes) -> None:
+        rotate = self._rotate()
         first_visit = folder not in self._pruned
         if first_visit:
             self._pruned.add(folder)
             self._prune(call, descriptor)
-        if len(line) > self._rotate_bytes:
+        if len(line) > rotate:
             raise _NotWritten(_TOO_LARGE)
         files = [file for file in _audit_files_at(descriptor) if file.day == day]
-        if files and _append_line(descriptor, files[-1].name, line, self._rotate_bytes, new=False):
+        if files and _append_line(descriptor, files[-1].name, line, rotate, new=False):
             return
         if len(files) >= MAX_PARTS_PER_DAY:
             raise _NotWritten(_TOO_MANY_PARTS)
         if not first_visit:
             self._prune(call, descriptor)
         name = f"{day}.jsonl" if not files else f"{day}.{files[-1].part + 1}.jsonl"
-        _append_line(descriptor, name, line, self._rotate_bytes, new=True)
+        _append_line(descriptor, name, line, rotate, new=True)
 
     def _prune(self, call: CallState, descriptor: int) -> None:
         """Remove the files past retention; a failure adds the warning, and the append goes ahead."""
         try:
-            prune(descriptor, self._retention_days)
+            prune(descriptor, self._retention())
         except OSError as failed:
             call.add_finding(_not_written(f"old audit files could not be removed ({_errno_name(failed)})"))
 

@@ -4,7 +4,7 @@
   "title": "benchhand limit list, provisional",
   "description": "Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -33,12 +33,12 @@
           "source": "cli"
         },
         {
-          "name": "flow.max_view_packets",
+          "name": "flow.max_issues",
           "owner": "001",
-          "value": 200,
-          "default": 200,
+          "value": 100,
+          "default": 100,
           "minimum": 1,
-          "ceiling": 3200,
+          "ceiling": 1600,
           "unit": "entries",
           "source": "default"
         },

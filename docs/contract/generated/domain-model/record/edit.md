@@ -20,7 +20,7 @@ Diagram 1 has no relationships.
 |---|---|---|---|
 | `path` | `string` | yes | The file to edit, such as parts/LMP-0001/part.toml |
 | `start` | `sha256` | yes | The sha256 of the bytes the edit starts from, as record.read returned it |
-| `text` | `string` | yes | The file's new text, in full: at most 4 MiB as UTF-8, a project file's bound |
+| `text` | `string` | yes | The file's new text, in full: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes, when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands |
 
 ### `RecordEditPayload`
 

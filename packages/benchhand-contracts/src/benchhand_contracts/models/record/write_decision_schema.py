@@ -41,9 +41,9 @@ class RecordWriteDecisionArguments(ContractModel):
     """
     One line, the title the slug comes from
     """
-    body: Annotated[str | None, Field(max_length=1048576)] = None
+    body: Annotated[str | None, Field(max_length=150000)] = None
     """
-    The decision's Markdown body, which replaces the one it has
+    The decision's Markdown body, which replaces the one it has: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes) when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character
     """
     status: decision_schema.ProjectDecisionStatus | None = None
     """

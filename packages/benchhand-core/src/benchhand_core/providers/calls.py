@@ -346,6 +346,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     host_variables: Mapping[str, str] | None = None,
     selection: FreeCADInterpreter | None = None,
     environment: LaunchedEnvironment | None = None,
+    stderr_sizes: tuple[int, int] | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
@@ -361,7 +362,8 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     one with no known status, is UNKNOWN (FR-077). One started without a selection is refused with
     `infra.provider.environment_failed`, with nothing spawned. The manifest's environment kind, not the selection,
     says whether a provider is a FreeCAD one. `environment` is the environment the host built and launches it in,
-    which the connection keeps for every use of it to name."""
+    which the connection keeps for every use of it to name. `stderr_sizes` are the host's resolved stderr ring and
+    tail (`config.provider_limits.stderr_sizes`), the registry's defaults when None."""
     if (refusal := platform_refusal()) is not None:
         return refusal
     if manifest.environment.kind == "freecad" and selection is None:
@@ -376,7 +378,11 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
             return refusal
     try:
         process = ProviderProcess(
-            command, project_root=project_root, on_spawn=on_spawn, host_variables=host_variables
+            command,
+            project_root=project_root,
+            on_spawn=on_spawn,
+            host_variables=host_variables,
+            stderr_sizes=stderr_sizes,
         )
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")

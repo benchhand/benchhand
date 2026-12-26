@@ -64,6 +64,8 @@ EXIT_SECONDS = 2.0  # protocol section 2: the wait after `exit` before the group
 HOOK_ENTRY = ENTRIES["providers.hook_timeout_s"]
 LONG_HOOK_ENTRY = ENTRIES["providers.long_hook_timeout_s"]
 INITIALIZE_ENTRY = ENTRIES["providers.initialize_timeout_s"]
+SHUTDOWN_ENTRY = ENTRIES["providers.shutdown_timeout_s"]
+QUEUE_ENTRY = ENTRIES["providers.request_queue_length"]
 _TABLE, _KEY = "providers", "timeouts"
 TIMEOUTS: KeyPath = (_TABLE, _KEY)
 """Where ``benchhand.toml`` holds the deadline overrides."""
@@ -118,6 +120,10 @@ class DeadlinePolicy:
     hook_s: int = HOOK_ENTRY.default
     long_hook_s: int = LONG_HOOK_ENTRY.default
     initialize_s: int = INITIALIZE_ENTRY.default
+    shutdown_s: int = SHUTDOWN_ENTRY.default
+    """The wait for a provider's reply to ``shutdown`` and for the requests in flight, at close (FR-022)."""
+    request_queue_length: int = QUEUE_ENTRY.default
+    """The requests one connection holds in flight and waiting (FR-075)."""
     overrides: Mapping[str, int] = field(default_factory=dict)
     refusals: tuple[Finding, ...] = ()
 
@@ -169,7 +175,13 @@ class DeadlinePolicy:
             *limit_refusals(
                 layers,
                 resolved,
-                (HOOK_ENTRY.name, LONG_HOOK_ENTRY.name, INITIALIZE_ENTRY.name),
+                (
+                    HOOK_ENTRY.name,
+                    LONG_HOOK_ENTRY.name,
+                    INITIALIZE_ENTRY.name,
+                    SHUTDOWN_ENTRY.name,
+                    QUEUE_ENTRY.name,
+                ),
             ),
             *(finding for layer in layers for parts, finding in layer.refusals if _touches_timeouts(parts)),
             *_override_findings(overrides, named),
@@ -179,6 +191,8 @@ class DeadlinePolicy:
             hook_s=values[HOOK_ENTRY.name].value,
             long_hook_s=values[LONG_HOOK_ENTRY.name].value,
             initialize_s=values[INITIALIZE_ENTRY.name].value,
+            shutdown_s=values[SHUTDOWN_ENTRY.name].value,
+            request_queue_length=values[QUEUE_ENTRY.name].value,
             overrides=overrides,
             refusals=_distinct(found),
         )

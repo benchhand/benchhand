@@ -94,7 +94,7 @@ from benchhand_core.flow.findings import (
     RELAXATION_NOT_APPROVING,
     RELAXATION_UNCITED,
 )
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, over_byte_bound, too_many
+from benchhand_core.flow.limits import FlowLimits, limits_in_force, over_byte_bound, too_many
 from benchhand_core.flow.merge import Evaluate, merge_rule_lists
 from benchhand_core.flow.records import error_findings
 from benchhand_core.gateflow.bounds import file_bound
@@ -602,8 +602,12 @@ class PolicyService:
 
     boundary: WriteBoundary
     flow: Flow
-    limits: FlowLimits = DEFAULT_LIMITS
+    limits: FlowLimits | None = None
+    """The flow bounds; None takes the ones in force for the call (`limits_in_force`)."""
     mode_override: Mapping[str, Mode] = field(default_factory=dict)
+
+    def _bounds(self) -> FlowLimits:
+        return self.limits or limits_in_force()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mode_override", MappingProxyType(dict(self.mode_override)))
@@ -621,14 +625,14 @@ class PolicyService:
                 raw, decisions = _policy_snapshot(at)
             except _READ_FAILURES as failure:
                 findings = _read_refusal(failure)
-                return PolicyLoad(None, _capped((*findings, *refused), self.limits))
+                return PolicyLoad(None, _capped((*findings, *refused), self._bounds()))
             except RecordError as failure:  # an open, changing or unreadable record transaction state
-                return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits))
+                return PolicyLoad(None, _capped((*error_findings(failure), *refused), self._bounds()))
         policy, findings = _read(raw, declared)
         if findings or refused:
-            return PolicyLoad(None, _capped((*findings, *refused), self.limits))
+            return PolicyLoad(None, _capped((*findings, *refused), self._bounds()))
         effective = _effective(declared, policy, self.mode_override, decisions)
-        return PolicyLoad(effective, _capped(_ignored(policy, decisions), self.limits))
+        return PolicyLoad(effective, _capped(_ignored(policy, decisions), self._bounds()))
 
     def set(self, change: PolicyChange, *, today: datetime.date) -> PolicyChangeOutcome:
         """Make `change` and write one decision record that holds it, dated `today`, with design/policy.yaml's new
@@ -653,7 +657,7 @@ class PolicyService:
                 refused = tuple(refusal.findings())
                 return PolicyChangeOutcome(None, None, refused, records=refused)
             except SnapshotReadError as refusal:  # the session's read of the policy only, never its commit
-                findings = _capped(_read_refusal(refusal.failure), self.limits)
+                findings = _capped(_read_refusal(refusal.failure), self._bounds())
                 return PolicyChangeOutcome(None, None, findings, records=refusal.records)
 
     def _judged(
@@ -686,11 +690,11 @@ class PolicyService:
         declared = asks_user_by_gate(self.flow)
         policy, findings = _read(session.state.files[POLICY], declared)
         if findings:
-            return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
+            return PolicyChangeOutcome(None, None, _capped(findings, self._bounds()))
         text = render_yaml(_changed(policy, change))
         changed, findings = _read(text.encode("utf-8"), declared)
         if findings:  # the contract's own check of the new text, after the change's checks passed
-            return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
+            return PolicyChangeOutcome(None, None, _capped(findings, self._bounds()))
         scope = PolicyScope(before=_sha256(session.state.files[POLICY]), after=_sha256(text.encode("utf-8")))
         written = session.commit(_decision(change, today, scope), {POLICY: text})
         if not written.written:

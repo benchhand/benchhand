@@ -46,11 +46,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/config/limits.schema.json#/$defs/LimitGetInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/config/limits.schema.json",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "input_schema": "config.get.input.schema.json",
       "output_schema": "config.get.output.schema.json"
@@ -73,11 +73,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/config/limits.schema.json#/$defs/LimitListInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/config/limits.schema.json",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "input_schema": "config.list.input.schema.json",
       "output_schema": "config.list.output.schema.json"
@@ -100,11 +100,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/config/limits.schema.json#/$defs/LimitSetInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/config/limits.schema.json",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "input_schema": "config.set.input.schema.json",
       "output_schema": "config.set.output.schema.json"
@@ -1162,11 +1162,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/edit.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/edit.schema.json#/$defs/RecordEditPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "record.edit.input.schema.json",
       "output_schema": "record.edit.output.schema.json"
@@ -1245,11 +1245,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "record.write_decision.input.schema.json",
       "output_schema": "record.write_decision.output.schema.json"

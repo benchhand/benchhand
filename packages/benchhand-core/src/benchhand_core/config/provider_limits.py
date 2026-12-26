@@ -8,7 +8,8 @@ yet, so this spec's loader, which reads that table, declares them for it.
 
 Each entry's default and minimum come from its generated field in ``provider/settings``, and each ceiling is
 derived (ADR-0024, decision 7): 16 times the default. The one stated ceiling is the stderr tail's: the ring's
-minimum, so a tail always fits the ring (research R9). Each layer overrides the ones below it within that range
+minimum, so a tail always fits the ring (research R9). That is why the ring's minimum equals its default: a project
+can only raise it. Each layer overrides the ones below it within that range
 (ADR-0026). The config package doesn't import this module; the registry loads it."""
 
 from __future__ import annotations
@@ -50,7 +51,9 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("providers.request_queue_length", OWNER, ProviderSettings, LimitUnit.entries),
 )
 """Spec 010's thirteen entries, research R9's table. The registry loads them; this module registers nothing.
-The host code reads each one's default through ``ENTRIES`` (``STUB(bhn-ut5o)``: its resolved value later)."""
+The host reads each one's resolved value: the provider host takes the timers, the queue lengths and the warm-up's
+sizes from the limits it resolves with the run's ``--limit`` values, and the environment builder takes its own from the
+limits of the project it builds for."""
 
 # The runtime's deadlines (`providers/deadlines.py`) read a hook's deadline from the `providers.timeouts` overrides,
 # `<provider>:<method>` then `<method>`, before the class deadlines above. An override the loader refused, one over its

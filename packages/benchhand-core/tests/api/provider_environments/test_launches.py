@@ -25,6 +25,7 @@ from benchhand_core.providers import (
     ProviderFailure,
     ProviderHost,
     ProviderLease,
+    calls,
 )
 from benchhand_core.providers.environments.builder import (
     EnvironmentBuilder,
@@ -74,6 +75,7 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
     freecad: Any = None,
     builder: EnvironmentBuilder | None = None,
     environment: tuple[str, ...] = (),
+    cli_limits: dict[str, int] | None = None,
 ) -> ProviderHost:
     """A host over one listed provider named ``kindly`` of kind ``kind``, with the command and pinned files given,
     and the ``environment`` lines that follow its kind."""
@@ -101,6 +103,7 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
         freecad=freecad,
         builder=builder,
         input_roots=InputRoots(project=project, user_config=user, package=(tmp_path / "builtin",)),
+        cli_limits=cli_limits,
     )
 
 
@@ -478,6 +481,27 @@ def test_system_provider_runs_its_command_from_path_and_builds_no_environment(
     assert outcome.result["output"]["files"] is None
     assert outcome.result["output"]["env_key"] is None
     assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("process_allowed", "commands_on_path")
+def test_a_provider_keeps_its_stderr_in_the_ring_and_tail_the_host_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sizes: list[tuple[int, int] | None] = []
+    spawn = calls.ProviderProcess
+
+    def recorded(*args: Any, stderr_sizes: tuple[int, int] | None = None, **kwargs: Any) -> Any:
+        sizes.append(stderr_sizes)
+        return spawn(*args, stderr_sizes=stderr_sizes, **kwargs)
+
+    monkeypatch.setattr(calls, "ProviderProcess", recorded)
+    limits = {"providers.stderr_ring_bytes": 131072, "providers.stderr_tail_bytes": 1024}
+    host = kind_host(tmp_path, "system", ["kindly-system-provider"], cli_limits=limits)
+
+    outcome = solved_by(host, tmp_path)
+
+    assert outcome.coverage == "pass", outcome.reason
+    assert sizes == [(131072, 1024)]
 
 
 @pytest.mark.usefixtures("process_allowed")

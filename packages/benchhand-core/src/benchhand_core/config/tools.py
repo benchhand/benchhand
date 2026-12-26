@@ -34,6 +34,7 @@ from benchhand_contracts.models.config.limits_schema import (
 )
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 
+from benchhand_core.config import in_force
 from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_OUT_OF_RANGE,
@@ -175,7 +176,7 @@ def config_list_body(inputs: RunInputs) -> ToolBody:
     def body(call: CallState) -> Envelope:
         _arguments(call, LimitListInput)
         inputs.report_config(call)
-        values = inputs.limits.values
+        values = in_force.resolved(inputs.limits).values
         return _ok([_report(entry, values[entry.name]) for entry in REGISTRY.entries()])
 
     return body
@@ -190,7 +191,7 @@ def config_get_body(inputs: RunInputs) -> ToolBody:
         entry = _entry(arguments.name)
         if entry is None:
             return _unknown(arguments.name)
-        return _ok([_report(entry, inputs.limits.values[entry.name])])
+        return _ok([_report(entry, in_force.resolved(inputs.limits).values[entry.name])])
 
     return body
 
@@ -293,7 +294,13 @@ def config_set_body(inputs: RunInputs) -> ToolBody:
         except PublishedSyncError:
             pass  # the new file is in place; only the folder's sync failed (write.py)
         return _ok(
-            [_after_write(entry, LimitValue(entry.name, arguments.value, source, label), inputs.limits)]
+            [
+                _after_write(
+                    entry,
+                    LimitValue(entry.name, arguments.value, source, label),
+                    in_force.resolved(inputs.limits),
+                )
+            ]
         )
 
     return body

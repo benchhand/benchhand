@@ -84,14 +84,6 @@ class FlowSettings(ContractModel):
     """
     The most characters of a finding's excerpt (spec 001, FR-064)
     """
-    escalate_after_attempts: Annotated[int, Field(ge=1)] = 3
-    """
-    How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
-    """
-    max_view_packets: Annotated[int, Field(ge=1)] = 200
-    """
-    The most packets the issue view holds (spec 001, FR-067)
-    """
     stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     """
     The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)

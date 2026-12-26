@@ -36,6 +36,7 @@ from benchhand_core.middleware import (
     CallContext,
     JobServiceShuttingDown,
     JobServiceUnavailable,
+    LimitsRefused,
     ProjectSession,
     RegisteredProvider,
 )
@@ -147,9 +148,14 @@ class SessionHosts:
         self._hosts: dict[Path, ProviderHost | None] = {}
 
     def __call__(self, root: Path) -> ProviderHost | None:
+        """The host of ``root``, made once; None, and none kept, while its project's settings can't be known: the
+        chain refuses its calls, and the host is made from the fixed file on the next ask."""
         with self._lock:
             if root not in self._hosts:
-                self._hosts[root] = self._make(root)
+                try:
+                    self._hosts[root] = self._make(root)
+                except LimitsRefused:
+                    return None
             return self._hosts[root]
 
     def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:

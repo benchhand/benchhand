@@ -101,7 +101,8 @@ class Session:
             except BaseException:
                 self.process.kill()
                 raise
-        self.connection = Connection(self.process, declared, project_root=tmp_path, **options)
+        timers = {name: value for name, value in CONNECTION_TIMERS.items() if value is not None}
+        self.connection = Connection(self.process, declared, project_root=tmp_path, **{**timers, **options})
 
     def bodies(self) -> list[dict[str, Any]]:
         """The bodies the provider logged. The provider may be writing a line while this reads, so a last line
@@ -228,8 +229,20 @@ def when_frame_has(marker: bytes, event: threading.Event) -> Callable[[bytes], N
     return lambda frame: event.set() if marker in frame else None
 
 
+support_module = sys.modules[__name__]
+
+CONNECTION_TIMERS: dict[str, float | int | None] = {"shutdown_seconds": None, "queue_length": None}
+"""What the next sessions give their connection in place of the deadline policy's shutdown timer and queue length,
+for a test that needs a short timer or a short queue (the policy's are whole seconds and 64 requests)."""
+
+
+def own_connection_timers(monkeypatch: pytest.MonkeyPatch, **given: float | int) -> None:
+    """Give each connection a ``Session`` makes the ``shutdown_seconds`` or ``queue_length`` in ``given``."""
+    monkeypatch.setattr(support_module, "CONNECTION_TIMERS", {**CONNECTION_TIMERS, **given})
+
+
 def short_close_timers(monkeypatch: pytest.MonkeyPatch, shutdown: float, exit_wait: float) -> float:
-    monkeypatch.setattr(connection_module, "SHUTDOWN_SECONDS", shutdown)
+    own_connection_timers(monkeypatch, shutdown_seconds=shutdown)
     monkeypatch.setattr(connection_module, "EXIT_SECONDS", exit_wait)
     return shutdown + exit_wait
 

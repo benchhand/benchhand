@@ -326,9 +326,9 @@ def test_a_retired_key_is_warned_and_ignored(isolated_host: Path, capsys: pytest
 def test_a_valid_project_raise_of_a_limit_lets_a_command_that_reads_no_limit_run(
     isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A project's raise of flow.escalate_after_attempts is valid, so it applies and refuses nothing. ``version``
+    """A project's raise of flow.max_issues is valid, so it applies and refuses nothing. ``version``
     reads no limit and nothing refuses it."""
-    _write_config(isolated_host, project="[flow]\nescalate_after_attempts = 5\n")
+    _write_config(isolated_host, project="[flow]\nmax_issues = 200\n")
 
     code, out, err = _run_main_split(["version"], capsys)
 

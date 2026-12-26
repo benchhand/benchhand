@@ -709,20 +709,39 @@ class _Reader:
     def __init__(
         self,
         source: BinaryIO,
-        max_request_bytes: int,
+        max_request_bytes: int | Callable[[], int],
         handoff: _Handoff,
         in_flight: InFlightRequests,
         stderr: _Stderr,
     ) -> None:
         self._source = source
-        self._bound = max_request_bytes
+        self._bound_of = max_request_bytes if callable(max_request_bytes) else lambda: max_request_bytes
+        """The bound in force, read as each line arrives: a server's follows the project it binds, never above the
+        bound at start (FR-040)."""
+        self._ceiling = self._bound_of()
+        """The bound at start, which the reader holds at most of any line."""
+        self._bound = self._ceiling
         self._handoff = handoff
         self._in_flight = in_flight
         self._stderr = stderr
 
     def _read_line(self) -> bytes | _OverBound | None:
-        """The next line without its newline, holding at most the bound; ``_OverBound`` for a longer one, discarded
-        to its newline; None at end of input."""
+        """The next line without its newline, holding at most the bound at start; ``_OverBound`` for one longer than
+        the bound in force once it arrived, discarded to its newline; None at end of input. The bound in force is
+        read after the line came, so a binding made while the reader waited for it applies to it."""
+        line = self._bounded_line()
+        if isinstance(line, bytes):
+            self._bound = min(self._ceiling, max(1, self._bound_of()))
+            if len(line) > self._bound:
+                return _OverBound(line[:REQUEST_PREFIX_BYTES], ended=False)
+        else:
+            self._bound = self._ceiling
+        return line
+
+    def _bounded_line(self) -> bytes | _OverBound | None:
+        """The next line without its newline, holding at most the bound at start; ``_OverBound`` for a longer one,
+        discarded to its newline; None at end of input."""
+        self._bound = self._ceiling
         line = self._source.readline(self._bound)
         if not line:
             return None
@@ -834,7 +853,7 @@ async def _relay(outgoing: ReadStream[SessionMessage], wire: _Wire, in_flight: I
 
 @asynccontextmanager
 async def bounded_stdio_server(
-    max_request_bytes: int,
+    max_request_bytes: int | Callable[[], int],
     *,
     stdin: BinaryIO | None = None,
     stdout: anyio.AsyncFile[str] | None = None,
@@ -846,8 +865,9 @@ async def bounded_stdio_server(
     ``stdout`` descriptor 1. Diagnostics go to ``diagnostics``, stderr by default. ``shutdown`` is told the method
     of each request admitted, and the hook it gives runs once that request settles. The read stream ends at end of
     input, which ``shutdown`` is told of once the requests read have reached their handlers, and which ends the read
-    stream only once each of them has settled."""
-    if max_request_bytes < 1:
+    stream only once each of them has settled. ``max_request_bytes`` may be read before each request instead, as a
+    server whose bound project lowers the bound gives it (FR-040)."""
+    if not callable(max_request_bytes) and max_request_bytes < 1:
         raise ValueError(f"max_request_bytes must be at least 1, not {max_request_bytes}")
     releases: list[Callable[[], None]] = []
     requests = InFlightRequests(None if shutdown is None else shutdown.answering)

@@ -55,6 +55,7 @@ from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedSta
 from benchhand_contracts.models.env.freecad_versions_schema import FreecadVersionStatus
 from pydantic import ValidationError
 
+from benchhand_core.config import in_force
 from benchhand_core.env.probe import ProbeLimits, ProbeOutcome, resolve_program, run_probe
 from benchhand_core.freecad import findings
 from benchhand_core.freecad.host import Host
@@ -143,7 +144,7 @@ def lookup(
     if listed.versions is None:
         # A broken list judges nothing, so nothing is selected; its finding says what to do.
         return Absent(listed.findings, "reinstall benchhand; if the shipped list is refused again, report it")
-    timeout = LIMITS[0].default if version_read_timeout_s is None else version_read_timeout_s
+    timeout = in_force.value(LIMITS[0]) if version_read_timeout_s is None else version_read_timeout_s
     limits = probe or ProbeLimits(timeout_s=timeout, max_output_bytes=VERSION_READ_MAX_BYTES)
     judge = _Judge(host, listed, limits)
     override = host.environ.get(FREECADCMD_VARIABLE)

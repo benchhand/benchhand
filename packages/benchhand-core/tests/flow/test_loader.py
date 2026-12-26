@@ -9,10 +9,12 @@ with its path, line, column and caret, and every other part of the file is still
 from __future__ import annotations
 
 import pytest
+from benchhand_core.config import in_force
+from benchhand_core.config.limits import resolve_limits
 from benchhand_core.flow import findings
 from benchhand_core.flow.cel import CelHostUnavailable, HostFlowCel
 from benchhand_core.flow.definition import FlowLoad, LoadIssue
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
+from benchhand_core.flow.limits import FlowLimits
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
@@ -61,7 +63,7 @@ def cel() -> HostFlowCel:
     return HostFlowCel()
 
 
-def _load(cel: HostFlowCel, text: str, *, limits: FlowLimits = DEFAULT_LIMITS) -> FlowLoad:
+def _load(cel: HostFlowCel, text: str, *, limits: FlowLimits | None = None) -> FlowLoad:
     return load_flow(
         text.encode(), cel=cel, checks=CHECKS, rule_exists=lambda path: path in RULE_FILES, limits=limits
     )
@@ -257,6 +259,32 @@ def test_one_load_reports_at_most_its_issue_bound(cel: HostFlowCel) -> None:
     load = _load(cel, f"[save]\nchecks = [{entries}]\n", limits=FlowLimits(max_issues=3))
     assert [issue.code for issue in load.issues] == ["check.unknown_id"] * 3 + [findings.TOO_MANY_ISSUES]
     assert load.issues[-1].message.startswith("2 more issues")
+
+
+def test_the_issue_bound_in_force_for_the_call_is_the_loads_bound(cel: HostFlowCel) -> None:
+    entries = ", ".join(f'"nope{number}"' for number in range(5))
+    text = f"[save]\nchecks = [{entries}]\n"
+
+    with in_force.in_force(resolve_limits([], {"flow.max_issues": 2})):
+        bounded = load_flow(text.encode(), cel=cel, checks=CHECKS, rule_exists=lambda path: False)
+    unbounded = load_flow(text.encode(), cel=cel, checks=CHECKS, rule_exists=lambda path: False)
+
+    assert [issue.code for issue in bounded.issues] == ["check.unknown_id"] * 2 + [findings.TOO_MANY_ISSUES]
+    assert [issue.code for issue in unbounded.issues] == ["check.unknown_id"] * 5
+
+
+def test_an_excerpt_is_cut_to_the_excerpt_bound_in_force_for_the_call(cel: HostFlowCel) -> None:
+    text = TWO_STAGES + CONDITION.replace("record.requirements", "record.nope")
+
+    with in_force.in_force(resolve_limits([], {"flow.excerpt_max_chars": 10})):
+        cut = _only(_load(cel, text), findings.EXPRESSION)
+    whole = _only(_load(cel, text), findings.EXPRESSION)
+
+    assert whole.excerpt == "       record.nope.size() > 0"
+    assert cut.excerpt is not None
+    assert len(cut.excerpt) <= 10
+    assert cut.excerpt in whole.excerpt
+    assert cut.caret.index("^") < len(cut.excerpt) + 1
 
 
 def test_without_a_checker_of_record_no_flow_loads() -> None:

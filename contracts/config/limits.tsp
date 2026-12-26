@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `config/limits.schema.json` 0.5.0 changes one example, which named `flow.max_view_packets`, a limit that bead `bhn-04j49` retires (`config/benchhand` 0.25.0), to `flow.max_issues`. No shape changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `config/limits.schema.json` moves from 0.3.1 to 0.4.0.
@@ -83,7 +89,7 @@ const configSetTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name */
 @summary("benchhand limit list, provisional")
 @id("https://benchhand.dev/contracts/config/limits.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model LimitList {
   /** One entry per limit, sorted by name */
@@ -215,12 +221,12 @@ scalar LimitName extends string;
         source: LimitSource.cli,
       },
       #{
-        name: "flow.max_view_packets",
+        name: "flow.max_issues",
         owner: "001",
-        value: 200,
-        default: 200,
+        value: 100,
+        default: 100,
         minimum: 1,
-        ceiling: 3200,
+        ceiling: 1600,
         unit: LimitUnit.entries,
         source: LimitSource.default,
       },
