@@ -209,6 +209,6 @@ Type: object
 |---|---|---|---|
 | `check` | string | yes | `minLength: 1`, `maxLength: 200` |
 | `subject` | string | yes | `minLength: 1`, `maxLength: 400` |
-| `reason` | string | yes | The person's reason, of 1 to 4,000 characters with at least one that isn't white space `minLength: 1`, `maxLength: 4000`, `pattern: "\\S"` |
+| `reason` | string | yes | The person's reason, of 1 to 4,000 characters with at least one that isn't white space `minLength: 1`, `maxLength: 4000`, `pattern: "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"` |
 
 No other properties are allowed.

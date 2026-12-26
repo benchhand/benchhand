@@ -91,7 +91,14 @@ class ReleaseWaiver(ContractModel):
     )
     check: Annotated[str, Field(max_length=200, min_length=1)]
     subject: Annotated[str, Field(max_length=400, min_length=1)]
-    reason: Annotated[str, Field(max_length=4000, min_length=1, pattern="\\S")]
+    reason: Annotated[
+        str,
+        Field(
+            max_length=4000,
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
     """
     The person's reason, of 1 to 4,000 characters with at least one that isn't white space
     """
