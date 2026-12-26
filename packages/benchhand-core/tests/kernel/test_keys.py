@@ -7,7 +7,7 @@
 Ported from the prototype's ``test_store.py``: the key changes with every build input and never with output paths,
 and a stored record stands in only for a successful build with the files it needs. The reuse-rule cases of the plan
 run against a fake of spec 010's preflight accessor, ``ProviderHost.preflight``, which computes each key with spec
-010's own ``environment_key``; the host's own preflight is tested in ``api/test_provider_discovery.py``.
+010's own ``environment_key``; the host's own preflight is tested in ``api/provider_discovery/``.
 """
 
 from __future__ import annotations

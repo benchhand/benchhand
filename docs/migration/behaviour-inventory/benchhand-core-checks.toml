@@ -1,9 +1,3 @@
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
-
-[[module]]
-path = "packages/benchhand-core/tests/checks/test_motion.py"
-disposition = "port"
-bead = "M6.9"
-reason = "new v8 test module, which reaches contracts.provenance through api/test_provider_discovery.py, whose manifest writer it uses: motion.hold over a fixture dynamics provider through the real provider host (design-v8.8 M6.9a, bead bhn-bn3w.9.24)"

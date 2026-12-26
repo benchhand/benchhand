@@ -1,0 +1,327 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The dispatch seam (spec 016): the budget a request carries when it is sent, and the headroom cutoff that keeps a held request unsent."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import benchhand_core.providers.connection as connection_module
+import pytest
+from benchhand_core.providers import ProviderHost
+from job_support import wait_until
+
+from api.host_support import call_lease
+
+from .support import SYNTHETIC, WAIT_SECONDS, host_of, listed, write_manifest
+
+
+def seam_host(
+    tmp_path: Path, site: Path, *, project: str | None = None, manifest_timeout: int = 600, slots: int = 1
+) -> ProviderHost:
+    """A host of the synthetic ``synth`` provider, which declares ``kernel/build`` and has ``slots`` slots. A request
+    whose ``input.hold`` names a file is answered once that file is in the ``release`` folder."""
+    limits = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": slots}}
+    (tmp_path / "release").mkdir()
+    config = {"log": str(tmp_path / "received.log"), "release": str(tmp_path / "release"), "reply": limits}
+    command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+    path = write_manifest(tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command)
+    path.write_text(path.read_text() + f'\n[timeouts]\n"kernel/build" = {manifest_timeout}\n')
+    return host_of(tmp_path, site, listed("synth/benchhand-provider.toml"), project)
+
+
+def received_builds(tmp_path: Path) -> list[dict[str, Any]]:
+    """The params of each ``kernel/build`` request the provider read, in order."""
+    log = tmp_path / "received.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    messages = [json.loads(line) for line in lines]
+    return [message["params"] for message in messages if message.get("method") == "kernel/build"]
+
+
+LOWERED = '[providers.timeouts]\n"kernel/build" = 8\n'
+
+
+HELD_SECONDS = 2.0
+
+
+SHORT = '[providers.timeouts]\n"kernel/build" = 6\n'
+
+
+HEADROOM = 4.5  # under the 6 s deadline, the cutoff comes 1.5 s after the call
+
+
+FAR_SECONDS = 600.0
+
+
+FAR = f'[providers.timeouts]\n"kernel/build" = {int(FAR_SECONDS)}\n'  # a cutoff so far that no wait of a test reaches it
+
+
+def params_of(name: str, **given: str) -> dict[str, Any]:
+    return {"projectRoot": "/project", "outDir": f"/project/out/{name}", "input": dict(given)}
+
+
+def sent_out_dirs(tmp_path: Path) -> list[str]:
+    return [params["outDir"] for params in received_builds(tmp_path)]
+
+
+def queue_behind_a_held_request(tmp_path: Path, lease: Any, **budget: float) -> Any:
+    """Take the one slot with a held request, queue a second one with ``budget``, hold the slot ``HELD_SECONDS``
+    and free it. The queued call."""
+    held = lease.call("kernel/build", params_of("held", hold="held"))
+    assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
+    queued = lease.call("kernel/build", params_of("queued", part="p1"), **budget)
+    assert not queued.done()  # it waits for the one slot
+    time.sleep(HELD_SECONDS)
+    (tmp_path / "release" / "held").touch()
+    assert held.result(WAIT_SECONDS).coverage == "pass"
+    return queued
+
+
+def test_the_send_budget_is_the_time_left_on_a_lowered_deadline_after_the_slot_wait_less_the_headroom(
+    tmp_path: Path, site: Path
+) -> None:
+    host = seam_host(tmp_path, site, project=LOWERED)
+    try:
+        with call_lease(host, "synth") as lease:
+            queued = queue_behind_a_held_request(tmp_path, lease, reply_headroom=1.0, budget_cap=30.0)
+            outcome = queued.result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    held, sent = received_builds(tmp_path)
+    assert held["input"] == {"hold": "held"}  # a request with no headroom carries no budget
+    assert sent["outDir"] == "/project/out/queued"
+    assert sent["input"]["part"] == "p1"
+    # The project's 8 s, not the manifest's 600 s or the 30 s cap, less the slot wait and the headroom.
+    assert 0 < sent["input"]["budget_s"] <= 8.0 - HELD_SECONDS - 1.0
+
+
+def test_the_send_budget_is_at_most_its_cap(tmp_path: Path, site: Path) -> None:
+    host = seam_host(tmp_path, site, manifest_timeout=600)
+    try:
+        with call_lease(host, "synth") as lease:
+            call = lease.call("kernel/build", params_of("one"), reply_headroom=5.0, budget_cap=30.0)
+            outcome = call.result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    assert received_builds(tmp_path)[0]["input"] == {"budget_s": 30.0}
+
+
+class HeldWrite:
+    """The frame of the first request whose params hold ``marker`` keeps the write lock, just before its first
+    byte, until ``go`` or for ``hold`` seconds."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, marker: bytes, hold: float = WAIT_SECONDS) -> None:
+        self.writing, self.go = threading.Event(), threading.Event()
+        write_all = connection_module._write_all
+
+        def held(stream: Any, data: bytes, start: Any = None) -> None:
+            if marker in bytes(data) and not self.writing.is_set():
+                self.writing.set()
+                self.go.wait(hold)
+            write_all(stream, data, start)
+
+        monkeypatch.setattr(connection_module, "_write_all", held)
+
+
+def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_and_the_next_one_advances(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two slots. The blocker's frame holds the write lock; its reply waits for its release file. The budgeted
+    # request takes the second slot and waits for the write lock past its cutoff. It fails unsent, before its
+    # deadline and while the lock is still held, and the request queued behind it takes its slot.
+    held = HeldWrite(monkeypatch, b'"/project/out/blocker"')
+    at_lock = threading.Event()
+    take = connection_module.Connection._take_write_lock
+
+    def taking(self: Any, waiter: Any) -> None:
+        if waiter is not None and "budgeted" in str(waiter.out_dir):
+            at_lock.set()
+        take(self, waiter)
+
+    monkeypatch.setattr(connection_module.Connection, "_take_write_lock", taking)
+    host = seam_host(tmp_path, site, project=SHORT, slots=2)
+    calls = ThreadPoolExecutor(2)
+    try:
+        with call_lease(host, "synth") as lease:
+            blocker = calls.submit(lease.call, "kernel/build", params_of("blocker", hold="blocker"))
+            assert held.writing.wait(WAIT_SECONDS)
+            started = time.monotonic()
+            budgeted = calls.submit(
+                lease.call, "kernel/build", params_of("budgeted"), reply_headroom=HEADROOM
+            )
+            assert at_lock.wait(WAIT_SECONDS)  # it holds the second slot
+            after = lease.call("kernel/build", params_of("after"))  # it waits for a slot
+            outcome = budgeted.result(WAIT_SECONDS).result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+            assert not blocker.done()  # the write lock is still held
+            held.go.set()
+            assert after.result(WAIT_SECONDS).coverage == "pass"  # in the slot the budgeted request gave on
+            (tmp_path / "release" / "blocker").touch()
+            assert blocker.result(WAIT_SECONDS).result(WAIT_SECONDS).coverage == "pass"
+    finally:
+        held.go.set()
+        calls.shutdown()
+        host.close()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
+    assert "reply headroom of 4.5 s: nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0  # at its cutoff, not its deadline
+    assert sent_out_dirs(tmp_path) == ["/project/out/blocker", "/project/out/after"]
+
+
+def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_not_sent(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The budgeted request's own frame, its budget written under the write lock, waits 2.5 s before its first
+    # byte: past its 1.5 s cutoff, before its 6 s deadline. Nothing of it is sent.
+    held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=2.5)
+    host = seam_host(tmp_path, site, project=SHORT)
+    try:
+        with call_lease(host, "synth") as lease:
+            started = time.monotonic()
+            call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
+            outcome = call.result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+            after = lease.call("kernel/build", params_of("after")).result(WAIT_SECONDS)
+    finally:
+        host.close()
+    assert held.writing.is_set()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
+    assert "nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0
+    assert after.coverage == "pass", after.failure  # the slot went on
+    assert sent_out_dirs(tmp_path) == ["/project/out/after"]
+
+
+class Seconds(float):
+    """A number of seconds that isn't the built-in float, as a caller's own number type can be."""
+
+
+def test_the_budget_arguments_are_plain_floats_before_admission_and_a_number_too_big_for_one_is_refused(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[type, type]] = []
+    budgeted = connection_module._budgeted
+
+    def spying(waiter: Any, left: float) -> dict[str, Any]:
+        seen.append((type(waiter.headroom), type(waiter.cap)))
+        return budgeted(waiter, left)
+
+    monkeypatch.setattr(connection_module, "_budgeted", spying)
+    host = seam_host(tmp_path, site)
+    try:
+        with call_lease(host, "synth") as lease:
+            sent = lease.call(
+                "kernel/build", params_of("one"), reply_headroom=Seconds(5.0), budget_cap=Seconds(30.0)
+            ).result(WAIT_SECONDS)
+            refused = lease.call("kernel/build", params_of("two"), reply_headroom=10**400).result(
+                WAIT_SECONDS
+            )
+    finally:
+        host.close()
+    assert sent.coverage == "pass", sent.failure
+    assert seen
+    assert set(seen) == {(float, float)}
+    assert refused.failure is not None
+    assert "reply_headroom must be a finite number of seconds above 0" in refused.failure.message
+    assert sent_out_dirs(tmp_path) == ["/project/out/one"]
+
+
+def test_an_unexpected_failure_in_the_send_gives_the_slot_and_the_out_dir_back(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One slot. The first frame fails in a way the host didn't expect, before any byte. The next request, for the
+    # same `outDir`, takes the slot at once instead of waiting for it until its deadline.
+    write_all = connection_module._write_all
+    failed = threading.Event()
+
+    def failing_once(stream: Any, data: bytes, start: Any = None) -> None:
+        if b'"/project/out/one"' in bytes(data) and not failed.is_set():
+            failed.set()
+            raise RuntimeError("the host's own bug")
+        write_all(stream, data, start)
+
+    monkeypatch.setattr(connection_module, "_write_all", failing_once)
+    host = seam_host(tmp_path, site, project=SHORT)
+    try:
+        with call_lease(host, "synth") as lease:
+            first = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
+            started = time.monotonic()
+            second = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
+    finally:
+        host.close()
+    assert first.coverage == "unknown"
+    assert first.failure is not None and "the host failed to send a request" in first.failure.message
+    assert second.coverage == "pass", second.failure
+    assert elapsed < 3.0
+    assert sent_out_dirs(tmp_path) == ["/project/out/one"]
+
+
+def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_write(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The frame waits 0.8 s for its first byte. The deadline is far, so a slow runner can't bring the cutoff
+    # before the release. Made at the call it would carry about FAR_SECONDS less the headroom; made at the write
+    # it carries no more than 0.8 s less than that. The bound sits halfway, so a slow runner's extra few
+    # milliseconds can't fail it.
+    held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=0.8)
+    host = seam_host(tmp_path, site, project=FAR)
+    try:
+        with call_lease(host, "synth") as lease:
+            outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
+                WAIT_SECONDS
+            )
+    finally:
+        host.close()
+    assert held.writing.is_set()
+    assert outcome.coverage == "pass", outcome.failure
+    budget = received_builds(tmp_path)[0]["input"]["budget_s"]
+    assert 0 < budget < FAR_SECONDS - HEADROOM - 0.4
+
+
+def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The pipe takes nothing of the frame for 0.8 s, then room comes. The deadline is far, so a slow runner can't
+    # bring the cutoff before the room does. The frame is made again before each try, so its budget is no more than
+    # what the call had left at its first try, less the time up to the last try that found the pipe full. Made at
+    # the first try, it would be about 0.8 s over that. The bound is read off the same clock, so a slow runner
+    # moves it with the budget.
+    take = connection_module._write_nonblocking
+    began: list[float] = []
+    last_full: list[float] = []
+
+    def full_for_a_while(stream: Any, view: memoryview) -> int:
+        if b'"/project/out/budgeted"' in bytes(view):
+            began.append(began[0] if began else time.monotonic())
+            if time.monotonic() - began[0] < 0.8:
+                last_full.append(time.monotonic())
+                return 0
+        return take(stream, view)
+
+    monkeypatch.setattr(connection_module, "_write_nonblocking", full_for_a_while)
+    host = seam_host(tmp_path, site, project=FAR)
+    try:
+        with call_lease(host, "synth") as lease:
+            outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
+                WAIT_SECONDS
+            )
+    finally:
+        host.close()
+    assert outcome.coverage == "pass", outcome.failure
+    assert len(began) > 1  # it tried again
+    budget = received_builds(tmp_path)[0]["input"]["budget_s"]
+    assert last_full
+    assert 0 < budget < began[0] + (FAR_SECONDS - HEADROOM) - last_full[-1]

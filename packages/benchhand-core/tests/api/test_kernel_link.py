@@ -30,7 +30,7 @@ from benchhand_core.providers.discovery import discover
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
 from api.kernel_support import lamp_arm, mesh_bytes, publish
-from api.test_provider_discovery import listed, load, write_manifest
+from api.provider_discovery.support import listed, load, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
 WAIT_SECONDS = 60.0

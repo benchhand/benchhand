@@ -27,8 +27,8 @@ from benchhand_core.providers.environments.warmer import EnvironmentWarmer
 from kernel.test_build_reuse import _cache
 from project.save_support import World, saved, world
 
+from api.provider_discovery.support import listed, write_manifest
 from api.test_build_lock_host import KERNELS, SEARCH, _build, _paths, _python, _receipt_parts, _report
-from api.test_provider_discovery import listed, write_manifest
 from api.wheel_support import dist_wheel, kernel_main, lock_for, sha
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
