@@ -251,14 +251,37 @@ def _answer(
     return json.loads(result.read_text())
 
 
-def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int) -> tuple[Any, Any]:
-    """Round `number`: the holder seals and pauses at its publish, holding the project lock; the contender seals
-    then, and the holder goes on once the contender has answered. What the holder and the contender answered."""
+def _race_folder(layout: ProjectLayout, tmp_path: Path) -> Path:
+    """A folder for the sealers' signal files, with one staged build and its check in the project."""
+    folder = tmp_path / "race"
+    folder.mkdir()
+    _stage_one_build_with_a_check(layout)
+    return folder
+
+
+def _assert_winner(winner: Any, carried: list[str], not_carried: list[list[str]], codes: list[str]) -> None:
+    """The winning seal published `v1`, carried `carried`, listed `not_carried`, and raised the finding `codes`."""
+    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+        "v1",
+        carried,
+        not_carried,
+        codes,
+    )
+
+
+def _start_round(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int) -> None:
+    """Round `number`: both sealers are ready, the holder goes and is holding the lock, and the contender goes."""
     for name in (HOLDER, CONTENDER):
         _wait_for(folder / f"ready-{name}-{number}", children[name], name, number)
     (folder / f"go-{HOLDER}-{number}").touch()
     _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
     (folder / f"go-{CONTENDER}-{number}").touch()
+
+
+def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int) -> tuple[Any, Any]:
+    """Round `number`: the holder seals and pauses at its publish, holding the project lock; the contender seals
+    then, and the holder goes on once the contender has answered. What the holder and the contender answered."""
+    _start_round(folder, children, number)
     contender = _answer(folder, children, CONTENDER, number)
     assert (folder / f"contending-{number}").exists()
     assert not (folder / f"result-{HOLDER}-{number}.json").exists()
@@ -272,11 +295,7 @@ def _race_through_cleanup(
     """Round `number` as in `_race`, but the contender, which waits for the lock as long as it takes, is seen
     waiting for it before the holder goes on, and gets it after the holder's cleanup. What the holder and the
     contender answered."""
-    for name in (HOLDER, CONTENDER):
-        _wait_for(folder / f"ready-{name}-{number}", children[name], name, number)
-    (folder / f"go-{HOLDER}-{number}").touch()
-    _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
-    (folder / f"go-{CONTENDER}-{number}").touch()
+    _start_round(folder, children, number)
     _wait_for(folder / f"contending-{number}", children[CONTENDER], CONTENDER, number)
     assert not (folder / f"result-{CONTENDER}-{number}.json").exists()
     (folder / f"release-{number}").touch()
@@ -345,19 +364,12 @@ def test_race_a_seal_while_another_holds_the_lock_is_refused_busy_and_the_label_
     layout: ProjectLayout, tmp_path: Path
 ) -> None:
     """SC-008: the contender's wait runs out while the holder holds the lock: `storage.busy`, one version."""
-    folder = tmp_path / "race"
-    folder.mkdir()
-    _stage_one_build_with_a_check(layout)
+    folder = _race_folder(layout, tmp_path)
     with _sealers(layout, folder) as children:
         winner, contender = _race(folder, children, ROUND)
 
     _assert_refused_busy_while_held(contender)
-    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
-        "v1",
-        ["LMP-0001"],
-        [],
-        [],
-    )
+    _assert_winner(winner, ["LMP-0001"], [], [])
     _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})
 
 
@@ -365,19 +377,12 @@ def test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavai
     layout: ProjectLayout, tmp_path: Path
 ) -> None:
     """SC-008 with the state database unavailable to both: the wait runs out, `storage.busy`, one version."""
-    folder = tmp_path / "race"
-    folder.mkdir()
-    _stage_one_build_with_a_check(layout)
+    folder = _race_folder(layout, tmp_path)
     with _sealers(layout, folder) as children, _state_database_unavailable(layout, children):
         winner, contender = _race(folder, children, ROUND)
 
     _assert_refused_busy_while_held(contender)
-    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
-        "v1",
-        [],
-        [["LMP-0001", "writer_unverified"]],
-        ["state.unavailable"],
-    )
+    _assert_winner(winner, [], [["LMP-0001", "writer_unverified"]], ["state.unavailable"])
     _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})
 
 
@@ -386,19 +391,12 @@ def test_race_a_seal_that_gets_the_lock_after_the_cleanup_is_refused_with_no_sta
 ) -> None:
     """SC-008: the contender gets the lock after the holder's cleanup: `version.no_staged_build`, never
     `version.label_taken`, and one version."""
-    folder = tmp_path / "race"
-    folder.mkdir()
-    _stage_one_build_with_a_check(layout)
+    folder = _race_folder(layout, tmp_path)
     with _sealers(layout, folder, OUTWAIT_LOCK_SECONDS) as children:
         winner, contender = _race_through_cleanup(folder, children, ROUND)
 
     assert contender["refused"] == ["version.no_staged_build"]
-    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
-        "v1",
-        ["LMP-0001"],
-        [],
-        [],
-    )
+    _assert_winner(winner, ["LMP-0001"], [], [])
     _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})
 
 
@@ -406,9 +404,7 @@ def test_race_a_seal_that_gets_the_lock_after_the_cleanup_with_the_state_databas
     layout: ProjectLayout, tmp_path: Path
 ) -> None:
     """SC-008 with the state database unavailable to both: `version.no_staged_build`, one version."""
-    folder = tmp_path / "race"
-    folder.mkdir()
-    _stage_one_build_with_a_check(layout)
+    folder = _race_folder(layout, tmp_path)
     with (
         _sealers(layout, folder, OUTWAIT_LOCK_SECONDS) as children,
         _state_database_unavailable(layout, children),
@@ -416,10 +412,5 @@ def test_race_a_seal_that_gets_the_lock_after_the_cleanup_with_the_state_databas
         winner, contender = _race_through_cleanup(folder, children, ROUND)
 
     assert contender["refused"] == ["version.no_staged_build"]
-    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
-        "v1",
-        [],
-        [["LMP-0001", "writer_unverified"]],
-        ["state.unavailable"],
-    )
+    _assert_winner(winner, [], [["LMP-0001", "writer_unverified"]], ["state.unavailable"])
     _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})

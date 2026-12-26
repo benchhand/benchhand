@@ -25,6 +25,7 @@ from .support import (
     REPORT,
     RESULT,
     STL_SHA,
+    _assert_record_changed,
     _build,
     _git,
     _jcs_sha256,
@@ -178,8 +179,7 @@ def test_a_record_edit_during_the_seal_refuses_it_and_publishes_nothing(layout: 
 
     refused = _refused(seal.seal(layout, cancelled=edit_once))
 
-    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
-    assert "changed: sources/datasheet.pdf" in refused.findings[0].message
+    _assert_record_changed(refused, "changed: sources/datasheet.pdf")
     assert _versions(layout) == []
     assert _tree(layout.staging) == before
 
@@ -193,8 +193,7 @@ def test_a_record_edit_between_build_and_seal_refuses_and_leaves_staging_byte_id
 
     refused = _refused(seal.seal(layout))
 
-    assert [(f.code, f.subject) for f in refused.findings] == [("version.record_changed", "design/")]
-    assert "changed: parts/LMP-0001/part.yaml" in refused.findings[0].message
+    _assert_record_changed(refused, "changed: parts/LMP-0001/part.yaml")
     assert _tree(layout.staging) == before
     assert _versions(layout) == []
 

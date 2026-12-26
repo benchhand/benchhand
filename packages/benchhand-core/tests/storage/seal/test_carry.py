@@ -51,6 +51,24 @@ def _listed(outcome: SealOutcome) -> list[tuple[str, str, str]]:
     return [(entry.kind.value, entry.subject, entry.reason.value) for entry in outcome.not_carried]
 
 
+def _assert_none_carried(
+    layout: ProjectLayout,
+    outcome: SealOutcome,
+    expected: list[tuple[Any, ...]],
+    *,
+    changed_inputs: bool = False,
+) -> None:
+    """The seal carried nothing, listed exactly `expected` as not carried (each a staged manifest sha256 and reason,
+    plus the changed inputs when `changed_inputs`) and published no check under `v1`."""
+    assert outcome.carried == ()
+    listed = [
+        (e.staged_manifest_sha256, e.reason.value, *((e.changed_inputs,) if changed_inputs else ()))
+        for e in outcome.not_carried
+    ]
+    assert listed == expected
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
 def test_the_carry_forward_listing_reports_the_build_json_of_every_build_but_the_one_sealed(
     layout: ProjectLayout,
 ) -> None:
@@ -338,11 +356,12 @@ def test_carry_lists_an_edited_input_as_changed_input_with_each_changed_path(lay
 
     outcome = _sealed(seal.seal(layout))
 
-    assert outcome.carried == ()
-    assert [(e.staged_manifest_sha256, e.reason.value, e.changed_inputs) for e in outcome.not_carried] == [
-        (staged, "changed_input", ["design/parts/LMP-0001/part.yaml", "design/removed.yaml"])
-    ]
-    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+    _assert_none_carried(
+        layout,
+        outcome,
+        [(staged, "changed_input", ["design/parts/LMP-0001/part.yaml", "design/removed.yaml"])],
+        changed_inputs=True,
+    )
 
 
 def test_carry_lists_a_tampered_result_as_manifest_unverified(layout: ProjectLayout) -> None:
@@ -352,11 +371,7 @@ def test_carry_lists_a_tampered_result_as_manifest_unverified(layout: ProjectLay
 
     outcome = _sealed(seal.seal(layout))
 
-    assert outcome.carried == ()
-    assert [(e.staged_manifest_sha256, e.reason.value, e.changed_inputs) for e in outcome.not_carried] == [
-        (staged, "manifest_unverified", None)
-    ]
-    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+    _assert_none_carried(layout, outcome, [(staged, "manifest_unverified", None)], changed_inputs=True)
 
 
 def test_carry_lists_a_result_with_an_edited_manifest_as_manifest_unverified(layout: ProjectLayout) -> None:
@@ -370,11 +385,7 @@ def test_carry_lists_a_result_with_an_edited_manifest_as_manifest_unverified(lay
 
     outcome = _sealed(seal.seal(layout))
 
-    assert outcome.carried == ()
-    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
-        (edited, "manifest_unverified")
-    ]
-    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+    _assert_none_carried(layout, outcome, [(edited, "manifest_unverified")])
 
 
 def test_carry_lists_a_result_dropped_into_results_by_hand_as_writer_unverified(
@@ -395,11 +406,7 @@ def test_carry_lists_a_result_dropped_into_results_by_hand_as_writer_unverified(
 
     outcome = _sealed(seal.seal(layout))
 
-    assert outcome.carried == ()
-    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
-        (staged, "writer_unverified")
-    ]
-    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+    _assert_none_carried(layout, outcome, [(staged, "writer_unverified")])
 
 
 def test_carry_lists_a_result_whose_row_was_lost_with_the_database_as_writer_unverified(
@@ -412,11 +419,7 @@ def test_carry_lists_a_result_whose_row_was_lost_with_the_database_as_writer_unv
 
     outcome = _sealed(seal.seal(layout))
 
-    assert outcome.carried == ()
-    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
-        (staged, "writer_unverified")
-    ]
-    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+    _assert_none_carried(layout, outcome, [(staged, "writer_unverified")])
 
 
 def test_carry_credits_nothing_for_a_row_whose_result_never_landed(layout: ProjectLayout) -> None:

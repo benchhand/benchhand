@@ -291,11 +291,7 @@ def test_cleanup_runs_the_collection_which_removes_an_old_orphan_and_keeps_what_
     layout: ProjectLayout,
 ) -> None:
     """FR-068, FR-035: the seal collects; every object the new version cites stays, and `objects_index` is refreshed."""
-    orphan = layout.root.parent / "orphan.bin"
-    orphan.write_bytes(b"orphan")
-    orphan_sha = FilesystemObjectStore(layout).put(orphan)
-    two_days_ago = datetime.now(UTC).timestamp() - 2 * 24 * 60 * 60
-    os.utime(layout.object_file(orphan_sha), (two_days_ago, two_days_ago))
+    orphan_sha = _old_orphan(layout)
     _build(layout, "job-1")
 
     outcome = _sealed(seal.seal(layout))
