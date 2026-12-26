@@ -51,7 +51,7 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
-def test_the_remodelled_part_gets_fea_strength_and_stiffness_from_its_solves_and_its_report_cites_no_field(
+def test_the_remodelled_part_gets_regional_fea_strength_and_stiffness_from_its_solves_and_its_report_cites_no_field(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "topopt-cantilever-remodel"
@@ -75,14 +75,19 @@ def test_the_remodelled_part_gets_fea_strength_and_stiffness_from_its_solves_and
     assert isinstance(done, BuildDone) and not done.failed, done
     found = {each.check: each for each in done.checks if each.subject == SUBJECT}
     stiffness, strength = found["fea.stiffness"], found["fea.strength"]
-    assert stiffness.measured is not None and strength.measured is not None
+    assert stiffness.measured is not None
     assert (stiffness.status.value, stiffness.measured.quantity, stiffness.measured.value) == (
         "pass",
         "displacement",
         1.0,
     )
-    assert (strength.status.value, strength.measured.quantity) == ("pass", "safety_factor")
-    assert strength.measured.value == 40 / 9.70
+    # FEA credits only regional strength (owner's option (a), bhn-1n1pz): unknown, with the region's factor
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
+    )
+    assert (strength.report or {})["regional_safety_factor"] == 40 / 9.70
     assert (stiffness.report or {})["status"] == "converged"
     meshed = [Path(each[2]["step"]) for each in solver.calls if each[0] == "solver/mesh"]
     assert meshed and all(
