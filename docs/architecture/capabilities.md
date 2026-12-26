@@ -1255,7 +1255,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/store.py#read_record`, `packages/benchhand-core/src/benchhand_core/record/store.py#save_record`, `packages/benchhand-core/src/benchhand_core/record/documents.py`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/store/reading.py#read_record`, `packages/benchhand-core/src/benchhand_core/record/store/writing.py#save_record`, `packages/benchhand-core/src/benchhand_core/record/documents.py`
 - Prototype: `skills/cad-record/layout.json`, `skills/cad-record/scripts/yaml_loader.py`
 
 ### record-validate
