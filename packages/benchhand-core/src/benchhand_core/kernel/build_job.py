@@ -1107,6 +1107,12 @@ def _reused(
     documents: dict[str, _Staged] = {}
     if built.reuse is None:
         return documents
+    changed = built.reuse.inputs_changed(name)
+    if changed is not None:  # an input edited since the build began: the stage reuses and sends nothing
+        built.findings.append(changed)
+        for request in stage.parts:
+            built.fail(request.pn, changed.code, changed.message, changed.action)
+        return documents
     for request in stage.parts:
         found = _staged_document(request, built)
         if found is not None and found[1]:

@@ -41,7 +41,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -73,6 +73,18 @@ class EnvironmentKeys(Protocol):
 
     def preflight(self, name: str) -> Preflight:
         """The provider's key and pinned distributions; ``ProviderFailure`` when the host can't give them."""
+        ...
+
+
+@runtime_checkable
+class InputCheck(Protocol):
+    """The host's per-call input check, as ``ProviderHost.check_inputs`` serves it: the refusal
+    ``infra.provider.manifest_changed`` once a settings or manifest file discovery read changed, else None. An
+    accessor that serves it is asked again before each stage's reuse, so an edit made while the build runs keeps a
+    later stage from reusing under the key preflight gave at its start (bead bhn-fy5lh)."""
+
+    def check_inputs(self) -> ProviderFailure | None:
+        """None while every input discovery read holds the same bytes, else the refusal."""
         ...
 
 
