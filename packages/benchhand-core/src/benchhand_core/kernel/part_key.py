@@ -115,9 +115,9 @@ UNKEYED_RUNTIME: Final = "0" * 64
 PARTS_DIR: Final = "parts"
 LIB_DIR: Final = "lib"
 MATERIALS_FILE: Final = "materials.toml"
-LEFT_OUT_REQUEST_FIELDS: Final = frozenset({"model", "inputs"})
-"""The request's fields of paths that are left out: the model, whose name and bytes the key holds elsewhere, and the
-bound inputs, keyed by their file name and sha256. ``outputs`` is keyed by each output's file name; every other
+LEFT_OUT_REQUEST_FIELDS: Final = frozenset({"model", "inputs", "sources"})
+"""The request's fields of paths that are left out: the model, whose name and bytes the key holds elsewhere, the
+bound inputs, keyed by their file name and sha256, and the model's sources, whose bytes are the key's ``files``. ``outputs`` is keyed by each output's file name; every other
 field is keyed as it is, a later one too."""
 KERNEL_ROLES: Final = ("glb", "step")
 """The roles of the kernel's outputs every made part's entry holds, the STEP and its mesh (FR-058)."""
@@ -225,7 +225,7 @@ def selected_key_document(
             "schema": KEY_SCHEMA,
             "pn": request.pn,
             "request": _request(request),
-            "files": staged_files(source, request.pn, digests),
+            "files": key_files(source, request, digests),
             "part": consumed_part(part),
             "inputs": _bound_inputs(source, request),
             "outputs": _roles(request, planned),
@@ -377,6 +377,17 @@ def consumed_part(part: PartFile) -> dict[str, Any]:
     if hints is not None:
         consumed["hints"] = hints
     return consumed
+
+
+def key_files(
+    source: Path, request: KernelPartRequest, digests: dict[Path, str] | None = None
+) -> dict[str, str]:
+    """The key's ``files``: the source map ``request`` sends, the saved version's manifest, when it names its
+    ``sources``, so a file the staged tree holds and the version doesn't, which the kernel never copies or reads,
+    never enters the key (bead bhn-zr467); else :func:`staged_files` of ``source``."""
+    if request.sources is not None:
+        return dict(sorted(request.sources.files.items()))
+    return staged_files(source, request.pn, digests)
 
 
 def staged_files(source: Path, pn: str, digests: dict[Path, str] | None = None) -> dict[str, str]:

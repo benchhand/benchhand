@@ -45,6 +45,8 @@ export declare const validateKernelIdentity: ValidateFunction;
 export declare const validateKernelBuildInput: ValidateFunction;
 export declare const validateKernelBuildPartsInput: ValidateFunction;
 export declare const validateKernelPartRequest: ValidateFunction;
+export declare const validateKernelPartSources: ValidateFunction;
+export declare const validateKernelSourcePath: ValidateFunction;
 export declare const validateKernelParameterName: ValidateFunction;
 export declare const validateKernelParameter: ValidateFunction;
 export declare const validateKernelParameterVector: ValidateFunction;

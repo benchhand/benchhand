@@ -324,6 +324,21 @@ def _json(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
+def _refused_before_dispatch(project: World, version: str, kernel: FakeKernel) -> Finding:
+    """The finding a build of ``version`` stops with before it asks any part: nothing is assembled or swept, and no
+    job directory holds a checks document or a receipt."""
+    jobs = project.folder / ".benchhand" / "tmp"
+    before = set(jobs.glob("job-*"))
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid()))
+    assert isinstance(done, Finding), done
+    assert (kernel.asked, kernel.assembles, kernel.sweeps) == ([], [], [])
+    made = set(jobs.glob("job-*")) - before
+    assert [
+        each for job in made for each in (job / "receipt.json", job / "checks.json") if each.exists()
+    ] == []
+    return done
+
+
 def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_directory(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
@@ -1065,8 +1080,9 @@ def test_a_staged_range_replaced_after_the_job_opens_is_never_swept_under_the_ve
     lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The staged lamp's head range ``[-45, 45]`` is replaced with ``[-45, 90]`` just after the job opens, before the
-    build reads its record: those aren't the saved version's bytes, so nothing is swept over 90° and no receipt
-    credits the version's commit with it."""
+    build reads its record: those aren't the saved version's bytes, so the build asks no part, sweeps nothing over
+    90° and no receipt credits the version's commit with it (bead bhn-zr467: a known mismatch is refused before
+    dispatch)."""
     project, version, _ = lamp
     _after_open_job(
         monkeypatch,
@@ -1074,15 +1090,9 @@ def test_a_staged_range_replaced_after_the_job_opens_is_never_swept_under_the_ve
     )
     kernel = FakeKernel()
 
-    done = _built(project, version, kernel)
+    refused = _refused_before_dispatch(project, version, kernel)
 
-    assert kernel.sweeps == []
-    checks = _json(done.job.folder / "checks.json")["checks"]
-    assert [each for each in checks if each.get("measured", {}).get("value") == 90.0] == []
-    assert [(finding.code, finding.path) for finding in done.errors] == [
-        ("build.source_changed", "source/assembly.toml")
-    ]
-    assert not (done.job.folder / "receipt.json").exists()
+    assert (refused.code, refused.path) == ("build.source_changed", "source/assembly.toml")
 
 
 def test_a_placement_changed_between_the_record_and_the_assembly_s_read_is_refused_not_swept(
@@ -1102,13 +1112,9 @@ def test_a_placement_changed_between_the_record_and_the_assembly_s_read_is_refus
     monkeypatch.setattr(build_job, "load_project", paused)
     kernel = FakeKernel()
 
-    done = _built(project, version, kernel)
+    refused = _refused_before_dispatch(project, version, kernel)
 
-    assert (kernel.assembles, kernel.sweeps) == ([], [])
-    assert [(finding.code, finding.path) for finding in done.errors] == [
-        ("build.source_changed", "source/assembly.toml")
-    ]
-    assert not (done.job.folder / "receipt.json").exists()
+    assert (refused.code, refused.path) == ("build.source_changed", "source/assembly.toml")
 
 
 def test_an_assembly_file_gone_from_the_staged_source_after_the_parts_fails_the_build(
@@ -1386,3 +1392,24 @@ def test_a_part_the_plan_refuses_is_a_failed_row_with_its_finding_and_the_others
         (finding.code, finding.subject) for finding in done.errors if finding.code == "build.kernel_unknown"
     ] == [("build.kernel_unknown", "LMP-0004")]
     assert done.failed
+
+
+def test_a_part_folder_renamed_away_after_staging_stops_the_build_before_any_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review, P0): with no assembly to name the parts, the staged ``parts/LMP-0004`` is
+    renamed away just after the job stages it. The build takes its parts from the version's manifest as well as from
+    the staged folders, so the missing part is ``build.source_changed`` before any part is asked, never a receipt
+    for the other parts with LMP-0004 and its checks dropped."""
+    project = world(tmp_path, lamp=True)
+    (project.folder / "assembly.toml").unlink()
+    version = saved(project.save("the lamp, no assembly yet")).version
+    _after_open_job(
+        monkeypatch,
+        lambda folder: os.rename(folder / "source/parts/LMP-0004", folder / "source/LMP-0004-moved"),
+    )
+    kernel = FakeKernel()
+
+    refused = _refused_before_dispatch(project, version, kernel)
+
+    assert (refused.code, refused.path) == ("build.source_changed", "source/parts/LMP-0004/part.toml")

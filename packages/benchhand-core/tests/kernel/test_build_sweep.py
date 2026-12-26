@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput, KernelJointSweepOutput
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.sweep_stage import KernelSweep, sweep_of
 from benchhand_core.project.ulid import new_ulid
@@ -335,3 +336,49 @@ def test_a_raw_sweep_output_is_judged_by_its_schema_before_its_model_reads_it(
     assert (found.finding.code if found.finding is not None else None) == (
         None if read else "kernel.reply_invalid"
     )
+
+
+SAVED_END = 'a = { occ = "upper-link", feature = "head_clevis" }'
+ALLOWED_END = 'a = { occ = "upper-link", feature = "head_clevis", region = { min = [-500, -500, -500], max = [500, 500, 500] } }'
+"""IF-006's end on the upper link as saved, and with a region around the whole link, which would leave the pair out of
+the head joint's clearance bound."""
+
+
+def _fit(kernel: FakeKernel, fit: str) -> dict[str, Any]:
+    ((_, request),) = kernel.sweeps
+    asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+    (found,) = [each for each in asked["fits"] if each["id"] == fit]
+    return found
+
+
+def test_a_contact_region_added_only_while_the_record_is_read_never_reaches_the_sweep(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review, P0): the staged ``interfaces.toml`` gives IF-006 a region around the whole
+    upper link, which would leave the link and the head out of the sweep's clearance bound, only while the build
+    reads its record, and the saved bytes are back on either side of that read. The build parses the interfaces from
+    the very bytes it checked against the version's manifest, so the sweep gets IF-006 as saved, with no region,
+    exactly as an untouched build sends it."""
+    project, version = lamp
+    control = FakeKernel()
+    _build(project, version, control)
+    real = build_job.load_project
+
+    def widened(source: Path) -> Any:
+        staged = source / "interfaces.toml"
+        saved_bytes = staged.read_bytes()
+        assert saved_bytes.decode().count(SAVED_END) == 1
+        staged.write_text(saved_bytes.decode().replace(SAVED_END, ALLOWED_END))
+        try:
+            return real(source)
+        finally:
+            staged.write_bytes(saved_bytes)
+
+    monkeypatch.setattr(build_job, "load_project", widened)
+    kernel = FakeKernel()
+
+    done = _build(project, version, kernel)
+
+    assert not done.failed, done.errors
+    assert _fit(kernel, "IF-006") == _fit(control, "IF-006")
+    assert "aRegion" not in _fit(kernel, "IF-006")

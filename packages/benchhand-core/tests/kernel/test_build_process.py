@@ -685,6 +685,61 @@ def test_a_staged_snapshot_that_isn_t_the_manifest_s_bytes_gives_no_machine(
     ]
 
 
+CALIBRATED_30 = H2D_TOML.replace(
+    b"min_feature_mm = 0.45\n", b"min_feature_mm = 0.45\noverhang_max_deg = 30\n"
+)
+"""h2d calibrated to 30 degrees of overhang, past which a face needs support."""
+PROTECTED_SEAT = {
+    "parts/LMP-0004/part.toml": (
+        'orientation = "as-modelled"',
+        'orientation = "as-modelled"\nprotect = ["seat_bore"]',
+    )
+}
+"""LMP-0004 protecting ``seat_bore``."""
+
+
+@dataclass
+class _SteepSeat(ProcessFake):
+    """:class:`ProcessFake` whose support map puts ``seat_bore``'s face, at 35 degrees, under support past any
+    overhang limit below 35 degrees, and leaves it clean past the generic 45."""
+
+    def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> HookOutcome:
+        reply = super().request(name, out_dir, stage, hook)
+        asked = self.requests[-1][2]
+        if asked.get("operation") == "support_map" and asked["overhang_max_deg"] < 35:  # noqa: PLR2004 - the face
+            assert reply.result is not None
+            for row in reply.result["output"]["values"]["parts"]:
+                for each in row["maps"]:
+                    each["overhangs"] = [{"face": 7, "area_mm2": 28.3}]
+        return reply
+
+
+def _no_snapshot(job: Path) -> None:
+    (job / "source" / SNAPSHOT).unlink()
+
+
+def test_a_snapshot_removed_after_staging_never_relaxes_the_saved_overhang_limit_to_the_generic_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-zr467 (PR #1384 review, P0): the version saved a printer calibrated to 30 degrees, and LMP-0004's
+    protected seat, at 35 degrees, needs support past it, so ``fdm.protect_supports`` fails. With the staged
+    snapshot removed after staging, the build has no machine: the check reads ``unknown`` with ``machine.missing``
+    and the part is never mapped past the generic 45 degrees, where the seat would be clean and pass."""
+    project, version = _project(tmp_path, CALIBRATED_30, PROTECTED_SEAT)
+    control = _built(project, version, _SteepSeat())
+    _before_record(monkeypatch, _no_snapshot)
+    kernel = _SteepSeat()
+
+    done = _built(project, version, kernel)
+
+    assert _fdm(control)[("fdm.protect_supports", "LMP-0004")] == ("fail", None)
+    assert _fdm(done)[("fdm.protect_supports", "LMP-0004")] == ("unknown", "machine.missing")
+    assert [asked for _, _, asked, _ in kernel.requests if asked.get("operation") == "support_map"] == []
+    assert [(each.code, each.path) for each in done.findings if each.code == "build.process_unrun"] == [
+        ("build.process_unrun", SNAPSHOT)
+    ]
+
+
 @pytest.mark.parametrize(
     "edit", [pytest.param(_bool_axis, id="a boolean axis"), pytest.param(_sheet_format, id="a sheet format")]
 )
@@ -1035,9 +1090,9 @@ def test_a_model_edited_while_a_part_with_an_unpinned_key_builds_is_never_credit
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #1297 review round 2 (P0): the build of A whose staged part.toml is turned to B's just after it pinned A's
-    record keys LMP-0004 with nothing. Its staged model.py is then edited just before the kernel reads it, so the
-    kernel builds the edit. The part's source is still checked again after its build, as a keyed part's is:
-    LMP-0004 fails with ``build.source_changed``, the build has no receipt, and it is never credited as A's."""
+    record keys LMP-0004 with nothing. Its staged model.py is then edited just before the kernel reads it. The kernel
+    reads the model and the files beside it once and checks them against the saved version's sha256, keyed or not
+    (bead bhn-zr467), so it never builds the edit: LMP-0004 fails with ``build.source_changed``, the build has no receipt, and it is never credited as A's."""
     project = world(tmp_path, lamp=True)
     first, _ = _turned_after_pinning(project, monkeypatch)
 
@@ -1045,7 +1100,6 @@ def test_a_model_edited_while_a_part_with_an_unpinned_key_builds_is_never_credit
 
     assert isinstance(racy, BuildDone), racy
     assert ("kernel.reuse_unkeyed", "LMP-0004") in {(each.code, each.subject) for each in racy.findings}
-    assert [each.subject for each in racy.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
     rows = {row["pn"]: row for row in racy.rows}
     assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
         "failed",
@@ -1257,8 +1311,8 @@ def test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credit
 ) -> None:
     """PR-justified: design-v8.7 §9 Part cache, PR #1308 review round 4 (P0), PR #1358 review (P0): a part with no
     print-exporter key, or whose kernel's answer pins a placeholder and so has no key, still has its staged source
-    checked again after its build; without it an edit made while the kernel built is credited to the saved
-    version, so a PR must catch it before merge.
+    checked by its kernel's verified read (bead bhn-zr467); without it an edit made while the kernel built is
+    credited to the saved version, so a PR must catch it before merge.
 
     With CadQuery keyed and build123d not, or build123d keyed and CadQuery's answer a placeholder, LMP-0004's
     staged model.py is edited just before the kernel reads it: LMP-0004 fails with ``build.source_changed``, the
@@ -1269,7 +1323,6 @@ def test_a_model_edited_while_a_part_with_no_exporter_key_builds_is_never_credit
     racy = _run(project, version, ProcessFake(before=_edit_model), keys=keys())
 
     assert isinstance(racy, BuildDone), racy
-    assert [each.subject for each in racy.findings if each.code == "cache.source_changed"] == ["LMP-0004"]
     rows = {row["pn"]: row for row in racy.rows}
     assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["error"]["code"]) == (
         "failed",
