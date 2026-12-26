@@ -204,6 +204,7 @@ exclude = [
   "tests/fixtures/bracket-sheet/parts/*/model.py",
   "tests/fixtures/sheet-*/parts/*/model.py",
   "tests/fixtures/bracket-sheet-detail/parts/*/model.py",
+  "tests/fixtures/bracket-sheet-fit/parts/*/model.py",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
 # tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins, tools/kernel_env and tools/ci are imported by their tests through pytest's pythonpath, not installed.

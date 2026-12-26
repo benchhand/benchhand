@@ -1,0 +1,17 @@
+# The milestones' check lists (M4.12): the build lists drawing.sheet, so the brackets' sheets are assessed, and the
+# release lists outputs_present, so a build missing a planned sheet is never whole.
+[save]
+checks = ["schema", "references", "assembly_lint"]
+
+[build]
+checks = [
+  "readback",
+  "features_present",
+  "no_interference",
+  "fdm.*",
+  "drawing.sheet",
+  "cad.document",
+]
+
+[release]
+checks = ["save_checks", "build_checks", "outputs_present", "requirements_met", "drift_accepted", "machine_resolved"]

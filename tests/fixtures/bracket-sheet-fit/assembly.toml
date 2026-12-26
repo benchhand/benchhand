@@ -1,0 +1,15 @@
+# bracket-sheet-fit (design-v8.7 §14, M4.12): bracket-sheet's two brackets, and the bought pin BRK-0003 through
+# BRK-0001's 6 mm hole, whose axis is at x 25, y 0. The pin runs from z -5 to z 7, clear of the 2 mm base.
+[occurrence.bracket]
+pn = "BRK-0001"
+role = "product"
+
+[occurrence.bracket-cq]
+pn = "BRK-0002"
+role = "product"
+at = [60, 0, 0]
+
+[occurrence.pin]
+pn = "BRK-0003"
+role = "product"
+at = [25, 0, -5]
