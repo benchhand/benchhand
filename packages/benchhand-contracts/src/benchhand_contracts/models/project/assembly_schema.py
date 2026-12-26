@@ -34,6 +34,13 @@ class ProjectJointType(Enum):
     fixed = "fixed"
 
 
+class ProjectOccurrenceRef(RootModel[str]):
+    root: Annotated[str, Field(pattern="^@[a-z][a-z0-9_-]*$")]
+    """
+    An occurrence, by `@` and its id
+    """
+
+
 class ProjectOperationKind(Enum):
     """
     An operation's kind: ADR-0021's 13
