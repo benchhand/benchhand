@@ -6,8 +6,8 @@
 # Each action is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those lines
 # exceed 80 columns.
 name: macos
-# The macOS job of design-v8.7 §14. It runs only the suites whose code takes a macOS-specific path, and rc.6's
-# installed-wheel acceptance, which the M2 gate needs on both hosts; every other suite and acceptance runs on Linux only
+# The macOS jobs of design-v8.7 §14. They run only the suites whose code takes a macOS-specific path, and rc.6's and rc.9's
+# installed-wheel acceptance, which the M2 and M3 gates need on both hosts; every other suite and acceptance runs on Linux only
 # (the wheels are pure Python):
 # - storage/atomic.py: durability is F_FULLFSYNC on macOS (B1 and B2), and project/refs.py flushes refs through it;
 # - storage/atomic.py and storage/bundles.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
@@ -98,3 +98,22 @@ jobs:
       # the lead records in docs/phases/phase-2.md.
       - name: HEAD.lock hold cost of 20 saves from installed wheels
         run: uv run pytest --timeout=0 -s -m hold_cost tests/test_hold_cost.py
+
+  # rc.9's acceptance (M3.R, bead bhn-ni4ib.27): the M3 gate builds a saved lamp from the release tooling's installed
+  # wheels on macOS and on Linux (design-v8.7 §14). It stamps and builds the candidate, and the host builds every
+  # provider environment from its lock, so it takes longer than the job above allows, and runs as a job of its own.
+  rc9:
+    name: macos (rc.9 acceptance from installed wheels)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      # The kernel providers' locks name CPython 3.12, which the host finds with `uv python find` (ci.yml's wheels job).
+      - name: CPython 3.12, which the kernel providers' environments need
+        run: uv python install 3.12
+      - name: rc.9 acceptance from installed wheels
+        run: uv run pytest --timeout=0 -m rc9 -p no:cacheprovider -rA

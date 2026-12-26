@@ -11,6 +11,7 @@ input and checks that the server stopped with exit status 0 and wrote nothing bu
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -179,3 +180,13 @@ def gate_record() -> Path:
             pytrace=False,
         )
     return folder
+
+
+def record_digests(record: Path) -> dict[str, str]:
+    """The sha256 of every file of `record`, followed through any link, by its path: a gate checks the owner's record
+    holds the same after the flow ran on its copy."""
+    return {
+        path.relative_to(record).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(record.rglob("*"))
+        if path.is_file()
+    }

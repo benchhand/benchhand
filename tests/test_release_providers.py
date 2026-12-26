@@ -41,37 +41,26 @@ import time
 import tomllib
 import zipfile
 from base64 import urlsafe_b64encode
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import _rc_candidate
 import pytest
 from _fea_evidence import fea_faults
+from _rc_candidate import Candidate, user_of
+from _rc_candidate import build_candidate as _candidate
+from _rc_candidate import model_tools_on as _model_tools_on
 from _rc_mcp import Served
-from _rc_wheels import (
-    UV,
-    build_own_providers,
-    copy_sources,
-    install_host,
-    ok_in,
-    outside_env,
-    stamp_and_build,
-)
+from _rc_wheels import UV, ok_in
 from release_gate.cli import main as release_gate
 from release_gate.dist import (
     FLATMAT,
-    OWN_PROVIDERS,
-    check_kernel_dist,
-    check_own_dist,
     own_version,
-    wheel_metadata,
 )
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.3.0rc1"
-"""The version the scratch candidate is stamped at, when no ``BENCHHAND_RC_DIST`` gives the release's wheels."""
 BRACKET = ROOT / FLATMAT.folder / "tests" / "fixtures" / "BRK-0001.step"
 """sheet-bracket's BRK-0001: a 40 mm U of 2 mm DC01, 30 mm deep. At a K of 0.42 its flat length is
 32 + 2 * 16 + 2 * (pi / 2) * (2 + 0.42 * 2) = 72.922123 mm (packages/benchhand-core/tests/api/test_sheet_flatmat_host.py)."""
@@ -107,96 +96,10 @@ print(json.dumps({
 over the call's opened inputs, and one call, printed as JSON with the source discovery found the provider at."""
 
 
-@dataclass(frozen=True)
-class Candidate:
-    """The candidate: the tree its providers' own versions come from, its wheel folder, the venv outside the checkout
-    that holds its host, and its version."""
-
-    root: Path
-    dist: Path
-    venv: Path
-    version: str
-
-
-def _release(root: Path, dist: Path) -> None:
-    """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``, and the
-    ``SHA256SUMS`` it publishes beside them (``sha256sum -- *``)."""
-    stamp_and_build(root, dist, VERSION)
-    build_own_providers(root, dist)
-    sums = [
-        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(dist.iterdir())
-    ]
-    (dist / "SHA256SUMS").write_text("".join(sums), encoding="utf-8")
-
-
 @pytest.fixture(scope="module")
 def candidate(tmp_path_factory: pytest.TempPathFactory) -> Candidate:
     """The candidate, once for the module."""
     return _candidate(tmp_path_factory.mktemp("candidate"))
-
-
-def _supplied_version(dist: Path) -> str:
-    """The version of the one ``benchhand`` wheel in the release's ``dist``: the candidate's."""
-    wheels = sorted(dist.glob("benchhand-*.whl"))
-    assert len(wheels) == 1, f"{dist} holds {len(wheels)} benchhand wheels, not one"
-    return wheel_metadata(wheels[0])[1]
-
-
-def _candidate(base: Path) -> Candidate:
-    """The release's wheels in ``BENCHHAND_RC_DIST``, or with none given a candidate stamped and built in ``base``,
-    and its host wheels installed into a fresh venv in ``base``, outside the checkout. Each provider's own wheel, and
-    its code, stays out of the host's venv."""
-    assert UV is not None
-    assert not base.resolve().is_relative_to(ROOT)
-    given = os.environ.get("BENCHHAND_RC_DIST")
-    if given:
-        root, dist = ROOT, Path(given)
-        version = _supplied_version(dist)
-    else:
-        root, dist, version = base / "root", base / "wheels", VERSION
-        root.mkdir()
-        copy_sources(root)
-        _release(root, dist)
-    for provider in OWN_PROVIDERS:
-        assert check_own_dist(dist, version, own_version(root, provider), provider) == [], provider.name
-    assert check_kernel_dist(dist, version) == []
-    env = {**outside_env(), "UV_CACHE_DIR": str(base / "uv-cache"), "UV_NO_CONFIG": "1"}
-    venv = install_host(base, env, dist)
-    host_site = {path.name.split("-")[0] for path in venv.glob("lib/python*/site-packages/*.dist-info")}
-    own = {provider.project.replace("-", "_") for provider in OWN_PROVIDERS}
-    assert not (own | {"flatmat", "scikit_topt"}) & host_site  # the providers' code stays out of the host
-    return Candidate(root, dist, venv, version)
-
-
-def _python_dir() -> str:
-    """Where this runner's uv keeps its managed Pythons. The host finds an interpreter with ``uv python find``,
-    which never downloads one, so a user's host sees the Pythons their own uv installed (``uv python install 3.12``,
-    which the ``wheels`` job runs). The child's fresh HOME would hide them, so its ``UV_PYTHON_INSTALL_DIR`` names
-    this folder and nothing else of the runner's uv state."""
-    assert UV is not None
-    done = subprocess.run([UV, "python", "dir"], capture_output=True, text=True, check=True, timeout=60)
-    return done.stdout.strip()
-
-
-def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
-    """A project of the user's in ``tmp_path``, the installed host's environment with fresh uv and benchhand caches
-    and the candidate's wheel folder, and the benchhand cache folder."""
-    caches = {name: tmp_path / name for name in ("uv-cache", "benchhand-cache", "config", "state", "home")}
-    env = {
-        **outside_env(),
-        "HOME": str(caches["home"]),
-        "UV_CACHE_DIR": str(caches["uv-cache"]),
-        "UV_NO_CONFIG": "1",
-        "UV_PYTHON_INSTALL_DIR": _python_dir(),
-        "XDG_CONFIG_HOME": str(caches["config"]),
-        "BENCHHAND_CACHE_DIR": str(caches["benchhand-cache"]),
-        "BENCHHAND_STATE_DIR": str(caches["state"]),
-        "BENCHHAND_WHEELHOUSE": str(candidate.dist),
-    }
-    project = tmp_path / "project"
-    (project / "design").mkdir(parents=True)
-    (project / "out").mkdir()
-    return project, env, caches["benchhand-cache"]
 
 
 def _call(
@@ -218,7 +121,7 @@ def _installed(cache: Path) -> set[str]:
 def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_unfolds_sheet_bracket(
     candidate: Candidate, tmp_path: Path
 ) -> None:
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     shutil.copyfile(BRACKET, project / "BRK-0001.step")
     unfold = {
         "step": str(project / "BRK-0001.step"),
@@ -254,7 +157,7 @@ def test_an_installed_candidate_builds_solver_calculix_from_its_wheel_folder_and
 ) -> None:
     """``benchhand solver-calculix probe``, run as the user runs the installed CLI. Stand-in gmsh 5.0.0 and ccx 2.24
     on PATH are the only fakes; no FreeCAD install is there, so the provider takes them from PATH."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     tools = tmp_path / "tools"
     tools.mkdir()
     _stand_in(tools, "gmsh", "5.0.0\n")
@@ -300,7 +203,7 @@ def test_an_installed_candidate_builds_topopt_scikit_from_its_wheel_folder_and_a
 def _answers_a_density_call(candidate: Candidate, tmp_path: Path) -> None:
     """Two iterations on the cantilever: the run stops short of converging, so it returns its field with
     ``topopt.not_converged``, which is the provider's answer, not a failure of the start."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     mesh, groups = project / "mesh.msh", project / "groups.json"
     shutil.copyfile(CANTILEVER / "cantilever.msh", mesh)
     shutil.copyfile(CANTILEVER / "cantilever.groups.json", groups)
@@ -349,7 +252,7 @@ def test_an_installed_candidate_starts_each_kernel_provider_from_its_wheelhouse_
     benchhand-kernel, benchhand-provider and benchhand-sdk take the candidate's wheels from the wheelhouse, and a
     ``kernel/build`` of the ``parts`` stage builds the box. About 20 to 30 s, since it builds the kernel's whole
     environment: a ``wheel`` test, which the merge queue and the release smoke run, never a PR's fast tier."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     _builds_a_box(candidate, project, env, cache, name)
 
 
@@ -360,7 +263,7 @@ def test_an_installed_candidate_with_no_managed_python_installs_one_and_starts_t
     managed Pythons, so the runner's own 3.12 isn't found): the host runs ``uv python install`` once, which
     downloads the CPython, then builds kernel-build123d's environment and the box (bhn-w4kce). It downloads a CPython
     and builds the kernel's whole environment: a ``wheel`` test, never a PR's fast tier."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     pythons = tmp_path / "no-pythons"
     pythons.mkdir()
     env |= {"UV_PYTHON_INSTALL_DIR": str(pythons), "UV_PYTHON_PREFERENCE": "only-managed"}
@@ -430,7 +333,7 @@ def _kernel_tools_on(venv: Path) -> None:
 
 
 def _served(candidate: Candidate, env: dict[str, str], cwd: Path, home: Path) -> Served:
-    """The installed ``benchhand mcp`` in ``cwd``, with the user's environment ``env`` of ``_user``."""
+    """The installed ``benchhand mcp`` in ``cwd``, with the user's environment ``env`` of ``user_of``."""
     return Served(candidate.venv, cwd, home, env)
 
 
@@ -438,7 +341,7 @@ def _built_lamp(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], P
     """A copy of lamp-fdm initialised, given its printer, saved and built through the installed ``benchhand mcp``:
     the job's ``jobs.result`` payload and its job folder. The server starts twice, since ``init`` writes the project
     id into ``benchhand.toml``, which a server started before it would find changed."""
-    project, env, _ = _user(candidate, tmp_path)
+    project, env, _ = user_of(candidate, tmp_path)
     shutil.rmtree(project)
     shutil.copytree(LAMP_FDM, project)
     lamp = project.resolve()
@@ -579,8 +482,8 @@ def test_release_smoke_uses_supplied_candidate_wheels(
     shutil.copytree(candidate.dist, supplied)
     _break_topopt_command(supplied)
     monkeypatch.setenv("BENCHHAND_RC_DIST", str(supplied))
-    monkeypatch.setitem(globals(), "stamp_and_build", refused)
-    monkeypatch.setitem(globals(), "_release", refused)
+    monkeypatch.setattr(_rc_candidate, "stamp_and_build", refused)
+    monkeypatch.setattr(_rc_candidate, "release", refused)
     (tmp_path / "candidate").mkdir()
     broken = _candidate(tmp_path / "candidate")
     assert (broken.dist, broken.version) == (supplied, candidate.version)
@@ -633,22 +536,11 @@ def _payload(envelope: dict[str, Any]) -> dict[str, Any]:
     return envelope["payload"]
 
 
-def _model_tools_on(venv: Path) -> None:
-    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on: the shipped one leaves the
-    ``model.*`` tools off (spec 016, plan.md, Closing)."""
-    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
-    text = flags.read_text(encoding="utf-8")
-    head, _, tail = text.partition("  kernel-tools:\n")
-    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
-    if on != tail:
-        flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
-
-
 def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> tuple[dict[str, Any], Path]:
     """A copy of ``fixture``, lamp-fdm unless another is given, initialised, given its printer, saved and built
     through the installed ``benchhand mcp``: the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
     into ``benchhand.toml``, which a server started before it would find changed."""
-    project, env, _ = _user(candidate, tmp_path)
+    project, env, _ = user_of(candidate, tmp_path)
     shutil.rmtree(project)
     shutil.copytree(fixture, project)
     with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
