@@ -102,7 +102,9 @@ class Accessor:
         if key is None:
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{name} has no environment key")
         wheel = PinnedDistribution("benchhand-kernel", "0.3.0", ("1" * 64,) if self.wheel_hash else ())
-        return Preflight(name, EnvironmentKey(key), (wheel,), self.resolved, LINUX, self.command)
+        return Preflight(
+            name, EnvironmentKey(key), (wheel,), self.resolved, LINUX, self.command, safe_path=True
+        )
 
 
 def _read(part: KernelPartRequest) -> bytes:

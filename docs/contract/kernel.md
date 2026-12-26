@@ -81,7 +81,7 @@ A build builds again only the parts whose inputs changed (FR-020). `kernel/keys.
 
 The runtime input of both keys is spec 010's environment key of the provider that builds or assembles (010 FR-030), which the host gives before it starts that provider. Spec 016 computes no copy of it (FR-059). A stored part or assembly stands in for a build only when all three of these hold:
 
-- that environment key names the provider's code as a distribution with its wheel sha256, and the manifest's launch command is that distribution's own entry point, `python -m <module>` with nothing after it. The key holds no launch command, so a script launcher, `-c`, another module or an extra argument over the same pin keys nothing;
+- that environment key names the provider's code as a distribution with its wheel sha256, and the manifest's launch command is that distribution's own entry point, `python -m <module>` with nothing after it. The key holds no launch command, so a script launcher, `-c`, another module or an extra argument over the same pin keys nothing. The pin's marker must apply to the target, the host must run the launch with the project root kept off the import path (`PYTHONSAFEPATH=1`, Python 3.11 or later), and the distribution's installed files (its `RECORD`, else `top_level.txt`) must list the module. A preflight reads those files only from an environment that is already built. On a cold build the launch checks them, and a launch that fails reports no environment, so nothing it builds is stored. Out of scope under ADR-0026 (supply chain and environment tampering): a `.pth` hook in the environment, and another distribution that deliberately installs the same module;
 - the key matches;
 - the stored outputs still hash to their names.
 

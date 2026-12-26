@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import hashlib
 import os
 import subprocess
@@ -37,6 +38,7 @@ from benchhand_core.kernel.keys import (
     part_key,
     reuse_unkeyed,
     runtime,
+    runtime_of,
     stands_in,
 )
 from benchhand_core.providers import PinnedDistribution, Preflight, ProviderHost
@@ -116,7 +118,7 @@ class FakeEnvironmentKeys:
         if distributions is None:
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{name} has no environment key")
         key = environment_key("3.12.16", "linux-x86_64", distributions)
-        return Preflight(name, key, _pinned(distributions), command=ENTRY)
+        return Preflight(name, key, _pinned(distributions), command=ENTRY, safe_path=True)
 
 
 class FixedEnvironmentKeys:
@@ -133,7 +135,7 @@ class FixedEnvironmentKeys:
         self.command = ENTRY if command is None else command
 
     def preflight(self, name: str) -> Preflight:
-        return Preflight(name, self.key, self.distributions, command=self.command)
+        return Preflight(name, self.key, self.distributions, command=self.command, safe_path=True)
 
 
 def _pinned(distributions: tuple[ResolvedDistribution, ...]) -> tuple[PinnedDistribution, ...]:
@@ -406,14 +408,64 @@ def test_a_launch_that_is_not_the_pinned_wheels_entry_point_keys_nothing(
     ids=["kernel-build123d", "kernel-cadquery", "solver-calculix"],
 )
 def test_each_shipped_keyed_providers_launch_command_still_keys(manifest: str, code: str) -> None:
-    """The shipped providers whose results are reused launch their wheel's own entry point, so a warm build of the
-    lamp still reuses (bead bhn-3wzdq)."""
+    """The launch command of each shipped provider whose results are reused is its wheel's own entry point, so the
+    command alone never unkeys it (bead bhn-3wzdq). It checks the command only, over a stated preflight answer: the
+    kernels' shipped locks still hold placeholder pins, so their real preflight keys nothing (PR #1379 review r1)."""
     command = tuple(load_manifest(CHECKOUT / manifest).command)
     wheel = ResolvedDistribution(code, "0.3.0", (KERNEL_WHEEL,), PYPI)
 
     found = runtime(PROVIDER, code, FixedEnvironmentKeys("c" * 64, (wheel, BUILD123D), command))
 
     assert found == Runtime(PROVIDER, "c" * 64)
+
+
+def _answer(**fields: Any) -> Preflight:
+    """A preflight answer over the pinned kernel wheel, launched as its entry point, and keyed unless ``fields``
+    change it."""
+    wheel = _kernel_wheel()
+    answer = Preflight(
+        PROVIDER,
+        EnvironmentKey("c" * 64),
+        _pinned((wheel, BUILD123D)),
+        (wheel, BUILD123D),
+        ("3.12.7", "linux-x86_64"),
+        ENTRY,
+        safe_path=True,
+    )
+    return dataclasses.replace(answer, **fields)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"resolved": (dataclasses.replace(_kernel_wheel(), marker="sys_platform == 'win32'"), BUILD123D)},
+        {"resolved": (dataclasses.replace(_kernel_wheel(), marker="platform_release == '6.1'"), BUILD123D)},
+        {"resolved": (BUILD123D,)},
+        {"safe_path": False},
+        {"module_owned": False},
+    ],
+    ids=[
+        "a pin whose marker excludes the target",
+        "a pin whose marker the target can't decide",
+        "a resolved set without the pin",
+        "a launch with the project root on the import path",
+        "a built environment whose pinned wheel doesn't hold the module",
+    ],
+)
+def test_an_entry_point_launch_the_pinned_wheel_doesnt_run_keys_nothing(fields: dict[str, Any]) -> None:
+    """PR #1379 review r1 (P0): the key covers the pinned wheel only when that wheel is installed for the target,
+    the host keeps the project root off the import path, and the wheel holds the module the launch names."""
+    assert runtime_of(PROVIDER, CODE, _answer()) == Runtime(PROVIDER, "c" * 64)
+    unkeyed = runtime_of(PROVIDER, CODE, _answer(**fields))
+    assert unkeyed == Runtime(PROVIDER, None)
+    assert reuse_unkeyed(unkeyed) is not None
+
+
+def test_a_cold_preflight_that_cant_read_the_installed_files_still_keys() -> None:
+    """With no environment built yet the host can't read the wheel's files, and the launch checks them instead, so
+    the preflight keys the lookup: a miss credits nothing (PR #1379 review r1)."""
+    assert runtime_of(PROVIDER, CODE, _answer(module_owned=None)) == Runtime(PROVIDER, "c" * 64)
+    assert runtime_of(PROVIDER, CODE, _answer(module_owned=True)) == Runtime(PROVIDER, "c" * 64)
 
 
 def test_an_absent_digest_is_never_a_match(tmp_path: Path) -> None:

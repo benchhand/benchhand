@@ -19,7 +19,9 @@ which the host's preflight accessor, ``ProviderHost.preflight``, gives from the 
 starts the provider. Spec 010 owns the key's rule: this module asks the accessor for the key and hashes no
 distribution itself. The key covers the provider's code when the pinned distributions the key was computed from name
 the provider's own distribution with a wheel sha256 and the launch command is that distribution's own entry point
-(``python -m <module>``, nothing more; bead bhn-3wzdq), and only then is a stored result eligible to
+(``python -m <module>``, nothing more; bead bhn-3wzdq), whose pin applies to the target, which the host runs with
+the project root off the import path and whose installed files, once built, list the module (``Preflight``), and only
+then is a stored result eligible to
 stand in (``eligible``). A key computed from a lock that still holds a placeholder pin, the unpublished sha256 or
 version a host fills with a workspace or a release wheel before it builds, covers no code: the environment the host
 launches has another key, so nothing is keyed, stored or reused under it. The code digest a running provider
@@ -47,6 +49,7 @@ from benchhand_contracts.models.provider.protocol_schema import ExportTree, Kern
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
 from benchhand_core.freecad.lock import PLACEHOLDER_VERSION, UNPUBLISHED_SHA256
+from benchhand_core.kernel.header import TargetEnvironment, applied_lock
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.host import PinnedDistribution, Preflight
 from benchhand_core.record.evidence.fingerprints import digest
@@ -116,26 +119,43 @@ def runtime_of(
     """The runtime of ``provider`` from the accessor's answer ``resolved``, or None when it refused: the rule of
     :func:`runtime`, for a caller that keeps the answer too. An answer with a placeholder pin has no key, and so has
     one whose launch command isn't the code distribution's own entry point (:func:`runs_distribution`): the key
-    covers the pinned wheels and not the command, so a key over the wheel credits only a launch that runs it."""
+    covers the pinned wheels and not the command, so a key over the wheel credits only a launch that runs it. The
+    host must also run that launch with the project root off the import path (``Preflight.safe_path``), the pin's
+    marker must apply to the target, and a built environment's installed files must list the module
+    (``Preflight.module_owned``)."""
     if resolved is None or any(_placeholder(each) for each in resolved.distributions):
         return Runtime(provider, None, reported_code_digest)
-    wanted = _normalised(code_distribution)
-    pinned = any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions)
-    covered = pinned and runs_distribution(resolved.command, code_distribution)
+    covered = (
+        _pinned_here(resolved, _normalised(code_distribution))
+        and runs_distribution(resolved.module, code_distribution)
+        and resolved.safe_path
+        and resolved.module_owned is not False
+    )
     return Runtime(provider, resolved.key.digest if covered else None, reported_code_digest)
 
 
-def runs_distribution(command: Sequence[str], code_distribution: str) -> bool:
-    """Whether ``command`` is the entry point of ``code_distribution`` and nothing else: ``python -m <module>``,
-    the module the distribution's normalised name gives (``benchhand-kernel`` runs ``benchhand_kernel``), with no
-    interpreter option and no argument. Any other launch, a script file, ``-c``, another module or an argument the
-    key doesn't cover, may run code the pinned wheel doesn't hold, so its key covers no code (bead bhn-3wzdq)."""
-    module = _normalised(code_distribution).replace("-", "_")
-    return tuple(command) in {(each, "-m", module) for each in _INTERPRETERS}
+def _pinned_here(resolved: Preflight, wanted: str) -> bool:
+    """Whether ``resolved`` pins ``wanted`` with a wheel sha256 and, when the host gave the resolved set, that
+    distribution's entry applies to the target: a pin whose marker excludes the target, or that the target can't
+    decide, installs no wheel there, so it covers no code (bead bhn-3wzdq)."""
+    if not any(_normalised(dist.name) == wanted and dist.sha256 for dist in resolved.distributions):
+        return False
+    if not resolved.resolved:
+        return True  # the host gave the pins alone, which carry no marker
+    entries = [each for each in resolved.resolved if _normalised(each.name) == wanted]
+    if resolved.target is None:
+        return len(entries) == 1 and not entries[0].marker
+    applied = applied_lock(entries, TargetEnvironment(*resolved.target))
+    return wanted in applied.entries and wanted not in applied.undecided
 
 
-_INTERPRETERS = ("python", "python3")
-"""The bare interpreter names a ``uv`` environment's ``bin`` folder holds, which the host resolves in it."""
+def runs_distribution(module: str | None, code_distribution: str) -> bool:
+    """Whether ``module``, the module the launch runs (``Preflight.module``), is the entry point of
+    ``code_distribution`` and nothing else: ``python -m <module>``, the module the distribution's normalised name
+    gives (``benchhand-kernel`` runs ``benchhand_kernel``), with no interpreter option and no argument. Any other
+    launch, a script file, ``-c``, another module or an argument the key doesn't cover, may run code the pinned
+    wheel doesn't hold, so its key covers no code (bead bhn-3wzdq)."""
+    return module == _normalised(code_distribution).replace("-", "_")
 
 
 def _placeholder(pinned: PinnedDistribution) -> bool:
