@@ -232,6 +232,20 @@ def test_an_entry_point_whose_manifest_is_a_built_in_providers_own_file_is_that_
     assert codes(collided) == ["provider.name_collision"]
 
 
+def test_an_entry_point_installed_after_a_scan_is_found_when_the_site_folder_keeps_its_modification_time(
+    tmp_path: Path, site: Path
+) -> None:
+    """``importlib.metadata`` caches a folder's listing by its modification time, which the file system rounds to a
+    tick of a few milliseconds: a distribution installed within the tick of an earlier scan was never seen
+    (bead bhn-0rek3). The time is put back here instead of waiting for a tick."""
+    register(site, "first-dist", "first = first_pkg:main", "first_pkg", manifest_text("first"))
+    assert names(run(tmp_path, site)) == ["first"]
+    scanned = site.stat().st_mtime_ns
+    register(site, "second-dist", "second = second_pkg:main", "second_pkg", manifest_text("second"))
+    os.utime(site, ns=(scanned, scanned))
+    assert names(run(tmp_path, site)) == ["first", "second"]
+
+
 def test_dotted_entry_point_is_located_without_importing_its_packages(tmp_path: Path, site: Path) -> None:
     register(site, "dotted-dist", "dotted = disc_pkg.sub:obj", "disc_pkg/sub", manifest_text("dotted"))
     (site / "disc_pkg" / "sub" / "__init__.py").write_text("raise SystemExit('imported')")
