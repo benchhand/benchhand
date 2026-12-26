@@ -435,3 +435,8 @@ ledger = "bhn-gp6tx.16"
 id = "bhn-v5uvu"
 title = "M2.8 hold cost: log the HEAD.lock hold of a save (BENCHHAND_HOLD_LOG) and measure 20 saves from installed wheels"
 ledger = "bhn-v5uvu"
+
+[[bead]]
+id = "bhn-ni4ib.27"
+title = "M3.R: reconcile and gate, the M3 gate's release candidate rc.9 and its owner scenario"
+ledger = "bhn-ni4ib.27"

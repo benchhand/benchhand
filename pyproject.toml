@@ -151,9 +151,10 @@ timeout = 120
 # The fuzz targets run serially, on their own: `task test-fuzz`. So do the benchmarks: `task bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
 # through a gate tool) run only on their own: `pytest -m gate_run`. So do the M1 and M2 gates' owner scenarios, which
-# need the owner's private record: `pytest -m m1_gate` and `-m m2_gate`, from the full release gate. The verapdf
+# need the owner's private record: `pytest -m m1_gate`, `-m m2_gate` and `-m m3_gate`, from the full release gate,
+# and so does rc.9's acceptance, which builds every provider environment: `pytest -m rc9`. The verapdf
 # checks need a downloaded veraPDF and run only in the release-candidate workflow: `task verapdf`.
-addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not verapdf'"
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`, or `task test-wheel`, which runs it with `-n 4 --dist loadgroup`",
   "hold_cost: the M2.8 measurement (design-v8.7 §14): 20 saves of lamp-fdm from installed wheels, each HEAD.lock hold logged, its median and maximum printed; also marked `wheel`; the macos workflow runs `pytest -s -m hold_cost`",
@@ -163,7 +164,9 @@ markers = [
   "rc4: the acceptance of release candidate 4 (docs/release/candidates.md); the release gate runs `pytest -m rc4`",
   "rc5: the acceptance of release candidate 5 (docs/release/candidates.md); the release gate runs `pytest -m rc5`",
   "rc6: the acceptance of release candidate 6 (docs/release/candidates.md); the release gate runs `pytest -m rc6`",
+  "rc9: the acceptance of release candidate 9 (docs/release/candidates.md); the release gate and the macos workflow run `pytest -m rc9`; not a `wheel` test, as it outlasts the wheels job",
   "m2_gate: the M2 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m2_gate`",
+  "m3_gate: the M3 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m3_gate`",
   "m1_gate: the M1 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m1_gate`",
   "doctor_sandbox: the packaged CLI's doctor in a sandbox that writes nothing and has no network (spec 009, R13); the release gate runs `pytest -m doctor_sandbox -n 0 -rA`. Linux needs unshare with unprivileged user namespaces and strace 5.15+, else it exits 77, which the gate reports incomplete",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",

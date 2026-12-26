@@ -51,7 +51,7 @@ from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import PinnedDistribution, Preflight
-from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, host_failure
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
@@ -191,6 +191,9 @@ class Kernel(FakeKernel):
     sent: list[KernelBuildPartsInput] = field(default_factory=list)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        verify_artifacts(
+            str(out_dir), []
+        )  # the host refuses a file its result doesn't list, a reused part's too
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
         self.sent.append(stage)
         rows: list[dict[str, Any]] = []
@@ -825,14 +828,14 @@ def test_an_entry_changed_after_its_lookup_publishes_the_bytes_the_lookup_verifi
     key = _rows(_warm(project, version))["LMP-0004"]["key"]
     stored = _cache(project) / key / "outputs" / "part.glb"
     good = stored.read_bytes()
-    place = build_job.place
+    publish = build_job.publish
 
     def changed_first(*args: Any) -> Any:
         if args[2].pn == "LMP-0004":  # after its lookup verified the entry
             stored.write_bytes(b"X" * len(good))
-        return place(*args)
+        return publish(*args)
 
-    monkeypatch.setattr(build_job, "place", changed_first)
+    monkeypatch.setattr(build_job, "publish", changed_first)
     try:
         done, kernel = _build(project, version)
     finally:

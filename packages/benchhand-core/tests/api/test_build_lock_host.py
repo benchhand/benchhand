@@ -275,16 +275,18 @@ def _build(  # noqa: PLR0913 - the project, version, host and report, then the p
 
 
 @pytest.mark.usefixtures("wheels")
-def test_a_part_built_under_a_placeholder_preflight_key_is_never_bound_to_it_nor_reused_under_it(
+def test_the_preflight_of_an_installed_kernel_resolves_the_key_it_launches_under_never_the_placeholder_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over 1 s: it builds an environment with ``uv`` and runs two builds through the real host. PR-justified: PR
-    #1300 review (P0), design-v8.7 §9 Binding. With a warmer, the preflight key is the placeholder lock's (A), and
-    the host launches under the filled lock's (B): a receipt or cache entry that binds the freshly built part to A,
-    and a later build that reuses it and locks A, credit geometry to an environment that never ran."""
+    #1300 review (P0), design-v8.7 §9 Binding, and M3.R (bead bhn-ni4ib.27). The lock each kernel ships pins
+    ``benchhand-kernel`` at the placeholder, and the host launches it under the lock the wheelhouse filled. A
+    preflight key of the placeholder lock names an environment that never ran, so binding a part to it credits
+    geometry to it, and no installed release's kernel could be keyed at all. The preflight resolves the filled lock:
+    its key is the launched environment's, it pins the wheelhouse's wheel, and no lock or key names another."""
     uv = shutil.which("uv")
     assert uv is not None, "the build tests need uv"
-    _wheelhouse(tmp_path / "house")
+    digest = _wheelhouse(tmp_path / "house")
     builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / "house")
     (tmp_path / "w").mkdir()
     project: World = world(tmp_path / "w", lamp=True)
@@ -294,7 +296,7 @@ def test_a_part_built_under_a_placeholder_preflight_key_is_never_bound_to_it_nor
     )
     report = _report(tmp_path, project.folder)
     try:
-        placeholder = {name: host.preflight(name).key.digest for name in KERNELS}
+        answers = {name: host.preflight(name) for name in KERNELS}
         cold = _build(project, version, host, report, None)
         again = _build(project, version, host, report, ("LMP-0001",))
     finally:
@@ -303,41 +305,69 @@ def test_a_part_built_under_a_placeholder_preflight_key_is_never_bound_to_it_nor
 
     assert not cold.failed, cold.errors
     launched = {each.name for each in environments_folder(tmp_path / "cache").iterdir() if each.is_dir()}
-    assert not launched & set(placeholder.values())  # the host never launched under the placeholder key
+    keys = {answer.key.digest for answer in answers.values()}
+    assert keys == launched
+    for answer in answers.values():
+        pins = [each.sha256 for each in answer.distributions if each.name == "benchhand-kernel"]
+        assert [digest in each for each in pins] == [True], pins
+        assert not any(UNPUBLISHED_SHA256 in each.sha256 for each in answer.distributions)
     for each in (*_receipt_parts(cold), *_receipt_parts(again)):
-        assert each.get("key_document", {}).get("runtime_key") not in placeholder.values(), each
-    assert all(each["source"] != "reused" for each in _receipt_parts(again)), _receipt_parts(again)
+        assert each.get("key_document", {}).get("runtime_key") in (None, *keys), each
     for done in (cold, again):
         lock = done.job.folder / "env" / "lock.txt"
         text = lock.read_text() if lock.exists() else ""
-        assert not any(f"# environment-key: {key}\n" in text for key in placeholder.values())
+        assert UNPUBLISHED_SHA256 not in text
+
+
+def _entry_wheelhouse(root: Path, marker: str = "") -> dict[str, str]:
+    """A release's wheelhouse with a ``benchhand-kernel`` wheel for each kernel, its ``__main__`` running the fixture
+    kernel (``_entry_locks``), and its ``SHA256SUMS``; and the lock each kernel ships for it: ``synthpkg``, and
+    ``benchhand-kernel`` at that wheel's version with the placeholder's sha256, as a release stamps the kernels'
+    locks (bhn-qhi2r). A ``marker`` is a comment in the ``__main__``, so two wheelhouses ship other bytes under the
+    same versions."""
+    root.mkdir()
+    package = {
+        "benchhand_kernel/__init__.py": "",
+        "benchhand_kernel/__main__.py": kernel_main(
+            FIXTURES / "fake_kernel_provider.py", ENTRY_VERSIONS, SEARCH
+        )
+        + f"# {marker}\n",
+    }
+    sums = ""
+    for version in ENTRY_VERSIONS.values():
+        digest = dist_wheel(root, "benchhand_kernel", version, package)
+        sums += f"{digest}  benchhand_kernel-{version}-py3-none-any.whl\n"
+    (root / "SHA256SUMS").write_text(sums, encoding="utf-8")
+    wheels = root.parent / "wheels"
+    return {
+        name: lock_for(wheels, "1.0") + f"benchhand-kernel=={version} --hash=sha256:{UNPUBLISHED_SHA256}\n"
+        for name, version in ENTRY_VERSIONS.items()
+    }
 
 
 @pytest.mark.usefixtures("wheels")
-def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_reuses_no_part(
+def test_an_installed_kernel_launched_from_its_wheelhouse_wheel_reuses_a_part_it_built_in_a_later_build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Over 1 s: it builds two environments with ``uv`` and runs two builds through the real host. PR-justified: PR
-    #1306 review (P0), design-v8.7 §9 Binding. The server's start warm-up (``warm_runnable``) gives a host with no
-    warmer one, so its preflight answers, from the lock as it ships: the placeholder pin of ``benchhand-kernel``
-    still in it. Two wheelhouses whose same-version kernel wheels differ then share that answer's key, and a part the
-    first built is credited to code the second never ran unless the placeholder answer keys nothing."""
+    """Over 1 s: it builds two environments with ``uv`` and runs two builds through two real hosts. PR-justified:
+    M3.R (bead bhn-ni4ib.27), design-v8.7 §9 Reuse. An installed release's kernels ship placeholder pins, which the
+    wheelhouse fills, and launch as ``python -m benchhand_kernel``. With the preflight resolving the shipped lock, a
+    build of the installed candidate reported ``kernel.reuse_unkeyed`` for both kernels and reused nothing. Once a
+    server's start warm-up ran, a second build of the same version reuses every part the first built."""
     uv = shutil.which("uv")
     assert uv is not None, "the build tests need uv"
+    locks = _entry_wheelhouse(tmp_path / "house")
+    builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / "house")
     (tmp_path / "w").mkdir()
     project: World = world(tmp_path / "w", lamp=True)
     version = saved(project.save("the lamp")).version
     builds: list[BuildDone] = []
-    for house in ("house-a", "house-b"):
-        _wheelhouse(tmp_path / house, body=f"WHEELHOUSE = {house!r}\n")
-        builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / house)
-        host = _host(tmp_path, project.folder, builder, monkeypatch, None, "measured")
+    for _ in range(2):
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True)
         report = _report(tmp_path, project.folder)
         try:
             assert warm_runnable(host, report) is not None
             assert host.wait_warm(120)
-            for name in KERNELS:  # the answer the build gets is the placeholder lock's
-                assert any(UNPUBLISHED_SHA256 in each.sha256 for each in host.preflight(name).distributions)
             builds.append(_build(project, version, host, report, None))
         finally:
             host.close()
@@ -346,10 +376,57 @@ def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_
     first, second = builds
     assert not first.failed, first.errors
     assert not second.failed, second.errors
-    assert _receipt_parts(second)
-    assert all(each["source"] == "built" for each in _receipt_parts(second)), _receipt_parts(second)
-    unkeyed = {(each.code, each.subject) for each in second.findings}
-    assert {("kernel.reuse_unkeyed", name) for name in KERNELS} <= unkeyed, second.findings
+    assert [each.code for each in first.findings if each.code == "kernel.reuse_unkeyed"] == []
+    assert {each["source"] for each in _receipt_parts(first)} == {"built"}
+    reused = {each["pn"]: each["source"] for each in _receipt_parts(second)}
+    assert reused and set(reused.values()) == {"reused"}, reused
+
+
+@pytest.mark.usefixtures("wheels")
+def test_after_the_start_warm_up_a_build_over_another_same_version_kernel_wheel_reuses_no_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds two environments with ``uv`` and runs two builds through the real host. PR-justified: PR
+    #1306 review (P0), design-v8.7 §9 Binding. The server's start warm-up (``warm_runnable``) gives a host with no
+    warmer one, so its preflight answers. From the lock as it ships, the placeholder pin of ``benchhand-kernel`` still
+    in it, two wheelhouses whose same-version kernel wheels differ would share that answer's key, and a part the
+    first built would be credited to code the second never ran. The answer resolves each wheelhouse's filled lock
+    instead (M3.R, bead bhn-ni4ib.27), so the two keys differ. Both builds launch the wheel's entry point, so each
+    part is keyed and the second's miss is the keys', not an unkeyed build's: with the same key it would be reused."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    builds: list[BuildDone] = []
+    for house in ("house-a", "house-b"):
+        locks = _entry_wheelhouse(tmp_path / house, marker=house)
+        builder = EnvironmentBuilder(uv, tmp_path / "cache", wheelhouse=tmp_path / house)
+        host = _host(tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True)
+        report = _report(tmp_path, project.folder)
+        try:
+            assert warm_runnable(host, report) is not None
+            assert host.wait_warm(120)
+            for name in KERNELS:  # the answer pins that wheelhouse's wheel, not the placeholder
+                assert not any(
+                    UNPUBLISHED_SHA256 in each.sha256 for each in host.preflight(name).distributions
+                )
+            builds.append(_build(project, version, host, report, None))
+        finally:
+            host.close()
+            report.freeze()
+
+    first, second = builds
+    assert not first.failed, first.errors
+    assert not second.failed, second.errors
+    assert [each.code for each in second.findings if each.code == "kernel.reuse_unkeyed"] == []
+    rows = {each["pn"]: each for each in _receipt_parts(second)}
+    assert rows and {each["source"] for each in rows.values()} == {"built"}, rows
+    keys = [
+        {each["key_document"]["runtime_key"] for each in _receipt_parts(done) if "key_document" in each}
+        for done in builds
+    ]
+    assert keys[0] and keys[1] and not keys[0] & keys[1], keys
 
 
 @pytest.mark.usefixtures("wheels")
