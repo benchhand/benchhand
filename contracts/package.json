@@ -8,7 +8,7 @@
   "devDependencies": {
     "@mermaid-js/mermaid-cli": "12.2.0",
     "@sourcemeta/jsonschema": "17.3.3",
-    "@typespec/compiler": "1.18.0",
-    "@typespec/json-schema": "1.18.0"
+    "@typespec/compiler": "1.19.0",
+    "@typespec/json-schema": "1.19.0"
   }
 }
