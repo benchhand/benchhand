@@ -568,6 +568,13 @@ def _swapped[T](
     return run
 
 
+def _outputs_pass(document: dict[str, Any]) -> None:
+    for row in document["checks"]:
+        if row["check"] == "outputs_present":
+            row["status"] = "pass"
+            row.pop("findings", None)
+
+
 def _other_checks(folder: Path) -> bytes:
     document = json.loads((folder / "checks.json").read_bytes())
     _outputs_pass(document)
