@@ -6,8 +6,9 @@
 outputs, §14 M3.2).
 
 The plan holds the core's roles: the STEP of each made part, the product STEP, the viewer and its GLB, the report in
-JSON, HTML and PDF with its BOM CSV, the environment lock, and ``print/hints.json`` once for a build with an FDM
-part, with one row per FDM part (C-43). A role is a path in the build tree. Each process plugin adds the roles its
+JSON, HTML and PDF with its BOM CSV, the build guide ``report/assembly.html`` when the project has assembly
+operations (O13, M4.10), the environment lock, and ``print/hints.json`` once for a build with an FDM part, with one
+row per FDM part (C-43). A role is a path in the build tree. Each process plugin adds the roles its
 ``required_outputs`` returns (:mod:`benchhand_core.process.run`); sheets and the document add theirs in their beads.
 
 ``outputs_present`` passes only when every planned role holds bytes, with their sha256 and size, both taken from one
@@ -36,6 +37,7 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultMilestone,
     CheckResultStatus,
 )
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 
 from benchhand_core.checks.expected import OUTPUTS_PRESENT, PROJECT, ExpectedPair, Parts, made_parts
 from benchhand_core.checks.matching import passed, result
@@ -43,6 +45,7 @@ from benchhand_core.checks.matching import passed, result
 __all__ = [
     "DOCUMENT_ROLES",
     "ENV_LOCK_ROLE",
+    "GUIDE_ROLE",
     "OUTPUT_MAX_BYTES",
     "OUTPUT_MISSING",
     "OUTPUT_UNPLANNED",
@@ -51,6 +54,7 @@ __all__ = [
     "PlannedOutput",
     "changed_since",
     "core_outputs",
+    "has_operations",
     "identity",
     "measure",
     "measured_outputs",
@@ -69,6 +73,9 @@ DOCUMENT_ROLES = (
 )
 """The roles the core renders itself for a build with an assembly: the viewer's page and the report's files, the
 BOM CSV among them (design-v8.7 §3 Build tree, [C-30])."""
+GUIDE_ROLE = "report/assembly.html"
+"""The role of the build guide, which the core renders beside the report, planned only for a project with assembly
+operations (design-v8.7 §2 Required outputs, O13)."""
 ENV_LOCK_ROLE = "env/lock.txt"
 """The role of the environment lock: the locked requirements of each provider environment the build ran in, which the
 core writes in every build (design-v8.7 §2 Required outputs, §9)."""
@@ -97,17 +104,24 @@ class PlannedOutput:
     process: str | None = None
 
 
-def core_outputs(parts: Parts) -> tuple[PlannedOutput, ...]:
-    """The core's planned outputs for ``parts``: a STEP per made part, the product's files, then each shared role
-    once, with a row per made part of its process, when the build has such a part."""
+def has_operations(assembly: AssemblyFile | None) -> bool:
+    """True when ``assembly`` holds an assembly operation, so the build plans the build guide."""
+    return assembly is not None and bool(assembly.operation)
+
+
+def core_outputs(parts: Parts, *, guide: bool = False) -> tuple[PlannedOutput, ...]:
+    """The core's planned outputs for ``parts``: a STEP per made part, the product's files, the build guide when
+    ``guide`` says the project has assembly operations, then each shared role once, with a row per made part of its
+    process, when the build has such a part."""
     made = made_parts(parts)
+    guides = (PlannedOutput(GUIDE_ROLE, PROJECT),) if guide else ()
     steps = [PlannedOutput(f"step/{pn}.step", pn) for pn, _ in made]
     shared = [
         PlannedOutput(role, PROJECT, rows)
         for process, role in SHARED_ROLES.items()
         if (rows := tuple(pn for pn, part in made if part.process == process))
     ]
-    return (*steps, *(PlannedOutput(role, PROJECT) for role in _PRODUCT_ROLES), *shared)
+    return (*steps, *(PlannedOutput(role, PROJECT) for role in _PRODUCT_ROLES), *guides, *shared)
 
 
 _CHUNK = 1 << 20

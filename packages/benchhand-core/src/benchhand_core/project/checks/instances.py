@@ -241,7 +241,7 @@ def walk(operations: Operations, tree: Tree, placements: Placements) -> Walk:
     items = operations.items
     builds = frozenset(op.sub_build for op in items if op.sub_build is not None)
     index = _Index.of(tree, placements, builds)
-    most = sum(len(index.frames_of.get(op.sub_build, (TOP,))) if op.sub_build else 1 for op in items)
+    most = _most(items, index)
     if most > MAX_WALKED:
         message = (
             f"the sub-builds' steps, once per instance of their units, make {most:,} steps, past the fixed bound of "
@@ -265,6 +265,46 @@ def walk(operations: Operations, tree: Tree, placements: Placements) -> Walk:
                 doubts[copy.id] = doubt
     copies = {op.id: tuple(copying.ident(op.id, at) for at in copying.frames(op)) for op in items}
     return Walk(replace(operations, items=tuple(made)), copies, doubts, copying.keys, builds)
+
+
+def _most(items: Sequence[AssemblyOperation], index: _Index) -> int:
+    """How many steps the walk of ``items`` makes before any is copied."""
+    return sum(len(index.frames_of.get(op.sub_build, (TOP,))) if op.sub_build else 1 for op in items)
+
+
+class Scope:
+    """Where each authored step acts and which instance of a unit it installs, as ``walk`` resolves them, read for one
+    step rather than the walk's copies: a reader of the steps (the report) credits a step with no instance the order
+    leaves undecided. ``None`` from :meth:`of` when the walk would be past ``MAX_WALKED``."""
+
+    def __init__(self, items: Sequence[AssemblyOperation], index: _Index) -> None:
+        self._index = index
+        self._chosen = _chosen(
+            items, index, frozenset(op.sub_build for op in items if op.sub_build is not None)
+        )
+
+    @classmethod
+    def of(cls, operations: Operations, tree: Tree, placements: Placements) -> Scope | None:
+        items = operations.items
+        builds = frozenset(op.sub_build for op in items if op.sub_build is not None)
+        index = _Index.of(tree, placements, builds)
+        return None if _most(items, index) > MAX_WALKED else cls(items, index)
+
+    def frames(self, op: AssemblyOperation) -> tuple[int, ...]:
+        """The frames ``op`` acts in: the top for a main-build step, else the walked frames of its sub-build; none for
+        a sub-build that names no subassembly."""
+        return (TOP,) if op.sub_build is None else self._chosen.get(op.sub_build, ())
+
+    def names_unit(self, op: AssemblyOperation) -> bool:
+        """Whether ``op``'s part names a subassembly, bare or as ``unit@placement``."""
+        named = unit_reference(op)
+        return named is not None and named[0] in self._index.frames_of
+
+    def installed(self, op: AssemblyOperation, frame: int) -> int | None:
+        """The frame of the instance of its unit that ``op``, acting in ``frame``, installs; ``None`` when the step
+        installs no one (``walk`` says why, in ``Walk.doubts``) or is no unit install."""
+        found = self._index.target(op, frame)
+        return found if isinstance(found, int) else None
 
 
 def _chosen(

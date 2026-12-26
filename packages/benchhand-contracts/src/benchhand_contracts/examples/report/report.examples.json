@@ -70,6 +70,27 @@
             }
           ],
           "infill": [],
+          "steps": [
+            {
+              "id": "heat_set_base_bushing",
+              "kind": "heat_set",
+              "part": "LMP-0008",
+              "into": "LMP-0001",
+              "interface": "IF-001",
+              "direction": [
+                0,
+                0,
+                -1
+              ],
+              "instructions": [
+                "Press the bushing in with the iron at the insert's temperature until it sits flush"
+              ],
+              "installs": [
+                "base-bushing"
+              ],
+              "removes": []
+            }
+          ],
           "mounts": [
             {
               "joint": "j-007",
@@ -154,6 +175,27 @@
               }
             ],
             "infill": [],
+            "steps": [
+              {
+                "id": "heat_set_base_bushing",
+                "kind": "heat_set",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "interface": "IF-001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "instructions": [
+                  "Press the bushing in with the iron at the insert's temperature until it sits flush"
+                ],
+                "installs": [
+                  "base-bushing"
+                ],
+                "removes": []
+              }
+            ],
             "mounts": [
               {
                 "joint": "j-007",
@@ -238,6 +280,27 @@
               }
             ],
             "infill": [],
+            "steps": [
+              {
+                "id": "heat_set_base_bushing",
+                "kind": "heat_set",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "interface": "IF-001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "instructions": [
+                  "Press the bushing in with the iron at the insert's temperature until it sits flush"
+                ],
+                "installs": [
+                  "base-bushing"
+                ],
+                "removes": []
+              }
+            ],
             "mounts": [
               {
                 "joint": "j-007",
@@ -323,6 +386,27 @@
               }
             ],
             "infill": [],
+            "steps": [
+              {
+                "id": "heat_set_base_bushing",
+                "kind": "heat_set",
+                "part": "LMP-0008",
+                "into": "LMP-0001",
+                "interface": "IF-001",
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ],
+                "instructions": [
+                  "Press the bushing in with the iron at the insert's temperature until it sits flush"
+                ],
+                "installs": [
+                  "base-bushing"
+                ],
+                "removes": []
+              }
+            ],
             "mounts": [
               {
                 "joint": "j-007",

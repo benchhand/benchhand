@@ -4,7 +4,7 @@
   "title": "BuildReport",
   "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,7 +17,8 @@
     "analyses",
     "sweeps",
     "mounts",
-    "infill"
+    "infill",
+    "steps"
   ],
   "properties": {
     "format": {
@@ -74,6 +75,13 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/ReportInfill"
+      }
+    },
+    "steps": {
+      "description": "Each assembly operation in the assembly sequence, each assembly/<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportStep"
       }
     }
   },
@@ -144,6 +152,27 @@
         }
       ],
       "infill": [],
+      "steps": [
+        {
+          "id": "heat_set_base_bushing",
+          "kind": "heat_set",
+          "part": "LMP-0008",
+          "into": "LMP-0001",
+          "interface": "IF-001",
+          "direction": [
+            0,
+            0,
+            -1
+          ],
+          "instructions": [
+            "Press the bushing in with the iron at the insert's temperature until it sits flush"
+          ],
+          "installs": [
+            "base-bushing"
+          ],
+          "removes": []
+        }
+      ],
       "mounts": [
         {
           "joint": "j-007",
@@ -465,6 +494,102 @@
           "$ref": "../process/check-result.schema.json"
         }
       }
+    },
+    "ReportStep": {
+      "description": "One assembly operation as the build guide sets it out: the record's fields a reader assembles by, as the assembly states them, and the part occurrences the step puts in place and takes out of the scene",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "part",
+        "installs",
+        "removes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "kind": {
+          "$ref": "../project/assembly.schema.json#/$defs/ProjectOperationKind"
+        },
+        "part": {
+          "description": "The part the step moves or works on, or the sub-build's unit it installs, as the record names it",
+          "anyOf": [
+            {
+              "$ref": "../project/assembly.schema.json#/$defs/ProjectPartRef"
+            },
+            {
+              "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
+            },
+            {
+              "$ref": "../project/assembly.schema.json#/$defs/ProjectUnitPlacementRef"
+            }
+          ]
+        },
+        "into": {
+          "description": "The part that receives `part`, as the record names it",
+          "$ref": "../project/assembly.schema.json#/$defs/ProjectPartRef"
+        },
+        "interface": {
+          "description": "The interface the step makes",
+          "$ref": "../project/interfaces.schema.json#/$defs/ProjectInterfaceId"
+        },
+        "direction": {
+          "description": "The direction `part` travels to its installed pose, in the receiving part's model frame",
+          "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+        },
+        "sub_build": {
+          "description": "The sub-build unit the step belongs to: the id of the subassembly the unit builds; absent for the main build",
+          "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "instructions": {
+          "description": "The record's written guidance for the step, in order; absent when it gives none",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/nonblank_text"
+          }
+        },
+        "duration": {
+          "description": "hold: how long the part stays in its fixture, a time",
+          "x-dimension": "time",
+          "$ref": "../record/common.schema.json#/$defs/quantity_fact"
+        },
+        "fixture": {
+          "description": "hold or bench: what holds the part",
+          "$ref": "../record/common.schema.json#/$defs/text"
+        },
+        "orientation": {
+          "description": "hold or bench: the part's up direction while it is held, in its own model frame",
+          "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+        },
+        "cure": {
+          "description": "hold: the cure time and temperature of the adhesive or potting",
+          "$ref": "../project/assembly.schema.json#/$defs/ProjectCure"
+        },
+        "installs": {
+          "description": "The instance path of each part occurrence of the scene the step puts in place, as the product GLB names its occurrences: the step's part, or every part of the unit it installs, for a joining, close, place or bench step; empty for any other kind. Sorted, each once",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ReportInstancePath"
+          }
+        },
+        "removes": {
+          "description": "The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ReportInstancePath"
+          }
+        }
+      }
+    },
+    "ReportInstancePath": {
+      "description": "A part occurrence's instance path in the scene: the ids of the occurrences that place it, outermost first, joined by /",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$"
     },
     "ReportSweepSide": {
       "description": "The side of a joint's nominal that a sweep covers",

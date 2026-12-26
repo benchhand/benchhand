@@ -15,4 +15,6 @@ export declare const validateReportFieldImage: ValidateFunction;
 export declare const validateReportImageLine: ValidateFunction;
 export declare const validateReportSweep: ValidateFunction;
 export declare const validateReportMount: ValidateFunction;
+export declare const validateReportStep: ValidateFunction;
+export declare const validateReportInstancePath: ValidateFunction;
 export declare const validateReportSweepSide: ValidateFunction;

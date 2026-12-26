@@ -164,3 +164,23 @@ runs at either end of a range.
     [#block[Sweep #c.subject: #c.status#reason. #c.message#travel] <sweep-check>]
   }
 }
+
+== Assembly steps
+
+#if report.steps.len() == 0 [
+  #block[None: the project has no assembly operations.] <steps-none>
+] else {
+  let vec(v) = "[" + v.map(str).join(", ") + "]"
+  let number = 0
+  for s in report.steps {
+    number += 1
+    let into = if "into" in s { " into " + s.into } else { "" }
+    let face = if "interface" in s { " at " + s.interface } else { "" }
+    let way = if "direction" in s { " along " + vec(s.direction) } else { "" }
+    let sub = if "sub_build" in s { " (sub-build " + s.sub_build + ")" } else { "" }
+    [#block[Step #str(number), #s.id: #s.kind #s.part#into#face#way#sub.] <step>]
+    for line in s.at("instructions", default: ()) {
+      [#block(inset: (left: 1em))[#line] <step-instruction>]
+    }
+  }
+}

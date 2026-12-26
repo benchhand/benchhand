@@ -358,6 +358,9 @@ ignore_names = [
   "evaluation_context",            # a parameter of the OpenFeature provider methods, which the file provider ignores
   "http_error_30[1378]",           # urllib redirect handler methods (tools/pins/pins/download.py), called by name by urllib
   "response_class",                # http.client.HTTPConnection reads it to build its response (providers/environments/downloads.py)
+  "handle_starttag",               # html.parser.HTMLParser calls them as it reads a page (tests/report/test_steps.py)
+  "handle_data",
+  "handle_endtag",
   "do_GET",                        # http.server calls a handler's do_<METHOD> by name (tests serving pinned files, preview/host.py)
   "do_HEAD",                       # the same, for HEAD (benchhand_core/preview/host.py)
   "server_version",                # http.server's BaseHTTPRequestHandler reads it for the Server header (preview/host.py)

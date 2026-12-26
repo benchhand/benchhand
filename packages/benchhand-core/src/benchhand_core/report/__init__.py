@@ -7,7 +7,8 @@
 ``write_report`` puts four files under ``report/``: ``report.json``, the contract's bytes; ``index.html``, one static
 page that embeds those bytes and renders them with plain JavaScript; ``report.pdf``, which Typst sets from the same
 bytes; and ``bom.csv``, the BOM roll-up's rows, the authored purchasing fields apart from the derived order
-identity and sourcing [C-30]. The PDF is set with Typst's embedded fonts only, system fonts off, no creation date,
+identity and sourcing [C-30]. A report with assembly steps adds a fifth, ``assembly.html``, the build guide
+(:mod:`benchhand_core.report.guide`; M4.10). The page and the PDF list the steps too. The PDF is set with Typst's embedded fonts only, system fonts off, no creation date,
 and any compiler warning refused, so two renders of one report give the same bytes. The template imports no package
 and reads no file, so the render needs no network. Every file is rendered before anything is written."""
 
@@ -25,9 +26,11 @@ import typst
 from benchhand_contracts.models.report.report_schema import BuildReport
 
 from benchhand_core.report.build import BuildOutcome, ReportRefusedError, build_report
+from benchhand_core.report.guide import render_guide
 from benchhand_core.storage.atomic import write_atomic
 
 __all__ = [
+    "ASSEMBLY_PATH",
     "BOM_COLUMNS",
     "BOM_PATH",
     "BuildOutcome",
@@ -46,6 +49,9 @@ JSON_PATH = "report/report.json"
 INDEX_PATH = "report/index.html"
 PDF_PATH = "report/report.pdf"
 BOM_PATH = "report/bom.csv"
+ASSEMBLY_PATH = "report/assembly.html"
+"""The build guide: rendered only for a report with steps, as the build plans it only for a project with
+operations (design-v8.7 §2 Required outputs, O13)."""
 BOM_COLUMNS = (
     "pn",
     "revision",
@@ -146,16 +152,19 @@ def render_report(
     size = len(text.encode("utf-8"))
     if limit is not None and size > limit:
         raise ReportRefusedError(f"{JSON_PATH} would be {size} bytes, past the {limit} a build output holds")
-    return {
+    rendered = {
         JSON_PATH: text.encode("utf-8"),
         INDEX_PATH: _page(text, images or {}),
         PDF_PATH: _pdf(report),
         BOM_PATH: _bom(report),
     }
+    if report.steps:
+        rendered[ASSEMBLY_PATH] = render_guide(report)
+    return rendered
 
 
 def write_report(build_root: Path, report: BuildReport) -> None:
-    """Render ``report`` and write its four files under ``build_root``. Nothing is written when a render fails; each
+    """Render ``report`` and write its files under ``build_root``. Nothing is written when a render fails; each
     file goes to a temporary name and is renamed over its target."""
     rendered = render_report(report)
     (build_root / "report").mkdir(parents=True, exist_ok=True)
