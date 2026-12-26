@@ -779,7 +779,8 @@ def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_f
     ``fea.stiffness`` for the load case of LMP-0001, and for no other subject, and their outcome is evidence
     (``_fea_evidence.fea_faults``): ``unknown`` with ``fea.not_converged`` after all five levels, or converged by
     both changes between the last two levels recomputed under 3 %, with each measured value the report's in its
-    quantity and unit, and a strength withheld as ``fea.strength_ineligible`` only with no ``measured``. A solver
+    quantity and unit, a strength never ``pass`` (bead bhn-1n1pz), and one ``unknown`` with ``fea.strength_regional``
+    or withheld as ``fea.strength_ineligible`` only with no ``measured``. A solver
     failure, such as the ``nonpositive jacobian`` of a second-order mesh of the lamp's curved base plate that gmsh's
     default nodes gave before M3.18, is none of these."""
     for result, job in lamp_fea:

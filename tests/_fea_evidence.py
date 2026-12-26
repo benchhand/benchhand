@@ -13,9 +13,12 @@ the report's levels, here and not with the core's own function, and checks each 
   ``measured``.
 - A report ``converged`` has at least two levels, and the largest displacement and the largest stress outside the
   zone each changed by less than 3 % of the later value between its last two. ``fea.stiffness`` passes with the
-  finest level's displacement in mm. ``fea.strength`` is ``pass`` or ``fail`` with the safety factor, the material's
-  strength over the finest level's stress, when the stress is eligible, and otherwise ``unknown`` with
-  ``fea.strength_ineligible`` and no ``measured``, which it may be beside an eligible report too.
+  finest level's displacement in mm. ``fea.strength`` is never ``pass``: FEA reads no stress inside the exclusion
+  zones, so it credits only the region outside them (bead bhn-1n1pz). When the stress is eligible, the report's
+  ``regional_safety_factor`` is the material's strength over the finest level's stress, and the report holds no
+  whole-part ``safety_factor``: below 1 the result is ``fail`` with that factor measured, and otherwise ``unknown``
+  with ``fea.strength_regional`` and no ``measured``. An ineligible stress, or an eligible one the core withholds on
+  other evidence, is ``unknown`` with ``fea.strength_ineligible`` and no ``measured``.
 - Any other report, a failed solve included, is a fault.
 
 Each row must match the published ``process/check-result`` schema and its report ``solver/analysis``, so a
@@ -23,8 +26,9 @@ converged report holds at least one load check and a three-component reaction, a
 refused, not read as an omitted one. An eligible stress must be one the report's levels substantiate: at least
 1,000 nodes outside the zone on the finest level, at least 10 % of the nodes outside it on each of the last two, and
 the finest's share as ``kept_fraction``. The peak's clearance from the zone's edge isn't in the report, so the core's
-``peak_at_zone_edge`` is taken on trust. A credited strength's verdict is the recomputed safety factor's, ``fail``
-below 1, before the stated factor is compared with it within the tolerance, so no rounding turns a failure into a pass.
+``peak_at_zone_edge`` is taken on trust. A judged strength's verdict is the recomputed regional factor's, ``fail``
+below 1, before the stated factor is compared with it within the tolerance, so no rounding turns a failure into an
+``unknown``.
 
 Each fault is a pair: the check it is of, or ``report`` for the report both share, and its name."""
 
@@ -153,23 +157,30 @@ def _eligibility_substantiated(levels: list[Mapping[str, Any]], eligibility: Map
 
 def _strength_faults(report: Mapping[str, Any], row: Mapping[str, Any], strength_mpa: float) -> list[Fault]:
     """A strength withheld as ``fea.strength_ineligible`` with no ``measured`` is never false credit, whatever the
-    report's eligibility says: the core may withhold it on evidence the eligibility doesn't show. A credited one needs an
-    eligible report its levels substantiate, whose safety factor is the strength over the finest level's stress, a
-    verdict that recomputed factor gives, and that factor measured."""
+    report's eligibility says: the core may withhold it on evidence the eligibility doesn't show. A ``pass`` is always
+    false credit, and so is a report with a whole-part ``safety_factor``. A judged one needs an eligible report its
+    levels substantiate, whose regional safety factor is the strength over the finest level's stress, and the verdict
+    that recomputed factor gives: ``fail`` with it measured below 1, else ``unknown`` with ``fea.strength_regional``
+    and no ``measured``."""
     if _row(row) == ("unknown", "fea.strength_ineligible", False):
         return []
+    if row.get("status") == "pass" or "safety_factor" in report:
+        return [(STRENGTH, "whole_part_credited")]
     eligibility = report.get("eligibility") or {}
-    factor = report.get("safety_factor")
+    factor = report.get("regional_safety_factor")
     if eligibility.get("eligible") is not True or not _number(factor):
-        return [(STRENGTH, "credited_without_eligibility")]
+        return [(STRENGTH, "judged_without_eligibility")]
     if not _eligibility_substantiated(report["levels"], eligibility):
         return [("report", "eligibility_unsubstantiated")]
     stress = _stress(report["levels"][-1])
     recomputed = strength_mpa / stress if stress else None
     if recomputed is None or not _close(factor, recomputed):
         return [("report", "safety_factor_misreported")]
+    if recomputed >= 1:
+        regional = _row(row) == ("unknown", "fea.strength_regional", False)
+        return [] if regional else [(STRENGTH, "status_disagrees_with_safety_factor")]
     faults: list[Fault] = []
-    if (row.get("status"), row.get("reason")) != ("fail" if recomputed < 1 else "pass", None):
+    if (row.get("status"), row.get("reason")) != ("fail", None):
         faults.append((STRENGTH, "status_disagrees_with_safety_factor"))
     return faults + _measured_faults(STRENGTH, row.get("measured"), "safety_factor", "dimensionless", factor)
 

@@ -239,7 +239,7 @@ REPORT_REFUSALS = {
         "eligibility": {"eligible": False, "reason": "region_small", "kept_fraction": 0.04},
     },
     "an ineligible stress with no reason": lambda r: {
-        **_without(r, "safety_factor"),
+        **_without(r, "safety_factor", "regional_safety_factor"),
         "eligibility": {"eligible": False, "kept_fraction": 0.04},
     },
     "an eligible stress with a reason": lambda r: {
@@ -310,6 +310,11 @@ UNCONVERGED_REFUSALS = {
     "a safety factor": lambda r: {
         **r,
         "safety_factor": 6.5,
+        "eligibility": {"eligible": True, "kept_fraction": 0.42},
+    },
+    "a regional safety factor": lambda r: {
+        **r,
+        "regional_safety_factor": 6.5,
         "eligibility": {"eligible": True, "kept_fraction": 0.42},
     },
     "a code the report can't have": lambda r: {**r, "code": "fea.material_missing"},

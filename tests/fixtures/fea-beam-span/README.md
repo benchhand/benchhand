@@ -2,12 +2,13 @@
 
 A 160 x 12 x 16 mm beam built in at both ends, with 200 N down on a 4 mm strip across its top face at mid-span (beads
 bhn-mvteh and bhn-vagwp, design-v8.7 §6, C-06): PETG with `e_mpa = 2000`, `nu = 0.35` and `strength_mpa = 40`. It is
-the negative control of the whole-part strength rule. Its largest stress outside the 5 mm zone lies at mid-span, 16 mm
+the negative control of the band rule. Its largest stress outside the 5 mm zone lies at mid-span, 16 mm
 below the load strip and 80 mm from either end, beyond the zone and one coarse element (the first level's 8.06 mm).
 But each built-in end carries a greater moment inside its zone, so that stress isn't the whole beam's. The stress just
-outside each held end's zone is over 80 % of the peak: it rises into the zone. So `fea.strength` is `unknown` with
-`fea.strength_ineligible` (`zone_may_govern`) and no `measured`, and the fixture's requirement, a safety factor of at
-least 2, stays unverified. `fea.stiffness` keeps its converged deflection. `fea-beam-neck` is the positive case.
+outside each held end's zone is over 80 % of the peak: it rises into the zone, which the message names. FEA credits no
+whole-part strength (bead bhn-1n1pz), so `fea.strength` is `unknown` with `fea.strength_regional`, the mid-span
+region's safety factor as `regional_safety_factor`, and no `measured`, and the fixture's requirement, a safety factor
+of at least 2, stays unverified. `fea.stiffness` keeps its converged deflection. `fea-beam-neck` is the positive case.
 
 The solver holds a face in every direction, so a pin and a roller aren't expressible: the beam is built in at both ends
 instead of simply supported. A built-in beam of span L under a central load F has these references:

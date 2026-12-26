@@ -149,7 +149,7 @@ class AnalysisZoneBand(ContractModel):
 
 class StrengthEligibility(ContractModel):
     """
-    Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)
+    Whether the converged stress counts as evidence of the strength of the region outside the exclusion zone, never of the whole part's. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)
     """
 
     model_config = ConfigDict(
@@ -159,7 +159,7 @@ class StrengthEligibility(ContractModel):
     eligible: bool
     reason: StrengthIneligibleReason | None = None
     """
-    region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak
+    region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: no longer written; up to 0.2.0, a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands
     """
     kept_fraction: Annotated[float, Field(ge=0.0, le=1.0)]
     """
@@ -167,13 +167,13 @@ class StrengthEligibility(ContractModel):
     """
     bands: Annotated[list[AnalysisZoneBand] | None, Field(max_length=128, min_length=1)] = None
     """
-    The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them
+    The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them: evidence of whether the stress rises toward a zone, which gates nothing
     """
 
 
 class AnalysisReport(ContractModel):
     """
-    Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed
+    Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed
     """
 
     model_config = ConfigDict(
@@ -222,5 +222,9 @@ class AnalysisReport(ContractModel):
     """
     safety_factor: Annotated[float | None, Field(gt=0.0)] = None
     """
-    The material's strength over the largest von Mises stress outside the exclusion zone: the measured value of `fea.strength`. A ratio, so its unit is dimensionless
+    Deprecated: no longer written. Up to 0.2.0, the material's strength over the largest von Mises stress outside the exclusion zone, credited as the whole part's safety factor. A stress inside a zone is never read, so it is no whole-part figure, and the core credits nothing from it. A ratio, so its unit is dimensionless
+    """
+    regional_safety_factor: Annotated[float | None, Field(gt=0.0)] = None
+    """
+    The material's strength over the largest von Mises stress outside the exclusion zones on the finest level: the safety factor of that region alone, never of the whole part, since a stress inside a zone is never read. Below 1 it shows the part fails; at or above 1 it shows nothing of the whole part. A ratio, so its unit is dimensionless
     """

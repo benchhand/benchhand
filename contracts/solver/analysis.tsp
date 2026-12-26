@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `solver/analysis.schema.json` 0.3.0 adds `regional_safety_factor` and stops crediting the whole part (design-v8.7 §6 Strength eligibility, C-06; bead `bhn-1n1pz`). The solver reads the stress only at the nodes outside the exclusion zones round the held and loaded faces, so a stress raiser inside a zone can govern unseen, and no band or section check over the zones bounds it. `regional_safety_factor` is the material's strength over the largest stress outside the zones on the finest level: the safety factor of that region alone, never of the whole part, set only beside an eligible stress. `safety_factor`, the whole part's, is no longer written, and the core credits nothing from it. An eligible stress is now evidence of the region's strength only, and `zone_may_govern` is no longer written: the bands stay as evidence of whether the stress rises toward a zone and gate nothing. The new field is optional, so the change is additive. Migration note: a report that 0.2.0 accepted still validates; its `safety_factor` gives no credit, so `fea.strength` reads it as `unknown`.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `solver/analysis.schema.json` 0.2.0 gives `StrengthEligibility` the optional `bands` and the reason `zone_may_govern` (design-v8.7 §6 Strength eligibility, C-06; beads `bhn-vagwp` and `bhn-mvteh`). Each `AnalysisZoneBand` is the band just outside the zone round one held or loaded feature on the finest level: the nodes outside the zone within twice `exclude_mm` of the feature's faces and the largest von Mises stress among them. A stress is strength evidence only when every feature's band holds a node and its stress is at most 80 % of the peak; otherwise a zone may carry a greater stress than any node read, and the reason is `zone_may_govern`. A new optional field and a new reason are additive. Migration note: a report that 0.1.0 accepted still validates; one with a safety factor and no bands is no longer credited, so a part cached with it solves again.
@@ -36,10 +42,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Solver.Analysis;
 
-/** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
+/** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
 @summary("AnalysisReport")
 @id("https://benchhand.dev/contracts/solver/analysis.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -56,7 +62,8 @@ namespace Solver.Analysis;
         not: #{
           anyOf: #[
             #{ required: #["displacement_mm"] },
-            #{ required: #["safety_factor"] }
+            #{ required: #["safety_factor"] },
+            #{ required: #["regional_safety_factor"] }
           ],
         },
       },
@@ -67,6 +74,12 @@ namespace Solver.Analysis;
   "dependentSchemas",
   #{
     safety_factor: #{
+      required: #["eligibility"],
+      properties: #{
+        eligibility: #{ properties: #{ eligible: #{ `const`: true } } },
+      },
+    },
+    regional_safety_factor: #{
       required: #["eligibility"],
       properties: #{
         eligibility: #{ properties: #{ eligible: #{ `const`: true } } },
@@ -111,9 +124,13 @@ model AnalysisReport {
   @minValue(0)
   displacement_mm?: float64;
 
-  /** The material's strength over the largest von Mises stress outside the exclusion zone: the measured value of `fea.strength`. A ratio, so its unit is dimensionless */
+  /** Deprecated: no longer written. Up to 0.2.0, the material's strength over the largest von Mises stress outside the exclusion zone, credited as the whole part's safety factor. A stress inside a zone is never read, so it is no whole-part figure, and the core credits nothing from it. A ratio, so its unit is dimensionless */
   @minValueExclusive(0)
   safety_factor?: float64;
+
+  /** The material's strength over the largest von Mises stress outside the exclusion zones on the finest level: the safety factor of that region alone, never of the whole part, since a stress inside a zone is never read. Below 1 it shows the part fails; at or above 1 it shows nothing of the whole part. A ratio, so its unit is dimensionless */
+  @minValueExclusive(0)
+  regional_safety_factor?: float64;
 }
 
 /** converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it */
@@ -188,7 +205,7 @@ model AnalysisLoadCheck {
   resultant_n: Project.Shared.ProjectVec3;
 }
 
-/** Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06) */
+/** Whether the converged stress counts as evidence of the strength of the region outside the exclusion zone, never of the whole part's. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06) */
 @extension(
   "allOf",
   #[
@@ -205,7 +222,7 @@ model AnalysisLoadCheck {
 model StrengthEligibility {
   eligible: boolean;
 
-  /** region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak */
+  /** region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: no longer written; up to 0.2.0, a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands */
   reason?: StrengthIneligibleReason;
 
   /** The share of the nodes outside the zone, from 0 to 1 */
@@ -213,7 +230,7 @@ model StrengthEligibility {
   @maxValue(1)
   kept_fraction: float64;
 
-  /** The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them */
+  /** The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them: evidence of whether the stress rises toward a zone, which gates nothing */
   @minItems(1)
   @maxItems(128)
   bands?: AnalysisZoneBand[];
@@ -282,7 +299,7 @@ model AnalysisZoneBand {
       ],
     },
     displacement_mm: 1.36,
-    safety_factor: 6.5,
+    regional_safety_factor: 6.5,
   }
 );
 
@@ -341,7 +358,7 @@ model AnalysisZoneBand {
   StrengthEligibility,
   #{
     eligible: false,
-    reason: "zone_may_govern",
+    reason: "peak_at_zone_edge",
     kept_fraction: 0.78,
     bands: #[
       #{ feature: "fixed_left", nodes: 410, max_von_mises_mpa: 7.2 },

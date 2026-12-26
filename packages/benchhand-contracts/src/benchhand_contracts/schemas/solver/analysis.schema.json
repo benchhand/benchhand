@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/solver/analysis.schema.json",
   "title": "AnalysisReport",
-  "description": "Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed",
+  "description": "Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -71,7 +71,12 @@
       "minimum": 0
     },
     "safety_factor": {
-      "description": "The material's strength over the largest von Mises stress outside the exclusion zone: the measured value of `fea.strength`. A ratio, so its unit is dimensionless",
+      "description": "Deprecated: no longer written. Up to 0.2.0, the material's strength over the largest von Mises stress outside the exclusion zone, credited as the whole part's safety factor. A stress inside a zone is never read, so it is no whole-part figure, and the core credits nothing from it. A ratio, so its unit is dimensionless",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "regional_safety_factor": {
+      "description": "The material's strength over the largest von Mises stress outside the exclusion zones on the finest level: the safety factor of that region alone, never of the whole part, since a stress inside a zone is never read. Below 1 it shows the part fails; at or above 1 it shows nothing of the whole part. A ratio, so its unit is dimensionless",
       "type": "number",
       "exclusiveMinimum": 0
     }
@@ -120,6 +125,11 @@
               "required": [
                 "safety_factor"
               ]
+            },
+            {
+              "required": [
+                "regional_safety_factor"
+              ]
             }
           ]
         }
@@ -128,6 +138,20 @@
   ],
   "dependentSchemas": {
     "safety_factor": {
+      "required": [
+        "eligibility"
+      ],
+      "properties": {
+        "eligibility": {
+          "properties": {
+            "eligible": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    "regional_safety_factor": {
       "required": [
         "eligibility"
       ],
@@ -214,7 +238,7 @@
         ]
       },
       "displacement_mm": 1.36,
-      "safety_factor": 6.5
+      "regional_safety_factor": 6.5
     },
     {
       "part": "BEAM-0001",
@@ -412,7 +436,7 @@
       ]
     },
     "StrengthEligibility": {
-      "description": "Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)",
+      "description": "Whether the converged stress counts as evidence of the strength of the region outside the exclusion zone, never of the whole part's. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -424,7 +448,7 @@
           "type": "boolean"
         },
         "reason": {
-          "description": "region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands, so the zone round that feature may carry a greater stress than the peak",
+          "description": "region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: no longer written; up to 0.2.0, a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands",
           "$ref": "#/$defs/StrengthIneligibleReason"
         },
         "kept_fraction": {
@@ -434,7 +458,7 @@
           "maximum": 1
         },
         "bands": {
-          "description": "The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them",
+          "description": "The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them: evidence of whether the stress rises toward a zone, which gates nothing",
           "type": "array",
           "minItems": 1,
           "maxItems": 128,
@@ -483,7 +507,7 @@
         },
         {
           "eligible": false,
-          "reason": "zone_may_govern",
+          "reason": "peak_at_zone_edge",
           "kept_fraction": 0.78,
           "bands": [
             {

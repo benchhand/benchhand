@@ -3,13 +3,14 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The infill suggestion of an FDM part, built from lamp-fdm-fea's converged load case (design-v8.8 M6.5c, bead
-bhn-bn3w.9.17).
+bhn-bn3w.9.17; bead bhn-1n1pz).
 
 The kernel is :class:`~kernel.test_build_process.ProcessFake` and the solver
-:class:`~kernel.test_build_fea.FakeSolver`, which answers the three levels of :data:`CONVERGED` with a stress of 5 MPa:
-the plate's solid safety factor is 40 MPa over 5 MPa, 8. Each level's bands show that no zone governs, so that factor
-is the whole part's. Each test reads what the build wrote into the job directory:
-``print/hints.json``, ``report/report.json`` and ``checks.json``."""
+:class:`~kernel.test_build_fea.FakeSolver`, which answers the three levels of :data:`CONVERGED` with a stress of 5 MPa
+outside the zones: the region's safety factor is 40 MPa over 5 MPa, 8. FEA reads no stress inside the zones, so that
+factor is the region's, never the whole part's, and a suggestion scaled from it would be whole-part credit: the build
+gives none. Each test reads what the build wrote into the job directory: ``print/hints.json``,
+``report/report.json`` and ``checks.json``."""
 
 from __future__ import annotations
 
@@ -21,7 +22,6 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.process.fdm.plugin import FdmPlugin
@@ -41,8 +41,8 @@ WEIGHT = (0, 0, -7.85)
 LOADED_GROUP = 3
 """The mesh group of that force: the two held features, ``mount_slots`` and ``mount_counterbores``, come first."""
 BANDS = ((1, 400, 2.0), (2, 300, 1.0), (LOADED_GROUP, 300, 1.0))
-"""Each held and loaded feature's band, well below 80 % of the 5 MPa peak: no zone governs, so the solid's safety
-factor is the whole part's."""
+"""Each held and loaded feature's band, well below 80 % of the 5 MPa peak: the stress rises toward no zone, which
+still shows nothing of the stress inside one."""
 
 
 def _level(
@@ -54,8 +54,10 @@ def _level(
 
 
 CONVERGED = [_level(1.90, 4.90), _level(1.98, 4.95), _level(2.00, 5.00)]
-"""Three levels whose last two differ by 1.0 % in displacement and 1.0 % in stress: converged at level 3, to a safety
-factor of 40 / 5 = 8."""
+"""Three levels whose last two differ by 1.0 % in displacement and 1.0 % in stress: converged at level 3, to a regional
+safety factor of 40 / 5 = 8."""
+EXCEEDED = [_level(1.90, 49.0), _level(1.98, 49.5), _level(2.00, 50.0)]
+"""The same convergence at ten times the stress, 50 MPa outside the zones: a regional safety factor of 0.8."""
 GROWING = [_level(2.0, stress) for stress in (10.0, 12.0, 14.4, 17.3, 20.7)]
 """Five levels whose stress grows by 20 % each: ``fea.not_converged``."""
 LABEL = "suggestion; unvalidated scaling"
@@ -91,63 +93,51 @@ def _row(done: BuildDone) -> dict[str, Any]:
     return _json(done, "print/hints.json")["parts"]["LMP-0001"]
 
 
-def test_a_converged_load_case_gives_the_lowest_infill_that_meets_its_requirement_s_limit(
-    tmp_path: Path,
-) -> None:
-    """REQ-102 asks a safety factor of 2; the solid's is 8, and 40 % gives 8 x 0.4^1.5 = 2.02, 25 % only 1."""
-    project, version = _lamp(tmp_path)
-
-    done = _build(project, version, CONVERGED)
-
-    assert _row(done)["infill_suggestion"] == {
-        "label": LABEL,
-        "outcome": "suggested",
-        "infill_pct": 40,
-        "message": f"LMP-0001: 40 % infill meets the limit of every converged load case ({LABEL})",
-        "cases": [
-            {
-                "load_case": "head",
-                "requirement": "REQ-102",
-                "solid_safety_factor": 8.0,
-                "limit_min": 2.0,
-                "infill_pct": 40,
-            }
-        ],
-    }
-    assert "infill_suggestion" not in _json(done, "print/hints.json")["parts"]["LMP-0004"]
+def _strength(done: BuildDone) -> dict[str, Any]:
+    """The ``fea.strength`` row of LMP-0001's load case in ``checks.json``."""
+    return next(
+        each
+        for each in _json(done, "checks.json")["checks"]
+        if (each["check"], each["subject"]) == ("fea.strength", "LMP-0001/head")
+    )
 
 
 @pytest.mark.parametrize(
-    ("limit", "infill"),
+    "limit",
     [
-        pytest.param("0.5", 25, id="a limit the solid's 15 % misses"),
-        pytest.param("1", 25, id="a limit that 25 % meets exactly"),
-        pytest.param("2", 40, id="REQ-102's own limit"),
-        pytest.param("3", 60, id="a limit past 40 %"),
-        pytest.param("8", 100, id="a limit only the solid meets"),
+        pytest.param(
+            'limit = { min = 2, unit = "dimensionless" }', id="a limit 40 % would meet in the region"
+        ),
+        pytest.param('limit = { min = 8.5, unit = "dimensionless" }', id="a limit past the region's factor"),
     ],
 )
-def test_the_suggestion_follows_the_limit_of_its_requirement(tmp_path: Path, limit: str, infill: int) -> None:
-    project, version = _lamp(tmp_path, f'limit = {{ min = {limit}, unit = "dimensionless" }}')
+def test_a_regional_strength_only_gives_no_suggestion(tmp_path: Path, limit: str) -> None:
+    """The region's factor of 8 is no whole-part figure, so neither "40 % meets the limit" nor "no infill meets the
+    limit" is said: the hints and the report hold no suggestion."""
+    project, version = _lamp(tmp_path, limit)
 
-    suggestion = _row(_build(project, version, CONVERGED))["infill_suggestion"]
+    done = _build(project, version, CONVERGED)
 
-    assert (suggestion["outcome"], suggestion["infill_pct"]) == ("suggested", infill)
+    assert "infill_suggestion" not in _row(done)
+    assert _json(done, "report/report.json")["infill"] == []
+    strength = _strength(done)
+    assert (strength["status"], strength["reason"], strength.get("measured")) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
+    )
+    assert strength["report"]["regional_safety_factor"] == pytest.approx(8.0)
 
 
-def test_a_limit_past_the_solid_s_figure_gives_no_infill_meets_the_limit(tmp_path: Path) -> None:
-    project, version = _lamp(tmp_path, 'limit = { min = 8.5, unit = "dimensionless" }')
+def test_a_failing_regional_safety_factor_fails_the_part_and_gives_no_suggestion(tmp_path: Path) -> None:
+    project, version = _lamp(tmp_path)
 
-    suggestion = _row(_build(project, version, CONVERGED))["infill_suggestion"]
+    done = _build(project, version, EXCEEDED)
 
-    assert suggestion == {
-        "label": LABEL,
-        "outcome": "no infill meets the limit",
-        "message": f"LMP-0001: no infill meets the limit ({LABEL})",
-        "cases": [
-            {"load_case": "head", "requirement": "REQ-102", "solid_safety_factor": 8.0, "limit_min": 8.5}
-        ],
-    }
+    assert "infill_suggestion" not in _row(done)
+    assert _json(done, "report/report.json")["infill"] == []
+    strength = _strength(done)
+    assert (strength["status"], strength["measured"]["value"]) == ("fail", pytest.approx(0.8))
 
 
 def test_an_unconverged_case_gives_no_suggestion(tmp_path: Path) -> None:
@@ -163,54 +153,3 @@ def test_an_unconverged_case_gives_no_suggestion(tmp_path: Path) -> None:
         if (each["check"], each["subject"]) == ("fea.strength", "LMP-0001/head")
     )
     assert (strength["status"], strength["reason"]) == ("unknown", "fea.not_converged")
-
-
-def test_a_zone_that_may_govern_gives_no_suggestion(tmp_path: Path) -> None:
-    """The loaded feature's band carries the peak, so the zone may govern and the whole part gets no strength credit:
-    a suggestion that some infill meets the limit would be that credit, so there is none."""
-    project, version = _lamp(tmp_path)
-    at_the_peak = ((1, 400, 2.0), (2, 300, 1.0), (LOADED_GROUP, 300, 5.0))
-
-    done = _build(project, version, [*CONVERGED[:-1], _level(2.00, 5.00, at_the_peak)])
-
-    assert "infill_suggestion" not in _row(done)
-    assert _json(done, "report/report.json")["infill"] == []
-    strength = next(
-        each
-        for each in _json(done, "checks.json")["checks"]
-        if (each["check"], each["subject"]) == ("fea.strength", "LMP-0001/head")
-    )
-    assert (strength["status"], strength["reason"], strength.get("measured")) == (
-        "unknown",
-        "fea.strength_ineligible",
-        None,
-    )
-    assert strength["report"]["eligibility"]["reason"] == "zone_may_govern"
-
-
-def test_the_report_lists_the_same_suggestion_as_the_hints(tmp_path: Path) -> None:
-    project, version = _lamp(tmp_path)
-
-    done = _build(project, version, CONVERGED)
-
-    assert _json(done, "report/report.json")["infill"] == [
-        {"part": "LMP-0001", "suggestion": _row(done)["infill_suggestion"]}
-    ]
-
-
-def test_checks_json_is_the_same_bytes_with_and_without_the_suggestion_code(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One saved version, built twice: once with the suggestions, once with none. The suggestion reaches the hints and
-    the report only, so ``checks.json`` is byte for byte the same, and its FEA results hold no trace of it."""
-    project, version = _lamp(tmp_path)
-
-    with_suggestion = _build(project, version, CONVERGED)
-    monkeypatch.setattr(build_job, "infill_suggestions", lambda *_: {})
-    without = _build(project, version, CONVERGED)
-
-    assert "infill_suggestion" in _row(with_suggestion)
-    assert "infill_suggestion" not in _row(without)
-    assert (with_suggestion.job.folder / "checks.json").read_bytes() == (
-        without.job.folder / "checks.json"
-    ).read_bytes()

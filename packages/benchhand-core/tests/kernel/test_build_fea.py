@@ -284,24 +284,28 @@ def test_a_load_case_converges_once_both_values_change_by_under_3_percent_and_no
     assert report["convergence"]["displacement_pct"] == pytest.approx(1.0)
 
 
-def test_a_converged_eligible_stress_gives_the_safety_factor_and_fails_below_1_naming_it(
+def test_a_converged_eligible_stress_gives_only_the_regional_safety_factor_and_fails_below_1_naming_it(
     tmp_path: Path,
 ) -> None:
+    """FEA reads no stress inside the zones, so a regional factor of 7 credits nothing for the whole part (bead
+    bhn-1n1pz); one below 1 shows the part fails."""
     project, version = beam(tmp_path)
     strong = built(project, version, FakeSolver(CONVERGING))["fea.strength"]
-    assert strong.measured is not None
-    assert (strong.status.value, strong.measured.quantity, strong.measured.unit.value) == (
-        "pass",
-        "safety_factor",
-        "dimensionless",
-    )
-    assert strong.measured.value == pytest.approx(40 / 5.68)
+    assert (strong.status.value, strong.reason, strong.measured) == ("unknown", "fea.strength_regional", None)
+    report = strong.report or {}
+    assert report["regional_safety_factor"] == pytest.approx(40 / 5.68)
+    assert "safety_factor" not in report
+    assert report["zone"] == {"exclude_mm": 5.0, "features": ["fixed_end", "load_end"]}
 
     weak_project, weak_version = beam(tmp_path / "weak", "e_mpa = 2000\nnu = 0.35\nstrength_mpa = 4\n")
     weak = built(weak_project, weak_version, FakeSolver(CONVERGING))["fea.strength"]
     assert weak.measured is not None
-    assert (weak.status.value, weak.measured.value) == ("fail", pytest.approx(4 / 5.68))
-    assert "safety factor 0.7042" in weak.message
+    assert (weak.status.value, weak.measured.quantity, weak.measured.value) == (
+        "fail",
+        "safety_factor",
+        pytest.approx(4 / 5.68),
+    )
+    assert (weak.report or {})["regional_safety_factor"] == pytest.approx(4 / 5.68)
 
 
 def test_each_measured_value_carries_the_model_s_label(tmp_path: Path) -> None:
@@ -433,14 +437,19 @@ def test_a_converged_stress_that_isn_t_strength_evidence_gives_strength_ineligib
     assert (stiffness.status.value, stiffness.measured.value) == ("pass", 2.0)
 
 
-def test_a_peak_just_beyond_one_coarse_element_from_the_zone_s_edge_is_strength_evidence(
+def test_a_peak_just_beyond_one_coarse_element_from_the_zone_s_edge_is_regional_strength_evidence(
     tmp_path: Path,
 ) -> None:
     project, version = beam(tmp_path)
     edge = 5.0 + DIAGONAL / 20
     levels = [solved(1.98, 5.62, clearance=edge + 0.01), solved(2.0, 5.68, clearance=edge + 0.01)]
     strength = built(project, version, FakeSolver(levels))["fea.strength"]
-    assert (strength.status.value, strength.reason) == ("pass", None)
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
+    )
+    assert (strength.report or {})["eligibility"]["eligible"] is True
     assert (strength.report or {})["eligibility"]["bands"] == [
         {"feature": "fixed_end", "nodes": 400, "max_von_mises_mpa": 2.0},
         {"feature": "load_end", "nodes": 300, "max_von_mises_mpa": 1.0},
@@ -453,56 +462,88 @@ def test_a_peak_just_beyond_one_coarse_element_from_the_zone_s_edge_is_strength_
         ((1, 400, 4.0001), (2, 300, 1.0)),
         ((1, 400, 2.0), (2, 300, 5.0)),
         ((1, 0, None), (2, 300, 1.0)),
-        ((1, 400, None), (2, 300, 1.0)),
         None,
         ((1, 400, 2.0),),
-        ((1, 400, 2.0), (3, 300, 1.0)),
-        ((1, 400, 2.0), (1, 400, 2.0)),
     ],
     ids=[
         "held-band-above-80-percent",
         "loaded-band-at-the-peak",
         "band-with-no-node",
-        "band-with-no-stress",
         "no-bands",
         "a-zone-without-a-band",
-        "a-band-of-another-group",
-        "one-group-twice",
     ],
 )
-def test_a_stress_that_may_rise_into_a_zone_gives_strength_ineligible_and_keeps_the_stiffness(
+def test_the_bands_gate_nothing_so_a_stress_rising_toward_a_zone_still_gives_the_regional_figures(
     tmp_path: Path, bands: tuple[tuple[int, int, float | None], ...] | None
 ) -> None:
-    """The whole part's safety factor needs every zone shown not to govern: each held and loaded feature's band must
-    hold a node, with a stress at most 80 % of the peak, 4 MPa of 5 MPa here."""
+    """The band rule's credit path is gone (bead bhn-1n1pz): whatever the bands just outside the zones show, the
+    region's 5 MPa peak gives its regional factor of 8, and the whole part's strength stays unknown."""
     project, version = beam(tmp_path)
     levels = [solved(1.98, 4.95), solved(2.0, 5.0, bands=bands)]
     found = built(project, version, FakeSolver(levels))
     strength, stiffness = found["fea.strength"], found["fea.stiffness"]
     assert (strength.status.value, strength.reason, strength.measured) == (
         "unknown",
-        "fea.strength_ineligible",
+        "fea.strength_regional",
         None,
     )
     report = strength.report or {}
-    assert report["eligibility"]["reason"] == "zone_may_govern"
+    assert (report["eligibility"]["eligible"], "reason" in report["eligibility"]) == (True, False)
+    assert report["regional_safety_factor"] == pytest.approx(8.0)
     assert "safety_factor" not in report
     assert stiffness.measured is not None
     assert (stiffness.status.value, stiffness.measured.value) == ("pass", 2.0)
 
 
-def test_bands_at_exactly_80_percent_of_the_peak_are_strength_evidence(tmp_path: Path) -> None:
+def test_a_notch_inside_the_held_face_s_zone_gets_no_whole_part_credit_where_every_band_reads_low(
+    tmp_path: Path,
+) -> None:
+    """The review's regression (bead bhn-1n1pz, rev-mvteh): two converged meshes with a 5 mm zone, a 10 MPa peak
+    clear of the zone, bands of 2 and 3 MPa, and a 40 MPa strength, where a notch 2 mm from the held face carries
+    50 MPa that no node read shows. The region's 4.0 is reported as regional, and never credited for the part."""
     project, version = beam(tmp_path)
-    levels = [solved(1.98, 4.95), solved(2.0, 5.0, bands=((1, 400, 4.0), (2, 300, 4.0)))]
+    bands = ((1, 400, 2.0), (2, 300, 3.0))
+    levels = [solved(1.98, 9.9, bands=bands), solved(2.0, 10.0, bands=bands)]
+    found = built(project, version, FakeSolver(levels))
+    strength, stiffness = found["fea.strength"], found["fea.stiffness"]
+    assert (strength.status.value, strength.reason, strength.measured) == (
+        "unknown",
+        "fea.strength_regional",
+        None,
+    )
+    report = strength.report or {}
+    assert "safety_factor" not in report
+    assert report["regional_safety_factor"] == pytest.approx(4.0)
+    assert report["levels"][-1]["max_von_mises_mpa"] == 10.0
+    assert report["zone"] == {"exclude_mm": 5.0, "features": ["fixed_end", "load_end"]}
+    assert stiffness.measured is not None
+    assert (stiffness.status.value, stiffness.measured.value) == ("pass", 2.0)
+
+
+def test_a_regional_stress_above_the_strength_fails_the_part_even_where_it_rises_toward_a_zone(
+    tmp_path: Path,
+) -> None:
+    """A region that fails proves the part fails, whatever the zones hold: a 50 MPa peak outside the zones against
+    40 MPa is a ``fail`` at 0.8, measured, though the held face's band carries 45 MPa."""
+    project, version = beam(tmp_path)
+    bands = ((1, 400, 45.0), (2, 300, 3.0))
+    levels = [solved(1.98, 49.5, bands=bands), solved(2.0, 50.0, bands=bands)]
     strength = built(project, version, FakeSolver(levels))["fea.strength"]
     assert strength.measured is not None
-    assert (strength.status.value, strength.measured.value) == ("pass", pytest.approx(8.0))
-    assert "fixed_end 4 MPa, load_end 4 MPa, against 80% of the peak, 4 MPa" in strength.message
+    assert (strength.status.value, strength.reason, strength.measured.quantity, strength.measured.value) == (
+        "fail",
+        None,
+        "safety_factor",
+        pytest.approx(0.8),
+    )
+    report = strength.report or {}
+    assert (report["eligibility"]["eligible"], report["regional_safety_factor"]) == (True, pytest.approx(0.8))
+    assert "safety_factor" not in report
 
 
-def test_a_report_that_claims_eligibility_without_its_bands_gets_no_strength_credit() -> None:
-    """A part cache entry written before the bands were read holds an eligible report with a safety factor and no
-    bands: judged again, it gives no credit."""
+def test_a_cached_report_with_a_whole_part_safety_factor_gets_no_strength_credit() -> None:
+    """A part cache entry written before bead bhn-1n1pz holds an eligible report with the whole part's safety factor
+    and no regional one: judged again, it credits nothing."""
     report = AnalysisReport.model_validate(
         {
             "part": "BEAM-0001",
@@ -523,7 +564,14 @@ def test_a_report_that_claims_eligibility_without_its_bands_gets_no_strength_cre
             "zone": {"exclude_mm": 5.0, "features": ["fixed_end", "load_end"]},
             "loads": [{"feature": "load_end", "applied_n": [0, 0, -10], "resultant_n": [0, 0, -10]}],
             "reaction_n": [0, 0, 10],
-            "eligibility": {"eligible": True, "kept_fraction": 0.6},
+            "eligibility": {
+                "eligible": True,
+                "kept_fraction": 0.6,
+                "bands": [
+                    {"feature": "fixed_end", "nodes": 400, "max_von_mises_mpa": 2.0},
+                    {"feature": "load_end", "nodes": 300, "max_von_mises_mpa": 1.0},
+                ],
+            },
             "displacement_mm": 2.0,
             "safety_factor": 8.0,
         }
@@ -531,10 +579,9 @@ def test_a_report_that_claims_eligibility_without_its_bands_gets_no_strength_cre
     strength, stiffness = results(report, 40.0)
     assert (strength.status.value, strength.reason, strength.measured) == (
         "unknown",
-        "fea.strength_ineligible",
+        "fea.strength_regional",
         None,
     )
-    assert "(zone_may_govern)" in strength.message
     assert stiffness.status.value == "pass"
 
 
@@ -579,7 +626,7 @@ def test_a_solver_that_solved_with_no_tools_key_is_still_in_the_lock_so_with_no_
     assert isinstance(done, BuildDone), done
     assert solver.solves() == 3
     assert {each.check: each.status.value for each in done.checks if each.subject == SUBJECT} == {
-        "fea.strength": "pass",
+        "fea.strength": "unknown",
         "fea.stiffness": "pass",
     }
     assert not (done.job.folder / "env" / "lock.txt").exists()
@@ -646,9 +693,7 @@ def test_a_changed_strength_mpa_misses_the_cache_and_solves_again(tmp_path: Path
 
     assert [row["state"] for row in later.rows] == ["built"]
     assert again.solves() == 3
-    strength = found["fea.strength"].measured
-    assert strength is not None
-    assert strength.value == pytest.approx(8 / 5.68)
+    assert (found["fea.strength"].report or {})["regional_safety_factor"] == pytest.approx(8 / 5.68)
 
 
 def test_other_solver_tools_miss_the_cache_and_solve_again(tmp_path: Path) -> None:
@@ -717,7 +762,10 @@ def test_a_solve_reply_for_another_load_than_its_request_is_a_load_mismatch_and_
     first, tip = _cached_build(project, version, replayed)
     heavy = {each.check: each for each in first.checks if each.subject == "BEAM-0001/heavy"}
 
-    assert (tip["fea.stiffness"].status.value, tip["fea.strength"].status.value) == ("pass", "pass")
+    assert (tip["fea.stiffness"].status.value, tip["fea.strength"].reason) == (
+        "pass",
+        "fea.strength_regional",
+    )
     _unmeasured(heavy, "fea.load_mismatch")
     assert (heavy["fea.stiffness"].report or {})["status"] == "failed"
     again = FakeSolver([*CONVERGING, *[solved(each, 5.6, applied=(0, 0, -20)) for each in (3.9, 4.0)]])
@@ -984,7 +1032,10 @@ def test_a_case_s_replies_replayed_for_another_case_with_the_same_force_on_anoth
 
     solves = [each[2] for each in replayed.calls if each[0] == "solver/solve"]
     assert (solves[0]["held"], solves[0]["forces"]) == (solves[3]["held"], solves[3]["forces"])
-    assert (tip["fea.stiffness"].status.value, tip["fea.strength"].status.value) == ("pass", "pass")
+    assert (tip["fea.stiffness"].status.value, tip["fea.strength"].reason) == (
+        "pass",
+        "fea.strength_regional",
+    )
     _unmeasured(side, "fea.solver_failed")
     assert replayed.solves() == 4
     again = FakeSolver([*CONVERGING, *CONVERGING], key="tools-1")
