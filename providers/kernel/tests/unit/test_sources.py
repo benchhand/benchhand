@@ -113,6 +113,7 @@ def test_the_worker_fails_a_part_whose_staged_helper_changed_before_any_model_co
     (Path(request["sources"]["root"]) / "lib" / "shade.txt").write_text("edited")
     request |= {
         "kernel": "cadquery",
+        "out_dir": str(tmp_path),
         **{role: str(tmp_path / f"out.{role}") for role in ("step", "glb", "record")},
     }
 

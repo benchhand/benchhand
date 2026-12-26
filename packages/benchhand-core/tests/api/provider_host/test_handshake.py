@@ -195,6 +195,7 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
                 "artifacts",
                 "rich-unfold",
                 "integer-parameters",
+                "step-import",
             ],
         },
         "limits": {"maxMessageBytes": 16777216, "maxInFlight": 16},

@@ -19,7 +19,14 @@ integer; `send_hook` refuses any other `kernel/build` request that holds one (`c
 didn't declare is never sent in its place.
 
 An integer is a JSON integer, which Python reads as `int`. A boolean is not one, though Python's `bool` is an
-`int`: both schemas carry it as a boolean. A vector's items are numbers in both schemas, so they don't count."""
+`int`: both schemas carry it as a boolean. A vector's items are numbers in both schemas, so they don't count.
+
+A part imported as STEP is guarded the same way (schema 2.24.0, bead bhn-jathi; PR #1412 review r1, P0). A kernel
+provider built against 2.22.0 or earlier doesn't know `modelFormat`, and a receiver drops a field its schema doesn't
+define (protocol section 9), so it would take the STEP file for a model.py and run it, or run a saved model.py that
+`step` names by mistake, and pass. So the host sends a part whose `modelFormat` is `step` only to a provider whose
+negotiated features hold `step-import`; any other such part fails with `kernel.provider_outdated`, never sent with
+the field stripped."""
 
 from __future__ import annotations
 
@@ -28,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.negotiation import INTEGER_PARAMETERS
+from benchhand_core.providers.negotiation import INTEGER_PARAMETERS, STEP_IMPORT
 
 if TYPE_CHECKING:
     from benchhand_core.providers.connection import HookRequest
@@ -36,10 +43,13 @@ if TYPE_CHECKING:
 __all__ = [
     "OUTDATED_FIX",
     "PROVIDER_OUTDATED",
+    "STEP_OUTDATED_FIX",
     "integer_parameters",
     "outdated_build_refusal",
-    "outdated_parts",
     "outdated_part_failure",
+    "outdated_parts",
+    "step_outdated_failure",
+    "step_outdated_parts",
 ]
 
 BUILD_HOOK = ("kernel", "build")
@@ -49,6 +59,8 @@ OUTDATED_FIX = (
     f"upgrade the kernel provider to one built for provider protocol schema 2.9.0 or later, which lists "
     f"{INTEGER_PARAMETERS}"
 )
+STEP_FORMAT = "step"
+STEP_OUTDATED_FIX = f"upgrade the kernel provider to one built for provider protocol schema 2.24.0 or later, which lists {STEP_IMPORT}"
 
 
 def integer_parameters(parameters: Mapping[str, Any] | None) -> list[str]:
@@ -79,17 +91,49 @@ def outdated_part_failure(pn: str, names: Iterable[str]) -> ProviderFailure:
     )
 
 
+def step_outdated_parts(parts: Iterable[Mapping[str, Any]], features: frozenset[str]) -> list[str]:
+    """The part number of each part of a ``parts`` stage imported as STEP, its ``modelFormat`` ``step``, when the
+    negotiated ``features`` lack ``step-import``; empty when they hold it."""
+    if STEP_IMPORT in features:
+        return []
+    return [str(part.get("pn")) for part in parts if part.get("modelFormat") == STEP_FORMAT]
+
+
+def step_outdated_failure(pn: str) -> ProviderFailure:
+    """`kernel.provider_outdated` for the part ``pn``, imported as STEP: the provider would drop ``modelFormat`` and
+    take the STEP file for a model, so the part isn't sent."""
+    return ProviderFailure(
+        OUTDATED,
+        code=PROVIDER_OUTDATED,
+        message=f"the kernel provider doesn't list {STEP_IMPORT}, so it would take {pn}'s STEP file for a model.py; "
+        "the part isn't sent",
+        detail={"fix": STEP_OUTDATED_FIX},
+    )
+
+
 def outdated_build_refusal(request: HookRequest, features: frozenset[str]) -> ProviderFailure | None:
-    """`kernel.provider_outdated` for a `kernel/build` ``parts`` request with an integer parameter to a provider
-    whose negotiated ``features`` lack ``integer-parameters``, naming each such part in ``detail.parts``; None for
-    any other request. The request isn't sent, so the call is UNKNOWN."""
+    """`kernel.provider_outdated` for a `kernel/build` ``parts`` request to a provider that can't take one of its
+    parts: one with an integer parameter when its negotiated ``features`` lack ``integer-parameters``, or one
+    imported as STEP when they lack ``step-import``, naming each such part in ``detail.parts``; None for any other
+    request. The request isn't sent, so the call is UNKNOWN."""
     if (request.kind, request.hook_id) != BUILD_HOOK:
         return None
     given = request.params.get("input")
     parts = given.get("parts") if isinstance(given, dict) and given.get("stage") == "parts" else None
     if not isinstance(parts, list):
         return None
-    needs = outdated_parts((part for part in parts if isinstance(part, dict)), features)
+    asked = [part for part in parts if isinstance(part, dict)]
+    imported = step_outdated_parts(asked, features)
+    if imported:
+        named = sinks.cap(", ".join(imported), sinks.EXCERPT_BYTES)
+        return ProviderFailure(
+            OUTDATED,
+            code=PROVIDER_OUTDATED,
+            message=f"the kernel provider doesn't list {STEP_IMPORT}, so it would take the STEP files of {named} "
+            "for models; the request isn't sent",
+            detail={"parts": {pn: [] for pn in imported}, "fix": STEP_OUTDATED_FIX},
+        )
+    needs = outdated_parts(asked, features)
     if not needs:
         return None
     named = sinks.cap(", ".join(needs), sinks.EXCERPT_BYTES)

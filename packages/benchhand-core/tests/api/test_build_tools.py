@@ -1122,6 +1122,40 @@ def test_a_part_with_no_integer_parameter_builds_on_a_provider_without_integer_p
     assert (server.job_dir(job_id) / "receipt.json").is_file()
 
 
+def test_a_part_imported_as_step_is_never_sent_to_a_provider_without_step_import(tmp_path: Path) -> None:
+    """PR #1412 review r1, P0: a kernel provider older than protocol schema 2.24.0 drops the ``modelFormat`` it
+    doesn't know and would take LMP-0009's STEP file for a model.py, and pass. So the part fails with
+    ``kernel.provider_outdated``, whose fix is to upgrade the provider, and the provider gets nothing of it: its
+    folder stays empty and nothing of it is credited. The lamp's modelled parts still go to it, and build. Over 1 s:
+    a provider process."""
+    from kernel.test_build_imported import imported_lamp  # noqa: PLC0415 - not at module level: a server child imports this module without the kernel test helpers
+
+    imported = "LMP-0009"
+    project = imported_lamp(tmp_path, (imported,))
+    server = make_server(
+        tmp_path, project, saved(project.save("a bought part as STEP")).version, wrong="outdated"
+    )
+    try:
+        job_id, kept = _failed_build(server, {"version": server.version})
+    finally:
+        server.close()
+
+    rows = {row["pn"]: row for row in kept["payload"]["parts"]}
+    assert (rows[imported]["state"], rows[imported]["error"]["code"]) == (
+        "failed",
+        "kernel.provider_outdated",
+    )
+    assert "step-import" in rows[imported]["error"]["message"]
+    built = {pn for pn, row in rows.items() if row["state"] == "built"}
+    assert built == {pn for pn in (*MADE, *SCENE) if pn not in (imported, "LMP-0004")}  # LMP-0004: an integer
+    refusals = {
+        each["subject"]: each for each in kept["findings"] if each["code"] == "kernel.provider_outdated"
+    }
+    assert refusals[imported]["action"].startswith("upgrade the kernel provider")
+    assert list((server.job_dir(job_id) / "kernel" / "cadquery" / "parts" / imported).iterdir()) == []
+    assert not (server.job_dir(job_id) / "receipt.json").exists()
+
+
 def test_a_provider_that_lists_integer_parameters_gets_an_integer_parameter_as_an_integer(
     server: Server,
 ) -> None:

@@ -37,12 +37,13 @@ HOST_FEATURES: tuple[str, ...] = (
     "artifacts",
     "rich-unfold",
     "integer-parameters",
+    "step-import",
 )
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
 copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
 `rich-unfold` says the host may send `cad-app/unfold` the K table, DIN 6935 and the check block, and reads the
 output's bend ids, check and readback (`unfold.py`). `integer-parameters` says the host may send a `kernel/build`
-part an integer parameter (`kernel_parameters.py`)."""
+part an integer parameter, and `step-import` a part imported as STEP (`kernel_parameters.py`)."""
 RICH_UNFOLD = "rich-unfold"
 """The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
 that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""
@@ -50,6 +51,10 @@ INTEGER_PARAMETERS = "integer-parameters"
 """The feature a kernel provider lists, required or optional, when it hands its model an integer parameter as an
 integer (provider protocol schema 2.9.0, bead bhn-ni4ib.43): a provider that doesn't list it is sent no part that
 holds one."""
+STEP_IMPORT = "step-import"
+"""The feature a kernel provider lists, required or optional, when it builds a part whose `modelFormat` is `step`
+from its STEP file (provider protocol schema 2.24.0, bead bhn-jathi): a provider that doesn't list it is sent no
+such part, as one that predates `modelFormat` would drop the field and run the file as a model."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 

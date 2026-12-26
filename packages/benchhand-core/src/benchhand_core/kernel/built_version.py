@@ -169,8 +169,8 @@ def _covering(found: BuiltVersion, selector: str, needed: Sequence[str]) -> Buil
 
 
 def _needed(version: CommittedVersion, parts: Sequence[str] | None) -> list[str]:
-    """The parts a call needs geometry of: each part of the version whose ``part.toml`` declares a model, or that
-    doesn't read, so no build could have left it out, of ``parts`` when the call names them."""
+    """The parts a call needs geometry of: each part of the version whose ``part.toml`` declares a model or a STEP
+    file, or that doesn't read, so no build could have left it out, of ``parts`` when the call names them."""
     wanted: Collection[str] | None = None if parts is None else frozenset(parts)
     found = []
     for pn in sorted(version.manifest.parts):
@@ -178,7 +178,7 @@ def _needed(version: CommittedVersion, parts: Sequence[str] | None) -> list[str]
             continue
         loaded = load_committed(version.tree, part_file(pn), PART)
         absent = loaded.model is None and [each.code for each in loaded.findings] == ["record.missing"]
-        if not absent and (loaded.model is None or loaded.model.model is not None):
+        if not absent and (loaded.model is None or (loaded.model.model or loaded.model.step) is not None):
             found.append(pn)
     return found
 

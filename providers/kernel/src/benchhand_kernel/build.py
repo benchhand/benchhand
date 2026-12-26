@@ -12,7 +12,9 @@
 - a failure has an error and no artifact, and its error names the model file and the line, so the envelope's first
   finding can name the part number, file and line (FR-003). A part whose kernel isn't this provider's fails alone with
   ``kernel.kernel_mismatch`` and runs nothing (FR-008); a worker that dies fails the part it was running with
-  ``kernel.worker_died`` (FR-068).
+  ``kernel.worker_died`` (FR-068); a part whose output lies outside ``outDir``, already holds a file or is a file
+  the part reads, its imported STEP among them, fails alone with ``kernel.destination_refused`` and is never
+  dispatched, and its worker asks the same again before it writes (``benchhand_kernel.destinations``).
 
 Each part's printed output and OCCT messages go to the job log under its part number as the part finishes
 (``benchhand_kernel.capture``). The provider writes only under the request's ``outDir`` (FR-055): the pool's scratch
@@ -43,7 +45,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, Coverage, HookParamsBase, HookResultBase, RequestCancelled
 
-from benchhand_kernel import adapters, fonts
+from benchhand_kernel import adapters, destinations, fonts
 from benchhand_kernel.capture import Forwarder
 from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled, request_scratch
 
@@ -111,6 +113,7 @@ def _request(
         "pn": part.pn,
         "name": part.name or part.pn,
         "model": part.model,
+        "model_format": part.model_format.value if part.model_format is not None else "script",
         "kernel": kernel.name.value,
         "kernel_version": kernel.version,
         "step": part.outputs.step,
@@ -118,6 +121,7 @@ def _request(
         "record": part.outputs.record,
         "expected_solids": part.expected_solids,
         "project_root": params.project_root,
+        "out_dir": params.out_dir,
         "manufacture": declared,
         "manufacture_step": part.outputs.manufacture_step,
         "features": part.outputs.features,
@@ -209,24 +213,47 @@ def _coverage(results: Sequence[KernelPartResult]) -> Coverage:
     return Coverage(status=Status.fail, reason=f"{len(failed)} of {len(results)} parts failed: {listed}")
 
 
+def _jobs(
+    parts: Sequence[KernelPartRequest],
+    given: tuple[HookParamsBase, KernelIdentity, _Font],
+    refused: dict[str, KernelPartResult],
+) -> list[PartJob]:
+    """The pool job of each part of ``parts`` whose outputs may be written (``benchhand_kernel.destinations``); each
+    other part goes to ``refused`` with ``kernel.destination_refused``, never dispatched, so nothing of it is written
+    and nothing its request names is removed (PR #1412 review r1, P0)."""
+    params, kernel, font = given
+    jobs: list[PartJob] = []
+    for part in parts:
+        job = PartJob(part.pn, _request(part, params, kernel, font))
+        why = destinations.refusal(job.request)
+        if why is None:
+            jobs.append(job)
+        else:
+            error = {"code": destinations.DESTINATION_REFUSED, "message": why[:4000]}
+            refused[part.pn] = _failed(part.pn, 0.0, error, [])
+    return jobs
+
+
 def serve_parts(
     stage: KernelBuildPartsInput, params: HookParamsBase, ctx: Context, kernel: KernelIdentity
 ) -> HookResultBase:
     """Build the parts of ``stage`` and answer the ``kernel/build`` request."""
     out_dir = Path(params.out_dir)
     mine = [each for each in stage.parts if each.kernel == kernel.name]
+    refused: dict[str, KernelPartResult] = {}
     with request_scratch(out_dir) as scratch:
         font = _Font(stage.font if mine else None, params, scratch)
-        jobs = [PartJob(each.pn, _request(each, params, kernel, font)) for each in mine]
+        jobs = _jobs(mine, (params, kernel, font), refused)
         pool = Pool(out_dir, WORK, workers=stage.workers, on_done=Forwarder(ctx).outcome)
         outcomes = run_pool(pool, jobs, ctx) if jobs else []
-    built = dict(zip((each.pn for each in mine), outcomes, strict=True))
+    built = dict(zip((each.pn for each in jobs), outcomes, strict=True))
     pairs: list[tuple[KernelPartRequest, KernelPartResult]] = []
     for part in stage.parts:
         outcome = built.get(part.pn)
-        pairs.append(
-            (part, _result(outcome, part, out_dir) if outcome is not None else _refused(part, kernel))
+        result = refused.get(part.pn) or (
+            _result(outcome, part, out_dir) if outcome is not None else _refused(part, kernel)
         )
+        pairs.append((part, result))
     results = [result for _, result in pairs]
     output = KernelBuildPartsOutput(stage="parts", kernel=kernel, parts=results)
     return HookResultBase(

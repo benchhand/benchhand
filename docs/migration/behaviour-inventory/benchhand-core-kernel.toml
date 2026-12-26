@@ -56,6 +56,12 @@ bead = "M4.3"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a build of every part attached as builds/<V> or recorded under build-failed/<V>/<ulid>, its large outputs under <C>/large/, and each crash point of the attach (M4.3, bhn-hdcaj.3)"
 
 [[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_imported.py"
+disposition = "port"
+bead = "bhn-jathi"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a version whose parts are imported STEP files, all of them or mixed with modelled ones, is built from each STEP as the saved version lists it, attached with its STEP, print and product outputs, reused only while its STEP holds, and passes no check its kernel didn't measure (design-v8.7 §§2, 9; bhn-jathi)"
+
+[[module]]
 path = "packages/benchhand-core/tests/preview/test_preview_host.py"
 disposition = "port"
 bead = "M5.10"

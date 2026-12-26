@@ -13,7 +13,8 @@ accounts for each part asked, by the reply alone:
 - a part with an integer parameter isn't sent to a kernel provider whose negotiated features lack
   ``integer-parameters``, which would read it as a float: it is failed with ``kernel.provider_outdated``, whose fix
   is to upgrade the provider, and the stage goes out with the stage's other parts, or not at all when none is left
-  (``providers.kernel_parameters``);
+  (``providers.kernel_parameters``); so is a part imported as STEP to a provider whose features lack
+  ``step-import``, which would drop its ``modelFormat`` and take its STEP file for a model;
 - a part the reply lists more than once, or not at all, is ``kernel.reply_invalid``, whatever its rows say;
 - a part whose one row fails is failed with the row's error;
 - the parts whose one row passes have their outputs matched to the verified artifacts by
@@ -57,7 +58,12 @@ from benchhand_core.providers.connection_waiters import STDERR_SETTLE_SECONDS
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import failure_finding
-from benchhand_core.providers.kernel_parameters import outdated_part_failure, outdated_parts
+from benchhand_core.providers.kernel_parameters import (
+    outdated_part_failure,
+    outdated_parts,
+    step_outdated_failure,
+    step_outdated_parts,
+)
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -242,14 +248,14 @@ class HostPartsKernel:
 
 
 def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:
-    """The finding of each part of the wire-form stage ``asked`` that holds an integer parameter the provider's
-    negotiated ``features`` can't take, by its part number; each is taken out of ``asked``, so it isn't sent."""
-    outdated = outdated_parts(asked["parts"], features)
-    asked["parts"] = [part for part in asked["parts"] if part["pn"] not in outdated]
-    return {
-        pn: failure_finding(outdated_part_failure(pn, names), name, "kernel", "build")
-        for pn, names in outdated.items()
-    }
+    """The finding of each part of the wire-form stage ``asked`` the provider's negotiated ``features`` can't take,
+    by its part number: one imported as STEP to a provider without ``step-import``, or one that holds an integer
+    parameter to one without ``integer-parameters``. Each is taken out of ``asked``, so it isn't sent."""
+    failures = {pn: step_outdated_failure(pn) for pn in step_outdated_parts(asked["parts"], features)}
+    for pn, names in outdated_parts(asked["parts"], features).items():
+        failures.setdefault(pn, outdated_part_failure(pn, names))
+    asked["parts"] = [part for part in asked["parts"] if part["pn"] not in failures]
+    return {pn: failure_finding(failure, name, "kernel", "build") for pn, failure in failures.items()}
 
 
 def _failed(name: str, failure: ProviderFailure) -> KernelParts:

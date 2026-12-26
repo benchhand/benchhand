@@ -1105,7 +1105,7 @@ def _store_of(opened: Opened) -> Store | None:
 
 
 def _nothing_to_build(version: str) -> Finding:
-    message = f"the version {version} holds no part with a model to build"
+    message = f"the version {version} holds no part with a model or a STEP file to build"
     return error("build.request_invalid", "parts", message, subject=version)
 
 
@@ -1130,7 +1130,7 @@ def _request_refused(planned: PartStages, call: BuildCall, built: _Rows) -> bool
     refused = False
     for pn in call.parts or ():
         if pn not in staged and pn not in built.rows:
-            message = f"the version {call.version} holds no part {pn} with a model to build"
+            message = f"the version {call.version} holds no part {pn} with a model or a STEP file to build"
             built.fail(pn, PART_UNKNOWN, message)
             refused = True
     if call.kernel is not None:

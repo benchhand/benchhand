@@ -435,3 +435,8 @@ ledger = "bhn-gp6tx.16"
 id = "bhn-v5uvu"
 title = "M2.8 hold cost: log the HEAD.lock hold of a save (BENCHHAND_HOLD_LOG) and measure 20 saves from installed wheels"
 ledger = "bhn-v5uvu"
+
+[[bead]]
+id = "bhn-jathi"
+title = "model.build builds a version whose parts are imported STEP files: staged by digest, written back and measured by the kernel, published, placed and cached"
+ledger = "bhn-jathi"

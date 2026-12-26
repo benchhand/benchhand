@@ -1721,10 +1721,11 @@ One part to build (FR-002, FR-008, FR-025, FR-026)
 |---|---|---|---|
 | `pn` | `KernelPartNumber` | yes |  |
 | `name` | `KernelLabel` | no | Written as the STEP product name, encoded as data (FR-022, FR-029) |
-| `model` | `KernelAbsPath` | yes | The part's model.py |
+| `model` | `KernelAbsPath` | yes | The part's model.py, or the STEP file of an imported part when `modelFormat` is `step` |
+| `modelFormat` | `enum script\|step` | no | What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0) |
 | `modelFrame` | `enum assembly_zero\|part_local` | no | From the part record's model_frame |
 | `kernel` | `KernelName = cadquery\|build123d` | yes | From the model.py inline header; a different value fails the part (FR-008) |
-| `outputs` | `object` | yes | Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) |
+| `outputs` | `object` | yes | Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). A part whose output lies outside `outDir`, already holds a file, is another of its outputs or is a file the part reads fails with kernel.destination_refused before anything of it is read or written (protocol 2.23.0). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) |
 | `manufacture` | `object` | no | The part record's different manufacturing state and its volume tolerance (FR-026) |
 | `expectedSolids` | `integer` | yes | The solid count the record declares, for the read-back (FR-025): an integer of 1 or more |
 | `parameters` | `KernelParameter by key` | no | The part's parameters by the name the model reads, as part.toml's [parameters] holds them, a long form by its value. The model's hooks get exactly these and the bound inputs, never a PARAMS default, so a hook that reads one the request lacks fails the part with parameters.missing; one that no hook reads is a parameters.unused warning (design-v8.7 §2 Parameters). Omitted, the part has none |

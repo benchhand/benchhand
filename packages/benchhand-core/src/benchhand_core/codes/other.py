@@ -33,7 +33,7 @@ CODES: Mapping[str, str] = {
     "jobs.unverifiable": "a job's state can't be verified, so its row stays as written",
     "kernel.artifact_unmatched": "a kernel reply's verified artifacts don't match the outputs the request expected, one for one",
     "kernel.build_job_mismatch": "a build's child job doesn't match its kind's stage, its coordinator's running parent build of this server or its provider, so it isn't started",
-    "kernel.destination_refused": "a kernel request's output destination is outside its fresh request root or shared by two outputs",
+    "kernel.destination_refused": "a kernel request's output destination is outside its fresh request root or shared by two outputs, or, for a part the kernel provider builds, already holds a file or is a file the part reads, such as its imported STEP, so nothing of the part is written and no file it names is removed",
     "kernel.output_alias": "two outputs of a kernel request or build have names that differ only in case, so a case-insensitive volume would keep one",
     "kernel.record_refused": "a part's build record doesn't name the staged outputs it was given, or breaks its contract or bound",
     "kernel.reply_too_large": "a kernel reply advertises an artifact over 1 GiB or artifacts over 4 GiB together, or a staged copy is over 1 GiB",
