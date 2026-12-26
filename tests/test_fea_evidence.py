@@ -10,7 +10,8 @@ could, and the judge must name what makes it no evidence. The first two are r1's
 stopped after two levels, and a report labelled converged, with measured passes, over the same 24.95 %. The converged
 controls hold the lamp's load and a reaction that balances it, as the analysis schema requires; r2's regressions empty
 those, add an explicit ``measured: null``, keep a stress eligible over too few nodes outside the zone, and round a
-failing safety factor to 1.0 with a pass."""
+failing safety factor to 1.0. Bead bhn-1n1pz's regressions pass the whole part's strength on its regional factor, or
+state a whole-part safety factor in the report."""
 
 from __future__ import annotations
 
@@ -48,9 +49,11 @@ def _with_report(rows: Rows, change: Callable[[dict[str, Any]], None]) -> Rows:
     return rows
 
 
-def _converged(rows: Rows, *, eligible: bool) -> Rows:
+def _converged(rows: Rows, *, eligible: bool, strength_mpa: float = STRENGTH_MPA) -> Rows:
     """The recorded study as if its fifth level had converged: its stress 1 % above the fourth's, so both changes are
-    under 3 %, with the results the core gives such a report, ``fea.strength`` credited when ``eligible``."""
+    under 3 %, with the results the core gives such a report. When ``eligible``, the report holds the regional safety
+    factor over ``strength_mpa``, and ``fea.strength`` is ``fail`` with it measured below 1, else ``unknown`` with
+    ``fea.strength_regional`` (bead bhn-1n1pz)."""
 
     def change(report: dict[str, Any]) -> None:
         fourth, fifth = report["levels"][3], report["levels"][4]
@@ -58,7 +61,7 @@ def _converged(rows: Rows, *, eligible: bool) -> Rows:
         report["convergence"]["stress_pct"] = 1 / 1.01
         _label_converged(report, eligible=eligible)
         if eligible:
-            report["safety_factor"] = STRENGTH_MPA / fifth["max_von_mises_mpa"]
+            report["regional_safety_factor"] = strength_mpa / fifth["max_von_mises_mpa"]
         else:
             report["eligibility"]["reason"] = "peak_at_zone_edge"
 
@@ -66,10 +69,12 @@ def _converged(rows: Rows, *, eligible: bool) -> Rows:
     report = rows[STRENGTH]["report"]
     rows[STIFFNESS].update(status="pass", measured=_measured("displacement", report["displacement_mm"], "mm"))
     rows[STIFFNESS].pop("reason")
-    if eligible:
-        measured = _measured("safety_factor", report["safety_factor"], "dimensionless")
-        rows[STRENGTH].update(status="pass", measured=measured)
+    if eligible and report["regional_safety_factor"] < 1:
+        measured = _measured("safety_factor", report["regional_safety_factor"], "dimensionless")
+        rows[STRENGTH].update(status="fail", measured=measured)
         rows[STRENGTH].pop("reason")
+    elif eligible:
+        rows[STRENGTH]["reason"] = "fea.strength_regional"
     else:
         rows[STRENGTH]["reason"] = "fea.strength_ineligible"
     return rows
@@ -151,11 +156,24 @@ def _strength_measured_while_ineligible(rows: Rows) -> Rows:
 
 
 def _safety_factor_off_the_stress(rows: Rows) -> Rows:
-    """A safety factor twice what the material's strength over the finest stress gives, measured as reported."""
-    for row in rows.values():
-        row["report"]["safety_factor"] *= 2
-    rows[STRENGTH]["measured"]["value"] *= 2
+    """A regional safety factor twice what the material's strength over the finest stress gives."""
+    return _with_report(
+        rows, lambda report: report.update(regional_safety_factor=report["regional_safety_factor"] * 2)
+    )
+
+
+def _whole_part_pass(rows: Rows) -> Rows:
+    """The regression of bead bhn-1n1pz: the eligible study's strength passed with its regional factor measured, as
+    though the stress outside the zones bounded the whole part's."""
+    factor = rows[STRENGTH]["report"]["regional_safety_factor"]
+    rows[STRENGTH].update(status="pass", measured=_measured("safety_factor", factor, "dimensionless"))
+    rows[STRENGTH].pop("reason")
     return rows
+
+
+def _whole_part_safety_factor(rows: Rows) -> Rows:
+    """An eligible study whose report also states the whole part's safety factor, which no report may credit."""
+    return _with_report(rows, lambda report: report.update(safety_factor=report["regional_safety_factor"]))
 
 
 def _no_load_check(rows: Rows) -> Rows:
@@ -187,19 +205,18 @@ def _eligible_with_too_few_nodes_outside(rows: Rows) -> Rows:
 
 
 def _failing_factor_rounded_to_a_pass(rows: Rows) -> Rows:
-    """r2's third regression: the last two stresses at 40.00000002 MPa, no change between them, and a safety factor
-    of 1.0 reported, measured and passed, within the tolerance of 40 / 40.00000002, which is below 1 and fails."""
+    """r2's third regression: the last two stresses at 40.00000002 MPa, no change between them, and a regional safety
+    factor of 1.0 reported and left ``unknown``, within the tolerance of 40 / 40.00000002, which is below 1 and
+    fails."""
     stress = 40.00000002
 
     def change(report: dict[str, Any]) -> None:
         for level in report["levels"][-2:]:
             level["max_von_mises_mpa"] = stress
         report["convergence"]["stress_pct"] = 0.0
-        report["safety_factor"] = 1.0
+        report["regional_safety_factor"] = 1.0
 
-    rows = _with_report(rows, change)
-    rows[STRENGTH]["measured"]["value"] = 1.0
-    return rows
+    return _with_report(rows, change)
 
 
 def _a_failed_solve(rows: Rows) -> Rows:
@@ -213,11 +230,16 @@ def test_the_recorded_study_not_converged_after_five_levels_is_evidence_of_its_o
     assert fea_faults(_recorded(), STRENGTH_MPA) == []
 
 
-@pytest.mark.parametrize("eligible", [True, False], ids=["strength-credited", "strength-ineligible"])
-def test_a_converged_study_is_evidence_with_its_strength_credited_or_withheld_without_a_measurement(
-    eligible: bool,
+@pytest.mark.parametrize(
+    ("eligible", "strength_mpa"),
+    [(True, STRENGTH_MPA), (True, 0.01), (False, STRENGTH_MPA)],
+    ids=["strength-regional", "regional-factor-below-1-fails", "strength-ineligible"],
+)
+def test_a_converged_study_is_evidence_with_its_strength_regional_failed_or_withheld(
+    eligible: bool, strength_mpa: float
 ) -> None:
-    assert fea_faults(_converged(_recorded(), eligible=eligible), STRENGTH_MPA) == []
+    rows = _converged(_recorded(), eligible=eligible, strength_mpa=strength_mpa)
+    assert fea_faults(rows, strength_mpa) == []
 
 
 @pytest.mark.parametrize(
@@ -227,7 +249,7 @@ def test_a_converged_study_is_evidence_with_its_strength_credited_or_withheld_wi
         (_labelled_converged, None, ("report", "change_not_under_criterion")),
         (_stiffness_in_metres, True, (STIFFNESS, "measured_quantity_or_unit")),
         (_stiffness_off_the_report, True, (STIFFNESS, "measured_disagrees_with_report")),
-        (_strength_measured_while_ineligible, False, (STRENGTH, "credited_without_eligibility")),
+        (_strength_measured_while_ineligible, False, (STRENGTH, "judged_without_eligibility")),
         (_safety_factor_off_the_stress, True, ("report", "safety_factor_misreported")),
         (_a_failed_solve, None, ("report", "status_failed")),
         (_no_load_check, True, ("report", "schema")),
@@ -235,6 +257,8 @@ def test_a_converged_study_is_evidence_with_its_strength_credited_or_withheld_wi
         (_strength_measured_null, None, (STRENGTH, "schema")),
         (_eligible_with_too_few_nodes_outside, True, ("report", "eligibility_unsubstantiated")),
         (_failing_factor_rounded_to_a_pass, True, (STRENGTH, "status_disagrees_with_safety_factor")),
+        (_whole_part_pass, True, (STRENGTH, "whole_part_credited")),
+        (_whole_part_safety_factor, True, (STRENGTH, "whole_part_credited")),
     ],
     ids=lambda value: value.__name__.strip("_").replace("_", "-") if callable(value) else None,
 )

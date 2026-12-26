@@ -4,14 +4,18 @@
 
 """The infill suggestion of an FDM part (design-v8.8 M6.5c, bead bhn-bn3w.9.17).
 
-For each made FDM part with a converged load case that a requirement's limit judges, the lowest of 15, 25, 40, 60 and
-100 % whose scaled safety factor still meets the limit. The scaled factor is ``fea.strength``'s converged solid figure
+For each made FDM part with a load case whose whole-part strength is credited and that a requirement's limit judges, the lowest of 15, 25, 40, 60 and
+100 % whose scaled safety factor still meets the limit. The scaled factor is ``fea.strength``'s credited solid figure
 times (infill / 100) to the power 1.5, a Gibson-Ashby scaling that is not validated for FDM, so every suggestion is
 labelled so.
 
-- *Converged.* A case counts only when its ``fea.strength`` result holds a ``measured`` safety factor, which only a
-  converged, strength-eligible report sets (:mod:`benchhand_core.checks.fea`). A case with none, whatever the reason,
-  gives no suggestion: it is left out, never read as zero.
+- *Credited.* A case counts only when its ``fea.strength`` result passes with a ``measured`` safety factor: the
+  whole part's strength, credited. Static analysis never gives that (bead bhn-1n1pz): it reads no stress inside the
+  exclusion zones, so it reports only the strength of the region outside them (:mod:`benchhand_core.checks.fea`).
+  So no FEA case gives a suggestion today. A regional figure is left out, not scaled: the infill at which the region
+  meets a limit is only a floor for the whole part, and a suggestion is read as an infill to print at. A failing
+  regional factor, ``fail`` with a ``measured`` value, is left out for the same reason. A case with no credit,
+  whatever the reason, gives no suggestion: it is left out, never read as zero.
 - *Judged.* A case counts only when a requirement of ``quantity = "safety_factor"`` with a ``limit.min`` in a ratio
   unit names its ``fea.strength`` pair in ``verified_by``. Of several, the largest minimum judges.
 - *Part.* The part's infill is the highest of its cases' lowest, so it meets every limit; when any case has none, no
@@ -26,7 +30,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Final
 
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.process.fdm_schema import (
     FdmInfillCase,
     FdmInfillOutcome,
@@ -73,13 +77,13 @@ def lowest(solid: float, limit_min: float) -> int | None:
 
 
 def _solid(results: Sequence[CheckResult], subject: str) -> float | None:
-    """The converged solid safety factor of the case ``subject``: ``fea.strength``'s measured value there, None
-    when the result has none, or it isn't a positive finite safety factor."""
+    """The credited solid safety factor of the case ``subject``: the measured value of a passing ``fea.strength``
+    there, None when the result doesn't pass, has none, or it isn't a positive finite safety factor."""
     for each in results:
         if each.check != _STRENGTH or each.subject != subject:
             continue
         measured = each.measured
-        if measured is None or measured.quantity != _QUANTITY:
+        if each.status is not CheckResultStatus.pass_ or measured is None or measured.quantity != _QUANTITY:
             return None
         return measured.value if math.isfinite(measured.value) and measured.value > 0 else None
     return None

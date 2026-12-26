@@ -1534,6 +1534,10 @@ export interface FlowCheckResult {
    */
   subject: string;
   status: FlowCheckStatus;
+  /**
+   * The finding code the check gave its result, such as fea.strength_regional, as process/check-result holds it; absent when it gave none
+   */
+  reason?: string;
 }
 /**
  * That version's build checks. Absent until a build of it exists

@@ -75,7 +75,7 @@
             ]
           },
           "displacement_mm": 1.36,
-          "safety_factor": 6.5
+          "regional_safety_factor": 6.5
         },
         {
           "part": "BEAM-0001",
@@ -177,7 +177,7 @@
               ]
             },
             "displacement_mm": 1.36,
-            "safety_factor": 6.5
+            "regional_safety_factor": 6.5
           }
         },
         {
@@ -255,7 +255,7 @@
               ]
             },
             "displacement_mm": 1.36,
-            "safety_factor": 6.5,
+            "regional_safety_factor": 6.5,
             "x-conformance-unknown": true
           }
         },
@@ -334,7 +334,7 @@
               ]
             },
             "displacement_mm": 1.36,
-            "safety_factor": 6.5
+            "regional_safety_factor": 6.5
           }
         },
         {
@@ -656,7 +656,7 @@
         },
         {
           "eligible": false,
-          "reason": "zone_may_govern",
+          "reason": "peak_at_zone_edge",
           "kept_fraction": 0.78,
           "bands": [
             {
@@ -735,7 +735,7 @@
           "mutation": "remove-property",
           "pointer": "/eligible",
           "instance": {
-            "reason": "zone_may_govern",
+            "reason": "peak_at_zone_edge",
             "kept_fraction": 0.78,
             "bands": [
               {
@@ -757,7 +757,7 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "eligible": false,
-            "reason": "zone_may_govern",
+            "reason": "peak_at_zone_edge",
             "kept_fraction": 0.78,
             "bands": [
               {
@@ -780,7 +780,7 @@
           "pointer": "/eligible",
           "instance": {
             "eligible": "not-a-boolean",
-            "reason": "zone_may_govern",
+            "reason": "peak_at_zone_edge",
             "kept_fraction": 0.78,
             "bands": [
               {

@@ -28,6 +28,7 @@ A change to the design, a load, a material or an interface makes the earlier cas
 - A load counts as covered only when the forces of the case add up to the load of the use case, in its direction. A reversed, rotated or cancelling force leaves the load uncovered.
 - A static case checks stiffness and, in its stress mode, strength, in the linear range. It proves nothing about fatigue, creep, wear, dynamics, life or physical performance. A material that the record does not tie to the real part and its condition cannot support acceptance.
 - A fast FEA run reports the displacement. One mesh's peak stress does not settle at a support or a load, so a strength claim needs a stress study that converged.
+- Even a converged study gives only regional strength. `fea.strength` reads the stress outside the zones round the held and loaded faces, and a stress raiser inside a zone can govern unseen. So it is never `pass` for the whole part: it is `unknown` with the region's safety factor, or `fail` when the region already fails. Claim whole-part strength only from evidence that covers the zones.
 - A stop's reaction comes from the modeled contact, never from a hand estimate.
 - Report every value with its units. State the assumptions, the mesh and the coverage that each result rests on.
 

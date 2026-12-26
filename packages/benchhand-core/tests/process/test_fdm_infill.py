@@ -103,6 +103,23 @@ def test_an_unconverged_case_is_left_out_and_never_read_as_met() -> None:
     assert _of(requirements, head=None, tip=None) == {}
 
 
+def test_a_failing_regional_safety_factor_is_no_credit_and_gives_no_suggestion() -> None:
+    """FEA credits only the region outside its zones (bead bhn-1n1pz). A regional factor below 1 fails the part,
+    measured, but it is no whole-part figure to scale, so even a limit the scaled 15 % would meet gives none."""
+    requirements = _requirements(_requirement("REQ-102", 0.01, "head"))
+    result = CheckResult.model_validate(
+        {
+            "milestone": "build",
+            "check": "fea.strength",
+            "subject": "LMP-0001/head",
+            "status": "fail",
+            "measured": {"quantity": "safety_factor", "value": 0.8, "unit": "dimensionless"},
+            "message": "LMP-0001/head strength",
+        }
+    )
+    assert suggestions(_parts(), requirements, {"LMP-0001": [result]}) == {}
+
+
 def test_the_largest_minimum_of_the_requirements_that_verify_a_case_judges_it() -> None:
     requirements = _requirements(_requirement("REQ-102", 1, "head"), _requirement("REQ-104", 3, "head"))
 
