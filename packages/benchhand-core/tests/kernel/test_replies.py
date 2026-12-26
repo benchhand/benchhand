@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from benchhand_contracts.checked import ContractRefusal
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.replies import Answer, answer_export, answer_inspect
@@ -123,13 +122,19 @@ def test_an_output_that_breaks_the_hook_s_contract_is_reply_invalid_and_no_outpu
     assert result.findings[0].subject == SUBJECT
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ContractRefusal,
-    reason="bug: a reason that is only a code leaves an empty message, which the finding contract refuses, so the "
-    "tool raises instead of answering (bead bhn-tw6t2, found by the gap-9 tests)",
-)
-def test_a_reason_that_is_only_a_code_is_still_an_error_finding() -> None:
-    answer = answer_export(_reply("fail", "kernel.mesh_broken: ", {}), SUBJECT)
+@pytest.mark.parametrize("reason", ["kernel.mesh_broken: ", "kernel.mesh_broken:  \n"])
+@pytest.mark.parametrize("coverage", ["fail", "unknown"])
+@pytest.mark.parametrize("kind", ["export", "inspect"])
+def test_a_reason_that_is_only_a_code_is_still_an_error_finding(
+    kind: str, coverage: str, reason: str
+) -> None:
+    """Bead bhn-ikjej: a reason that names only a code is still one error finding with that code and a message
+    naming it, never a refusal of the finding contract."""
+    reply = _reply(coverage, reason, {"coverage": {"status": coverage}})
 
-    assert _only(answer)[0] == "kernel.mesh_broken"
+    answer = answer_export(reply, SUBJECT) if kind == "export" else answer_inspect(reply, SUBJECT, "measure")
+
+    assert answer.output is None
+    (finding,) = answer.findings
+    assert (finding.code, finding.severity) == ("kernel.mesh_broken", Severity.error)
+    assert finding.message
