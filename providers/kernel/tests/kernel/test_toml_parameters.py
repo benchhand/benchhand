@@ -98,7 +98,7 @@ def test_the_engraved_base_builds_from_toml_alone_and_its_engraving_changes_its_
     part.toml holds; the font is its bound ``[inputs]`` entry."""
     built = [
         _build(_lamp(tmp_path, name, *change), tmp_path / f"{name}-run", {BASE})[0]
-        for name, change in (("saved", ()), ("changed", ('engraving = "LMP"', 'engraving = "LMPX"')))
+        for name, change in (("saved", ()), ("changed", ('engraving = "LP"', 'engraving = "LPX"')))
     ]
 
     assert [result.parts[0]["status"] for result in built] == ["pass", "pass"], [r.parts for r in built]

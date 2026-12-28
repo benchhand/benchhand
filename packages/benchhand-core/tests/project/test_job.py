@@ -105,7 +105,7 @@ def test_after_the_save_the_working_file_the_font_and_the_live_machine_change_an
 ) -> None:
     project, version, commit = lamp
     base = project.folder / BASE / "part.toml"
-    base.write_text(base.read_text().replace('engraving = "LMP"', 'engraving = "XYZ"'))
+    base.write_text(base.read_text().replace('engraving = "LP"', 'engraving = "XYZ"'))
     (project.folder / FONT).write_bytes(b"not the saved font")
     (project.library / "machines.toml").write_bytes(
         H2D_TOML.replace(b"nozzle_mm = [0.4]", b"nozzle_mm = [0.6]")
@@ -115,7 +115,7 @@ def test_after_the_save_the_working_file_the_font_and_the_live_machine_change_an
 
     for path in (f"{BASE}/part.toml", FONT, MACHINE):
         assert (job.source / path).read_bytes() == _blob(project, commit, path), path
-    assert b'engraving = "LMP"' in (job.source / BASE / "part.toml").read_bytes()
+    assert b'engraving = "LP"' in (job.source / BASE / "part.toml").read_bytes()
     assert (project.folder / FONT).read_bytes() != (job.source / FONT).read_bytes()
     assert b'"nozzle_mm":[0.4]' in (job.source / MACHINE).read_bytes()
     assert (job.version, job.version_commit, job.folder.parent) == (version, commit, project.folder / JOBS)
@@ -226,7 +226,7 @@ def test_a_part_without_text_size_is_requested_without_it(tmp_path: Path) -> Non
     parameters = _request(part_stages(source, _inputs(source), tmp_path / "out"), "LMP-0001")["parameters"]
 
     assert "text_size" not in parameters
-    assert parameters["engraving"] == "LMP"
+    assert parameters["engraving"] == "LP"
 
 
 def test_the_shade_s_integer_parameter_is_requested_as_an_integer_and_its_floats_as_floats(
