@@ -18,9 +18,11 @@ recomputed (:func:`~benchhand_core.release.view.prepare`):
 
 Then approve writes ``approval.json`` and the ``manifest.json`` it derives from it and the build, both RFC 8785
 bytes, into one commit whose parent is the build commit: B1, then ``<P>/release-pending/<semver>`` is created, or
-moved by matching update from an earlier pending approval, then B2. ``manifest.json`` lists each waiver with its
+moved by matching update from an earlier pending approval, then B2. The pause point ``release.recorded``, after the
+commit and before the ref, serves the kill test of the release kill table's first row (bead bhn-hdcaj.6). ``manifest.json`` lists each waiver with its
 (check, subject) and reason, and each release result with its reading, ``pass`` or ``waived``, so a waived unknown
-never reads as measured. Nothing here composes the zip or tags the release (M4.6).
+never reads as measured. Composing the zip and tagging the release are ``release.compose``'s
+(:mod:`~benchhand_core.release.compose`).
 
 The approval records the user's attestation and catches an omitted field or an agent that approves on the user's
 behalf without their words. Identical calls give identical records but for ``at``; it is not a security control
@@ -52,6 +54,7 @@ from benchhand_contracts.models.store.release_manifest_schema import ApprovedRes
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.open import Opened, handle_site
+from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import RefMovedError, RefSyncError, create_ref, update_ref
 from benchhand_core.project.store import Store
 from benchhand_core.record.finding import error
@@ -285,6 +288,7 @@ def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approve
     manifest_bytes = _bytes(manifest)
     files = {APPROVAL_FILE: _bytes(stored), MANIFEST_FILE: manifest_bytes}
     commit, written = _commit(store.repo, files, prepared.pinned.build.commit, view.version)
+    pause("release.recorded")  # the records are written and no ref names them: the kill table's first row
     name = pending_ref(opened.project_id, view.version)
     _store_pending(store, name, commit, written)
     return Approved(view.version, name, commit, hashlib.sha256(manifest_bytes).hexdigest(), stored)

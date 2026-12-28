@@ -108,3 +108,15 @@ path = "packages/benchhand-core/tests/kernel/test_model_diff.py"
 disposition = "port"
 bead = "M4.4"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: model.diff from builds/<V>, with part coverage held to the pinned manifest, staged selectors refused and only exact unchanged pairs credited (M4.4, bhn-hdcaj.4)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release_compose.py"
+disposition = "port"
+bead = "M4.6"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: release.compose writes the deterministic zip a recipient extracts with every entry and link, the same entries and manifest from a second clone or with the cache gone, release.missing_output naming a removed large output, and a large output composed in a linked worktree (M4.6, bhn-hdcaj.6)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release_tag.py"
+disposition = "port"
+bead = "M4.6"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: each row of the release kill table killed and reopened, an older zip left untagged, a zip name holding other bytes left as it is, and a signing git past its bound leaving the pending release for a signed rerun (M4.6, bhn-hdcaj.6)"

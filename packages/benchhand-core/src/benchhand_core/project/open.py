@@ -118,7 +118,7 @@ from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.store import Store
 from benchhand_core.project.ulid import is_project_id
-from benchhand_core.release.pending import interrupted_releases
+from benchhand_core.release.pending import settle_releases
 from benchhand_core.storage.lock import (
     StorageBusyError,
     hold_existing_store_lock,
@@ -865,7 +865,7 @@ def _open_locked(
             _remove_stale_jobs(examined.folder, pinned)
     _record_location(store, state, examined.project_path, where)
     queued = build_queue(store.repo, project_id, examined.project_path)
-    releases = interrupted_releases(store.repo, project_id, examined.project_path)
+    releases = settle_releases(store, project_id, examined.project_path)
     return Opened(
         examined.folder,
         project_id,

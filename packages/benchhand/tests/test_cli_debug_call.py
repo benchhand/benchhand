@@ -71,6 +71,7 @@ SURFACE_NAMES = [
     "record.write_decision",
     "record.write_exploration",
     "release.approve",
+    "release.compose",
     "release.prepare",
     "result.retrieve",
     "sdk.describe",
