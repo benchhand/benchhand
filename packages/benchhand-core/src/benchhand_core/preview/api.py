@@ -121,7 +121,9 @@ def _segments(path: str) -> list[str]:
     try:
         return [unquote(each, errors="strict") for each in path.removeprefix(API_PREFIX).split("/")]
     except UnicodeDecodeError:
-        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the path isn't UTF-8 once decoded") from None
+        raise ApiError.api_refusal(
+            HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the path isn't UTF-8 once decoded"
+        ) from None
 
 
 def _asked_version(query: str) -> str | None:
@@ -129,9 +131,13 @@ def _asked_version(query: str) -> str | None:
     try:
         arguments = parse_qs(query, keep_blank_values=True, strict_parsing=bool(query), errors="strict")
     except UnicodeDecodeError:
-        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't UTF-8 once decoded") from None
+        raise ApiError.api_refusal(
+            HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't UTF-8 once decoded"
+        ) from None
     except ValueError:
-        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't name=value pairs") from None
+        raise ApiError.api_refusal(
+            HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't name=value pairs"
+        ) from None
     if set(arguments) - {"version"} or len(arguments.get("version", ())) > 1:
         message = "the read API takes one argument, version, once"
         raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, message)

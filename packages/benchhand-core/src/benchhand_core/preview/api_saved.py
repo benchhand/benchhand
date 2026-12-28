@@ -70,7 +70,9 @@ def open_saved(kept: KeptBuilds, name: str | None) -> Saved:
         raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, "the project has no saved version")
     tag = tags[0] if name is None else next((each for each in tags if each.version == name), None)
     if tag is None or tag.commit is None:
-        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, f"the project saved no version {name}", name)
+        raise ApiError.api_refusal(
+            HTTPStatus.NOT_FOUND, NOT_FOUND, f"the project saved no version {name}", name
+        )
     return _read(kept, store, tag, tag.commit)
 
 
@@ -86,7 +88,9 @@ def _read(kept: KeptBuilds, store: Store, tag: VersionTag, commit: pygit2.Oid) -
             tree = store.repo[tree[prefix].id].peel(pygit2.Tree)
     except (KeyError, ValueError, pygit2.GitError):
         message = f"the tree of version {tag.version} holds no project folder"
-        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version) from None
+        raise ApiError.api_refusal(
+            HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version
+        ) from None
     return Saved(store, kept.opened.project_id, tag, commit, manifest, tree)
 
 

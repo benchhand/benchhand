@@ -58,7 +58,9 @@ def failed(loaded: Loaded[Any]) -> ApiError:
 
 
 def _unreadable(path: str) -> Finding:
-    return ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, f"{path} can't be read").findings[0]
+    return ApiError.api_refusal(
+        HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, f"{path} can't be read"
+    ).findings[0]
 
 
 def optional_file[T](loaded: Loaded[T]) -> T | None:
@@ -94,7 +96,9 @@ def parts_index(saved: Saved) -> Reply:
 def part(saved: Saved, pn: str) -> Reply:
     """``GET /api/parts/<PN>``: the part's ``part.toml`` and its entity documents."""
     if _PART_NUMBER.fullmatch(pn) is None or pn not in saved.manifest.parts:
-        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, f"version {saved.version} holds no part {pn}", pn)
+        raise ApiError.api_refusal(
+            HTTPStatus.NOT_FOUND, NOT_FOUND, f"version {saved.version} holds no part {pn}", pn
+        )
     loaded = load_committed(saved.tree, part_file(pn), PART)
     if loaded.model is None:
         raise failed(loaded)
