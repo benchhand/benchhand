@@ -35,8 +35,8 @@ never on prose:
 5. in every build: each built FDM part's `fdm.print_readback` passes, or is `unknown` with `readback.oracle_missing`
    on a host without lib3mf; a part the caller names for that build (`check_m3`'s `not_compared`) is `unknown` with
    `readback.not_compared` where lib3mf reads its files, as the readback can't bound its mesh (bhn-iradr); a reused
-   part's `fdm.*` results are `unknown` with `check.not_run` or
-   `not_applicable`, as its plugin isn't run (bhn-lykus); each joint's `joint_sweep` gives one result per side, a
+   part's `fdm.*` results are those of build A, which stored it, status and reason (bhn-lykus: its checks run again
+   over its entry's measurements and print files); each joint's `joint_sweep` gives one result per side, a
    fixed one `not_applicable`, and a pass only with its measured travel; each load case's `fea.strength` is never
    `pass`, and with no gmsh and ccx on the host both `fea.*` results are `unknown` with `fea.solver_missing`, else
    they are evidence of their outcome (tests/_fea_evidence.py); a project with no load case gives each `fea.*` its flow
@@ -358,7 +358,7 @@ def check_m3(run: M3Run, not_compared: Mapping[str, frozenset[str]] | None = Non
     for name in BUILDS:
         build = run.builds[name]
         _check_job(run, build)
-        _check_readback(run, build, (not_compared or {}).get(name, frozenset()))
+        _check_readback(run, build, (not_compared or {}).get(name, frozenset()), run.builds[BUILDS[0]])
         _check_sweep(run, build)
         _check_analysis(run, build)
         assert build.results("cad.document")["project"]["status"] != "pass"
@@ -449,11 +449,11 @@ def check_reused_artifacts(first: Build, later: Build) -> None:
             assert (given[role]["sha256"], given[role]["size"]) == (each["sha256"], each["size"]), (pn, role)
 
 
-def _check_readback(run: M3Run, build: Build, not_compared: frozenset[str]) -> None:
+def _check_readback(run: M3Run, build: Build, not_compared: frozenset[str], first: Build) -> None:
     """Step 5: each built FDM part's print files read back; one in ``not_compared`` is ``unknown`` with
-    ``readback.not_compared`` where lib3mf reads them. A part reused from the part cache isn't run through its
-    plugin yet (bhn-lykus): each of its `fdm.*` results is `unknown` with `check.not_run`, or `not_applicable`, never a
-    pass or a fail."""
+    ``readback.not_compared`` where lib3mf reads them. A part reused from the part cache runs its plugin's checks again
+    over the measurements and print files of its entry (bhn-lykus): each of its `fdm.*` results has the status and
+    reason it had in ``first``, the build that stored it."""
     found = build.results("fdm.print_readback")
     fdm = sorted(pn for pn, process in run.facts.made.items() if process == "fdm")
     assert sorted(found) == fdm, found
@@ -467,12 +467,11 @@ def _check_readback(run: M3Run, build: Build, not_compared: frozenset[str]) -> N
         )
         assert (row["status"], row.get("reason")) == wanted, (pn, row)
         assert sorted(row["report"]["files"]) == list(PRINT_FILES), (pn, row["report"])
+    stored = {(row["check"], row["subject"]): row for row in first.checks}
     for row in build.checks:
         if row["check"].startswith("fdm.") and row["subject"] in reused:
-            assert row["status"] == "not_applicable" or (row["status"], row.get("reason")) == (
-                "unknown",
-                "check.not_run",
-            ), row
+            made = stored[(row["check"], row["subject"])]
+            assert (row["status"], row.get("reason")) == (made["status"], made.get("reason")), (row, made)
 
 
 def _check_sweep(run: M3Run, build: Build) -> None:
