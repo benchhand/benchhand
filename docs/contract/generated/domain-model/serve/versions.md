@@ -37,6 +37,7 @@ One saved version, as version.list lists it, with summary, the first line of its
 |---|---|---|---|
 | `version` | `ManifestSemver` | yes |  |
 | `tag` | `TagName` | yes |  |
+| `tag_object` | `ObjectId` | yes |  |
 | `version_commit` | `ObjectId` | yes |  |
 | `previous` | `ManifestSemver or null` | yes |  |
 | `message` | `string` | yes |  |

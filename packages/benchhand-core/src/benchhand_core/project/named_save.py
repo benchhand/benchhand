@@ -208,6 +208,7 @@ from benchhand_core.project.versions import (
     overlapping,
     project_versions,
     saved_versions,
+    tombstoned,
     tree_prefix,
 )
 from benchhand_core.record.finding import error, warning
@@ -495,7 +496,7 @@ class _Save:
                 stored.reply, self.settled
             )
         if records:
-            stale = _result_stale(records[0].tag, records[0].tag_object, self._target(records[0].tag))
+            stale = _result_stale(records[0].tag, records[0].tag_object, self._now(records[0].tag))
             return SaveStopped(stale, self.settled)
         if isinstance(stored, Finding):
             return SaveStopped(stored, self.settled)
@@ -531,7 +532,7 @@ class _Save:
             except RefSyncError as sync_error:
                 failed = sync_error
         if not self._names(tag, tag_object):
-            return SaveStopped(_result_stale(tag, tag_object, self._target(tag)), self.settled)
+            return SaveStopped(_result_stale(tag, tag_object, self._now(tag)), self.settled)
         if failed is not None:
             return SaveStopped(_sync_failed(failed, published=True), self.settled, published=True)
         return None
@@ -548,9 +549,22 @@ class _Save:
             return None
         return target if isinstance(target, pygit2.Oid) else None
 
+    def _now(self, tag: str) -> pygit2.Oid | str | None:
+        """What the ref of ``tag`` holds now, for ``save.result_stale``: the object, ``"deleted"`` when a tombstone
+        holds it, or None when it is gone."""
+        target = self._target(tag)
+        return (
+            "deleted"
+            if target is not None and tombstoned(self.repo, self.site.project_id, target)
+            else target
+        )
+
     def _names(self, tag: str, tag_object: str) -> bool:
-        """Whether the ref of ``tag`` names ``tag_object`` now."""
-        return self._target(tag) == pygit2.Oid(hex=tag_object)
+        """Whether the ref of ``tag`` names ``tag_object`` now, and no tombstone holds it: a version deleted since,
+        whose tag is still there until the open settles it, is no evidence that this save published a version
+        every reader lists (design-v8.7 §5 Delete)."""
+        oid = pygit2.Oid(hex=tag_object)
+        return self._target(tag) == oid and not tombstoned(self.repo, self.site.project_id, oid)
 
     def _stored(self) -> SaveResultRecord | Finding | None:
         """The stored result of this ``op_id``: this worktree's, or one another worktree's settlement wrote."""
@@ -1177,8 +1191,13 @@ def _overlap(clash: str, tag: str) -> Finding:
     return error(TAG_PREFIX_CONFLICT, PROJECT, message, subject=clash)
 
 
-def _result_stale(tag: str, tag_object: str, target: pygit2.Oid | None) -> Finding:
-    now = "its ref is gone" if target is None else f"its ref names {target} now"
+def _result_stale(tag: str, tag_object: str, target: pygit2.Oid | str | None) -> Finding:
+    if target is None:
+        now = "its ref is gone"
+    elif target == "deleted":
+        now = "a tombstone holds that tag object, so the version is deleted"
+    else:
+        now = f"its ref names {target} now"
     message = (
         f"this op_id's save recorded {tag} as the tag object {tag_object}, and {now}: the tag was made again or "
         "deleted since, so nothing shows this op_id's save published the tag there and no version is credited to "

@@ -9,3 +9,4 @@ import "./approve.tsp";
 import "./compose.tsp";
 import "./prepare.tsp";
 import "./view.tsp";
+import "./withdraw.tsp";

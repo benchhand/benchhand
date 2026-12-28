@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.list.output.schema.json",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
-    "version": "0.1.1"
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1462,12 +1462,13 @@
       }
     },
     "version.list.ListedVersion": {
-      "description": "One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version",
+      "description": "One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "version",
         "tag",
+        "tag_object",
         "version_commit",
         "previous",
         "message",
@@ -1480,6 +1481,9 @@
         },
         "tag": {
           "$ref": "#/$defs/store.pending-save.TagName"
+        },
+        "tag_object": {
+          "$ref": "#/$defs/store.intent.ObjectId"
         },
         "version_commit": {
           "$ref": "#/$defs/store.intent.ObjectId"
@@ -1542,6 +1546,7 @@
             {
               "version": "0.1.0",
               "tag": "v0.1.0",
+              "tag_object": "1111111111111111111111111111111111111111",
               "version_commit": "2222222222222222222222222222222222222222",
               "previous": null,
               "message": "The first lamp",
@@ -1551,6 +1556,7 @@
             {
               "version": "0.1.1",
               "tag": "v0.1.1",
+              "tag_object": "3333333333333333333333333333333333333333",
               "version_commit": "4444444444444444444444444444444444444444",
               "previous": "0.1.0",
               "message": "Raise the knuckle radius to 9.5 mm",
