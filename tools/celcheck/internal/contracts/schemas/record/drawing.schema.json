@@ -3,7 +3,7 @@
   "$id": "https://benchhand.dev/contracts/record/drawing.schema.json",
   "title": "Drawing intent definitions shared by the product, part and interface records",
   "description": "A library of definitions, with no document of its own: the drawing intent that the product, part and interface records state, such as sheets, views, tolerances and tolerance policies, dimension requests, fits and threads.",
-  "x-version": "2.0.0",
+  "x-version": "2.1.0",
   "examples": [
     {
       "fit": "5 H7/p6",
@@ -730,6 +730,20 @@
         },
         "reference": {
           "type": "boolean"
+        },
+        "count": {
+          "description": "radius: true states the equal radii of the two or more features listed once, with their number, as 2x R3; each feature must measure that radius",
+          "type": "boolean"
+        },
+        "centre": {
+          "description": "radius: the two plane datums the arc's centre is located from, one coordinate from each, drawn as dimensions to its centre; for an arc whose centre no tangent face fixes",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/datum_label"
+          }
         }
       }
     },

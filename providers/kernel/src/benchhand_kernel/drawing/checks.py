@@ -19,7 +19,9 @@ features are, and the painted list decides whether it is there and attached.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
   radius a leader that ends with its arrow where a view draws the feature's circle and sees the feature's own rim at
-  that tip (not another feature's rim on the same circle) and a shoulder under its value;
+  that tip (not another feature's rim on the same circle) and a shoulder under its value; a radius with ``count``
+  reads its number of features, as 2x R3, and a radius with ``centre`` has each coordinate of its arc's centre from
+  its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
   stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
@@ -33,7 +35,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
-from benchhand_kernel.drawing.annotations import ToleranceFrame
+from benchhand_kernel.drawing.annotations import ToleranceFrame, centre_id, centred
 from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
@@ -357,7 +359,9 @@ def _boxed(sheet: Sheet, owner: str, value: Text) -> bool:
 
 
 def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> str | None:
-    measured = next(d for d in sheet.model.dimensions if d.id == request_id)
+    measured = next((d for d in sheet.model.dimensions if d.id == request_id), None)
+    if measured is None:
+        return "the annotation model holds no such dimension"
     values = _owned(sheet.annotations, request_id, Text, "value")
     if [t.text for t in values] != [measured.text]:
         texts = [t.text for t in values]
@@ -376,12 +380,26 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
     return None
 
 
+def _requested(sheet: Sheet) -> list[tuple[str, tuple[str, ...]]]:
+    """Each dimension the record asks for, by id with its features: every ``[drawing]`` dimension, and for a radius
+    with ``centre`` each coordinate of its arc's centre, from the datum's plane to the arc."""
+    declared = {label: datum.feature for label, datum in (sheet.record.datum_features or {}).items()}
+    requested = []
+    for request in sheet.record.dimensions or ():
+        requested.append((request.id, tuple(request.features)))
+        requested += [
+            (centre_id(request.id, label), (declared[label], request.features[0]))
+            for label in request.centre or ()
+        ]
+    return requested
+
+
 def _dimension_findings(sheet: Sheet) -> list[Finding]:
     findings = []
-    for request in sheet.record.dimensions or ():
-        missing = _one_dimension(sheet, request.id, request.features)
+    for request_id, features in _requested(sheet):
+        missing = _one_dimension(sheet, request_id, features)
         if missing is not None:
-            findings.append(Finding(CHARACTERISTIC_MISSING, f"dimension {request.id}: {missing}"))
+            findings.append(Finding(CHARACTERISTIC_MISSING, f"dimension {request_id}: {missing}"))
     return findings
 
 
@@ -515,10 +533,10 @@ def _datum_findings(sheet: Sheet) -> list[Finding]:
 
 
 def _centre_findings(sheet: Sheet) -> list[Finding]:
-    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view that holds it
-    (a detail view holds the features inside its circle), stroke for stroke."""
-    sized = {d.features[0] for d in sheet.model.dimensions if d.operation == "diameter"}
-    sized |= {f.feature for f in sheet.model.frames}
+    """The centre lines of each feature of size, an axis with a diameter or a frame, and of each arc whose centre a
+    radius locates, in every view that holds it (a detail view holds the features inside its circle), stroke for
+    stroke."""
+    sized = centred(sheet.model)
     painted = {repr(item(p)) for p in sheet.annotations if p.role == "centre"}
     findings = []
     for name in sorted(sized):

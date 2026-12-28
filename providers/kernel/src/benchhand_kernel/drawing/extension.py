@@ -37,13 +37,15 @@ def _dot(a: Point, b: Point) -> float:
 
 
 def on_view(point: Point, radius: float, view: View) -> bool:
-    """Whether ``point`` lies on an edge of ``view``, or, with a radius, is the centre of one of its circles."""
+    """Whether ``point`` lies on an edge of ``view``, or, with a radius, is the centre of one of its circles or of an
+    arc it draws, such as a groove's whose centre a radius locates."""
     if radius == 0:
         return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in (*view.visible, *view.hidden))
-    return any(
+    circle = any(
         (point - centre).length() <= ON_GEOMETRY_MM and abs(r - radius) <= ON_GEOMETRY_MM
         for centre, r in view.circles
     )
+    return circle or any(_along_circle(s, point, radius) for s in view.visible)
 
 
 def _meets(extension: Segment, dimension_line: Segment) -> bool:

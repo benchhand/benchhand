@@ -542,6 +542,17 @@ export interface DimensionRequest {
       };
   presentation?: "auto" | "visible" | "section" | "detail";
   reference?: boolean;
+  /**
+   * radius: true states the equal radii of the two or more features listed once, with their number, as 2x R3; each feature must measure that radius
+   */
+  count?: boolean;
+  /**
+   * radius: the two plane datums the arc's centre is located from, one coordinate from each, drawn as dimensions to its centre; for an arc whose centre no tangent face fixes
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  centre?: [string, string];
 }
 /**
  * A geometrical tolerance of ISO 1101 or ASME Y14.5 on resolved features; the zone is design intent, never a measured value

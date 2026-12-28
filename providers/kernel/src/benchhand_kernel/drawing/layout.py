@@ -7,7 +7,7 @@
 
 The primitives follow the spike: ISO 129-1 linear dimensions, a diameter on a leader with its ISO 1101 tolerance
 frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators, a frame on a surface on its own
-leader, and centre lines through each feature of size. The placer puts the annotations in a fixed order: diameters
+leader, and centre lines through each feature of size and each arc whose centre a radius locates. The placer puts the annotations in a fixed order: diameters
 with their frames, radii, datums, surface frames, then linear dimensions from the shortest to the longest, so a
 shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
 first, then the tiers or positions in a fixed order, and keeps the first placement that adds no overlap, no dimension
@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
+from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame, centred
 from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM, extension_findings, leader_findings, leader_tip
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap
@@ -686,9 +686,9 @@ def lay_out(
 def _centre_lines(
     views: dict[str, View], features: dict[str, Feature], annotations: Annotations
 ) -> list[Primitive]:
-    """The centre lines of each feature of size: an axis with a diameter or a frame, not a round's arc."""
-    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
-    sized |= {f.feature for f in annotations.frames}
+    """The centre lines of each axis feature ``centred`` names: a feature of size, or an arc whose centre a radius
+    locates, not a fillet's round."""
+    sized = centred(annotations)
     return [
         p
         for view in views.values()

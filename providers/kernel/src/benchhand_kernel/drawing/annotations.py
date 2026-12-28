@@ -23,6 +23,12 @@ The edges' general indication (ISO 13715) is painted from the record's limits, i
 states, an edge limit, a tolerance zone, a texture limit or a tolerance policy's limits, is painted as the record
 writes it (``exact``), never rounded.
 
+A radius with ``count`` states the equal radii of every feature it lists once, as ``2x R3``; features whose radii
+the sheet draws differently are refused with ``drawing.count_unequal``. A radius with ``centre`` locates its arc's
+centre by one coordinate from each of its two datums' planes, each parallel to the arc's axis and not to each other:
+two ``axis_distance`` dimensions of their own (``centre_id``), and the arc gets centre lines, as a feature of size
+does. A fillet's round, whose centre its tangent faces fix, gets neither.
+
 What the layer doesn't draw yet is refused with ``drawing.unsupported``: a stated dimension tolerance, a reference
 dimension, an operation or characteristic it has no rule for, and a position frame on anything but an axis with a
 cylindrical zone. An ``open`` surface texture draws the general note "Surface texture: not specified" in its place
@@ -45,6 +51,7 @@ from benchhand_contracts.models.record.drawing_schema import (
 
 from benchhand_kernel.drawing import fits as fit_text
 from benchhand_kernel.drawing.findings import (
+    COUNT_UNEQUAL,
     LOCATION_UNDEFINED,
     TOLERANCE_INVALID,
     UNSUPPORTED,
@@ -60,6 +67,12 @@ DRAWN = FORM | LOCATION
 BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
+COUNT_SIGN = "x"  # 2x R3: the number of equal radii a count states
+
+
+def centre_id(dimension_id: str, label: str) -> str:
+    """The id of the coordinate that locates a radius's arc centre from datum ``label``'s plane."""
+    return f"{dimension_id}_centre_{label.lower()}"
 
 
 def exact(value: float) -> str:
@@ -82,12 +95,16 @@ class Dimension:
         None  # the id of the detail view that draws it, for a dimension of presentation detail
     )
     fit: str = ""  # the fit that follows the size, such as H7 or ±0.04 (fits)
+    count: int = 1  # how many equal radii a radius with count states
+    centre: tuple[str, ...] = ()  # the datums a radius's arc centre is located from
 
     @property
     def text(self) -> str:
         value = {"diameter": DIAMETER, "radius": "R"}.get(self.operation, "") + fit_text.drawn_size(
             self.value
         )
+        if self.count > 1:
+            value = f"{self.count}{COUNT_SIGN} {value}"
         return f"{value} {self.fit}" if self.fit else value
 
 
@@ -207,6 +224,27 @@ def _between_planes(dimension: DimensionRequest, first: Feature, second: Feature
     return abs(dot(delta, first.normal))
 
 
+def _radius(dimension: DimensionRequest, named: list[Feature]) -> float | None:
+    """The radius of one round, or with ``count`` the one radius every listed round measures, as the sheet draws it;
+    None when the features aren't rounds, or are several without ``count``."""
+    rounds = [f for f in named if isinstance(f, AxisFeature)]
+    if not rounds or len(rounds) != len(named) or (len(rounds) > 1 and not dimension.count):
+        return None
+    drawn = {fit_text.drawn_size(f.radius) for f in rounds}
+    if len(drawn) > 1:
+        listed = ", ".join(f"{f.id} R{fit_text.drawn_size(f.radius)}" for f in rounds)
+        raise refused(
+            COUNT_UNEQUAL,
+            f"dimension {dimension.id}: count: its features' radii differ ({listed}), so one value can't state them",
+        )
+    return rounds[0].radius
+
+
+def _plane_to_axis(plane: PlaneFeature, axis: AxisFeature) -> float:
+    delta = tuple(b - a for a, b in zip(plane.point, axis.point, strict=True))
+    return abs(dot(delta, plane.normal))
+
+
 def _measure(dimension: DimensionRequest, features: dict[str, Feature]) -> float:
     named = [features[f] for f in dimension.features]
     operation = _value(dimension.operation)
@@ -214,16 +252,67 @@ def _measure(dimension: DimensionRequest, features: dict[str, Feature]) -> float
         return _between_planes(dimension, named[0], named[1])
     if operation == "diameter" and len(named) == 1 and isinstance(named[0], AxisFeature):
         return 2 * named[0].radius
-    if operation == "radius" and len(named) == 1 and isinstance(named[0], AxisFeature):
-        return named[0].radius
+    radius = _radius(dimension, named) if operation == "radius" else None
+    if radius is not None:
+        return radius
     if operation == "axis_distance" and len(named) == 2:
         plane, axis = named
         if isinstance(plane, PlaneFeature) and isinstance(axis, AxisFeature):
-            delta = tuple(b - a for a, b in zip(plane.point, axis.point, strict=True))
-            return abs(dot(delta, plane.normal))
+            return _plane_to_axis(plane, axis)
     raise refused(
         UNSUPPORTED, f"dimension {dimension.id}: the sheet doesn't measure {operation} on these features"
     )
+
+
+def _centre_plane(
+    dimension: DimensionRequest,
+    label: str,
+    arc: AxisFeature,
+    features: dict[str, Feature],
+    declared: dict[str, str],
+) -> PlaneFeature:
+    """The plane of datum ``label``, which must hold one coordinate of the arc's centre: parallel to its axis."""
+    if label not in declared:
+        raise refused(
+            TOLERANCE_INVALID, f"dimension {dimension.id}: centre: datum {label} is not in datum_features"
+        )
+    plane = features[declared[label]]
+    if not isinstance(plane, PlaneFeature) or abs(dot(plane.normal, arc.direction)) > 1e-9:
+        message = (
+            f"dimension {dimension.id}: centre: datum {label}'s plane isn't parallel to {arc.id}'s axis, so it "
+            "gives the centre no coordinate"
+        )
+        raise refused(UNSUPPORTED, message)
+    return plane
+
+
+def _coordinates(
+    dimension: DimensionRequest, features: dict[str, Feature], declared: dict[str, str]
+) -> tuple[Dimension, ...]:
+    """The two coordinates that locate a radius's arc centre, one from each of its ``centre`` datums' planes; the
+    planes must cross, so the two fix the centre, and the centre may lie on neither."""
+    labels = tuple(dimension.centre or ())
+    if not labels:
+        return ()
+    arc = features[dimension.features[0]] if len(dimension.features) == 1 else None
+    if not isinstance(arc, AxisFeature) or _value(dimension.operation) != "radius":
+        raise refused(
+            UNSUPPORTED, f"dimension {dimension.id}: centre: the sheet locates one radius's arc only"
+        )
+    planes = [_centre_plane(dimension, label, arc, features, declared) for label in labels]
+    if sum(c * c for c in cross(planes[0].normal, planes[1].normal)) <= 1e-12:
+        message = f"dimension {dimension.id}: centre: datums {' and '.join(labels)} are parallel planes, so they don't fix the centre"
+        raise refused(UNSUPPORTED, message)
+    coordinates = []
+    for label, plane in zip(labels, planes, strict=True):
+        value = _plane_to_axis(plane, arc)
+        if value <= 1e-6:
+            message = f"dimension {dimension.id}: centre: the centre lies on datum {label}'s plane"
+            raise refused(UNSUPPORTED, message)
+        coordinates.append(
+            Dimension(centre_id(dimension.id, label), "axis_distance", (plane.id, arc.id), value, False)
+        )
+    return tuple(coordinates)
 
 
 def _datum_rule(tolerance: GeometricTolerance, characteristic: str, declared: dict[str, str]) -> str | None:
@@ -317,7 +406,16 @@ def _dimension(
         raise refused(
             UNSUPPORTED, f"dimension {dimension.id}: presentation detail: no detail view of its feature"
         )
-    return Dimension(dimension.id, _value(dimension.operation), tuple(dimension.features), value, basic, view)
+    return Dimension(
+        dimension.id,
+        _value(dimension.operation),
+        tuple(dimension.features),
+        value,
+        basic,
+        view,
+        count=len(dimension.features) if dimension.count else 1,
+        centre=tuple(dimension.centre or ()),
+    )
 
 
 def _fitted(
@@ -423,8 +521,12 @@ def annotations_from_record(
     details = {v.feature: v.id for v in drawing.views or () if _value(v.kind) == "detail" and v.feature}
     fitted = fit_text.by_feature(fits)
     dimensions = tuple(
-        _fitted(_dimension(d, features, frames, declared, details), d, fitted)
+        each
         for d in drawing.dimensions or ()
+        for each in (
+            _fitted(_dimension(d, features, frames, declared, details), d, fitted),
+            *_coordinates(d, features, declared),
+        )
     )
     findings = [
         f
@@ -443,6 +545,14 @@ def annotations_from_record(
         _edges(drawing),
         _texture_open(drawing),
     )
+
+
+def centred(annotations: Annotations) -> set[str]:
+    """The axis features whose centre lines every view draws: a feature of size, an axis with a diameter or a
+    frame, and an arc whose centre a radius locates by coordinates. A round whose centre no dimension locates, such
+    as a fillet's, has none."""
+    names = {d.features[0] for d in annotations.dimensions if d.operation == "diameter" or d.centre}
+    return names | {f.feature for f in annotations.frames}
 
 
 def named_features(drawing: ProjectPartDrawing) -> set[str]:

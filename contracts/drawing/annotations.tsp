@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `drawing/annotations.schema.json` 0.2.0 lets `AnnotationDimension.features` list up to 1,024 features, the most a part's `features.json` entry holds, where 0.1.0 allowed two (M6.4a, bead `bhn-bn3w.9.11`): a radius with `count` states the equal radii of every feature it lists once, as `2x R3`. Migration note: none: an annotation model that 0.1.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `drawing/annotations.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §10 Part sheets; M4.11, bead `bhn-hdcaj.11`). Its root, `DrawingAnnotations`, is a part sheet's annotation model: the `dimensions`, each with the value measured on the part's STEP and whether it is basic, a diameter or a radius among them, the tolerance `frames`, the `datums`, the optional general `texture`, the optional `edges` (the record's ISO 13715 limits and the indication painted from them) and the `notes`. Migration note: none, because the contract is new.
@@ -29,7 +35,7 @@ namespace Drawing.Annotations;
 /** Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingAnnotations")
 @id("https://benchhand.dev/contracts/drawing/annotations.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model DrawingAnnotations {
   format: "benchhand.annotations/1";
@@ -65,8 +71,9 @@ model AnnotationDimension {
     | "diameter"
     | "radius";
 
+  /** The features it measures: one or two, or for a radius with count every feature whose radius it states */
   @minItems(1)
-  @maxItems(2)
+  @maxItems(1024)
   features: Drawing.Sheet.SheetSlug[];
 
   /** The value measured on the part's STEP, in mm */

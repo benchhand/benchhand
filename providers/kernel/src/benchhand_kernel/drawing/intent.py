@@ -18,7 +18,8 @@ is ever dropped and drawn as a plain dimension.
 - a view's selectors beyond ``normal_to`` (a section view's ``through`` and ``normal_axis`` are its own), and a view
   on another sheet than the first. A detail view takes its ``feature`` and ``scale`` only, and a dimension's
   presentation ``detail`` draws it in the detail view of its feature;
-- a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation;
+- a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation; a ``count``
+  on anything but a radius of two or more features, and a ``centre`` on anything but a radius of one;
 - a datum on anything but a plane, a note's reference, a multi-sheet drawing, and standards other than ISO ones.
 
 A view's own scale is checked against the sheet's in ``compose``, which knows the sheet's scale."""
@@ -31,6 +32,7 @@ from typing import Any
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
 from benchhand_kernel.drawing import detail
+from benchhand_kernel.drawing.annotations import centre_id
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
 
 FEATURE_FIELDS = (
@@ -56,6 +58,7 @@ VIEW_SELECTORS = (
 SECTION_SELECTORS = ("through", "normal_axis")
 """What a section view names beside its id: the references its plane holds and the axis it may be normal to."""
 STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
+MAX_ID = 64  # drawing/sheet's SheetSlug: the longest id the painted list holds
 
 
 def _value(item: object) -> str:
@@ -121,9 +124,28 @@ def _views(drawing: ProjectPartDrawing) -> Iterator[str]:
             yield f"view {view.id}: sheet {view.sheet}: the sheet draws one sheet"
 
 
+def _radius_messages(dimension: Any, operation: str, ids: Collection[str]) -> Iterator[str]:
+    """What a dimension's ``count`` or ``centre`` asks for that the sheet doesn't draw: a count is a radius of two
+    or more features, a centre locates the arc of a radius of one, and each coordinate of a centre takes an id of
+    its own (``annotations.centre_id``) that no other dimension has and the painted list can hold."""
+    if dimension.count and (operation != "radius" or len(dimension.features) < 2):
+        yield f"dimension {dimension.id}: count: the sheet counts the equal radii of two or more features only"
+    if dimension.centre and (operation != "radius" or len(dimension.features) != 1):
+        yield f"dimension {dimension.id}: centre: the sheet locates the arc centre of a radius of one feature only"
+    for label in dimension.centre or ():
+        coordinate = centre_id(dimension.id, label)
+        if coordinate in ids or len(coordinate) > MAX_ID:
+            yield (
+                f"dimension {dimension.id}: centre {label}: its coordinate's id {coordinate} is another "
+                f"dimension's or longer than {MAX_ID} characters"
+            )
+
+
 def _dimensions(drawing: ProjectPartDrawing) -> Iterator[str]:
+    ids = {dimension.id for dimension in drawing.dimensions or ()}
     for dimension in drawing.dimensions or ():
         operation = _value(dimension.operation)
+        yield from _radius_messages(dimension, operation, ids)
         if dimension.instance is not None and (operation != "axis_distance" or dimension.instance != 1):
             yield (
                 f"dimension {dimension.id}: instance {dimension.instance}: the sheet resolves one centre for an "
