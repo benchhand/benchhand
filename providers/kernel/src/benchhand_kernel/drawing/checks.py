@@ -23,7 +23,8 @@ features are, and the painted list decides whether it is there and attached.
   reads its number of features, as 2x R3, and a radius with ``centre`` has each coordinate of its arc's centre from
   its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
-  stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
+  stroke, on its feature; each datum indicator on its plane, or for an axis datum hanging from its feature's
+  diameter's shoulder, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
   block's values as the request and the record give them. One left out, dropped or moved is
   ``drawing.characteristic_missing``. The marks whose strokes the sheet derives (a frame's compartments, a centre
@@ -35,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
-from benchhand_kernel.drawing.annotations import Dimension, ToleranceFrame, centre_id, centred
+from benchhand_kernel.drawing.annotations import Datum, Dimension, ToleranceFrame, centre_id, centred
 from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
@@ -519,6 +520,24 @@ def _datum_on_plane(sheet: Sheet, owner: str, feature: Feature) -> bool:
     )
 
 
+def _datum_on_size(sheet: Sheet, owner: str, feature: str) -> bool:
+    """Whether an axis datum's filled triangle hangs below the shoulder of its feature's diameter, both corners of
+    its base on that painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
+    sizes = [d.id for d in sheet.model.dimensions if d.operation == "diameter" and d.features == (feature,)]
+    shoulders = [
+        s for size in sizes for s in leaders(sheet.annotations, size) if abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM
+    ]
+    triangles = [
+        p for p in _owned(sheet.annotations, owner, Polygon, "datum") if p.filled and len(p.points) == 3
+    ]
+    return any(
+        all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in t.points[:2])
+        and t.points[2].y > s.a.y + ON_GEOMETRY_MM
+        for t in triangles
+        for s in shoulders
+    )
+
+
 def _on_outline(point: Point, box: Box) -> bool:
     return box.grown(ON_GEOMETRY_MM).contains(Box(point.x, point.y, point.x, point.y)) and not box.shrunk(
         ON_GEOMETRY_MM
@@ -535,11 +554,16 @@ def _stemmed(sheet: Sheet, owner: str, box: Box) -> bool:
     )
 
 
-def _datum_message(sheet: Sheet, label: str, feature: str) -> str | None:
+def _datum_message(sheet: Sheet, datum: Datum) -> str | None:
+    label, feature = datum.label, datum.feature
     owner = f"datum_{label}"
     box = _painted_frame(sheet.annotations, owner)
     texts = [t.text for t in _owned(sheet.annotations, owner, Text, "value") if box and box.contains(t.box)]
-    if box is None or texts != [label] or not _datum_on_plane(sheet, owner, sheet.features[feature]):
+    if datum.role == "axis":
+        attached = _datum_on_size(sheet, owner, feature)
+    else:
+        attached = _datum_on_plane(sheet, owner, sheet.features[feature])
+    if box is None or texts != [label] or not attached:
         return f"datum {label}: the sheet paints no indicator {label} on {feature}"
     if not _stemmed(sheet, owner, box):
         return f"datum {label}: its indicator has no stem from its triangle to its frame"
@@ -547,7 +571,7 @@ def _datum_message(sheet: Sheet, label: str, feature: str) -> str | None:
 
 
 def _datum_findings(sheet: Sheet) -> list[Finding]:
-    messages = (_datum_message(sheet, datum.label, datum.feature) for datum in sheet.model.datums)
+    messages = (_datum_message(sheet, datum) for datum in sheet.model.datums)
     return [Finding(CHARACTERISTIC_MISSING, message) for message in messages if message is not None]
 
 

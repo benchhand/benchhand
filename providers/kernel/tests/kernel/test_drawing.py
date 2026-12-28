@@ -823,7 +823,7 @@ def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
             "section",
             "dimension width: presentation section: the sheet draws no section view",
         ),
-        ("datum_features.A.role", "axis", "datum A: role axis: the sheet draws plane datums only"),
+        ("datum_features.A.role", "point", "datum A: role point: the sheet draws plane and axis datums only"),
         ("sheet.multi_sheet", True, "sheet multi_sheet: the sheet draws one sheet"),
     ],
     ids=["view-scale-auto", "view-scale-other", "view-sheet", "view-toward", "instance", "presentation", "datum-role",
@@ -834,6 +834,15 @@ def test_draw_sheet_does_not_ignore_explicit_selectors(
 ) -> None:
     table = _with(_table("BRK-0001"), path, value)
     assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [("drawing.unsupported", expected)]
+
+
+def test_an_axis_datum_on_a_plane_is_refused_before_layout(brk_0001: Built, tmp_path: Path) -> None:
+    """M6.4b: a datum of the axis kind names an axis feature; on a plane it is invalid ISO 5459, refused by the
+    annotation model, before any view is laid out."""
+    table = _with(_table("BRK-0001"), "datum_features.A.role", "axis")
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
+        ("drawing.tolerance_invalid", "datum A: role axis: base_bottom_face is a plane, not an axis feature")
+    ]
 
 
 def test_a_view_at_the_sheet_s_own_scale_and_instance_1_are_drawn(brk_0001: Built, tmp_path: Path) -> None:

@@ -63,7 +63,8 @@ from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
 
 FORM = {"flatness"}
 LOCATION = {"position"}
-DRAWN = FORM | LOCATION
+RUNOUT = {"circular_runout"}
+DRAWN = FORM | LOCATION | RUNOUT
 BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
@@ -123,6 +124,7 @@ class ToleranceFrame:
 class Datum:
     label: str
     feature: str
+    role: str = "plane"  # plane: its indicator on the plane's edge; axis: on its feature's diameter (M6.4b)
 
 
 @dataclass(frozen=True)
@@ -352,7 +354,14 @@ def _datum_rule(tolerance: GeometricTolerance, characteristic: str, declared: di
 
 def _zone_rule(tolerance: GeometricTolerance, characteristic: str, feature: Feature) -> str | None:
     """ISO 1101: flatness is a zone between two parallel planes on a surface, so it has no diameter sign and controls
-    no axis."""
+    no axis; circular runout is a zone between two circles on a surface of revolution, so it has no diameter sign
+    and controls no plane."""
+    if characteristic in RUNOUT:
+        if tolerance.diameter_zone:
+            return f"tolerance {tolerance.id}: {characteristic} has a zone between two circles, not a cylindrical one"
+        if not isinstance(feature, AxisFeature):
+            return f"tolerance {tolerance.id}: {characteristic} controls a surface of revolution, and {feature.id} is a plane"
+        return None
     if characteristic != "flatness":
         return None
     if tolerance.diameter_zone:
@@ -362,8 +371,26 @@ def _zone_rule(tolerance: GeometricTolerance, characteristic: str, feature: Feat
     return None
 
 
+def _runout_rule(
+    tolerance: GeometricTolerance, characteristic: str, declared: dict[str, str], roles: dict[str, str]
+) -> str | None:
+    """ISO 1101: a runout is measured about a datum axis, so each datum of its frame is an axis datum, and the
+    feature it controls isn't that datum's own feature."""
+    if characteristic not in RUNOUT:
+        return None
+    for label in tolerance.datum_frame or ():
+        if roles.get(label) != "axis":
+            return f"tolerance {tolerance.id}: {characteristic} is measured about a datum axis, and datum {label} is no axis datum"
+        if declared[label] in tolerance.features:
+            return f"tolerance {tolerance.id}: {characteristic} controls {declared[label]}, the feature of its own datum {label}"
+    return None
+
+
 def _frame(
-    tolerance: GeometricTolerance, declared: dict[str, str], features: dict[str, Feature]
+    tolerance: GeometricTolerance,
+    declared: dict[str, str],
+    features: dict[str, Feature],
+    roles: dict[str, str],
 ) -> ToleranceFrame:
     characteristic = _value(tolerance.characteristic)
     if characteristic in FORM and tolerance.datum_frame:
@@ -371,7 +398,9 @@ def _frame(
         raise refused(TOLERANCE_INVALID, message)
     if characteristic not in DRAWN:
         raise refused(UNSUPPORTED, f"tolerance {tolerance.id}: the sheet draws no {characteristic} frame yet")
-    invalid = _datum_rule(tolerance, characteristic, declared)
+    invalid = _datum_rule(tolerance, characteristic, declared) or _runout_rule(
+        tolerance, characteristic, declared, roles
+    )
     if invalid is not None:
         raise refused(TOLERANCE_INVALID, invalid)
     if len(tolerance.features) != 1:
@@ -534,14 +563,50 @@ def _edges(drawing: ProjectPartDrawing) -> Edges | None:
     return Edges(pairs["external"], pairs["internal"])
 
 
+def _datums(drawing: ProjectPartDrawing, features: dict[str, Feature]) -> tuple[Datum, ...]:
+    """Each declared datum with its role, which its feature must be: a plane datum names a plane feature and an
+    axis datum an axis feature (ISO 5459), or the datum is ``drawing.tolerance_invalid``."""
+    datums = []
+    for label, datum in sorted((drawing.datum_features or {}).items()):
+        role, feature = _value(datum.role), features[datum.feature]
+        kind, wanted = (AxisFeature, "an axis") if role == "axis" else (PlaneFeature, "a plane")
+        if not isinstance(feature, kind):
+            named = "an axis" if isinstance(feature, AxisFeature) else "a plane"
+            message = f"datum {label}: role {role}: {datum.feature} is {named}, not {wanted} feature"
+            raise refused(TOLERANCE_INVALID, message)
+        datums.append(Datum(label, datum.feature, role))
+    return tuple(datums)
+
+
+def _axis_datums_sized(datums: tuple[Datum, ...], dimensions: tuple[Dimension, ...]) -> None:
+    """An axis datum's indicator stands on its feature's diameter (ISO 5459), so the feature needs a diameter the
+    ordinary views draw on a leader, and one feature takes one axis datum; ``drawing.unsupported`` otherwise."""
+    sized = {d.features[0] for d in dimensions if d.operation == "diameter" and d.detail is None}
+    seen: dict[str, str] = {}
+    for datum in datums:
+        if datum.role != "axis":
+            continue
+        if datum.feature not in sized:
+            message = f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on"
+            raise refused(UNSUPPORTED, message)
+        if datum.feature in seen:
+            message = (
+                f"datum {datum.label}: role axis: {datum.feature} is already datum {seen[datum.feature]}"
+            )
+            raise refused(UNSUPPORTED, message)
+        seen[datum.feature] = datum.label
+
+
 def annotations_from_record(
     drawing: ProjectPartDrawing, features: dict[str, Feature], fits: Iterable[fit_text.Fit] = ()
 ) -> Annotations:
     """The annotation model, each size on a feature that one of ``fits`` names followed by its fit.
-    ``DrawingRefused`` names the first rule a frame or dimension breaks, or every position frame whose feature's
-    exact location the basic dimensions leave undefined."""
+    ``DrawingRefused`` names the first rule a datum, a frame or a dimension breaks, or every position frame whose
+    feature's exact location the basic dimensions leave undefined."""
     declared = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
-    frames = tuple(_frame(t, declared, features) for t in drawing.geometric_tolerances or ())
+    datums = _datums(drawing, features)
+    roles = {datum.label: datum.role for datum in datums}
+    frames = tuple(_frame(t, declared, features, roles) for t in drawing.geometric_tolerances or ())
     details = {v.feature: v.id for v in drawing.views or () if _value(v.kind) == "detail" and v.feature}
     fitted = fit_text.by_feature(fits)
     dimensions = tuple(
@@ -552,6 +617,7 @@ def annotations_from_record(
             *_coordinates(d, features, declared),
         )
     )
+    _axis_datums_sized(datums, dimensions)
     findings = [
         f
         for frame in frames
@@ -563,7 +629,7 @@ def annotations_from_record(
     return Annotations(
         dimensions,
         frames,
-        tuple(Datum(label, feature) for label, feature in sorted(declared.items())),
+        datums,
         _texture(drawing),
         tuple(note.text for note in drawing.notes or ()),
         _edges(drawing),

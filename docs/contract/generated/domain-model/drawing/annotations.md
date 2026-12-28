@@ -50,7 +50,7 @@ Relationships in diagram 1:
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `SheetSlug` | yes |  |
-| `characteristic` | `enum position\|flatness` | yes |  |
+| `characteristic` | `enum position\|flatness\|circular_runout` | yes |  |
 | `feature` | `SheetSlug` | yes |  |
 | `zone_mm` | `number` | yes |  |
 | `zone` | `string` | yes | The zone as painted, with ⌀ for a cylindrical zone |

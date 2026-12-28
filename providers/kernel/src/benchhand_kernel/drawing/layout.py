@@ -225,8 +225,16 @@ def frame_width(frame: ToleranceFrame) -> float:
 
 def symbol(characteristic: str, cell: Box, owner: str) -> list[Primitive]:
     """GD&T symbols as vectors, not glyphs (ADR-0029 decision 5): position is a circle and a cross, flatness a
-    parallelogram."""
+    parallelogram, and circular runout (ISO 1101) one arrow rising to the right with an open head."""
     s, x, y = cell.width, cell.x0, cell.y0
+    if characteristic == "circular_runout":
+        tag = Tag("symbol", owner)
+        tip = Point(x + 0.75 * s, y + 0.25 * s)
+        return [
+            line(Point(x + 0.25 * s, y + 0.75 * s), tip, NARROW_MM, tag),
+            line(tip, Point(x + 0.5 * s, y + 0.3 * s), NARROW_MM, tag),
+            line(tip, Point(x + 0.7 * s, y + 0.5 * s), NARROW_MM, tag),
+        ]
     if characteristic == "position":
         centre = Point(x + s / 2, y + s / 2)
         arm = 0.42 * s
@@ -259,16 +267,26 @@ def tolerance_frame(frame: ToleranceFrame, corner: Point) -> tuple[Box, list[Pri
     return box, prims
 
 
+@dataclass(frozen=True)
+class OnSize:
+    """What a diameter's leader carries beside its value: the frames on its feature and its feature's axis datums."""
+
+    frames: Sequence[ToleranceFrame] = ()
+    datums: Sequence[str] = ()
+
+
 def diameter_with_frames(
     dimension: Dimension,
     place: LeaderPlace,
     view: View,
     feature: AxisFeature,
-    frames: Sequence[ToleranceFrame],
+    marks: OnSize,
 ) -> Layout:
     """A diameter or a radius on a leader to the circle, with each frame of the feature directly beneath the value
     and above the shoulder (ISO 1101: the frame goes with the size dimension of the feature it controls); a radius
-    has no frame. The shoulder runs on the side the leader points to."""
+    has no frame. The shoulder runs on the side the leader points to. Each axis datum on the feature (ISO 5459,
+    M6.4b) hangs below the shoulder at its far end, its triangle's base on the shoulder."""
+    frames, datums = marks.frames, marks.datums
     centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
     u = leader_direction(place.angle_deg)
     tip, knee = centre + u.scaled(radius), centre + u.scaled(radius + place.length)
@@ -290,6 +308,9 @@ def diameter_with_frames(
         top = box.y0
     text = text_at(dimension.text, TEXT_MM, Point(x0, top - 0.5 - h), Tag("value", dimension.id))
     prims.append(text)
+    far = end - DATUM_TRIANGLE_HALF - 0.5 if u.x >= 0 else end + DATUM_TRIANGLE_HALF + 0.5
+    for label in datums:
+        prims += _datum_marks(label, Point(far, knee.y), OUTWARD["below"], DATUM_STEMS[0])
     placed = PlacedDimension(
         dimension.id, dimension.operation, dimension.features, view.plan.id, text, (), (), None, shoulder
     )
@@ -318,9 +339,15 @@ def surface_frame(frame: ToleranceFrame, place: SurfacePlace, view: View, featur
 def datum_indicator(label: str, place: SurfacePlace, view: View, feature: PlaneFeature) -> Layout:
     """ISO 5459: a filled triangle on the edge, a stem, and the label in a square frame."""
     target, outward = _surface_target(view, feature, place)
+    return Layout(_datum_marks(label, target, outward, place.offset), [], [])
+
+
+def _datum_marks(label: str, target: Point, outward: Point, stem: float) -> list[Primitive]:
+    """A datum indicator: a filled triangle whose base is centred on ``target``, its apex ``outward``, a stem of
+    ``stem`` sheet mm, and the label in a square frame."""
     across = Point(-outward.y, outward.x)
     apex = target + outward.scaled(DATUM_TRIANGLE_HEIGHT)
-    near = apex + outward.scaled(place.offset)
+    near = apex + outward.scaled(stem)
     s = FRAME_HEIGHT_MM
     centre = near + outward.scaled(s / 2)
     box = Box(centre.x - s / 2, centre.y - s / 2, centre.x + s / 2, centre.y + s / 2)
@@ -337,7 +364,7 @@ def datum_indicator(label: str, place: SurfacePlace, view: View, feature: PlaneF
         Rect(box, FRAME_LINE_MM, "frame", owner),
         text_at(label, TEXT_MM, Point(centre.x - tw / 2, centre.y - th / 2), Tag("value", owner)),
     ]
-    return Layout(prims, [], [])
+    return prims
 
 
 def centre_lines(view: View, feature: AxisFeature) -> list[Primitive]:
@@ -518,14 +545,22 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, then the
     linear dimensions from the shortest."""
     on_size = _frames_on_size(annotations, features)
+    axis_datums: dict[str, list[str]] = {}
+    for datum in annotations.datums:
+        if datum.role == "axis":  # drawn on its feature's diameter, which the annotation model requires
+            axis_datums.setdefault(datum.feature, []).append(datum.label)
     dimensions = [d for d in annotations.dimensions if d.detail is None]  # a detail's are in detail_layout
     items = [
-        _diameter_item(d, features, views, on_size)
+        _diameter_item(d, features, views, on_size, axis_datums)
         for operation in LEADER_OPERATIONS
         for d in dimensions
         if d.operation == operation
     ]
-    items += [_datum_item(d.label, _plane(features, d.feature), views) for d in annotations.datums]
+    items += [
+        _datum_item(d.label, _plane(features, d.feature), views)
+        for d in annotations.datums
+        if d.role != "axis"
+    ]
     items += [
         _surface_item(f, _plane(features, f.feature), views)
         for f in annotations.frames
@@ -540,11 +575,15 @@ def _diameter_item(
     features: dict[str, Feature],
     views: dict[str, View],
     on_size: dict[str, list[ToleranceFrame]],
+    axis_datums: dict[str, list[str]],
 ) -> Item:
     feature = features[dimension.features[0]]
     # the annotation model measures a diameter or radius on an axis only
     assert isinstance(feature, AxisFeature)
-    frames = on_size.get(feature.id, []) if dimension.operation == "diameter" else []
+    diameter = dimension.operation == "diameter"
+    marks = OnSize(
+        on_size.get(feature.id, []) if diameter else [], axis_datums.get(feature.id, []) if diameter else []
+    )
     if not any(sees_rim(view, feature) for view in views.values()):
         message = (
             f"dimension {dimension.id}: no view draws {feature.id}'s own rim, so no leader can end on it"
@@ -553,7 +592,7 @@ def _diameter_item(
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
         assert isinstance(place, LeaderPlace)
-        return diameter_with_frames(dimension, place, placed[place.view], feature, frames)
+        return diameter_with_frames(dimension, place, placed[place.view], feature, marks)
 
     return Item(f"dimension {dimension.id}", lambda: _leader_places(feature, views), draw)
 
