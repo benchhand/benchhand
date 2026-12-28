@@ -24,22 +24,29 @@ shell unbounded at once, before any work: a first-order bound costs 50 to 750 OC
 LMP-0004's shade holds 16,000 such triangles (bhn-iradr; a second-order bound for them is bhn-l0vrv).
 
 The trim. A triangle can reach past its face's trim, as over the chord of a hole. The face's parameters are the
-region its edges' curves on the surface bound. The triangulation's are the polygon of its boundary nodes, each on an
-edge's curve at its parameter ``t``. The bound first checks the triangulation: each triangle keeps one orientation,
-each inner edge is shared by two triangles in opposite directions, and the edges used once are exactly the chords
-between consecutive nodes of the edges' polygons. Then the chords and the curves bound the same region up to a
-linear homotopy between each chord and its curve, ``chord(t)`` to ``curve(t)``. Every point of a triangle outside the
-face, and every point of the face outside the triangles, lies on that homotopy, within ``η`` of an edge's curve: the
-nodes' distance from the curve plus ``|curve''| Δt² / 8``. The face is that far off, at most, times the surface's
-largest first derivative. A line, a circle, an ellipse and a polynomial B-spline that is C1 have a bound on
-``curve''``; any other curve, an edge that isn't same-parameter, and a degenerate edge, such as a sphere's pole, leave
-the face unbounded. The check relies on the mesher's triangles not overlapping, which it can't prove: two layers that
-each keep the orientation pass it. The 3MF's six decimals move a point by at most ``ROUNDING_MM``."""
+region its edges' curves on the surface bound, each wire run with the face on its left. The triangulation's are the
+polygon of its boundary nodes, each on an edge's curve at its parameter ``t``. The bound first checks the
+triangulation: each triangle keeps one orientation, and each inner edge is shared by two triangles in opposite
+directions. Then each edge's polygon must run its curve's whole interval in order, a seam's two sides by two polygons
+of their own, and the edges used once, in the direction the triangles run them, must be exactly the chords between
+consecutive nodes of the edges' polygons, in the direction the face's wires run them. The chords and the curves then
+bound the same region, counted with direction, up to a linear homotopy between each chord and its curve, ``chord(t)``
+to ``curve(t)``: away from it the triangles cover each point of the face once and no point outside it, so two layers
+or a filled hole fail the check. Every point of a triangle outside the face, and every point of the face outside the
+triangles, lies on that homotopy, within ``η`` of an edge's curve: the nodes' distance from the curve plus
+``|curve''| Δt² / 8``. The face is that far off, at most, times the surface's largest first derivative. A line, a
+circle, an ellipse and a polynomial B-spline that is C1 have a bound on ``curve''``; any other curve, an edge that
+isn't same-parameter, and a degenerate edge, such as a sphere's pole, leave the face unbounded.
+
+The rounding. The bound holds the triangles the files hold: the nodes at the 3MF's six decimals
+(``glb.rounded_mm``), which the export writes. A triangle two of whose corners the decimals merge is left out of the
+files (``export.tessellate``), and nothing then holds the face near the files where it was, so a face that loses one
+is unbounded."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,8 +58,8 @@ DEPTH = 3
 """The times a triangle whose bound doesn't clear is split in four: 64 sub-triangles at most."""
 MAX_PIECES = 4_000_000
 """The most sub-triangles one face's bound holds at a level; past it the shell is unbounded."""
-ROUNDING_MM = 0.5e-6 * math.sqrt(3)
-"""The farthest the export's six decimals (``export.VERTEX_DECIMALS``) move a corner."""
+INTERVAL = 1e-9
+"""How far an edge's polygon's ends may lie from its curve's interval's, as a fraction of the interval, at least 1."""
 SPLIT = ((0, 3, 5), (3, 1, 4), (5, 4, 2), (3, 4, 5))
 """The four sub-triangles of corners ``a b c`` and midpoints ``ab bc ca`` (3, 4, 5)."""
 
@@ -230,8 +237,8 @@ def surface_of(face: Any) -> Surface:
 
 @dataclass(frozen=True)
 class Triangulation:
-    """A face's triangulation in mm in the part's frame: its nodes' points and parameters and its triangles, by
-    node, from 0."""
+    """A face's triangulation in mm in the part's frame: its nodes' points, at the files' decimals, and parameters
+    and its triangles, by node, from 0."""
 
     points: Any
     uv: Any
@@ -251,12 +258,23 @@ def _triangulation(face: Any) -> tuple[Any, Any, Triangulation]:
     if abs(trsf.ScaleFactor() - 1.0) > 1e-12:
         raise Unbounded("it is placed with a scale")
     nodes = range(1, found.NbNodes() + 1)
-    points = np.array([glb._to_mm(found.Node(i).Transformed(trsf)) for i in nodes], dtype=float)
+    points = np.array(
+        [glb.rounded_mm(glb._to_mm(found.Node(i).Transformed(trsf))) for i in nodes], dtype=float
+    )
     uv = np.array([(found.UVNode(i).X(), found.UVNode(i).Y()) for i in nodes], dtype=float)
     triangles = (
         np.array([found.Triangle(i).Get() for i in range(1, found.NbTriangles() + 1)], dtype=np.int64) - 1
     )
     return found, location, Triangulation(points, uv, triangles)
+
+
+def _all_kept(mesh: Triangulation) -> None:
+    """``Unbounded`` when the files' decimals merge two corners of a triangle, which the export leaves out."""
+    corners = mesh.points[mesh.triangles]
+    if any((corners[:, a] == corners[:, b]).all(axis=1).any() for a, b in ((0, 1), (1, 2), (2, 0))):
+        raise Unbounded(
+            "the export's six decimals merge two corners of a triangle of its mesh, which the files leave out"
+        )
 
 
 def _coordinates(point: Any) -> tuple[float, ...]:
@@ -313,90 +331,106 @@ def _curve_bounds(adaptor: Any) -> tuple[float, float]:
     return _CURVES[kind](adaptor)
 
 
-def _curve_second(curve: Any) -> float:
-    """A bound on ``|c''|`` of an edge's curve on a face."""
-    from OCP.Geom2dAdaptor import Geom2dAdaptor_Curve  # noqa: PLC0415
-
-    return _curve_bounds(Geom2dAdaptor_Curve(curve))[1]
-
-
 def _edge_chords(
     edge: Any, face: Any, found: Any, location: Any, uv: Any
 ) -> tuple[list[tuple[int, int]], float]:
-    """The chords of one edge's polygon on the face's triangulation, by node from 0, and the farthest ``η`` any
-    lies from the edge's curve on the face."""
+    """The chords of one edge's polygon on the face's triangulation, by node from 0, each in the direction the face's
+    wire runs it, and the farthest ``η`` any lies from the edge's curve on the face. The polygon must run the curve's
+    whole interval, in order; ``face`` is oriented forward, so the edge's orientation is the wire's."""
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.BRepAdaptor import BRepAdaptor_Curve2d  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED  # noqa: PLC0415
 
     if BRep_Tool.Degenerated_s(edge) or not BRep_Tool.SameParameter_s(edge):
         raise Unbounded("it has a degenerate edge, such as a pole, or one that isn't same-parameter")
-    polygon = BRep_Tool.PolygonOnTriangulation_s(edge, found, location)
-    if polygon is None or not polygon.HasParameters():
-        raise Unbounded("an edge has no polygon with parameters on it")
-    nodes = [polygon.Node(i) - 1 for i in range(1, polygon.NbNodes() + 1)]
-    params = [polygon.Parameter(i) for i in range(1, polygon.NbNodes() + 1)]
-    curve, off = _nearer_curve(edge, face, uv[nodes], params)
-    second = _curve_second(curve)
-    chords = list(zip(nodes, nodes[1:], strict=False))
-    eta = max(
-        (max(off[k], off[k + 1]) + second * (params[k + 1] - params[k]) ** 2 / 8 for k in range(len(chords))),
-        default=0.0,
+    if edge.Orientation() not in (TopAbs_FORWARD, TopAbs_REVERSED):
+        raise Unbounded("an edge runs neither way along its wire")
+    if BRep_Tool.CurveOnSurface_s(edge, face, 0.0, 0.0) is None:
+        raise Unbounded("an edge has no curve on it")
+    curve = BRepAdaptor_Curve2d(edge, face)
+    nodes, params, off = _nearer_polygon(edge, face, (found, location), uv, curve)
+    steps = [later - earlier for earlier, later in zip(params, params[1:], strict=False)]
+    if not steps or not (all(step > 0 for step in steps) or all(step < 0 for step in steps)):
+        raise Unbounded("an edge's polygon doesn't run its curve in order")
+    if steps[0] < 0:
+        nodes, params, off = nodes[::-1], params[::-1], off[::-1]
+    first, last = curve.FirstParameter(), curve.LastParameter()
+    gap = max(abs(params[0] - first), abs(params[-1] - last))
+    if not gap <= INTERVAL * max(1.0, abs(last - first)):
+        raise Unbounded(f"an edge's polygon doesn't run its curve's whole interval, {first:g} to {last:g}")
+    speed, second = _curve_bounds(curve)
+    eta = speed * gap + max(
+        max(off[k], off[k + 1]) + second * (params[k + 1] - params[k]) ** 2 / 8 for k in range(len(steps))
     )
-    return chords, eta
+    if edge.Orientation() == TopAbs_REVERSED:
+        nodes = nodes[::-1]
+    return list(zip(nodes, nodes[1:], strict=False)), eta
 
 
 def _xy(point: Any) -> tuple[float, float]:
     return (point.X(), point.Y())
 
 
-def _nearer_curve(edge: Any, face: Any, uv: Any, params: Sequence[float]) -> tuple[Any, list[float]]:
-    """The edge's curve on the face its polygon's nodes lie nearest, and each node's distance from it. A seam has two,
-    one each side of the face's parameters, and OCCT doesn't give its polygon and its curve by the same orientation,
-    so the nearer is taken: the distances are measured either way."""
+def _nearer_polygon(
+    edge: Any, face: Any, triangulation: tuple[Any, Any], uv: Any, curve: Any
+) -> tuple[list[int], list[float], list[float]]:
+    """The nodes, from 0, and parameters of the edge's polygon on the triangulation, with its location, that lies
+    nearest its curve on the face, and each node's distance from that curve. A seam has two of each, one each side of
+    the face's parameters, and OCCT doesn't give its polygon and its curve by the same orientation, so the nearer is
+    taken: the distances are measured either way, and the two sides must take polygons of their own (``_chords``)."""
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
     from OCP.TopoDS import TopoDS  # noqa: PLC0415
 
     sides = [edge, TopoDS.Edge(edge.Reversed())] if BRep_Tool.IsClosed_s(edge, face) else [edge]
-    found: list[tuple[float, Any, list[float]]] = []
+    candidates: list[tuple[float, list[int], list[float], list[float]]] = []
     for side in sides:
-        curve = BRep_Tool.CurveOnSurface_s(side, face, 0.0, 0.0)
-        if curve is None:
-            raise Unbounded("an edge has no curve on it")
-        off = [math.dist(node, _xy(curve.Value(param))) for node, param in zip(uv, params, strict=True)]
-        found.append((max(off, default=0.0), curve, off))
-    _, curve, off = min(found, key=lambda each: each[0])
-    return curve, off
+        polygon = BRep_Tool.PolygonOnTriangulation_s(side, *triangulation)
+        if polygon is None or not polygon.HasParameters():
+            raise Unbounded("an edge has no polygon with parameters on it")
+        nodes = [polygon.Node(i) - 1 for i in range(1, polygon.NbNodes() + 1)]
+        params = [polygon.Parameter(i) for i in range(1, polygon.NbNodes() + 1)]
+        off = [
+            math.dist(uv[node], _xy(curve.Value(param))) for node, param in zip(nodes, params, strict=True)
+        ]
+        candidates.append((max(off, default=0.0), nodes, params, off))
+    _, nodes, params, off = min(candidates, key=lambda each: each[0])
+    return nodes, params, off
 
 
 def _chords(face: Any, found: Any, location: Any, uv: Any) -> tuple[Any, float]:
-    """The keys of the chords of all the face's edges' polygons and the farthest ``η`` of any."""
+    """The keys of the directed chords of all the face's edges' polygons, sorted, and the farthest ``η`` of any. No
+    two chords may join the same nodes, either way: a seam's two sides are two polygons."""
     import numpy as np  # noqa: PLC0415
-    from OCP.TopAbs import TopAbs_EDGE  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD  # noqa: PLC0415
     from OCP.TopExp import TopExp_Explorer  # noqa: PLC0415
     from OCP.TopoDS import TopoDS  # noqa: PLC0415
 
+    forward = TopoDS.Face(face.Oriented(TopAbs_FORWARD))
     pairs: list[tuple[int, int]] = []
     eta = 0.0
-    edges = TopExp_Explorer(face, TopAbs_EDGE)
+    edges = TopExp_Explorer(forward, TopAbs_EDGE)
     while edges.More():
-        chords, far = _edge_chords(TopoDS.Edge(edges.Current()), face, found, location, uv)
+        chords, far = _edge_chords(TopoDS.Edge(edges.Current()), forward, found, location, uv)
         pairs.extend(chords)
         eta = max(eta, far)
         edges.Next()
-    keys = _keys(np.array(pairs, dtype=np.int64).reshape(-1, 2), len(uv))
-    if len(np.unique(keys)) != len(keys):
-        raise Unbounded("its edges' polygons share a chord")
-    return np.sort(keys), eta
+    directed = np.array(pairs, dtype=np.int64).reshape(-1, 2)
+    if len(np.unique(_keys(directed, len(uv)))) != len(directed):
+        raise Unbounded("its edges' polygons share a chord, as a seam's two sides on one polygon")
+    return np.sort(directed[:, 0] * len(uv) + directed[:, 1]), eta
 
 
 def _keys(pairs: Any, count: int) -> Any:
+    """The key of each pair of nodes, whichever way it runs."""
     import numpy as np  # noqa: PLC0415
 
     return np.minimum(pairs[:, 0], pairs[:, 1]) * count + np.maximum(pairs[:, 0], pairs[:, 1])
 
 
 def _boundary(mesh: Triangulation) -> Any:
-    """The keys of the edges of the triangulation used once, sorted, after checking each triangle keeps one
-    orientation in the face's parameters and each other edge is shared by two triangles, in opposite directions."""
+    """The keys of the edges of the triangulation used once, each in the direction its triangle runs it with the
+    triangles turned counterclockwise in the face's parameters, sorted, after checking each triangle keeps one
+    orientation and each other edge is shared by two triangles, in opposite directions."""
     import numpy as np  # noqa: PLC0415
 
     corners = mesh.uv[mesh.triangles]
@@ -404,13 +438,15 @@ def _boundary(mesh: Triangulation) -> Any:
     area = one[:, 0] * two[:, 1] - one[:, 1] * two[:, 0]
     if not ((area > 0).all() or (area < 0).all()):
         raise Unbounded("its triangles don't all keep one orientation in its parameters")
-    directed = mesh.triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    turned = mesh.triangles if (area > 0).all() else mesh.triangles[:, ::-1]
+    directed = turned[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
     keys = _keys(directed, len(mesh.uv))
     found, inverse, counts = np.unique(keys, return_inverse=True, return_counts=True)
     forward = np.bincount(inverse, weights=(directed[:, 0] < directed[:, 1]), minlength=len(found))
     if (counts > 2).any() or (forward[counts == 2] != 1).any():
         raise Unbounded("its triangles don't meet edge to edge")
-    return found[counts == 1]
+    once = directed[counts[inverse] == 1]
+    return np.sort(once[:, 0] * len(mesh.uv) + once[:, 1])
 
 
 def _bounded(surface: Surface, mesh: Triangulation, target: float) -> float:
@@ -462,10 +498,12 @@ def face_bound(face: Any, reach_mm: float) -> float:
     found, location, mesh = _triangulation(face)
     keys, eta = _chords(face, found, location, mesh.uv)
     if not (len(keys) == len(boundary := _boundary(mesh)) and (keys == boundary).all()):
-        raise Unbounded("its triangles' outline isn't the polygon of its edges")
+        raise Unbounded(
+            "its triangles' outline, by direction, isn't the polygon of its edges as its wires run them"
+        )
+    _all_kept(mesh)
     trim = surface.stretch(float(mesh.uv[:, 1].min()) - eta, float(mesh.uv[:, 1].max()) + eta) * eta
-    target = reach_mm - trim - ROUNDING_MM
-    return _bounded(surface, mesh, target) + trim + ROUNDING_MM
+    return _bounded(surface, mesh, reach_mm - trim) + trim
 
 
 def shell_doubt(shell: Any, reach_mm: float) -> str | None:

@@ -81,7 +81,7 @@ def role_of(fmt: str) -> str:
 NO_ARTIFACTS = "no mesh file was written: the host did not negotiate the artifacts feature"
 STL_HEADER = b"benchhand-kernel binary STL".ljust(mesh.STL_HEADER_BYTES, b"\0")
 """The header of every STL this provider writes: fixed, and not starting with ``solid``, which an ASCII STL does."""
-VERTEX_DECIMALS = 6
+VERTEX_DECIMALS = glb.VERTEX_DECIMALS
 """Two corners of a face's mesh that agree to this many decimals are one vertex, as the 3MF's six decimals take them."""
 
 Vertex = tuple[float, float, float]
@@ -100,11 +100,6 @@ class Written:
     report: mesh.MeshReport
 
 
-def _rounded(point: Vertex) -> Vertex:
-    x, y, z = (round(value, VERTEX_DECIMALS) + 0.0 for value in point)
-    return (x, y, z)
-
-
 def tessellate(shape: Any) -> Mesh:
     """The mesh of ``shape`` in mm as indexed triangles, wound outward. The faces are meshed serially at the
     deflection of the part's GLB, so one shape gives one mesh; corners that agree to ``VERTEX_DECIMALS`` decimals are
@@ -118,7 +113,7 @@ def tessellate(shape: Any) -> Mesh:
             raise glb.MeshError("a face has no triangle")
         points, local = meshed
         slot = []
-        for point in map(_rounded, points):
+        for point in map(glb.rounded_mm, points):
             if point not in index:
                 index[point] = len(vertices)
                 vertices.append(point)

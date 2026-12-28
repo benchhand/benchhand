@@ -12,7 +12,9 @@ edge's midpoint doesn't, the review's case on a unit sphere; to a node of a fill
 that sits out past the reach while the centres of its triangles lie within it; to a node of a torus whose reference
 lies within its budget, a shell with no face measured on the B-rep, which the sample alone held before; to a mesh
 whose triangles fold over in the face's parameters; and to faces whose surface or edges it can't bound, which it
-names before bounding any."""
+names before bounding any. The trim is held by direction and whole interval: two filled squares over an annulus's hole
+and a disk's polygon over a sliver of its circle are unbounded. And it holds the triangles the files hold: a spike
+whose sides the 3MF's decimals drop isn't vouched for."""
 
 from __future__ import annotations
 
@@ -226,3 +228,144 @@ def test_a_b_splines_derivative_bounds_hold_a_parabola_to_its_own() -> None:
     parabola = Geom2d_Parabola(gp_Parab2d(gp_Ax22d(gp_Pnt2d(0, 0), gp_Dir2d(1, 0), gp_Dir2d(0, 1)), 0.25))
     curve = Geom2dConvert.CurveToBSplineCurve_s(Geom2d_TrimmedCurve(parabola, -1.0, 1.0))
     assert print_bound._bspline_bounds(curve) == pytest.approx((math.sqrt(5), 2.0))
+
+
+def plane_face(outer: Any, *holes: Any) -> Any:
+    """A face on the plane ``z = 0`` whose parameters are ``x`` and ``y``, bounded by the wire ``outer``, with each
+    wire of ``holes`` cut out."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # noqa: PLC0415
+    from OCP.gp import gp_Ax3, gp_Pln  # noqa: PLC0415
+
+    plane = gp_Pln(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)))
+    made = BRepBuilderAPI_MakeFace(plane, outer)
+    for hole in holes:
+        made.Add(hole)
+    return made.Face()
+
+
+def square_wire(low: float, high: float) -> Any:
+    """The square from ``(low, low)`` to ``(high, high)`` on ``z = 0``, counterclockwise."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon  # noqa: PLC0415
+
+    corners = [gp_Pnt(low, low, 0), gp_Pnt(high, low, 0), gp_Pnt(high, high, 0), gp_Pnt(low, high, 0)]
+    return BRepBuilderAPI_MakePolygon(*corners, True).Wire()
+
+
+def meshed_by_hand(face: Any, xy: list[tuple[float, float]], triangles: list[tuple[int, int, int]]) -> Any:
+    """``face`` with a triangulation of nodes ``xy`` on ``z = 0``, their own parameters, and ``triangles``, from 0."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.Poly import Poly_Triangle, Poly_Triangulation  # noqa: PLC0415
+
+    mesh = Poly_Triangulation(len(xy), len(triangles), True)
+    for number, (x, y) in enumerate(xy, start=1):
+        mesh.SetNode(number, gp_Pnt(x, y, 0))
+        mesh.SetUVNode(number, gp_Pnt2d(x, y))
+    for number, (a, b, c) in enumerate(triangles, start=1):
+        mesh.SetTriangle(number, Poly_Triangle(a + 1, b + 1, c + 1))
+    BRep_Builder().UpdateFace(face, mesh)
+    return mesh
+
+
+def polygon_on(edge: Any, mesh: Any, nodes: list[int], params: list[float]) -> None:
+    """Give ``edge`` the polygon of ``nodes``, from 0, at ``params`` of its curve on ``mesh``."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.Poly import Poly_PolygonOnTriangulation  # noqa: PLC0415
+
+    polygon = Poly_PolygonOnTriangulation(len(nodes), True)
+    for number, (node, param) in enumerate(zip(nodes, params, strict=True), start=1):
+        polygon.SetNode(number, node + 1)
+        polygon.SetParameter(number, param)
+    BRep_Builder().UpdateEdge(edge, polygon, mesh, TopLoc_Location())
+
+
+def test_two_filled_squares_that_fill_an_annulus_hole_leave_the_face_unbounded() -> None:
+    """A 10 mm square with a 0.36 mm square hole, meshed as two counterclockwise filled squares, one on each loop
+    (the review's case): each edge's chord is an edge of the triangles used once, at no distance from its curve, but
+    the inner square runs the hole's loop the wrong way, so the mesh fills the hole, whose centre lies 0.18 mm from
+    the face, past the 0.155 mm reach. The trim is held by direction, and the face is unbounded."""
+    from OCP.BRepCheck import BRepCheck_Analyzer  # noqa: PLC0415
+
+    face = plane_face(square_wire(0.0, 10.0), TopoDS.Wire(square_wire(4.82, 5.18).Reversed()))
+    assert BRepCheck_Analyzer(face).IsValid()
+    xy = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 10.0),
+        (0.0, 10.0),
+        (4.82, 4.82),
+        (5.18, 4.82),
+        (5.18, 5.18),
+        (4.82, 5.18),
+    ]
+    mesh = meshed_by_hand(face, xy, [(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7)])
+    for edge in glb.sub_shapes(face, "Edge"):
+        curve = BRepAdaptor_Curve(edge)
+        ends = [curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())]
+        nodes = [min(range(len(xy)), key=lambda n, at=at: math.dist(xy[n], (at.X(), at.Y()))) for at in ends]
+        polygon_on(edge, mesh, nodes, [curve.FirstParameter(), curve.LastParameter()])
+    with pytest.raises(print_bound.Unbounded, match="outline"):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+def test_an_edge_polygon_over_a_sliver_of_its_circle_leaves_a_disk_unbounded() -> None:
+    """A disk of radius 10 mm meshed as one sliver at ``(10, 0)``, its edge's closed polygon running only from 0 to
+    0.003 of the circle's 0 to 2π (the review's case): each chord lies within 0.03 mm of the circle at its parameters,
+    but almost the whole disk is missing. A polygon must run its curve's whole interval."""
+    from OCP.gp import gp_Circ  # noqa: PLC0415
+
+    circle = gp_Circ(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)), 10.0)
+    face = plane_face(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire())
+    xy = [(10 * math.cos(t), 10 * math.sin(t)) for t in (0.0, 0.001, 0.002)]
+    mesh = meshed_by_hand(face, xy, [(0, 1, 2)])
+    (edge,) = glb.sub_shapes(face, "Edge")
+    polygon_on(edge, mesh, [0, 1, 2, 0], [0.0, 0.001, 0.002, 0.003])
+    with pytest.raises(print_bound.Unbounded, match="whole interval"):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+def spiked_pocket(height: float) -> Any:
+    """A 10 by 10 by 5 mm block with a 2 mm deep pocket, and on its floor a tetrahedral spike ``height`` tall whose
+    three base corners lie within one cell of the 3MF's six decimals, each side one planar triangle."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # noqa: PLC0415
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Shell  # noqa: PLC0415
+
+    low, side = 4.9999996, 8e-7
+    corners = [
+        (low, low, 3.0),
+        (low + side, low, 3.0),
+        (low, low + side, 3.0),
+        (low + side / 3, low + side / 3, 3.0 + height),
+    ]
+    vertices = [BRepBuilderAPI_MakeVertex(gp_Pnt(*corner)).Vertex() for corner in corners]
+    edges = {
+        (a, b): BRepBuilderAPI_MakeEdge(vertices[a], vertices[b]).Edge()
+        for a, b in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
+    }
+    shell, builder = TopoDS_Shell(), BRep_Builder()
+    builder.MakeShell(shell)
+    for a, b, c in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)):
+        sides = [edges[min(p, q), max(p, q)] for p, q in ((a, b), (b, c), (c, a))]
+        builder.Add(shell, BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(*sides).Wire(), True).Face())
+    block = BRepAlgoAPI_Cut(
+        BRepPrimAPI_MakeBox(10.0, 10.0, 5.0).Shape(),
+        BRepPrimAPI_MakeBox(gp_Pnt(2, 2, 3), 6.0, 6.0, 3.0).Shape(),
+    ).Shape()
+    return BRepAlgoAPI_Fuse(block, BRepBuilderAPI_MakeSolid(shell).Solid()).Shape()
+
+
+def test_a_spike_whose_triangles_the_files_drop_leaves_its_shell_unvouched() -> None:
+    """A 0.075 mm spike on a pocket's floor whose base corners the 3MF's six decimals merge (the review's case): the
+    export leaves out its three sides, so the files miss its tip, 0.075 mm past the floor, beyond the 0.028 mm reach,
+    while the sides' centres lie 0.025 mm above it, so the sample passed the shell. The bound holds the triangles the
+    files hold, and a face that loses one isn't vouched for."""
+    from OCP.BRepCheck import BRepCheck_Analyzer  # noqa: PLC0415
+
+    shape = spiked_pocket(0.075)
+    assert BRepCheck_Analyzer(shape).IsValid()
+    kept = len(export.tessellate(shape)[1])
+    assert kept < sum(len(each[1]) for each in glb.face_meshes(shape) if each is not None)
+    (doubt,) = doubts(shape)
+    assert doubt is not None
+    assert "the export's six decimals merge two corners of a triangle of its mesh" in doubt
