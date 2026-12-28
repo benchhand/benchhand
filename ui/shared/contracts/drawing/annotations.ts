@@ -44,12 +44,14 @@ export interface AnnotationDimension {
   id: string;
   operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
   /**
+   * The features it measures: one or two, or for a radius with count every feature whose radius it states
+   *
    * @minItems 1
-   * @maxItems 2
+   * @maxItems 1024
    *
    * Items: An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */
-  features: [string] | [string, string];
+  features: [string, ...string[]];
   /**
    * The value measured on the part's STEP, in mm
    */

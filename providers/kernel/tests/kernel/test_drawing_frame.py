@@ -296,7 +296,13 @@ def test_a_bore_split_into_two_cylinder_faces_is_one_axis(shapes: dict[str, Any]
     """LMP-0004's bushing seat: two faces of one ⌀7.77 cylinder along y, from the knuckle to its counterbore."""
     seat = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"seat"})["seat"]
     assert seat == AxisFeature(
-        "seat", (360.0, -3.1, 40.0), (0.0, 1.0, 0.0), 3.885, ((360.0, -3.1, 40.0), (360.0, 2.5, 40.0))
+        "seat",
+        (360.0, -3.1, 40.0),
+        (0.0, 1.0, 0.0),
+        3.885,
+        ((360.0, -3.1, 40.0), (360.0, 2.5, 40.0)),
+        face=6,
+        faces=(6, 13),
     )
 
 
@@ -304,7 +310,13 @@ def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str
     """LMP-0004's insert hole: its cylinder and its floor, square to the axis at 63.7 mm, the end of the axis."""
     hole = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"insert_hole"})["insert_hole"]
     assert hole == AxisFeature(
-        "insert_hole", (430.0, 0.0, 50.0), (0.0, 0.0, 1.0), 5.975, ((430.0, 0.0, 50.0), (430.0, 0.0, 63.7))
+        "insert_hole",
+        (430.0, 0.0, 50.0),
+        (0.0, 0.0, 1.0),
+        5.975,
+        ((430.0, 0.0, 50.0), (430.0, 0.0, 63.7)),
+        face=116,
+        faces=(116,),
     )
 
 
@@ -438,7 +450,13 @@ def test_the_floor_that_caps_a_blind_bore_is_its_floor() -> None:
         _pocketed_block(), {"bore": {"locator": {"patches": [BORE_WALL, floor]}}}, {"bore"}
     )
     assert bore["bore"] == AxisFeature(
-        "bore", (-10.0, 0.0, 0.0), (0.0, 0.0, 1.0), 3.0, ((-10.0, 0.0, 0.0), (-10.0, 0.0, 5.0))
+        "bore",
+        (-10.0, 0.0, 0.0),
+        (0.0, 0.0, 1.0),
+        3.0,
+        ((-10.0, 0.0, 0.0), (-10.0, 0.0, 5.0)),
+        face=6,
+        faces=(6,),
     )
 
 

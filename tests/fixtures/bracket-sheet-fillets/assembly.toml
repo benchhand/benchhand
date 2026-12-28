@@ -1,0 +1,10 @@
+# bracket-sheet (design-v8.7 §14, M4.11): the drawing spike's study L-bracket twice, BRK-0001 in build123d and
+# BRK-0002, the same solid, in CadQuery, side by side so the two never meet.
+[occurrence.bracket]
+pn = "BRK-0001"
+role = "product"
+
+[occurrence.bracket-cq]
+pn = "BRK-0002"
+role = "product"
+at = [60, 0, 0]

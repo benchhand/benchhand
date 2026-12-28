@@ -8,7 +8,7 @@ layout read."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 Vector = tuple[float, float, float]
 
@@ -28,13 +28,19 @@ class PlaneFeature:
 
 @dataclass(frozen=True)
 class AxisFeature:
-    """A cylindrical feature of size: a point on its axis, the axis direction and the radius."""
+    """A cylindrical feature of size: a point on its axis, the axis direction and the radius, and which faces of the
+    part's STEP it is, so two ids that name one feature are told from two features."""
 
     id: str
     point: Vector
     direction: Vector
     radius: float
     ends: tuple[Vector, Vector]  # where the axis enters and leaves the material
+    face: int = field(default=-1, kw_only=True)
+    """The first of ``faces`` in STEP order, which names the set; -1 when unknown."""
+    faces: tuple[int, ...] = field(default=(), kw_only=True)
+    """The indices of the feature's cylinder faces in the STEP's faces, in that order: more than one when a seam
+    splits its cylinder. Empty when unknown."""
 
 
 Feature = PlaneFeature | AxisFeature

@@ -80,8 +80,11 @@ class AnnotationDimension(ContractModel):
     operation: Operation
     features: Annotated[
         list[Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")]],
-        Field(max_length=2, min_length=1),
+        Field(max_length=1024, min_length=1),
     ]
+    """
+    The features it measures: one or two, or for a radius with count every feature whose radius it states
+    """
     value_mm: Annotated[float, Field(ge=0.0)]
     """
     The value measured on the part's STEP, in mm

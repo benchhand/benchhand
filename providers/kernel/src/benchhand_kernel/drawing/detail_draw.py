@@ -14,9 +14,10 @@ the drawn circle is matched within. The parent view is then drawn again at the d
 (``detail.clipped_svg``).
 
 An ordinary view's diameter or radius leader ends where the view sees its feature's own rim at the leader's tip:
-``with_rims`` tests, under the tip of each leader angle, that the feature's cylinder has a face there and casts the
-same ray from its rim, for the leader targets only, within ``MAX_RIM_PROBES`` (``rim_budget``); the placer and the
-reconciliation read what it found (``View.rims``)."""
+``with_rims`` tests, under the tip of each leader angle, that one of the feature's own STEP faces (``AxisFeature.faces``)
+is there and casts the same ray from its rim, for the leader targets only, within ``MAX_RIM_PROBES`` (``rim_budget``);
+the placer and the reconciliation read what it found (``View.rims``), and an arc centre's coordinate holds a tag
+only where the view also draws a visible edge along the circle under it (``extension.drawn_rim``)."""
 
 from __future__ import annotations
 
@@ -117,16 +118,17 @@ def rim_budget(drawing: Any, views: dict[str, View], features: dict[str, Feature
         raise refused(OVER_BUDGET, message)
 
 
-def _has_face(faces: bd.Shape, feature: AxisFeature, direction: Vector, across: Vector) -> bool:
-    """Whether the feature's cylinder has a face of the part on the unit ``across`` square to its axis, just
-    behind the rim nearest a viewer along ``direction``: a partial cylinder, such as a round's arc or half a bore, has
-    none outside its arc, where the circle a view draws there is another feature's. The point is ``ON_RIM_MM`` back
-    from the rim, so a face at the rim's end, square to the axis, is not taken for the cylinder's."""
+def _has_face(face: bd.Face, feature: AxisFeature, direction: Vector, across: Vector) -> bool:
+    """Whether the feature's own cylinder face (``face``, the STEP face it resolved to) is on the unit ``across``
+    square to its axis, just behind the rim nearest a viewer along ``direction``: a partial cylinder, such as a
+    round's arc or half a bore, has none outside its arc, where the circle a view draws there, or another face of
+    the part on it, is another feature's. The point is ``ON_RIM_MM`` back from the rim, so a face at the rim's end,
+    square to the axis, is not taken for the cylinder's."""
     near, far = sorted(feature.ends, key=lambda end: dot(end, direction), reverse=True)
     along = bd.Vector(*far) - bd.Vector(*near)
     back = along.normalized() * min(ON_RIM_MM, along.length / 2) if along.length > 0 else along
     point = bd.Vector(*near) + back + bd.Vector(*across) * feature.radius
-    return faces.distance_to(point) <= ON_FACE_MM
+    return face.distance_to(point) <= ON_FACE_MM
 
 
 def with_rims(
@@ -134,17 +136,21 @@ def with_rims(
 ) -> dict[str, View]:
     """Each view with the leader angles at which it sees each ordinary leader target's own rim (``View.rims``): the
     view looks along the target's axis, and under the tip of a leader at that angle the target's cylinder has a
-    face (``_has_face``) and the ray from its rim (``_clear``) meets no material. The rim a view draws on the
+    face (``_has_face``, one of its own STEP faces, ``AxisFeature.faces``) and the ray from its rim (``_clear``) meets no
+    material. A target whose faces are unknown has no rim. The rim a view draws on the
     circle there may be another feature's, over the target's hidden rim or where the target has none, which a
     leader to the target must not end on. Only ``targets`` are probed."""
     rims: dict[str, set[tuple[str, float]]] = {key: set() for key in views}
-    faces = bd.Compound(shape.faces())  # its surface: a point inside the material is off it
+    faces = list(shape.faces())  # the STEP's faces, in the order ``resolve`` numbered them
     for key, feature in _leader_axes(views, features, targets):
+        own = [faces[number] for number in feature.faces if 0 <= number < len(faces)]
+        if not own:
+            continue
         plan = views[key].plan
         for angle in LEADER_ANGLES:
             u = leader_direction(angle)  # sheet +y runs down the view's up
             across = _sum(_times(u.x, plan.right), _times(-u.y, plan.up))
-            if _has_face(faces, feature, plan.direction, across) and _clear(
+            if any(_has_face(face, feature, plan.direction, across) for face in own) and _clear(
                 shape, feature, plan.direction, across
             ):
                 rims[key].add((feature.id, angle))

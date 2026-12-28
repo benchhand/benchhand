@@ -6,7 +6,8 @@
 provider's answer to ``draw_sheet``, which only kernel-build123d serves.
 
 kernel-build123d draws BRK-0002's sheet from the AP242 this provider writes, and no environment holds both kernels,
-so the build123d suite reads the committed STEP and ``features.json`` under ``fixtures/bracket-sheet-cq/``.
+so the build123d suite reads the committed STEP and ``features.json`` under ``fixtures/bracket-sheet-cq/``, and
+``bracket-sheet-fillets``'s under ``fixtures/bracket-sheet-fillets-cq/`` (M6.4a).
 ``test_brk_0002_builds_to_the_committed_step_and_features`` holds those files to a fresh build, and
 ``BENCHHAND_WRITE_FIXTURE=1`` writes them again from it. Each test starts a provider and builds or asks once, a few
 seconds apiece, so they run in the kernel suites (``provider-conformance``), not on a pull request."""
@@ -35,15 +36,22 @@ if SUITE != "cadquery":
 
 PROJECT = CHECKOUT / "tests" / "fixtures" / "bracket-sheet"
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "bracket-sheet-cq"
+BUILDS = {
+    "bracket-sheet": FIXTURE,
+    "bracket-sheet-fillets": Path(__file__).resolve().parents[1] / "fixtures" / "bracket-sheet-fillets-cq",
+}
+"""Each project whose BRK-0002 the build123d suite draws, and the folder of its committed build."""
 
 
-def _build(base: Path) -> Path:
+def _build(base: Path, project_folder: Path = PROJECT) -> Path:
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True)
-    source = (PROJECT / "parts" / "BRK-0002" / "model.py").read_text(encoding="utf-8")
+    source = (project_folder / "parts" / "BRK-0002" / "model.py").read_text(encoding="utf-8")
     with provider(project, scratch) as host:
-        parameters = tomllib.loads((PROJECT / "parts" / "BRK-0002" / "part.toml").read_text(encoding="utf-8"))
+        parameters = tomllib.loads(
+            (project_folder / "parts" / "BRK-0002" / "part.toml").read_text(encoding="utf-8")
+        )
         request = {**part(project, out, "BRK-0002", source), "parameters": parameters["parameters"]}
         request["outputs"]["features"] = str(Path(request["outputs"]["record"]).with_name("features.json"))
         built = host.build(out, [request])
@@ -51,15 +59,17 @@ def _build(base: Path) -> Path:
     return out / "parts" / "BRK-0002"
 
 
-def test_brk_0002_builds_to_the_committed_step_and_features(tmp_path: Path) -> None:
-    built = _build(tmp_path)
+@pytest.mark.parametrize("project_name", sorted(BUILDS))
+def test_brk_0002_builds_to_the_committed_step_and_features(project_name: str, tmp_path: Path) -> None:
+    fixture = BUILDS[project_name]
+    built = _build(tmp_path, CHECKOUT / "tests" / "fixtures" / project_name)
     files = {"BRK-0002.step": built / "part.step", "features.json": built / "features.json"}
     if os.environ.get("BENCHHAND_WRITE_FIXTURE") == "1":
-        FIXTURE.mkdir(parents=True, exist_ok=True)
+        fixture.mkdir(parents=True, exist_ok=True)
         for name, path in files.items():
-            (FIXTURE / name).write_bytes(path.read_bytes())
+            (fixture / name).write_bytes(path.read_bytes())
     assert {name: path.read_bytes() for name, path in files.items()} == {
-        name: (FIXTURE / name).read_bytes() for name in files
+        name: (fixture / name).read_bytes() for name in files
     }
 
 

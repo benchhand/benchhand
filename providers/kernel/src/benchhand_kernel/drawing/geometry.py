@@ -152,6 +152,13 @@ def collinear_overlap(first: Segment, second: Segment, tolerance: float = 0.01) 
     return max(0.0, high - low)
 
 
+def leader_direction(angle_deg: float) -> Point:
+    """The sheet direction of a leader at ``angle_deg``, anticlockwise from the sheet's +x: from the circle's centre
+    through its tip."""
+    angle = math.radians(angle_deg)
+    return Point(math.cos(angle), -math.sin(angle))
+
+
 def distance_to_line(point: Point, segment: Segment) -> float:
     along = segment.b - segment.a
     return abs(along.x * (point.y - segment.a.y) - along.y * (point.x - segment.a.x)) / along.length()
