@@ -19,6 +19,12 @@ ul { list-style: none; margin: 0; padding: 0; }
 li { padding: .15rem 0; }
 canvas { width: 100%; height: 100%; display: block; }
 #step { width: 100%; }
+#roles { margin: 0 0 .75rem; }
+#roles li { display: flex; gap: .4rem; align-items: center; }
+#roles .count { color: #57606a; }
+#part-select { width: 100%; }
+#part-checks table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+#part-checks th, #part-checks td { text-align: left; padding: .15rem .3rem; border-bottom: 1px solid #d8dee4; vertical-align: top; }
 </style>
 </head>
 <body>
@@ -26,6 +32,15 @@ canvas { width: 100%; height: 100%; display: block; }
 <aside>
 <h1>Parts</h1>
 <p id="status" role="status">Loading the model.</p>
+<ul id="roles" aria-label="Roles"></ul>
+<label for="part-select">Show one part in the scene</label>
+<select id="part-select"><option value="">All parts</option></select>
+<section id="part-checks" hidden>
+<p id="part-where" role="status"></p>
+<h1>Checks</h1>
+<p id="part-checks-status" role="status"></p>
+<table id="part-checks-table"><thead><tr><th>Load case</th><th>Check</th><th>Status</th><th>Result</th></tr></thead><tbody></tbody></table>
+</section>
 <ul id="parts" aria-label="Parts"></ul>
 <div id="steps" hidden>
 <h1>Assembly steps</h1>
@@ -37,6 +52,7 @@ canvas { width: 100%; height: 100%; display: block; }
 </main>
 <script id="product-glb" type="application/octet-stream">@@GLB@@</script>
 <script id="product-steps" type="application/json">@@STEPS@@</script>
+<script id="product-checks" type="application/json">@@CHECKS@@</script>
 <script>@@SCRIPT@@</script>
 </body>
 </html>

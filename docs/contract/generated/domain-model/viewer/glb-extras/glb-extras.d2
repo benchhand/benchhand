@@ -1,0 +1,43 @@
+...@../../classes
+direction: right
+
+"aggregate__viewer_glb_extras": {
+  class: aggregate
+  label: "glb-extras"
+  "viewer_glb_extras": {
+    class: union
+    label: "glb-extras  «abstract»"
+    shape: sql_table
+    "kind": "discriminator" { constraint: "req" }
+  }
+  "viewer_glb_extras__GlbGroupMark": {
+    class: owned
+    label: "GlbGroupMark  «type»"
+    shape: sql_table
+    "kind": "const group" { constraint: "req" }
+    "key": "string" { constraint: "req" }
+    "hidden": "boolean" { constraint: "req" }
+  }
+  "viewer_glb_extras__GlbOccurrenceMark": {
+    class: owned
+    label: "GlbOccurrenceMark  «type»"
+    shape: sql_table
+    "kind": "const occurrence" { constraint: "req" }
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "occurrence": "string" { constraint: "req" }
+    "role": "GlbRole = make|buy|existing|context|tooling|construction" { constraint: "req" }
+    "hidden": "boolean" { constraint: "req" }
+  }
+  "viewer_glb_extras__GlbJointMark": {
+    class: owned
+    label: "GlbJointMark  «type»"
+    shape: sql_table
+    "kind": "const joint" { constraint: "req" }
+    "joint": "ProjectEntityId" { constraint: "req" }
+    "hidden": "boolean" { constraint: "req" }
+  }
+}
+
+"aggregate__viewer_glb_extras"."viewer_glb_extras__GlbGroupMark" -> "aggregate__viewer_glb_extras"."viewer_glb_extras": { class: inheritance }
+"aggregate__viewer_glb_extras"."viewer_glb_extras__GlbOccurrenceMark" -> "aggregate__viewer_glb_extras"."viewer_glb_extras": { class: inheritance }
+"aggregate__viewer_glb_extras"."viewer_glb_extras__GlbJointMark" -> "aggregate__viewer_glb_extras"."viewer_glb_extras": { class: inheritance }

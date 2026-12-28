@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.24.0",
+  "x-version": "2.25.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -1867,6 +1867,10 @@
           },
           "maxItems": 16,
           "minItems": 16
+        },
+        "role": {
+          "description": "What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it",
+          "$ref": "../viewer/glb-extras.schema.json#/$defs/GlbRole"
         }
       },
       "required": [

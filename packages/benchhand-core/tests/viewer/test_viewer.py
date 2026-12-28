@@ -20,12 +20,25 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts.models.report.report_schema import ReportStep
+from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.provider.protocol_schema import ExportTreeLeaf, ExportTreeNode
+from benchhand_contracts.models.report.report_schema import ReportAnalysisCase, ReportStep
+from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.instances import Tree
 from benchhand_core.report.steps import report_steps
-from benchhand_core.viewer import INDEX_PATH, ViewerError, render_viewer, viewer_size, write_viewer
+from benchhand_core.viewer import INDEX_PATH, SceneMark, ViewerError, render_viewer, viewer_size, write_viewer
 from repo_support import CHECKOUT
+
+from viewer.glb_support import (
+    TAMPERED,
+    Leaf,
+    mesh_mark,
+    pack,
+    product_glb,
+    scene_document,
+    scene_wrapper_mark,
+)
 
 REPO = CHECKOUT
 PROBE = REPO / "ui" / "viewer" / "scripts" / "probe.mjs"
@@ -48,73 +61,16 @@ needs_browser = pytest.mark.skipif(
     not _ready() and not IN_CI, reason="needs a Chrome (PUPPETEER_EXECUTABLE_PATH) and `pnpm install` in ui/"
 )
 
-CUBE_CORNERS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
-CUBE_TRIANGLES = [
-    (0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
-    (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3),
-]  # fmt: skip
+
+def marks(leaves: Sequence[Leaf] | None = None) -> list[SceneMark]:
+    """The scene the GLB of ``leaves`` depicts, as the build names it to the viewer; by default ``product_glb()``'s."""
+    named = [Leaf(pn, pn.lower()) for pn in ("LMP-0001", "LMP-0004")] if leaves is None else leaves
+    return [SceneMark(each.path, each.pn, each.role, each.hidden) for each in named]
 
 
-def product_glb(leaves: Sequence[tuple[str, str]] | None = None) -> bytes:
-    """A product GLB as the kernel writes one: a group over occurrences of a unit cube, no material, one
-    ``POSITION`` attribute, each cube moved 2 m along x from the one before. No normals, as in the kernel's own GLB.
-    By default two occurrences, of LMP-0001 and LMP-0004; else one per ``(pn, instance path)`` of ``leaves``, each
-    marked with its path as the kernel marks it."""
-    positions = b"".join(struct.pack("<3f", *corner) for corner in CUBE_CORNERS)
-    indices = b"".join(struct.pack("<H", index) for triangle in CUBE_TRIANGLES for index in triangle)
-    blob = positions + indices
-    mark = {"kind": "occurrence", "hidden": False}
-    named = [(pn, None) for pn in ("LMP-0001", "LMP-0004")] if leaves is None else list(leaves)
-    nodes: list[dict[str, Any]] = [
-        {
-            "name": "product",
-            "children": list(range(1, len(named) + 1)),
-            "extras": {"benchhand": {"kind": "group", "key": "p"}},
-        }
-    ]
-    for index, (pn, path) in enumerate(named):
-        extras = {**mark, "pn": pn} if path is None else {**mark, "pn": pn, "occurrence": path}
-        node: dict[str, Any] = {
-            "name": pn if path is None else f"{pn}@{path}",
-            "mesh": 0,
-            "extras": {"benchhand": extras},
-        }
-        if index:
-            node["translation"] = [2 * index, 0, 0]
-        nodes.append(node)
-    document = {
-        "asset": {"version": "2.0"},
-        "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": nodes,
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
-        "accessors": [
-            {
-                "bufferView": 0,
-                "componentType": 5126,
-                "count": 8,
-                "type": "VEC3",
-                "min": [0, 0, 0],
-                "max": [1, 1, 1],
-            },
-            {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"},
-        ],
-        "bufferViews": [
-            {"buffer": 0, "byteOffset": 0, "byteLength": len(positions)},
-            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(indices)},
-        ],
-        "buffers": [{"byteLength": len(blob)}],
-    }
-    text = json.dumps(document).encode()
-    text += b" " * (-len(text) % 4)
-    blob += b"\0" * (-len(blob) % 4)
-    body = struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(blob), 0x004E4942) + blob
-    return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
-
-
-def probe(page: Path, *options: str) -> dict[str, Any]:
+def probe(page: Path, *options: str, fragment: str = "") -> dict[str, Any]:
     result = subprocess.run(
-        ["node", str(PROBE), page.as_uri(), *options],
+        ["node", str(PROBE), page.as_uri() + fragment, *options],
         capture_output=True,
         text=True,
         timeout=90,
@@ -133,7 +89,7 @@ def opened(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     offline and a part toggles, only a browser can show, and every build ships this page, so a break must stop the merge.
     """
     root = tmp_path_factory.mktemp("a build tree") / "my project v1 (draft)"
-    write_viewer(root, product_glb())
+    write_viewer(root, product_glb(), marks())
     return probe(root / INDEX_PATH)
 
 
@@ -163,16 +119,18 @@ def test_a_part_can_be_toggled(opened: dict[str, Any]) -> None:
 
 def test_write_viewer_puts_the_page_and_the_glb_in_the_build_tree(tmp_path: Path) -> None:
     glb = product_glb()
-    write_viewer(tmp_path, glb)
+    write_viewer(tmp_path, glb, marks())
     assert (tmp_path / "viewer" / "product.glb").read_bytes() == glb
     page = (tmp_path / INDEX_PATH).read_text(encoding="utf-8")
-    assert page == render_viewer(glb)
-    assert page.count("<script") == 3  # the GLB, the assembly steps (none here) and the page's script
+    assert page == render_viewer(glb, marks())
+    assert (
+        page.count("<script") == 4
+    )  # the GLB, the steps and the check rows (none here) and the page's script
 
 
 def test_the_written_page_carries_the_full_three_js_licence(tmp_path: Path) -> None:
     """three.js's MIT licence asks for its full text in every copy, and the page is copied away from the repo."""
-    write_viewer(tmp_path, product_glb())
+    write_viewer(tmp_path, product_glb(), marks())
     page = (tmp_path / INDEX_PATH).read_text(encoding="utf-8")
     for notice in (
         "The MIT License",
@@ -186,7 +144,7 @@ def test_the_written_page_carries_the_full_three_js_licence(tmp_path: Path) -> N
 
 def test_a_file_that_is_not_a_glb_writes_nothing(tmp_path: Path) -> None:
     with pytest.raises(ViewerError):
-        write_viewer(tmp_path, b"not a glb at all")
+        write_viewer(tmp_path, b"not a glb at all", marks())
     assert list(tmp_path.iterdir()) == []
 
 
@@ -220,10 +178,10 @@ def _with_bin_length(glb: bytes, json_length: int, more: int, *, outer: int = 0)
 
 @pytest.mark.parametrize("glb", _cut_glbs().values(), ids=_cut_glbs().keys())
 def test_a_damaged_glb_leaves_an_existing_viewer_as_it_was(tmp_path: Path, glb: bytes) -> None:
-    write_viewer(tmp_path, product_glb())
+    write_viewer(tmp_path, product_glb(), marks())
     before = {path: path.read_bytes() for path in sorted((tmp_path / "viewer").iterdir())}
     with pytest.raises(ViewerError):
-        write_viewer(tmp_path, glb)
+        write_viewer(tmp_path, glb, marks())
     assert {path: path.read_bytes() for path in sorted((tmp_path / "viewer").iterdir())} == before
     assert len(before) == 2
 
@@ -231,16 +189,39 @@ def test_a_damaged_glb_leaves_an_existing_viewer_as_it_was(tmp_path: Path, glb: 
 STEPS_FIXTURE = REPO / "tests" / "fixtures" / "lamp-fdm-steps"
 
 
-def _lamp_steps() -> tuple[list[tuple[str, str]], list[ReportStep]]:
-    """Each part instance of lamp-fdm-steps as ``(pn, instance path)``, and its report's steps."""
+def _lamp_scene(*, existing_hidden: bool = False) -> list[Leaf]:
+    """Each occurrence of the scene of lamp-fdm-steps, as ``load_scene`` gives it, with the role the scene tree
+    gives its leaf, and the existing part starting hidden when ``existing_hidden``."""
+    built = load_scene(STEPS_FIXTURE, "assembly")
+    assert isinstance(built, Built), built
+    found = []
+    for leaf in _scene_leaves(built.tree.scene):
+        assert leaf.role is not None
+        found.append(
+            Leaf(leaf.pn, leaf.occurrence, leaf.role.value, existing_hidden and leaf.role.value == "existing")
+        )
+    return found
+
+
+def _scene_leaves(node: ExportTreeNode) -> list[ExportTreeLeaf]:
+    found: list[ExportTreeLeaf] = []
+    for child in node.children:
+        found.extend([child] if isinstance(child, ExportTreeLeaf) else _scene_leaves(child))
+    return found
+
+
+def _lamp_steps() -> tuple[list[Leaf], list[ReportStep]]:
+    """Each part instance of lamp-fdm-steps, as ``_lamp_scene`` gives it, and its report's steps."""
     assembly = load_assembly(STEPS_FIXTURE).model
     assert assembly is not None
-    leaves = [(leaf.pn, leaf.path) for leaf in Tree.expand(assembly).leaves]
-    return leaves, report_steps(assembly)
+    assert sorted((leaf.pn, leaf.path) for leaf in Tree.expand(assembly).leaves) == sorted(
+        (each.pn, each.path) for each in _lamp_scene()
+    )
+    return _lamp_scene(), report_steps(assembly)
 
 
 @pytest.fixture(scope="module")
-def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[Leaf]]:
     """The viewer of a lamp-fdm-steps scene under a path with spaces, stepped from 0 to its last step through its
     slider.
 
@@ -249,16 +230,16 @@ def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], l
     browser runs."""
     leaves, steps = _lamp_steps()
     root = tmp_path_factory.mktemp("a stepped build") / "lamp with steps v1"
-    write_viewer(root, product_glb(leaves), steps)
+    write_viewer(root, product_glb(leaves), marks(leaves), steps)
     return probe(root / INDEX_PATH), leaves
 
 
 @needs_browser
 def test_the_viewer_at_step_n_shows_the_parts_steps_1_to_n_installed_on_top_of_those_with_no_step(
-    stepped: tuple[dict[str, Any], list[tuple[str, str]]],
+    stepped: tuple[dict[str, Any], list[Leaf]],
 ) -> None:
     opened, leaves = stepped
-    every = [path for _, path in leaves]
+    every = [leaf.path for leaf in leaves]
     _, steps = _lamp_steps()
     stepless = [path for path in every if not any(path in each.installs for each in steps)]
     assert sorted(stepless) == ["base", "upper-link"]
@@ -288,9 +269,278 @@ def test_a_viewer_with_no_steps_shows_no_step_control(opened: dict[str, Any]) ->
 def test_the_page_holds_the_steps_whole_even_when_an_instruction_closes_a_script(tmp_path: Path) -> None:
     leaves, steps = _lamp_steps()
     told = steps[0].model_copy(update={"instructions": ["</script><b>press</b>"]})
-    page = render_viewer(product_glb(leaves), [told, *steps[1:]])
+    page = render_viewer(product_glb(leaves), marks(leaves), [told, *steps[1:]])
 
     data = page.partition('<script id="product-steps" type="application/json">')[2].partition("</script>")[0]
     assert [each["id"] for each in json.loads(data)] == [each.id for each in steps]
     assert json.loads(data)[0]["instructions"] == ["</script><b>press</b>"]
     assert len(page.encode("utf-8")) == viewer_size(product_glb(leaves), [told, *steps[1:]])
+
+
+def _check(check: str, status: str, message: str) -> CheckResult:
+    return CheckResult.model_validate(
+        {
+            "milestone": "build",
+            "check": check,
+            "subject": "LMP-0004/tip",
+            "status": status,
+            "reason": None if status == "pass" else "check.not_built",
+            "message": message,
+        }
+    )
+
+
+HEAD_ROWS = [
+    ReportAnalysisCase(
+        part="LMP-0004",
+        load_case="tip",
+        strength=_check("fea.strength", "pass", "safety factor 3.2 over the limit of 2"),
+        stiffness=_check("fea.stiffness", "unknown", "not built"),
+    )
+]
+
+
+def _opened_scene(root: Path, leaves: list[Leaf], fragment: str = "") -> dict[str, Any]:
+    write_viewer(root, product_glb(leaves), marks(leaves), _lamp_steps()[1], HEAD_ROWS)
+    return probe(root / INDEX_PATH, fragment=fragment)
+
+
+@pytest.fixture(scope="module")
+def roled(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The scene of lamp-fdm-steps, its roles as ``load_scene`` gives them, with each role isolated in turn.
+
+    PR-justified: it starts Chrome (about 2 s) because M6.3a's acceptance, what a role's "Only" button shows, is the
+    page script's behaviour, which only a browser runs."""
+    return _opened_scene(tmp_path_factory.mktemp("a roled build") / "lamp", _lamp_scene())
+
+
+@needs_browser
+def test_isolating_buy_shows_the_three_bought_parts_only(roled: dict[str, Any]) -> None:
+    assert roled["errors"] == []
+    assert roled["roles"]["roles"] == ["make", "buy", "existing"]
+    assert roled["roles"]["isolated"]["buy"]["shown"] == ["LMP-0008", "LMP-0009", "LMP-0010"]
+    assert roled["roles"]["isolated"]["buy"]["switches"] == [
+        ["make", False],
+        ["buy", True],
+        ["existing", False],
+    ]
+    assert roled["roles"]["isolated"]["make"]["shown"] == ["LMP-0001", "LMP-0004"]
+    assert roled["roles"]["isolated"]["existing"]["shown"] == ["LMP-0003"]
+
+
+@needs_browser
+def test_show_all_puts_every_role_back(roled: dict[str, Any]) -> None:
+    assert [part["visible"] for part in roled["first"]["parts"]] == [True] * 6
+    assert roled["first"]["boxes"] == [True] * 6
+
+
+@needs_browser
+def test_an_existing_part_starts_hidden_when_its_mark_says_hidden(tmp_path: Path) -> None:
+    opened = _opened_scene(tmp_path / "lamp", _lamp_scene(existing_hidden=True))
+    shown = {part["pn"]: part["visible"] for part in opened["first"]["parts"]}
+    assert shown == {
+        "LMP-0001": True,
+        "LMP-0003": False,
+        "LMP-0004": True,
+        "LMP-0008": True,
+        "LMP-0009": True,
+        "LMP-0010": True,
+    }
+    assert opened["roles"]["isolated"]["existing"]["shown"] == ["LMP-0003"]
+
+
+@needs_browser
+def test_an_existing_part_starts_shown_when_its_mark_says_it_isnt_hidden(roled: dict[str, Any]) -> None:
+    assert {part["pn"]: part["visible"] for part in roled["first"]["parts"]}["LMP-0003"] is True
+
+
+@pytest.fixture(scope="module")
+def from_part(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The scene of lamp-fdm-steps opened at ``#part=LMP-0004``, then put back in that part's view before each role's
+    "Only" button, the first occurrence's switch and "Show all".
+
+    PR-justified: it starts Chrome (about 2 s) because whether each control says what the canvas shows, as a reader
+    leaves the part view, is the page script's behaviour, which only a browser runs (PR #1443 review r1)."""
+    return _opened_scene(tmp_path_factory.mktemp("a part view") / "lamp", _lamp_scene(), "#part=LMP-0004")
+
+
+@needs_browser
+def test_the_part_in_the_url_is_shown_alone_with_its_check_rows(from_part: dict[str, Any]) -> None:
+    opened = from_part
+    assert opened["errors"] == []
+    assert [part["pn"] for part in opened["first"]["parts"] if part["visible"]] == ["LMP-0004"]
+    assert opened["partView"] == {
+        "selected": "LMP-0004",
+        "options": ["", "LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"],
+        "panelHidden": False,
+        "status": "Check rows of LMP-0004.",
+        "where": "LMP-0004 in the scene: 1 occurrence, each where the assembly places it.",
+        "rows": [
+            ["tip", "fea.strength", "pass", "safety factor 3.2 over the limit of 2"],
+            ["tip", "fea.stiffness", "unknown", "not built"],
+        ],
+    }
+
+
+@needs_browser
+def test_a_part_the_model_doesnt_hold_shows_nothing(tmp_path: Path) -> None:
+    opened = _opened_scene(tmp_path / "lamp", _lamp_scene(), "#part=LMP-9999")
+    assert [part["pn"] for part in opened["first"]["parts"] if part["visible"]] == []
+    assert opened["partView"]["selected"] == "LMP-9999"
+    assert opened["partView"]["status"] == "The report holds no check rows for LMP-9999."
+    assert opened["partView"]["where"] == "LMP-9999 isn't in this scene, so nothing is shown."
+
+
+@needs_browser
+def test_the_part_view_s_role_switches_say_what_it_shows(from_part: dict[str, Any]) -> None:
+    assert from_part["fromPart"]["opened"] == {
+        "hash": "#part=LMP-0004",
+        "selected": "LMP-0004",
+        "panelHidden": False,
+        "shown": ["LMP-0004"],
+        "switches": [["make", True], ["buy", False], ["existing", False]],
+    }
+
+
+@needs_browser
+def test_only_buy_from_the_part_view_shows_the_bought_parts_and_closes_the_part_view(
+    from_part: dict[str, Any],
+) -> None:
+    """PR #1443 review r1 (P0): from ``#part=LMP-0004``, "Only Buy" shows LMP-0008, LMP-0009 and LMP-0010 alone,
+    the fragment is gone, the selector reads all parts and the part's check panel is hidden."""
+    assert from_part["fromPart"]["only"]["buy"] == {
+        "hash": "",
+        "selected": "",
+        "panelHidden": True,
+        "shown": ["LMP-0008", "LMP-0009", "LMP-0010"],
+        "switches": [["make", False], ["buy", True], ["existing", False]],
+    }
+    assert from_part["fromPart"]["only"]["make"]["shown"] == ["LMP-0001", "LMP-0004"]
+    assert from_part["fromPart"]["only"]["existing"]["hash"] == ""
+
+
+@needs_browser
+def test_an_occurrence_switch_from_the_part_view_closes_it(from_part: dict[str, Any]) -> None:
+    """Opened from the start state, the part view's first occurrence is hidden; its switch closes the part view, so
+    the whole scene shows again with that switch on."""
+    own = from_part["fromPart"]["own"]
+    assert (own["hash"], own["selected"], own["panelHidden"]) == ("", "", True)
+    assert sorted(own["shown"]) == ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+
+
+@needs_browser
+def test_show_all_from_the_part_view_shows_the_whole_scene_and_closes_the_part_view(
+    from_part: dict[str, Any],
+) -> None:
+    """PR #1443 review r1 (P0): "Show all" straight from the part view restores the scene and drops the fragment and
+    the part's check panel with it."""
+    shown = from_part["fromPart"]["showAll"]
+    assert {**shown, "shown": sorted(shown["shown"])} == {
+        "hash": "",
+        "selected": "",
+        "panelHidden": True,
+        "shown": ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"],
+        "switches": [["make", True], ["buy", True], ["existing", True]],
+    }
+
+
+def _phantom_elsewhere(document: dict[str, Any], where: str, leaves: list[Leaf]) -> None:
+    if where == "scene":
+        scene_wrapper_mark(document)
+    else:
+        mesh_mark(document, 1 + next(index for index, leaf in enumerate(leaves) if leaf.pn == "LMP-0004"))
+
+
+@needs_browser
+@pytest.mark.parametrize("where", ["scene", "mesh"])
+def test_a_mark_outside_the_node_definitions_is_no_occurrence(
+    tmp_path: Path, from_part: dict[str, Any], where: str
+) -> None:
+    """PR #1443 review r2 (P0): the host reads marks from the glTF nodes alone, and three.js copies a scene's and a
+    mesh's extras to their objects too. A phantom occurrence mark on the scene, or on a mesh under LMP-0004's real
+    occurrence, passes the host's check, so the page must read marks as the host does: neither becomes selectable,
+    and ``#part=LMP-0004`` draws the same canvas as the clean scene, not one with the phantom's ancestor hidden."""
+    leaves = _lamp_scene()
+    document, blob = scene_document(leaves)
+    _phantom_elsewhere(document, where, leaves)
+    root = tmp_path / "lamp"
+    write_viewer(root, pack(document, blob), marks(leaves), _lamp_steps()[1], HEAD_ROWS)
+
+    opened = probe(root / INDEX_PATH, fragment="#part=LMP-0004")
+
+    assert opened["errors"] == []
+    assert opened["partView"]["options"] == from_part["partView"]["options"]
+    assert opened["first"]["parts"] == from_part["first"]["parts"]
+    assert opened["first"]["drawing"] == from_part["first"]["drawing"]
+
+
+@needs_browser
+def test_no_part_open_shows_no_check_panel(roled: dict[str, Any]) -> None:
+    assert roled["partView"]["selected"] == ""
+    assert roled["partView"]["panelHidden"] is True
+
+
+def test_the_page_holds_the_check_rows_of_the_report_and_sizes_itself_with_them() -> None:
+    glb = product_glb(_lamp_scene())
+    page = render_viewer(glb, marks(_lamp_scene()), (), HEAD_ROWS)
+    data = page.partition('<script id="product-checks" type="application/json">')[2].partition("</script>")[0]
+    assert [
+        (row["part"], row["strength"]["status"], row["stiffness"]["message"]) for row in json.loads(data)
+    ] == [("LMP-0004", "pass", "not built")]
+    assert "solve" not in json.loads(data)[0]
+    assert len(page.encode("utf-8")) == viewer_size(glb, (), HEAD_ROWS)
+
+
+_TAMPERED_WHY = {
+    "wrong-role": r"marks the occurrence \S+ \(LMP-\d{4}, context\), where the scene has \S+ \(LMP-\d{4}, make\)",
+    "phantom": r"marks the occurrence ghost \(LMP-0999, make\), which the scene doesn't hold",
+    "nested-mark": r"marks node \d+ \('faces'\) inside the occurrence \S+, and only the assembly's own nodes",
+    "unmarked": r"has geometry at node \d+ \('stray'\) that no occurrence owns",
+    "mark-without-mesh": r"marks the occurrence \S+ \(LMP-\d{4}, \w+\), which holds no mesh to draw",
+    "hidden-0": r"a mark viewer/glb-extras refuses \(occurrence\.hidden: Input should be a valid boolean\)",
+    "scalar-child": r"gives node \d+ \('[^']+'\) children that aren't a list",
+}
+
+
+@pytest.mark.parametrize("way", sorted(TAMPERED))
+def test_a_glb_whose_marks_are_not_the_scene_writes_no_viewer(tmp_path: Path, way: str) -> None:
+    """A whole GLB of the right bytes is still no picture of the scene when its marks aren't the scene's: a wrong
+    role, a phantom occurrence, a mark copied inside an occurrence from a part's GLB, or geometry no occurrence
+    owns, which no role switch would ever hide (PR #1443 review r1)."""
+    leaves = _lamp_scene()
+    document, blob = scene_document(leaves)
+    TAMPERED[way](document)
+    with pytest.raises(ViewerError, match=_TAMPERED_WHY[way]):
+        write_viewer(tmp_path, pack(document, blob), marks(leaves))
+    assert not (tmp_path / "viewer").exists()
+
+
+def test_a_glb_that_misses_an_occurrence_or_its_hidden_flag_writes_no_viewer() -> None:
+    leaves = _lamp_scene()
+    glb = product_glb(leaves)
+    extra = SceneMark("spare", "LMP-0001", "make", False)
+    with pytest.raises(
+        ViewerError, match=r"has no occurrence spare \(LMP-0001, make\), which the scene holds"
+    ):
+        render_viewer(glb, [*marks(leaves), extra])
+    hidden = [each._replace(hidden=each.role == "existing") for each in marks(leaves)]
+    with pytest.raises(ViewerError, match=r"where the scene has \S+ \(LMP-0003, existing, hidden\)"):
+        render_viewer(glb, hidden)
+    with pytest.raises(ViewerError, match="marks the occurrence"):
+        render_viewer(glb, marks(leaves)[1:])
+
+
+def test_a_glb_that_draws_a_node_twice_or_holds_a_mark_the_contract_refuses_writes_no_viewer() -> None:
+    document, blob = scene_document([Leaf("LMP-0001", "lmp-0001")])
+    document["scenes"][0]["nodes"] = [0, 1]
+    with pytest.raises(ViewerError, match="reaches node 1 twice"):
+        render_viewer(pack(document, blob), marks([Leaf("LMP-0001", "lmp-0001")]))
+    document, blob = scene_document([Leaf("LMP-0001", "lmp-0001")])
+    del document["nodes"][0]["extras"]["benchhand"]["hidden"]
+    with pytest.raises(ViewerError, match="a mark viewer/glb-extras refuses"):
+        render_viewer(pack(document, blob), marks([Leaf("LMP-0001", "lmp-0001")]))
+
+
+def test_a_glb_whose_marks_are_the_scene_in_any_order_writes_its_viewer() -> None:
+    leaves = _lamp_scene()
+    assert render_viewer(product_glb(leaves), list(reversed(marks(leaves))))

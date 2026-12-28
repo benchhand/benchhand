@@ -16,7 +16,9 @@ records, and gives one ``ExportTree`` for the kernel's ``assemble`` stage plus t
 - **Roles.** An occurrence takes its own ``role``, else the role of the nearest subassembly that states one: the
   subassembly it sits in, then the one that holds that instance, and so on to the top (design-v8.7 §2; spec 006
   FR-002, R4). Else it is ``context`` for an ``existing`` part and ``product`` for any other. The occurrence that
-  places a subassembly gives its instance no role. A part that is ``existing`` can't be ``product`` or ``kit``:
+  places a subassembly gives its instance no role. A leaf also carries what it is to a viewer, its ``role``: the
+  part's supply (``make``, ``buy`` or ``existing``) for an occurrence that ships or an existing part, else
+  ``context`` or ``tooling``. A part that is ``existing`` can't be ``product`` or ``kit``:
   it would ship, so it is refused.
 - **Two trees.** The product tree holds the ``product`` and ``kit`` occurrences, and the scene tree holds every
   occurrence. A group is a subassembly instance: its key is the subassembly id, or for a placed instance the id of
@@ -375,6 +377,12 @@ def _leaf_role(layout: _Layout, frame: _Frame, own: ProjectRole | None, part: Pa
     return own or _sub_role(layout, frame.container) or frame.inherited or _default_role(part)
 
 
+def _viewer_role(role: ProjectRole, part: PartFile) -> str:
+    """What the occurrence is to a viewer (``viewer/glb-extras``): the part's supply when it ships or is existing,
+    else its role, ``context`` or ``tooling``."""
+    return part.supply.value if role in SHIPPED or part.supply is PartSupply.existing else role.value
+
+
 def _walk(layout: _Layout, parts: Mapping[str, PartFile], roots: tuple[Node, Node]) -> list[Instance]:
     """Every part occurrence below the top, with the leaf of each in the scene tree and, when it ships, in the
     product tree, and a group for each subassembly instance."""
@@ -407,7 +415,7 @@ def _leaf(layout: _Layout, frame: _Frame, placing: tuple[str, str, Occurrence], 
     if path == pn.lower():
         raise _refuse(f"the occurrence {path} reads as the implicit occurrence of {pn}")
     placement = _compose(frame.world, _local(ident, each))
-    leaf = {"occurrence": path, "pn": pn, "placement": list(placement)}
+    leaf = {"occurrence": path, "pn": pn, "placement": list(placement), "role": _viewer_role(role, part)}
     frame.scene["children"].append(leaf)
     if role in SHIPPED:
         frame.product["children"].append(leaf)

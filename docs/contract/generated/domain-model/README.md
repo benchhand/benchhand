@@ -395,3 +395,9 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`version/save`](version/save.md) |
 | [`version/seal`](version/seal.md) |
 | [`version/verify`](version/verify.md) |
+
+### `viewer`
+
+| Contract |
+|---|
+| [`viewer/glb-extras`](viewer/glb-extras.md) |

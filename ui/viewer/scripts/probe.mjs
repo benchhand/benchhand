@@ -3,7 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Opens a viewer page in Chrome with no network and reports what happened, as JSON on stdout: every request the
-// page made, its errors, its parts, and the drawing after a part is switched off with a click and on again. A page
+// page made, its errors, its parts, and the drawing after a part is switched off with a click and on again. The
+// part view (the part selector, `#part=<PN>` in the url and the part's check rows) is read as the page opens, then
+// each role is isolated with its "Only" button, and "Show all" puts the page back. A page opened with a part in its
+// url is then put back in that part's view before each of these, in turn, and read after it: the first occurrence's
+// switch, each role's "Only" button, and "Show all". A page
 // with assembly steps is then stepped from 0 to its last step through its slider, and each step's visible
 // occurrences and label are reported.
 // packages/benchhand-core/tests/viewer drives it; Chrome comes from PUPPETEER_EXECUTABLE_PATH.
@@ -70,6 +74,86 @@ async function readSteps(page) {
   return steps;
 }
 
+/** The part view as the page opens: the selector, the part it holds alone and the rows of its check table. */
+async function readPartView(page) {
+  return page.evaluate(() => ({
+    selected: document.getElementById("part-select").value,
+    options: [...document.getElementById("part-select").options].map((option) => option.value),
+    panelHidden: document.getElementById("part-checks").hidden,
+    status: document.getElementById("part-checks-status").textContent,
+    where: document.getElementById("part-where")?.textContent ?? null,
+    rows: [...document.querySelectorAll("#part-checks-table tbody tr")].map((row) =>
+      [...row.children].map((cell) => cell.textContent),
+    ),
+  }));
+}
+
+/** The part numbers of what shows, and the role switches, after each role's "Only" button is clicked in turn. */
+async function readRoles(page) {
+  const roles = await page.$$eval("#roles [data-isolate]", (nodes) => nodes.map((node) => node.dataset.isolate));
+  const isolated = {};
+  for (const role of roles) {
+    await page.click(`#roles [data-isolate="${role}"]`);
+    isolated[role] = await page.evaluate(() => ({
+      shown: window.benchhandViewer
+        .parts()
+        .filter((part) => part.visible)
+        .map((part) => part.pn),
+      switches: [...document.querySelectorAll("#roles input")].map((box) => [box.dataset.role, box.checked]),
+    }));
+  }
+  await page.click("#roles button:not([data-isolate])");
+  return { roles, isolated };
+}
+
+/** What the page says and shows: the url's fragment, the selector, the check panel, what shows and the switches. */
+function readShown(page) {
+  return page.evaluate(() => ({
+    hash: location.hash,
+    selected: document.getElementById("part-select").value,
+    panelHidden: document.getElementById("part-checks").hidden,
+    shown: window.benchhandViewer
+      .parts()
+      .filter((part) => part.visible)
+      .map((part) => part.pn),
+    switches: [...document.querySelectorAll("#roles input")].map((box) => [box.dataset.role, box.checked]),
+  }));
+}
+
+/** Each control a reader uses from the part view of `pn`, the page put back in that view through its url first. */
+async function readFromPart(page, pn) {
+  const open = () =>
+    page.evaluate(
+      (hash) =>
+        new Promise((resolve) => {
+          // A fragment the page kept is cleared first, so setting it again is a change the page hears.
+          const go = () => {
+            window.addEventListener("hashchange", () => resolve(), { once: true });
+            location.hash = hash;
+          };
+          if (location.hash !== hash) go();
+          else {
+            window.addEventListener("hashchange", go, { once: true });
+            location.hash = "";
+          }
+        }),
+      `#part=${pn}`,
+    );
+  const after = async (selector) => {
+    await open();
+    await page.click(selector);
+    return readShown(page);
+  };
+  const own = await after("#parts li:first-child input");
+  const roles = await page.$$eval("#roles [data-isolate]", (nodes) => nodes.map((node) => node.dataset.isolate));
+  const only = {};
+  for (const role of roles) only[role] = await after(`#roles [data-isolate="${role}"]`);
+  await open();
+  const opened = await readShown(page);
+  await page.click("#roles button:not([data-isolate])");
+  return { opened, only, own, showAll: await readShown(page) };
+}
+
 async function readViewer(page, requests, errors) {
   await page.waitForFunction(() => window.benchhandViewer !== undefined, { timeout: 20000 });
   const state = () =>
@@ -79,6 +163,7 @@ async function readViewer(page, requests, errors) {
       drawing: window.benchhandViewer.canvas(),
     }));
   const digest = (snapshot) => ({ ...snapshot, drawing: createHash("sha256").update(snapshot.drawing).digest("hex") });
+  const partView = await readPartView(page);
   const first = digest(await state());
   await page.click("#parts li:first-child input");
   const hidden = digest(await state());
@@ -86,7 +171,9 @@ async function readViewer(page, requests, errors) {
   const shown = digest(await state());
   const status = await page.$eval("#status", (node) => node.textContent);
   const steps = await readSteps(page);
-  return { requests, errors, status, first, hidden, shown, steps };
+  const roles = await readRoles(page);
+  const fromPart = partView.selected === "" ? null : await readFromPart(page, partView.selected);
+  return { requests, errors, status, partView, first, hidden, shown, steps, roles, fromPart };
 }
 
 try {
