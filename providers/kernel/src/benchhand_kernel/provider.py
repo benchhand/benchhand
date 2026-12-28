@@ -67,6 +67,19 @@ from .inspection import OPERATIONS, serve_inspect
 INTEGER_PARAMETERS = "integer-parameters"
 STEP_IMPORT = "step-import"
 """The feature this provider lists: it hands its model a part.toml integer as an ``int`` (protocol section 3)."""
+REACH_ENGAGEMENT = "reach-engagement"
+"""The feature this provider lists: its ``tool_reach`` holds the operated part and its unit as obstacles past the
+engagement tolerance, and no deeper than it within it (schema 2.25.0), so a host sends it a tool reach."""
+OPTIONAL_FEATURES: tuple[str, ...] = (
+    "progress",
+    "artifacts",
+    "cancel",
+    "project-root",
+    INTEGER_PARAMETERS,
+    STEP_IMPORT,
+    REACH_ENGAGEMENT,
+)
+"""The features this provider lists, all optional."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
 
@@ -201,21 +214,15 @@ def make_provider(kernel: KernelIdentity) -> Provider:
     the order the manifests list them. It lists ``integer-parameters``: its model gets a part.toml integer as an
     ``int`` (provider protocol schema 2.9.0), so a host sends it a part with one (bead bhn-ni4ib.43), and
     ``step-import``: it builds a part whose ``modelFormat`` is ``step`` from its STEP file (schema 2.24.0), so a host
-    sends it a part imported as STEP (bead bhn-jathi)."""
+    sends it a part imported as STEP (bead bhn-jathi), and ``reach-engagement``: its ``tool_reach`` has schema
+    2.25.0's meaning, so a host sends it a tool reach (bead bhn-bn3w.9.21)."""
     provider = Provider(
         provider_name(kernel),
         __version__,
         ProviderOptions(
             needs=Needs(freecad=False, chromium=False, network=False),
             max_in_flight=1,
-            optional_features=(
-                "progress",
-                "artifacts",
-                "cancel",
-                "project-root",
-                INTEGER_PARAMETERS,
-                STEP_IMPORT,
-            ),
+            optional_features=OPTIONAL_FEATURES,
         ),
         runtime=RuntimeReport(name=kernel.name.value, version=kernel.version, addons=[]),
     )

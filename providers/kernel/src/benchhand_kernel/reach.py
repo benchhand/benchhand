@@ -10,9 +10,12 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
   ``base`` alone, the operated occurrence: the step's part, or a unit's base. ``approach`` is in the model frame of
   ``receiving``, the step's ``into``, so only that occurrence's rotation takes it into the world frame.
 - **Obstacles.** Every occurrence of ``in_place`` and of ``unit`` is an obstacle. The unit moves with the base, and
-  the envelope engages it at the engaged pose, so over ``ENGAGEMENT_MM`` of travel from that pose, and only there,
-  no occurrence of the unit is one: a pose past it that meets the operated part or a member of its unit collides, as
-  any other obstacle does (PR #1441 review r1, P0). The request names the base and the unit apart: the envelope rides
+  the envelope engages it at the engaged pose, so within the engagement band, ``ENGAGEMENT_MM`` of travel from that
+  pose or the whole reach when it is shorter, the envelope may meet the unit, but no deeper than the band: the
+  sample at the band's far end, the reach's non-engaged start for a short reach, must find no overlap with it, or
+  no interval of the band is certified clear of it (``ReachSide``). Every pose at or past that end that meets the
+  operated part or a member of its unit collides, as any other obstacle does (PR #1441 reviews r1 and r2, P0). The
+  request names the base and the unit apart: the envelope rides
   on the base alone. Reaches whose obstacles are the same occurrences share one obstacle set; an occurrence is placed
   and boxed once for the whole request (``sweep.Scene``).
 - **Backing out.** The envelope travels from the engaged pose against ``approach`` for ``reach_mm``: a prismatic
@@ -65,8 +68,9 @@ from benchhand_kernel import collision, measure, placement, sweep
 BUDGET: Final = 20_000
 """The most poses a request samples, and the budget of one that sets none."""
 ENGAGEMENT_MM: Final = sweep.FLOOR
-"""The travel from the engaged pose, 1/64 mm, over which the envelope may meet the occurrences of its unit: the
-engagement tolerance at the end of the approach. Past it the unit's occurrences are obstacles."""
+"""The travel from the engaged pose, 1/64 mm, over which the envelope may meet the occurrences of its unit, and the
+deepest it may hold them: the engagement tolerance at the end of the approach. At and past it the unit's occurrences
+are obstacles."""
 MAX_INTERVALS: Final = 256
 """The most intervals a reach lists."""
 NAME_BYTES: Final = 1 << 20
@@ -147,26 +151,41 @@ class Backout:
 
 class ReachSide(sweep.Side):
     """M3.11's walk of one side, each sample charged to the request's budget. ``engaged`` are the occurrences of the
-    reach's unit: no sample nearer the engaged pose than ``ENGAGEMENT_MM`` takes their overlap, and an interval is
-    certified clear of them from ``ENGAGEMENT_MM`` on."""
+    reach's unit, and ``band`` the engagement band: ``ENGAGEMENT_MM`` of travel from the engaged pose, or the whole
+    reach when it is shorter. No sample inside the band takes the unit's overlap, and every sample at or past it
+    does, so the band's far end, the reach's non-engaged start for a short reach, is always checked. An interval of
+    the band is certified clear of the unit only on evidence that the envelope meets it no deeper than the band: the
+    exact distance certifies it, or the sample at the band's far end finds no overlap with any occurrence of the unit
+    (PR #1441 review r2, P0)."""
 
     def __init__(self, run: sweep.Run, budget: Budget, engaged: frozenset[str]) -> None:
         super().__init__(run, "high")
         self.budget = budget
         self.engaged = engaged
+        self.band = min(ENGAGEMENT_MM, self.travel)
+        self._left: bool | None = None
 
     def sample(self, travel: float, pairs: Sequence[sweep.Pair], found: sweep.Outcome) -> sweep.Hit | None:
         self.budget.charge()
-        if travel < ENGAGEMENT_MM:
+        if travel < self.band:
             pairs = [each for each in pairs if each.other not in self.engaged]
         return super().sample(travel, pairs, found)
 
     def cleared(self, pair: sweep.Pair, start: float, end: float) -> bool:
-        if pair.other in self.engaged:
-            if end <= ENGAGEMENT_MM:
-                return True
-            start = max(start, ENGAGEMENT_MM)
-        return super().cleared(pair, start, end)
+        if super().cleared(pair, start, end):
+            return True
+        if pair.other not in self.engaged or start >= self.band or not self.leaves():
+            return False
+        return end <= self.band or super().cleared(pair, self.band, end)
+
+    def leaves(self) -> bool:
+        """Whether the envelope at the band's far end overlaps no occurrence of the unit: one sample, taken once. A
+        pose within the band then holds the unit no deeper than the travel left to that end, never more than the
+        tolerance."""
+        if self._left is None:
+            unit = [each for each in self.pairs if each.other in self.engaged]
+            self._left = self.sample(self.band, unit, sweep.Outcome()) is None
+        return self._left
 
 
 def _envelope_key(reach: KernelReach) -> str:
