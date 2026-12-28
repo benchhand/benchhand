@@ -7,8 +7,8 @@
 :func:`start` inspects the project folder as an earlier open recorded it, with nothing written
 (:func:`~benchhand_core.project.open.inspect_project`): a folder that doesn't open is refused with the open's refusal.
 Then it binds the standard library's HTTP server to ``127.0.0.1`` only, on the port given, or on a free one the
-system picks; a port it can't bind is ``cli.port_unavailable``. :meth:`PreviewHost.serve` answers one request at a
-time until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns. Each read of a connection waits at
+system picks; a port it can't bind is ``cli.port_unavailable``. :meth:`PreviewHost.serve` answers each request in a
+thread of its own until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns. Each read of a connection waits at
 most :data:`REQUEST_TIMEOUT_S`, so a client that stops sending can't hold the host; it is a timeout on each read,
 not on the whole request.
 
@@ -18,6 +18,8 @@ not on the whole request.
 - ``GET /v/<version>/<role>`` is the output ``role`` of that version's kept build, its exact bytes, once read again
   and held to its receipt row. The role must be one its receipt lists, exactly, after percent-decoding, so a path
   with ``..``, an absolute path or a link names nothing that is served.
+- ``GET /api/events`` is the event stream (:mod:`~benchhand_core.preview.events`), Server-Sent Events of
+  ``serve/events``, at most 8 at once; a ninth is 503 ``serve.too_many_clients``. Ctrl-C ends every stream.
 - ``GET /api/...`` is the read API (:mod:`~benchhand_core.preview.api`): JSON bodies of ``contracts/serve/`` over the
   saved versions, their kept builds and the record. Each answer of it is JSON, an error as ``serve/error``'s body, and
   a method other than ``GET`` and ``HEAD`` is its 405. It writes nothing and takes no project lock.
@@ -37,10 +39,14 @@ Each answer carries ``Cache-Control: no-store``, so a browser shows the build as
 from __future__ import annotations
 
 import html
+import json
 import mimetypes
+import select
+import socket
+import time
 from collections.abc import Callable, Sequence
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Final
 from urllib.parse import quote, unquote, urlsplit
@@ -51,7 +57,8 @@ from benchhand_core.config import in_force
 from benchhand_core.config.limits import ResolvedLimits
 from benchhand_core.preview.api import API_PREFIX, answer, method_not_allowed
 from benchhand_core.preview.api_diff import Kernel
-from benchhand_core.preview.api_reply import Reply, error_reply
+from benchhand_core.preview.api_reply import BAD_REQUEST, Reply, error_reply
+from benchhand_core.preview.events import HEARTBEAT_S, EventSource, Stream
 from benchhand_core.preview.kept import ATTACHED, KeptBuild, KeptBuilds, SavedVersion
 from benchhand_core.project.open import Opened, Refused, inspect_project
 from benchhand_core.record.finding import error
@@ -84,6 +91,13 @@ _PINNED_TYPES: Final = {".glb": "model/gltf-binary"}
 _LOCAL_NAMES: Final = (LOOPBACK, "localhost")
 """The names of this host a request's ``Host`` and ``Origin`` may give."""
 OTHER_SITE: Final = "serve.other_site"
+EVENTS_PATH: Final = "/api/events"
+_EVENT_STREAM: Final = "text/event-stream"
+_TOO_MANY = "serve.too_many_clients"
+_SHUTDOWN_POLL_S: Final = 0.1
+"""How often the serving loop looks whether :meth:`PreviewHost.stop` asked it to end."""
+_GONE_CHECK_S: Final = 0.25
+"""How often a stream with nothing to send looks whether its client closed its end."""
 
 
 class PreviewHost:
@@ -93,8 +107,11 @@ class PreviewHost:
         self, kept: KeptBuilds, port: int, kernel: Kernel | None = None, limits: ResolvedLimits | None = None
     ) -> None:
         self.kept = kept
-        handler = type("_BoundHandler", (_Handler,), {"kept": kept, "kernel": kernel, "limits": limits})
-        self._server = HTTPServer((LOOPBACK, port), handler)
+        self.events = EventSource(kept)
+        bound = {"kept": kept, "kernel": kernel, "limits": limits, "events": self.events}
+        handler = type("_BoundHandler", (_Handler,), bound)
+        self._server = ThreadingHTTPServer((LOOPBACK, port), handler)
+        self._server.daemon_threads = True
         handler.port = self.port
 
     @property
@@ -108,12 +125,15 @@ class PreviewHost:
         return f"http://{LOOPBACK}:{self.port}/"
 
     def serve(self) -> None:
-        """Answer requests until Ctrl-C, a ``KeyboardInterrupt``, then close the socket."""
+        """Answer requests, each in a thread of its own, until Ctrl-C, a ``KeyboardInterrupt``, then end every event
+        stream and close the socket."""
+        self.events.start()
         try:
-            self._server.serve_forever()
+            self._server.serve_forever(poll_interval=_SHUTDOWN_POLL_S)
         except KeyboardInterrupt:
             pass
         finally:
+            self.events.stop()
             self._server.server_close()
 
     def stop(self) -> None:
@@ -147,6 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
     kept: KeptBuilds
     kernel: Kernel | None
     limits: ResolvedLimits | None
+    events: EventSource
     port: int
     timeout = REQUEST_TIMEOUT_S
     server_version = "benchhand-serve"
@@ -176,6 +197,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _respond(self, *, head: bool) -> None:
         refused = self._other_site()
+        if refused is None and _is_events(self.path):
+            self._stream(head=head)
+            return
         if refused is None:
             with in_force.in_force(self.limits):
                 refused = _answered(self.kept, self.path, self.kernel)
@@ -190,6 +214,61 @@ class _Handler(BaseHTTPRequestHandler):
             return error_reply(HTTPStatus.BAD_REQUEST, [error(OTHER_SITE, ".", why)])
         return Reply(HTTPStatus.BAD_REQUEST, f"{why}\n".encode(), _TEXT)
 
+    def _stream(self, *, head: bool) -> None:
+        """``/api/events``: Server-Sent Events until the client goes or the host stops (:mod:`.events`)."""
+        if urlsplit(self.path).query:
+            message = "the event stream takes no argument: resume with the Last-Event-ID header"
+            self._send(error_reply(HTTPStatus.BAD_REQUEST, [error(BAD_REQUEST, ".", message)]), head=head)
+            return
+        with self.events.stream(self.headers.get("Last-Event-ID")) as stream:
+            if stream is None:
+                message = "the event stream holds its most clients open; close one and connect again"
+                refused = error_reply(HTTPStatus.SERVICE_UNAVAILABLE, [error(_TOO_MANY, ".", message)])
+                self._send(refused, head=head)
+                return
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            for name, value in (
+                ("Content-Type", _EVENT_STREAM),
+                ("Cache-Control", "no-store"),
+                ("X-Content-Type-Options", "nosniff"),
+                ("Connection", "close"),
+            ):
+                self.send_header(name, value)
+            self.end_headers()
+            if not head:
+                self._events(stream)
+
+    def _events(self, stream: Stream) -> None:
+        """Write each event of ``stream`` as it comes, and a comment line after :data:`HEARTBEAT_S` of none. A client
+        that closed its end is noticed within :data:`_GONE_CHECK_S`, so its place is free again."""
+        lines = b": benchhand serve events\n\n"
+        quiet_since = time.monotonic()
+        while True:
+            if lines:
+                try:
+                    self.wfile.write(lines)
+                    self.wfile.flush()
+                except OSError:
+                    return
+            found = stream.next(_GONE_CHECK_S)
+            if found is None or self._gone():
+                return
+            now = time.monotonic()
+            lines = b"".join(_message(number, event) for number, event in found)
+            if not lines and now - quiet_since >= HEARTBEAT_S:
+                lines = b": heartbeat\n\n"
+            if lines:
+                quiet_since = now
+
+    def _gone(self) -> bool:
+        """Whether the client closed its end of the connection: it is readable and holds nothing more to read."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
     def _send(self, reply: Reply, *, head: bool) -> None:
         self.send_response(reply.status)
         self.send_header("Content-Type", reply.kind)
@@ -201,6 +280,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if not head:
             self.wfile.write(reply.body)
+
+
+def _is_events(target: str) -> bool:
+    try:
+        return target.startswith("/") and urlsplit(target).path == EVENTS_PATH
+    except ValueError:
+        return False
+
+
+def _message(number: int, event: dict[str, object]) -> bytes:
+    """One Server-Sent Events message: its id, its type as its event and its JSON as its data."""
+    data = json.dumps(event, separators=(",", ":"), ensure_ascii=True)
+    return f"id: {number}\nevent: {event['type']}\ndata: {data}\n\n".encode()
 
 
 def _is_api(target: str) -> bool:
