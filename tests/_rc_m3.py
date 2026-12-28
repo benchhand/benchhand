@@ -33,7 +33,7 @@ never on prose:
    other keyed part is reused. A part with a load case has no key on a host without gmsh and ccx, whose probe keys
    its solves, so it is built in every build;
 5. in every build: each built FDM part's `fdm.print_readback` passes, or is `unknown` with `readback.oracle_missing`
-   on a host without lib3mf, and a reused part's `fdm.*` results are `unknown` with `check.not_run` or
+   on a host without lib3mf, or with `readback.not_compared` for a part in `NOT_VOUCHED`, and a reused part's `fdm.*` results are `unknown` with `check.not_run` or
    `not_applicable`, as its plugin isn't run (bhn-lykus); each joint's `joint_sweep` gives one result per side, a
    fixed one `not_applicable`, and a pass only with its measured travel; each load case's `fea.strength` is never
    `pass`, and with no gmsh and ccx on the host both `fea.*` results are `unknown` with `fea.solver_missing`, else
@@ -76,6 +76,10 @@ BUILD_S = 3600
 BUILDS = ("A", "B", "C")
 SPEC = "spec.md"
 PRINT_FILES = ("3mf", "stl")
+NOT_VOUCHED = frozenset({"LMP-0004"})
+"""The FDM parts whose print readback is `unknown` with `readback.not_compared` where lib3mf reads the files: the
+export's own mesh of LMP-0004's rim torus lies past the reach, so no file of it can be told from a wrong one
+(bhn-iradr)."""
 PRODUCT_ROLES = (
     "step/product.step",
     "assemble/models/assembly/scene.step",
@@ -457,7 +461,10 @@ def _check_readback(run: M3Run, build: Build) -> None:
     for pn, row in found.items():
         if pn in reused:
             continue
-        assert (row["status"], row.get("reason")) == expected, (pn, row)
+        wanted = (
+            ("unknown", "readback.not_compared") if pn in NOT_VOUCHED and not lib3mf_missing() else expected
+        )
+        assert (row["status"], row.get("reason")) == wanted, (pn, row)
         assert sorted(row["report"]["files"]) == list(PRINT_FILES), (pn, row["report"])
     for row in build.checks:
         if row["check"].startswith("fdm.") and row["subject"] in reused:

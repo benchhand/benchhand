@@ -502,7 +502,7 @@ def test_a_pair_the_bounded_comparison_cant_judge_is_unknown_with_not_compared_a
 
 
 FILLETED = {
-    (60.0, 0.8): "pass",
+    (60.0, 0.8): "unknown",
     (60.0, 1.0): "pass",
     (60.0, 1.2): "pass",
     (75.0, 0.8): "unknown",
@@ -514,7 +514,8 @@ FILLETED = {
 }
 """Each cylinder 60 to 90 mm across with a 0.8 to 1.2 mm top fillet, and its readback. The reference mesh of each
 lies past its budget from the fillet's torus, by 0.056 to 0.108 mm, so the readback measures that face on the B-rep.
-The export's own mesh lies up to 0.21 mm from it, so where it fails the 0.155 mm reach at the sampled points the
+The export's own mesh lies up to 0.21 mm from it, so where it fails the reach at any of its triangles on the torus
+(0.136 mm past the Ø60 mm cylinder's 0.8 mm fillet's, on a few the sample missed, bhn-iradr) the
 readback is unknown: a reference fine enough to see that made those false fails (M3.20, Known gaps)."""
 
 
@@ -541,6 +542,37 @@ def test_a_fillet_left_off_fails_on_its_bodies_where_the_reference_lies_past_its
     found = print_readback.read_back(PN, stl, package, expected(filleted_cylinder(60.0, 1.2)))
     assert found["status"] == "fail"
     assert [each["field"] for each in found["failures"]] == ["3mf.bodies", "stl.bodies"]
+
+
+LAMP_HEAD = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq" / "LMP-0004.step"
+"""The lamp's LMP-0004 at its 2.4 mm shade wall, as kernel-cadquery builds it (``test_print_readback_cadquery.py``)."""
+
+
+def lamp_head() -> Any:
+    return step.read_shape(LAMP_HEAD)[1]
+
+
+def test_the_vouch_sees_lmp_0004s_rim_torus_where_the_exports_own_mesh_lies_past_the_reach() -> None:
+    """The export's own mesh of the rim torus lies 0.170 mm from it at a few of its thousands of triangles, past the
+    0.155 mm reach, and a sample of 600 points a side misses them (bhn-iradr). The vouch screens every triangle of a
+    face measured on the B-rep, so it sees them and doesn't vouch for the reference. It meshes the lamp's head
+    twice and measures thousands of OCCT distances, 4 to 12 s: a kernel-suite test, never a PR's."""
+    (reference,) = expected(lamp_head(), None).references
+    assert reference.doubt is not None
+    assert reference.doubt.startswith(
+        "the export's own mesh of the STEP fails its comparison: a point of it lies 0.170 mm from the STEP's shell"
+    )
+
+
+@needs_oracle
+def test_lmp_0004s_files_at_its_2_4_mm_wall_read_unknown_with_not_compared_and_never_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """The files the export writes of the lamp's head hold its own mesh, which lies past the reach on the rim torus,
+    so the readback can't tell them from a wrong pair: unknown with ``readback.not_compared``, never a pass. The
+    export and its readback take about 10 s: a kernel-suite test, never a PR's."""
+    _, _, result = exporter(lamp_head(), None)
+    assert result["output"]["readback"] == [{**PASS, "status": "unknown", "reason": "readback.not_compared"}]
 
 
 @needs_oracle
@@ -737,7 +769,9 @@ def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_nev
     vertices, triangles = export.tessellate(shape)
     corners = numpy.zeros((max(len(mesh.read_stl(stl)[1]), len(triangles)), 3, 3))
     monkeypatch.setattr(
-        print_shapes, "MAX_WORK", print_shapes._work(print_shapes.Pair(bodies[0], references[0], corners))
+        print_shapes,
+        "MAX_WORK",
+        print_shapes._work(print_shapes.Pair(bodies[0], references[0], corners), own=True),
     )
     split = list(vertices)
     thirds = [third for each in triangles for third in _thirds(split, each)]

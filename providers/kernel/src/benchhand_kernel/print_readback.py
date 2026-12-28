@@ -391,7 +391,7 @@ def _vouch(pair: print_shapes.Pair, deflection_mm: float) -> str | None:
     """Why the export's own mesh can't vouch for the pair's reference: a doubt the reference has, the comparison
     the mesh fails, or why the mesh can't be compared; None when it passes."""
     try:
-        apart = print_shapes.apart([pair], deflection_mm, slack=False)
+        apart = print_shapes.apart([pair], deflection_mm, own=True)
     except print_shapes.NotCompared as doubt:
         return pair.reference.doubt or f"the export's own mesh of the STEP can't be compared: {doubt}"
     return None if apart is None else f"the export's own mesh of the STEP fails its comparison: {apart}"
@@ -407,7 +407,9 @@ def vouched(
     """The ``references``, each that the export's own mesh of the STEP (``own``, its corners and faces, unrounded)
     doesn't pass against given the doubt why. A file holds that mesh to the files' precision, so where the mesh
     fails the bare reach, as the mesher can on a small fillet, a correct file could fail too; and where the mesh
-    can't be compared, nothing shows a correct file would pass. Such a shell is ``NotCompared``, never a fail, and
+    can't be compared, nothing shows a correct file would pass. The mesher misses on a few triangles of such a face,
+    so the mesh is screened at every triangle of a face measured on the B-rep, not only at the comparison's sample
+    (``print_shapes.apart``, ``own``). Such a shell is ``NotCompared``, never a fail, and
     never a pass. When the mesh doesn't pair with the shells, or comparing it takes more than the one
     ``print_shapes.MAX_WORK`` allowance over all the shells, none is vouched."""
     pieces = print_bodies.mesh_bodies(*own, limits.bodies)
@@ -423,7 +425,7 @@ def vouched(
         for shell, piece in pairs
     }
     try:
-        print_shapes.within_work(list(held.values()))
+        print_shapes.within_work(list(held.values()), own=True)
     except print_shapes.NotCompared as past:
         doubt = f"the export's own mesh of the STEP can't be compared: {past}"
         return tuple(replace(each, doubt=each.doubt or doubt) for each in references)
