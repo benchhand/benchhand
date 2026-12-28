@@ -596,9 +596,9 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     printer. Each has its 3MF and STL from one kernel-build123d export, whose lib3mf and trimesh read both back
     (M3.20, bhn-ni4ib.21): LMP-0001's ``fdm.print_readback`` passes. LMP-0004's STEP reference mesh lies
     0.0784 mm from a 1.2 mm fillet's torus, past its 0.0625 mm budget, so that face is measured on the B-rep (M3.20b,
-    bhn-g8glc). Its shade's B-spline and revolution faces are past what the readback can bound the export's own mesh
-    on, so LMP-0004's readback is unknown with ``readback.not_compared`` (bhn-iradr, bhn-l0vrv). It builds the kernel environments and six real parts: a
-    ``wheel`` test, never a PR's fast tier."""
+    bhn-g8glc). At the fixture's 2.4 mm shade wall its rim torus's own mesh lies past the reach, so LMP-0004's readback
+    is unknown with ``readback.not_compared`` (bhn-iradr, bhn-l0vrv). It builds the kernel environments and six real
+    parts: a ``wheel`` test, never a PR's fast tier."""
     result, job = _lamp_build(candidate, tmp_path)
 
     kept = result["result"]

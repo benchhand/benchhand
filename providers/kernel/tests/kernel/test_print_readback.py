@@ -537,25 +537,37 @@ def test_a_fillet_left_off_fails_on_its_bodies_where_the_reference_lies_past_its
     assert [each["field"] for each in found["failures"]] == ["3mf.bodies", "stl.bodies"]
 
 
-LAMP_HEAD = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq" / "LMP-0004.step"
-"""The lamp's LMP-0004 at its 2.4 mm shade wall, as kernel-cadquery builds it (``test_print_readback_cadquery.py``)."""
+LAMP_HEADS = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq"
+"""The lamp's LMP-0004 as kernel-cadquery builds it (``test_print_readback_cadquery.py``): ``LMP-0004.step`` at its
+2.4 mm shade wall, and ``LMP-0004-wall-3.0.step`` at the 3.0 mm the rc9 smoke's build C sets."""
 
 
-def lamp_head() -> Any:
-    return step.read_shape(LAMP_HEAD)[1]
+def lamp_head(name: str = "LMP-0004.step") -> Any:
+    return step.read_shape(LAMP_HEADS / name)[1]
 
 
-def test_the_vouch_doesnt_vouch_for_lmp_0004_whose_shade_the_bound_cant_hold() -> None:
-    """The shade of the lamp's head is B-spline and revolution faces, 16,000 triangles of its mesh, which no cheap
-    bound holds within the reach of the B-rep at every point, and the rim torus's own mesh lies 0.170 mm from it, past
-    the 0.155 mm reach, where a sample of 600 points a side misses it (bhn-iradr). The bound names the first such
-    face before it bounds any, so the vouch doesn't vouch for the reference and doesn't compare the mesh at all. It
-    meshes the lamp's head twice, about 3 s: a kernel-suite test, never a PR's."""
+def test_the_vouch_doesnt_vouch_for_lmp_0004_at_its_2_4_mm_wall_whose_rim_torus_mesh_lies_past_the_reach() -> (
+    None
+):
+    """The shade of the lamp's head is B-spline and revolution faces, 16,000 triangles of its mesh, which the bound
+    holds within the 0.155 mm reach from their control nets (bhn-l0vrv); the rim torus's own mesh lies 0.170 mm from
+    it, where a sample of 600 points a side misses it (bhn-iradr), and the bound can't hold it within the reach, so
+    the vouch doesn't vouch for the reference. It meshes the lamp's head twice, about 3 s: a kernel-suite test, never
+    a PR's."""
     (reference,) = expected(lamp_head(), None).references
     assert reference.doubt == (
-        "the export's own mesh of the STEP can't be held within reach of it everywhere: face 3 of the STEP's shell "
-        "is a BSplineSurface, which the bound doesn't close for"
+        "the export's own mesh of the STEP can't be held within reach of it everywhere: face 29 (Torus) of the STEP's "
+        "shell: a triangle of its mesh lies up to 0.193 mm from it by the bound, after 3 splits, beyond 0.155 mm"
     )
+
+
+def test_the_vouch_vouches_for_lmp_0004_at_a_3_0_mm_wall_whose_every_face_the_bound_holds() -> None:
+    """At the 3.0 mm wall the rc9 smoke's build C sets, the bound holds the export's own mesh of every face of the
+    lamp's head within the 0.155 mm reach, its shade's B-spline and revolution faces too, and the mesh passes its
+    comparison, so the reference is vouched for (bhn-l0vrv). It meshes the lamp's head twice, about 4 s: a
+    kernel-suite test, never a PR's."""
+    (reference,) = expected(lamp_head("LMP-0004-wall-3.0.step"), None).references
+    assert reference.doubt is None
 
 
 @needs_oracle
@@ -567,6 +579,17 @@ def test_lmp_0004s_files_at_its_2_4_mm_wall_read_unknown_with_not_compared_and_n
     export and its readback take about 10 s: a kernel-suite test, never a PR's."""
     _, _, result = exporter(lamp_head(), None)
     assert result["output"]["readback"] == [{**PASS, "status": "unknown", "reason": "readback.not_compared"}]
+
+
+@needs_oracle
+def test_lmp_0004s_files_at_a_3_0_mm_wall_read_back_as_a_pass(
+    exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
+) -> None:
+    """At the 3.0 mm wall the bound holds the export's own mesh of the lamp's head within reach at every point, so
+    the files the export writes of it read back as a pass, as the rc9 smoke's build C reads them (bhn-l0vrv). The
+    export and its readback take about 10 s: a kernel-suite test, never a PR's."""
+    _, _, result = exporter(lamp_head("LMP-0004-wall-3.0.step"), None)
+    assert result["output"]["readback"] == [PASS]
 
 
 @needs_oracle

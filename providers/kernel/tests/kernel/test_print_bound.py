@@ -12,7 +12,9 @@ edge's midpoint doesn't, the review's case on a unit sphere; to a node of a fill
 that sits out past the reach while the centres of its triangles lie within it; to a node of a torus whose reference
 lies within its budget, a shell with no face measured on the B-rep, which the sample alone held before; to a mesh
 whose triangles fold over in the face's parameters; and to faces whose surface or edges it can't bound, which it
-names before bounding any. The trim is held by direction and whole interval: two filled squares over an annulus's hole
+names before bounding any. B-spline surfaces, rational or not, and surfaces of revolution of a B-spline or a circular
+profile are held by bounds from their control nets, and a node moved off one is seen; the work is estimated before any,
+and a part past it is unbounded at once (bhn-l0vrv). The trim is held by direction and whole interval: two filled squares over an annulus's hole
 and a disk's polygon over a sliver of its circle are unbounded. And it holds the triangles the files hold: a spike
 whose sides the 3MF's decimals drop isn't vouched for."""
 
@@ -40,10 +42,15 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeCone,
     BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakePrism,
+    BRepPrimAPI_MakeRevol,
     BRepPrimAPI_MakeSphere,
     BRepPrimAPI_MakeTorus,
 )
-from OCP.gp import gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Pnt2d, gp_Vec
+from OCP.GC import GC_MakeArcOfCircle
+from OCP.Geom import Geom_Parabola, Geom_TrimmedCurve
+from OCP.Geom2dAdaptor import Geom2dAdaptor_Curve
+from OCP.GeomConvert import GeomConvert
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Elips, gp_Parab, gp_Pnt, gp_Pnt2d, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -77,6 +84,38 @@ def elliptic_prism() -> Any:
     ellipse = gp_Elips(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 10.0, 5.0)
     wire = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(ellipse).Edge()).Wire()
     return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire).Face(), gp_Vec(0, 0, 15)).Shape()
+
+
+def nurbs_torus_patch() -> Any:
+    """A patch of a torus 60 mm across with a 5 mm tube, a quarter of the tube turned 60 degrees, every face a
+    B-spline: the tube's a rational one both ways, as OCCT converts a circle."""
+    patch = BRepPrimAPI_MakeTorus(30.0, 5.0, 0.0, math.pi / 2, math.pi / 3).Shape()
+    return BRepBuilderAPI_NurbsConvert(patch, True).Shape()
+
+
+def revolved(profile: Any) -> Any:
+    """A ring turned whole about the z axis from the profile in the xz plane bounded by the B-spline ``profile``, from
+    ``(20, 0)`` to ``(20, 10)`` and bulging out to ``x = 22``, and the lines back through ``(10, 10)`` and
+    ``(10, 0)``: its outer side a surface of revolution of the B-spline."""
+    corners = [gp_Pnt(20, 0, 10), gp_Pnt(10, 0, 10), gp_Pnt(10, 0, 0), gp_Pnt(20, 0, 0)]
+    wire = BRepBuilderAPI_MakeWire()
+    wire.Add(BRepBuilderAPI_MakeEdge(profile).Edge())
+    for start, end in zip(corners, corners[1:], strict=False):
+        wire.Add(BRepBuilderAPI_MakeEdge(start, end).Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True).Face()
+    return BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 2 * math.pi).Shape()
+
+
+def parabola_profile() -> Any:
+    """A parabola ``x = 22 - t² / 12.5``, ``z = 5 - t``, from ``t = 5`` to ``-5``, as a polynomial B-spline."""
+    parabola = Geom_Parabola(gp_Parab(gp_Ax2(gp_Pnt(22, 0, 5), gp_Dir(0, -1, 0), gp_Dir(-1, 0, 0)), 3.125))
+    return GeomConvert.CurveToBSplineCurve_s(Geom_TrimmedCurve(parabola, 5.0, -5.0))
+
+
+def arc_profile() -> Any:
+    """A circle's arc through ``(20, 0)``, ``(22, 5)`` and ``(20, 10)``, as a rational B-spline."""
+    arc = GC_MakeArcOfCircle(gp_Pnt(20, 0, 0), gp_Pnt(22, 0, 5), gp_Pnt(20, 0, 10)).Value()
+    return GeomConvert.CurveToBSplineCurve_s(arc)
 
 
 def doubts(shape: Any) -> tuple[str | None, ...]:
@@ -174,25 +213,102 @@ def test_a_node_past_the_reach_on_a_shell_with_no_face_measured_on_the_b_rep_lea
         BRepPrimAPI_MakeCone(5.0, 2.0, 10.0).Shape(),
         BRepPrimAPI_MakeTorus(30.0, 1.0, 3.0).Shape(),
         elliptic_prism(),
+        BRepBuilderAPI_NurbsConvert(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), True).Shape(),
+        nurbs_torus_patch(),
+        revolved(parabola_profile()),
+        revolved(arc_profile()),
     ],
-    ids=["box", "cylinder", "cone", "torus-section", "elliptic-prism"],
+    ids=[
+        "box",
+        "cylinder",
+        "cone",
+        "torus-section",
+        "elliptic-prism",
+        "bspline-box",
+        "rational-bspline-torus-patch",
+        "revolved-bspline",
+        "revolved-rational-bspline",
+    ],
 )
-def test_the_bound_holds_a_plane_a_cylinder_a_cone_a_torus_and_an_extrusion_as_meshed(shape: Any) -> None:
-    """Each kind the bound closes for, meshed at its deflection, is held within the reach: their own meshes lie
-    0.01 to 0.02 mm off by the bound, against a reach of 0.155 mm."""
+def test_the_bound_holds_each_kind_it_closes_for_as_meshed(shape: Any) -> None:
+    """Each kind the bound closes for, meshed at its deflection, is held within the reach of 0.155 mm: a plane, a
+    cylinder, a cone, a torus, an extrusion, B-spline surfaces, polynomial and rational, and surfaces of revolution
+    of a polynomial and a rational B-spline profile (bhn-l0vrv)."""
     assert doubts(shape) == (None,)
+
+
+@pytest.mark.parametrize(
+    ("shape", "kind", "lies"),
+    [
+        (nurbs_torus_patch(), "BSplineSurface", "0.304"),
+        (revolved(parabola_profile()), "SurfaceOfRevolution", "0.301"),
+    ],
+    ids=["rational-bspline", "revolution"],
+)
+def test_a_node_moved_off_a_b_spline_or_a_revolution_leaves_its_shell_unvouched(
+    shape: Any, kind: str, lies: str
+) -> None:
+    """A B-spline's and a surface of revolution's own meshes are held within the reach, so a correct file passes;
+    one node moved 0.3 mm off the surface, as a mesher that missed its deflection would leave it, lies past the
+    reach, and the bound sees it: the shell isn't vouched for, and its file can't pass (bhn-l0vrv)."""
+    assert doubts(shape) == (None,)
+    (doubt,) = doubts(nudged(shape, kind, 0.3))
+    assert doubt is not None
+    assert (
+        f"face 1 ({kind}) of the STEP's shell: a triangle of its mesh lies up to {lies} mm from it" in doubt
+    )
 
 
 def test_a_face_of_a_kind_the_bound_doesnt_close_for_leaves_its_shell_unvouched_before_any_is_bounded() -> (
     None
 ):
-    """A box whose faces are B-splines: the bound names the first before bounding any, so no time goes on a shell
-    it can't clear."""
-    shape = BRepBuilderAPI_NurbsConvert(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), True).Shape()
-    assert doubts(shape) == (
-        "the export's own mesh of the STEP can't be held within reach of it everywhere: face 1 of the STEP's shell "
-        "is a BSplineSurface, which the bound doesn't close for",
+    """A shell of a square and a surface offset from a B-spline, a kind the bound has no bounds for: it names the
+    offset face before it bounds any, so no time goes on a shell it can't clear."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.Geom import Geom_OffsetSurface  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Shell  # noqa: PLC0415
+
+    (round_side,) = faces_of(nurbs_torus_patch(), "BSplineSurface")[:1]
+    offset = Geom_OffsetSurface(BRep_Tool.Surface_s(round_side), 1.0)
+    shell, builder = TopoDS_Shell(), BRep_Builder()
+    builder.MakeShell(shell)
+    builder.Add(shell, plane_face(square_wire(0.0, 10.0)))
+    builder.Add(shell, BRepBuilderAPI_MakeFace(offset, 0.0, 1.0, 0.0, 1.0, 1e-7).Face())
+    glb.mesh_shape(shell, 0.05)
+    assert print_bound.doubts(shell, 0.05) == (
+        "face 2 of the STEP's shell is a OffsetSurface, which the bound doesn't close for",
     )
+
+
+def test_a_part_whose_bound_could_take_more_surface_points_than_its_budget_is_unbounded_before_any_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The elliptic prism's side is an extrusion whose points OCCT gives, one call a point: the bound counts the
+    nodes and every midpoint its splits could take, 63 a triangle, before it bounds any face, and a part past
+    ``MAX_EVALUATIONS`` is unbounded at once (bhn-l0vrv)."""
+    shape = elliptic_prism()
+    glb.mesh_shape(shape, glb.deflection_mm(shape))
+    (side,) = faces_of(shape, "SurfaceOfExtrusion")
+    found = BRep_Tool.Triangulation_s(side, TopLoc_Location())
+    work = found.NbNodes() + 63 * found.NbTriangles()
+    assert print_bound.doubts(shape, glb.deflection_mm(shape)) == (None,)
+    monkeypatch.setattr(print_bound, "MAX_EVALUATIONS", work - 1)
+    assert print_bound.doubts(shape, glb.deflection_mm(shape)) == (
+        f"its bound could take {work} surface points from OCCT, past the bound's {work - 1}",
+    )
+
+
+def test_a_node_past_a_b_splines_knots_leaves_its_face_unbounded() -> None:
+    """A B-spline's bounds hold over its knots' range only: a node of its triangulation 1 past it, in ``u``, leaves
+    the face unbounded, before anything else is measured."""
+    shape = BRepBuilderAPI_NurbsConvert(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), True).Shape()
+    glb.mesh_shape(shape, glb.deflection_mm(shape))
+    face = glb.sub_shapes(shape, "Face")[0]
+    found = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+    last = BRepAdaptor_Surface(face).BSpline().Bounds()[1]
+    found.SetUVNode(1, gp_Pnt2d(last + 1.0, found.UVNode(1).Y()))
+    with pytest.raises(print_bound.Unbounded, match="run past the range its surface's bounds hold over"):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
 
 
 def test_a_sphere_with_its_poles_is_unbounded_as_the_parameters_fold_there() -> None:
@@ -227,7 +343,22 @@ def test_a_b_splines_derivative_bounds_hold_a_parabola_to_its_own() -> None:
 
     parabola = Geom2d_Parabola(gp_Parab2d(gp_Ax22d(gp_Pnt2d(0, 0), gp_Dir2d(1, 0), gp_Dir2d(0, 1)), 0.25))
     curve = Geom2dConvert.CurveToBSplineCurve_s(Geom2d_TrimmedCurve(parabola, -1.0, 1.0))
-    assert print_bound._bspline_bounds(curve) == pytest.approx((math.sqrt(5), 2.0))
+    assert print_bound._curve_bounds(Geom2dAdaptor_Curve(curve)) == pytest.approx((math.sqrt(5), 2.0))
+
+
+def test_a_rational_b_splines_derivative_bounds_hold_a_circles_arc() -> None:
+    """A quarter of a circle of radius 10 as a rational quadratic B-spline, by OCCT's angle, ``|c'| = |c''| = 10``:
+    its poles ``(10, 0)``, ``(10, 10)``, ``(0, 10)`` lie at most ``√500 / 3`` from their centre, its least weight is
+    ``√2 / 2``, and the bounds of ``A / w`` from them hold both, ``|c'| <= 20.27`` and ``|c''| <= 39.44`` (bhn-l0vrv)."""
+    from OCP.Geom2d import Geom2d_Circle, Geom2d_TrimmedCurve  # noqa: PLC0415
+    from OCP.Geom2dConvert import Geom2dConvert  # noqa: PLC0415
+    from OCP.gp import gp_Ax2d, gp_Circ2d, gp_Dir2d  # noqa: PLC0415
+
+    circle = Geom2d_Circle(gp_Circ2d(gp_Ax2d(gp_Pnt2d(0, 0), gp_Dir2d(1, 0)), 10.0))
+    curve = Geom2dConvert.CurveToBSplineCurve_s(Geom2d_TrimmedCurve(circle, 0.0, math.pi / 2))
+    assert curve.IsRational()
+    first, second = print_bound._curve_bounds(Geom2dAdaptor_Curve(curve))
+    assert (first, second) == pytest.approx((20.274, 39.435), abs=0.001)
 
 
 def plane_face(outer: Any, *holes: Any) -> Any:

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""How far the export's own mesh of each STEP shell may lie from the shell at any point, both ways (bhn-iradr).
+"""How far the export's own mesh of each STEP shell may lie from the shell at any point, both ways (bhn-iradr,
+bhn-l0vrv).
 
 The print readback compares a file with its STEP at samples (``print_shapes``). A pass is worth something only where
 the export's own mesh, which a correct file holds, lies within the reach of the shell at every point, both ways:
@@ -19,9 +20,12 @@ barycentric ``λ`` the mesh holds ``Σλ P_i``, and the face holds ``S(Σλ u_i)
 flat triangle's midpoints, whose distance to ``S`` at their parameters is measured, and the sub-triangles are bounded
 again, to ``DEPTH`` levels. A triangle still over is unbounded. The bound closes for a plane, a cylinder, a cone, a
 sphere and a torus, whose ``M`` are their radii and angles, and a linear extrusion of a curve whose ``|C''|`` it
-follows, as an engraving's walls are. Every other surface, such as a B-spline or a surface of revolution, leaves its
-shell unbounded at once, before any work: a first-order bound costs 50 to 750 OCCT distances a triangle, and
-LMP-0004's shade holds 16,000 such triangles (bhn-iradr; a second-order bound for them is bhn-l0vrv).
+follows, as an engraving's walls are. It closes too for a B-spline surface that is C1, whose ``M`` come from its
+control net: the net of each derivative holds it in its hull, and a rational one, ``A / w``, is bounded through ``A``'s
+and ``w``'s (``_net_bounds``). And for a surface of revolution of a profile whose ``|C'|`` and ``|C''|`` it follows,
+whose ``M_uu`` is the profile's distance from the axis (bhn-l0vrv). Their points come from OCCT, one call a point, so
+the bound estimates them before any work, and a part whose bound could take more than ``MAX_EVALUATIONS`` is
+unbounded at once. Every other surface, such as an offset one, leaves its shell unbounded at once, before any work.
 
 The trim. A triangle can reach past its face's trim, as over the chord of a hole. The face's parameters are the
 region its edges' curves on the surface bound, each wire run with the face on its left. The triangulation's are the
@@ -33,10 +37,13 @@ consecutive nodes of the edges' polygons, in the direction the face's wires run 
 bound the same region, counted with direction, up to a linear homotopy between each chord and its curve, ``chord(t)``
 to ``curve(t)``: away from it the triangles cover each point of the face once and no point outside it, so two layers
 or a filled hole fail the check. Every point of a triangle outside the face, and every point of the face outside the
-triangles, lies on that homotopy, within ``η`` of an edge's curve: the nodes' distance from the curve plus
-``|curve''| Δt² / 8``. The face is that far off, at most, times the surface's largest first derivative. A line, a
-circle, an ellipse and a polynomial B-spline that is C1 have a bound on ``curve''``; any other curve, an edge that
-isn't same-parameter, and a degenerate edge, such as a sphere's pole, leave the face unbounded.
+triangles, lies on that homotopy, within ``η`` of an edge's curve, taken in ``u`` and in ``v`` apart: the nodes'
+distance from the curve plus ``|curve''| Δt² / 8``, each in its parameter. The face is that far off, at most, times
+the surface's largest ``|S_u|`` and ``|S_v|``, summed. A line, a circle, an ellipse and a B-spline that is C1, rational
+or not, have a bound on ``curve''``, a B-spline's on each span between its knots, from that span's own control net;
+a periodic one is taken as the same curve made not periodic. Any other curve, an edge that isn't same-parameter, and
+a degenerate edge, such as a sphere's pole, leave the face unbounded. A B-spline's bounds hold over its knots' range:
+a node past it by more than its parameters' rounding leaves the face unbounded, and one within that is moved onto it.
 
 The rounding. The bound holds the triangles the files hold: the nodes at the 3MF's six decimals
 (``glb.rounded_mm``), which the export writes. A triangle two of whose corners the decimals merge is left out of the
@@ -52,12 +59,27 @@ from typing import Any
 
 from benchhand_kernel import glb, readback
 
-KINDS = ("Plane", "Cylinder", "Cone", "Sphere", "Torus", "SurfaceOfExtrusion")
+KINDS = (
+    "Plane",
+    "Cylinder",
+    "Cone",
+    "Sphere",
+    "Torus",
+    "SurfaceOfExtrusion",
+    "BSplineSurface",
+    "SurfaceOfRevolution",
+)
 """The surfaces the bound closes for."""
+EVALUATED = ("SurfaceOfExtrusion", "BSplineSurface", "SurfaceOfRevolution")
+"""The surfaces whose points OCCT gives, one call a point, which ``MAX_EVALUATIONS`` bounds."""
 DEPTH = 3
 """The times a triangle whose bound doesn't clear is split in four: 64 sub-triangles at most."""
 MAX_PIECES = 4_000_000
 """The most sub-triangles one face's bound holds at a level; past it the shell is unbounded."""
+MAX_EVALUATIONS = 2_000_000
+"""The most points OCCT may give the bound of one part's shells (``EVALUATED``), estimated before any face is
+bounded: each face's nodes, and three midpoints of every sub-triangle its splits could make. One takes about a
+microsecond, so the bound of a part takes a few seconds at most; past it every shell is unbounded."""
 INTERVAL = 1e-9
 """How far an edge's polygon's ends may lie from its curve's interval's, as a fraction of the interval, at least 1."""
 SPLIT = ((0, 3, 5), (3, 1, 4), (5, 4, 2), (3, 4, 5))
@@ -73,7 +95,8 @@ class Surface:
     """A face's surface as OCCT parametrises it, in mm in the part's frame: its kind, the frame's origin and axes, and
     its radius and second figure (a torus's minor radius, a cone's half-angle), 0 where it has none. A linear
     extrusion ``C(u) + v D`` has instead bounds on ``|C''|`` and ``|C'|`` in their place, and OCCT's ``adaptor``
-    gives its points."""
+    gives its points. A B-spline and a surface of revolution have their bounds in ``terms`` (``_bspline``,
+    ``_revolution``), and the parameters they hold over in ``domain``, ``u`` then ``v``, each low and high."""
 
     kind: str
     origin: Any
@@ -83,6 +106,8 @@ class Surface:
     radius: float = 0.0
     second: float = 0.0
     adaptor: Any = None
+    terms: tuple[float, ...] = ()
+    domain: tuple[float, float, float, float] = (-math.inf, math.inf, -math.inf, math.inf)
 
     def at(self, uv: Any) -> Any:
         """The surface's points at the parameters ``uv``, an n by 2 array."""
@@ -102,12 +127,13 @@ class Surface:
         uu, uv_, vv = _SECOND[self.kind](self, uv[:, :, 1].min(axis=1), uv[:, :, 1].max(axis=1))
         return (uu * ru**2 + 2 * uv_ * ru * rv + vv * rv**2) / 8
 
-    def stretch(self, low: float, high: float) -> float:
-        """The largest ``|S(p) - S(q)| / |p - q|`` between parameters with ``v`` from ``low`` to ``high``."""
+    def stretch(self, low: float, high: float) -> tuple[float, float]:
+        """Bounds on ``|S_u|`` and ``|S_v|`` where ``v`` runs from ``low`` to ``high``: ``|S(p) - S(q)|`` is at most
+        their sum, each times ``p`` and ``q``'s distance in its parameter, between parameters there."""
         import numpy as np  # noqa: PLC0415
 
         uu, vv = _FIRST[self.kind](self, np.array([low]), np.array([high]))
-        return float(math.hypot(uu[0], vv[0]))
+        return float(uu[0]), float(vv[0])
 
 
 def _ring(surface: Surface, u: Any) -> Any:
@@ -171,6 +197,16 @@ _SECOND: dict[str, Terms] = {
         _both(lo, hi, s.second),
     ),
     "SurfaceOfExtrusion": lambda s, lo, hi: (_both(lo, hi, s.radius), _both(lo, hi, 0.0), _both(lo, hi, 0.0)),
+    "BSplineSurface": lambda s, lo, hi: (
+        _both(lo, hi, s.terms[2]),
+        _both(lo, hi, s.terms[3]),
+        _both(lo, hi, s.terms[4]),
+    ),
+    "SurfaceOfRevolution": lambda s, lo, hi: (
+        _from_axis(s, lo, hi),
+        _both(lo, hi, s.terms[0]),
+        _both(lo, hi, s.terms[1]),
+    ),
 }
 """Bounds on ``|S_uu|``, ``|S_uv|`` and ``|S_vv|`` where ``v`` runs from ``lo`` to ``hi``."""
 
@@ -181,8 +217,21 @@ _FIRST: dict[str, Callable[[Surface, Any, Any], tuple[Any, Any]]] = {
     "Sphere": lambda s, lo, hi: (_both(lo, hi, s.radius), _both(lo, hi, s.radius)),
     "Torus": lambda s, lo, hi: (_both(lo, hi, abs(s.radius) + s.second), _both(lo, hi, s.second)),
     "SurfaceOfExtrusion": lambda s, lo, hi: (_both(lo, hi, s.second), _both(lo, hi, 1.0)),
+    "BSplineSurface": lambda s, lo, hi: (_both(lo, hi, s.terms[0]), _both(lo, hi, s.terms[1])),
+    "SurfaceOfRevolution": lambda s, lo, hi: (_from_axis(s, lo, hi), _both(lo, hi, s.terms[0])),
 }
 """Bounds on ``|S_u|`` and ``|S_v|`` where ``v`` runs from ``lo`` to ``hi``."""
+
+
+def _from_axis(surface: Surface, low: Any, high: Any) -> Any:
+    """A bound on a surface of revolution's profile's distance from its axis, ``ρ``, where ``v`` runs from ``low``
+    to ``high``: ``|S_u|`` and ``|S_uu|`` are ``ρ``. The profile's hull bounds it, and so does ``ρ`` at the face's
+    middle ``v`` plus ``|C'|`` times the farthest ``v`` lies from it."""
+    import numpy as np  # noqa: PLC0415
+
+    speed, _, hull, middle, at = surface.terms
+    away = np.maximum(np.abs(np.asarray(low) - at), np.abs(np.asarray(high) - at))
+    return np.minimum(hull, middle + speed * away)
 
 
 def _vector(direction: Any) -> Any:
@@ -212,17 +261,104 @@ _SURFACES: dict[str, Callable[[Any], Surface]] = {
         "Torus", a.Torus().Position(), a.Torus().MajorRadius(), a.Torus().MinorRadius()
     ),
     "SurfaceOfExtrusion": lambda a: _extrusion(a),
+    "BSplineSurface": lambda a: _bspline(a),
+    "SurfaceOfRevolution": lambda a: _revolution(a),
 }
 
 
 def _extrusion(adaptor: Any) -> Surface:
     """A linear extrusion of a curve whose ``|C'|`` and ``|C''|`` the bound follows (``_CURVES``), along a unit
-    direction; its frame is unused."""
+    direction; its frame is unused. A B-spline curve's bounds hold over its knots' range."""
     import numpy as np  # noqa: PLC0415
 
-    first, second = _curve_bounds(adaptor.BasisCurve())
+    basis = adaptor.BasisCurve()
+    first, second = _curve_bounds(basis)
+    spline = str(basis.GetType()).endswith("BSplineCurve")
+    low, high = (basis.FirstParameter(), basis.LastParameter()) if spline else (-math.inf, math.inf)
     zero = np.zeros(3)
-    return Surface("SurfaceOfExtrusion", zero, zero, zero, zero, second, first, adaptor)
+    return Surface(
+        "SurfaceOfExtrusion",
+        zero,
+        zero,
+        zero,
+        zero,
+        second,
+        first,
+        adaptor,
+        domain=(low, high, -math.inf, math.inf),
+    )
+
+
+def _unframed(
+    kind: str, adaptor: Any, terms: tuple[float, ...], domain: tuple[float, float, float, float]
+) -> Surface:
+    import numpy as np  # noqa: PLC0415
+
+    zero = np.zeros(3)
+    return Surface(kind, zero, zero, zero, zero, adaptor=adaptor, terms=terms, domain=domain)
+
+
+def _bspline(adaptor: Any) -> Surface:
+    """A B-spline surface that is C1, with bounds on ``|S_u|``, ``|S_v|``, ``|S_uu|``, ``|S_uv|`` and ``|S_vv|`` from
+    its control net (``_net_bounds``) over its knots' range; a periodic one is taken as the same surface made not
+    periodic. They are taken in the surface's own frame, which the face's location moves rigidly, so they hold in
+    the part's."""
+    import numpy as np  # noqa: PLC0415
+
+    local = adaptor.Surface().BSpline()
+    if local.IsUPeriodic() or local.IsVPeriodic():
+        local = local.Copy()
+        local.SetUNotPeriodic()
+        local.SetVNotPeriodic()
+    if not (local.IsCNu(1) and local.IsCNv(1)):
+        raise Unbounded("it is a kinked B-spline")
+    rows, columns = range(1, local.NbUPoles() + 1), range(1, local.NbVPoles() + 1)
+    poles = np.array([[_coordinates(local.Pole(i, j)) for j in columns] for i in rows], dtype=float)
+    weights = np.array([[local.Weight(i, j) for j in columns] for i in rows], dtype=float)
+    terms = _net_bounds(
+        poles,
+        weights,
+        ((_knots(local.UKnotSequence()), local.UDegree()), (_knots(local.VKnotSequence()), local.VDegree())),
+    )
+    low_u, high_u, low_v, high_v = local.Bounds()
+    return _unframed("BSplineSurface", adaptor, terms, (low_u, high_u, low_v, high_v))
+
+
+def _revolution(adaptor: Any) -> Surface:
+    """A surface of revolution ``S(u, v)``, its profile ``C(v)`` turned by ``u`` about its axis: ``|S_u|`` and
+    ``|S_uu|`` are the profile's distance from the axis, ``ρ``, ``|S_uv| <= |C'|``, ``|S_v| = |C'|`` and ``|S_vv| =
+    |C''|``, which the bound follows of the profile (``_CURVES``). The terms are ``|C'|``, ``|C''|``, a bound on ``ρ``
+    from the profile's hull, and ``ρ`` at the face's middle ``v``, and that ``v``. The profile and its axis are taken
+    in the surface's own frame, which the face's location moves rigidly. A B-spline profile's bounds hold over its
+    knots' range, and an analytic one's everywhere."""
+    local = adaptor.Surface()
+    profile, axis = local.BasisCurve(), local.AxeOfRevolution()
+    speed, curvature = _curve_bounds(profile)
+    middle = (adaptor.FirstVParameter() + adaptor.LastVParameter()) / 2
+    terms = (speed, curvature, _hull_from_axis(profile, axis), _off_axis(profile.Value(middle), axis), middle)
+    spline = str(profile.GetType()).endswith("BSplineCurve")
+    low, high = (profile.FirstParameter(), profile.LastParameter()) if spline else (-math.inf, math.inf)
+    return _unframed("SurfaceOfRevolution", adaptor, terms, (-math.inf, math.inf, low, high))
+
+
+def _off_axis(point: Any, axis: Any) -> float:
+    from OCP.gp import gp_Lin  # noqa: PLC0415
+
+    return float(gp_Lin(axis).Distance(point))
+
+
+def _hull_from_axis(profile: Any, axis: Any) -> float:
+    """A bound on a profile's distance from ``axis`` wherever it runs: a circle's or an ellipse's centre's distance
+    plus its largest radius, or the farthest pole of a B-spline, whose hull holds it, and a line's is none."""
+    kind = str(profile.GetType()).rsplit("_", 1)[-1]
+    if kind == "Circle":
+        return _off_axis(profile.Circle().Location(), axis) + profile.Circle().Radius()
+    if kind == "Ellipse":
+        return _off_axis(profile.Ellipse().Location(), axis) + profile.Ellipse().MajorRadius()
+    if kind == "BSplineCurve":
+        curve = profile.BSpline()
+        return max(_off_axis(curve.Pole(i), axis) for i in range(1, curve.NbPoles() + 1))
+    return math.inf
 
 
 def surface_of(face: Any) -> Surface:
@@ -281,62 +417,200 @@ def _coordinates(point: Any) -> tuple[float, ...]:
     return (point.X(), point.Y(), point.Z()) if hasattr(point, "Z") else (point.X(), point.Y())
 
 
-def _bspline_bounds(curve: Any) -> tuple[float, float]:
-    """Bounds on ``|c'|`` and ``|c''|`` of a polynomial B-spline curve that is C1: the largest of its derivatives'
-    control points, which hold each derivative in their hull."""
+def _knots(sequence: Any) -> Any:
+    import numpy as np  # noqa: PLC0415
+
+    return np.array([sequence.Value(i) for i in range(sequence.Lower(), sequence.Upper() + 1)], dtype=float)
+
+
+def _bspline_spans(adaptor: Any) -> tuple[Any, Any, Any]:
+    """The knots of a B-spline curve that is C1, and bounds on ``|c'|`` and ``|c''|`` on each span between them, from
+    each span's own control net as a Bezier curve (``_arc_bounds``), rational or not. A periodic one is taken as the
+    same curve made not periodic, which must hold the adaptor's whole interval."""
     import numpy as np  # noqa: PLC0415
     from OCP.GeomAbs import GeomAbs_Shape  # noqa: PLC0415
 
-    if curve.IsRational() or curve.IsPeriodic() or curve.Continuity().value < GeomAbs_Shape.GeomAbs_C1.value:
-        raise Unbounded("an edge's or a surface's curve is a rational, periodic or kinked B-spline")
-    degree = curve.Degree()
-    poles = np.array([_coordinates(curve.Pole(i)) for i in range(1, curve.NbPoles() + 1)], dtype=float)
-    sequence = curve.KnotSequence()
-    knots = np.array([sequence.Value(i) for i in range(sequence.Lower(), sequence.Upper() + 1)])
-    first = _differenced(poles, knots, degree)
-    if degree < 2:  # a C1 B-spline of degree 1 has no inner knot: a line
-        return float(np.linalg.norm(first, axis=1).max(initial=0.0)), 0.0
-    second = _differenced(first, knots[1:-1], degree - 1)
+    curve = adaptor.BSpline()
+    if curve.IsPeriodic():
+        curve = curve.Copy()
+        curve.SetNotPeriodic()
+    if curve.Continuity().value < GeomAbs_Shape.GeomAbs_C1.value:
+        raise Unbounded("an edge's or a surface's curve is a kinked B-spline")
+    low, high = curve.FirstParameter(), curve.LastParameter()
+    slack = INTERVAL * max(1.0, high - low)
+    if not low - slack <= adaptor.FirstParameter() <= adaptor.LastParameter() <= high + slack:
+        raise Unbounded("an edge's or a surface's curve runs past its B-spline's knots")
+    convert = _bezier_converter(curve)
+    knots = np.array([curve.Knot(i) for i in range(1, curve.NbKnots() + 1)], dtype=float)
+    ends = knots[(knots >= low) & (knots <= high)]
+    if len(ends) != convert.NbArcs() + 1:
+        raise Unbounded("an edge's or a surface's curve doesn't split into a Bezier curve a span")
+    bounds = [
+        _arc_bounds(convert.Arc(number), ends[number - 1], ends[number])
+        for number in range(1, convert.NbArcs() + 1)
+    ]
+    return ends, np.array([each[0] for each in bounds]), np.array([each[1] for each in bounds])
+
+
+def _bezier_converter(curve: Any) -> Any:
+    """OCCT's split of a B-spline curve, in a plane or in space, into one Bezier curve a span."""
+    if hasattr(curve.Pole(1), "Z"):
+        from OCP.GeomConvert import GeomConvert_BSplineCurveToBezierCurve  # noqa: PLC0415
+
+        return GeomConvert_BSplineCurveToBezierCurve(curve)
+    from OCP.Geom2dConvert import Geom2dConvert_BSplineCurveToBezierCurve  # noqa: PLC0415
+
+    return Geom2dConvert_BSplineCurveToBezierCurve(curve)
+
+
+def _arc_bounds(arc: Any, low: float, high: float) -> tuple[Any, Any]:
+    """Bounds on ``c'`` and ``c''`` of one span, from ``low`` to ``high``, a Bezier curve over 0 to 1: the B-spline of
+    its poles with knots ``low`` and ``high``, each as many times as it has poles. Each bound is on the length, then
+    on the size of each coordinate, taken as a curve of its own (``Parts``)."""
+    import numpy as np  # noqa: PLC0415
+
+    count = range(1, arc.NbPoles() + 1)
+    poles = np.array([_coordinates(arc.Pole(i)) for i in count], dtype=float)
+    weights = np.array([arc.Weight(i) for i in count], dtype=float)[:, None]
+    knots = (
+        (np.array([low] * len(count) + [high] * len(count), dtype=float), arc.Degree()),
+        (np.zeros(2), 0),
+    )
+    found = [_net_bounds(poles[:, None], weights, knots)] + [
+        _net_bounds(poles[:, None, [axis]], weights, knots) for axis in range(poles.shape[1])
+    ]
+    return np.array([each[0] for each in found]), np.array([each[2] for each in found])
+
+
+def _net_bounds(
+    poles: Any, weights: Any, knots: tuple[tuple[Any, int], tuple[Any, int]]
+) -> tuple[float, ...]:
+    """Bounds on ``|S_u|``, ``|S_v|``, ``|S_uu|``, ``|S_uv|`` and ``|S_vv|`` of a B-spline, C1 and not periodic, of
+    control points ``poles`` (u by v by coordinate) and ``weights``, with each direction's knots and degree (a curve
+    is one column of degree 0 in ``v``). The B-spline holds each derivative's control points in their hull, so the
+    largest bounds it. A rational one is ``S = A / w``, and ``Q = S - c`` for the poles' centre ``c`` is ``B / w`` with
+    ``B``'s control points ``w_i (P_i - c)``: then ``Q_u = (B_u - w_u Q) / w``, ``Q_uu = (B_uu - 2 w_u Q_u - w_uu Q) /
+    w`` and ``Q_uv = (B_uv - w_u Q_v - w_v Q_u - w_uv Q) / w``, with ``|Q|`` at most the farthest pole from ``c`` and
+    ``w`` at least the least weight, as both are averages of the poles' and the weights by the positive ``N_i w_i``
+    and ``N_i``. With every weight 1, ``w``'s derivatives are 0 and the bounds are the net's own."""
+    import numpy as np  # noqa: PLC0415
+
+    lowest = float(weights.min())
+    if not lowest > 0:
+        raise Unbounded("it is a B-spline with a weight that isn't positive")
+    centred = poles - poles.reshape(-1, poles.shape[-1]).mean(axis=0)
+    reach = float(np.linalg.norm(centred, axis=-1).max())
+    net = np.concatenate([centred * weights[..., None], weights[..., None]], axis=-1)
+    (u_knots, u_degree), (v_knots, v_degree) = knots
+    along_u, along_v = _differenced(net, u_knots, u_degree, 0), _differenced(net, v_knots, v_degree, 1)
+    (bu, wu), (bv, wv) = _largest(along_u), _largest(along_v)
+    (buu, wuu), (bvv, wvv) = (
+        _largest(_differenced(along_u, u_knots[1:-1], u_degree - 1, 0)),
+        _largest(_differenced(along_v, v_knots[1:-1], v_degree - 1, 1)),
+    )
+    buv, wuv = _largest(_differenced(along_u, v_knots, v_degree, 1))
+    su, sv = (bu + wu * reach) / lowest, (bv + wv * reach) / lowest
     return (
-        float(np.linalg.norm(first, axis=1).max(initial=0.0)),
-        float(np.linalg.norm(second, axis=1).max(initial=0.0)),
+        su,
+        sv,
+        (buu + 2 * wu * su + wuu * reach) / lowest,
+        (buv + wu * sv + wv * su + wuv * reach) / lowest,
+        (bvv + 2 * wv * sv + wvv * reach) / lowest,
     )
 
 
-def _differenced(poles: Any, knots: Any, degree: int) -> Any:
-    """The control points of a B-spline's derivative; a span of no width has none."""
+def _largest(net: Any) -> tuple[float, float]:
+    """The largest length of a homogeneous net's points, and the largest size of its weights, 0 for none."""
     import numpy as np  # noqa: PLC0415
 
-    count = len(poles) - 1
+    return (
+        float(np.linalg.norm(net[..., :-1], axis=-1).max(initial=0.0)),
+        float(np.abs(net[..., -1]).max(initial=0.0)),
+    )
+
+
+def _differenced(poles: Any, knots: Any, degree: int, axis: int) -> Any:
+    """The control points of a B-spline's derivative along ``axis``; a span of no width has none, and a B-spline of
+    degree 0 none at all, as one that is C1 is constant there."""
+    import numpy as np  # noqa: PLC0415
+
+    moved = np.moveaxis(poles, axis, 0)
+    if degree < 1:
+        return np.moveaxis(moved[:0], 0, axis)
+    count = len(moved) - 1
     widths = knots[degree + 1 : degree + 1 + count] - knots[1 : 1 + count]
-    steps = np.diff(poles, axis=0)
     kept = widths > 0
-    return degree * steps[kept] / widths[kept][:, None]
+    steps = np.diff(moved, axis=0)[kept]
+    scale = (degree / widths[kept]).reshape((-1,) + (1,) * (moved.ndim - 1))
+    return np.moveaxis(steps * scale, 0, axis)
 
 
-_CURVES: dict[str, Callable[[Any], tuple[float, float]]] = {
-    "Line": lambda c: (1.0, 0.0),
-    "Circle": lambda c: (c.Circle().Radius(), c.Circle().Radius()),
-    "Ellipse": lambda c: (c.Ellipse().MajorRadius(), c.Ellipse().MajorRadius()),
-    "BSplineCurve": lambda c: _bspline_bounds(c.BSpline()),
+Parts = Any
+"""Bounds on a curve's derivative, a row a span: on its length, then on the size of each coordinate."""
+
+
+def _constant(first: tuple[float, ...], second: tuple[float, ...]) -> tuple[Any, Parts, Parts]:
+    import numpy as np  # noqa: PLC0415
+
+    return np.array([-math.inf, math.inf]), np.array([first]), np.array([second])
+
+
+def _line(adaptor: Any) -> tuple[Any, Parts, Parts]:
+    direction = tuple(abs(each) for each in _coordinates(adaptor.Line().Direction()))
+    return _constant((1.0, *direction), (0.0,) * (len(direction) + 1))
+
+
+def _round(adaptor: Any, radius: float) -> tuple[Any, Parts, Parts]:
+    row = (radius,) * (len(_coordinates(adaptor.Value(adaptor.FirstParameter()))) + 1)
+    return _constant(row, row)
+
+
+_CURVES: dict[str, Callable[[Any], tuple[Any, Parts, Parts]]] = {
+    "Line": _line,
+    "Circle": lambda c: _round(c, c.Circle().Radius()),
+    "Ellipse": lambda c: _round(c, c.Ellipse().MajorRadius()),
+    "BSplineCurve": _bspline_spans,
 }
-"""Bounds on ``|c'|`` and ``|c''|`` of each kind of curve, by OCCT's parameter: a line's length, a circle's and an
-ellipse's angle. A line's direction is a unit vector."""
+"""The spans of each kind of curve, and bounds on ``c'`` and ``c''`` on each (``Parts``), by OCCT's parameter: a
+line's length, its unit direction's, a circle's and an ellipse's angle, each coordinate at most the radius, one span
+of all of it."""
 
 
-def _curve_bounds(adaptor: Any) -> tuple[float, float]:
+def _curve_spans(adaptor: Any) -> tuple[Any, Parts, Parts]:
     kind = str(adaptor.GetType()).rsplit("_", 1)[-1]
     if kind not in _CURVES:
         raise Unbounded(f"a curve of it is a {kind}, which the bound doesn't follow")
     return _CURVES[kind](adaptor)
 
 
+def _curve_bounds(adaptor: Any) -> tuple[float, float]:
+    """Bounds on ``|c'|`` and ``|c''|`` over the curve's whole interval."""
+    _, first, second = _curve_spans(adaptor)
+    return float(first[:, 0].max()), float(second[:, 0].max())
+
+
+def _curving_between(spans: tuple[Any, Parts, Parts], params: Any) -> Any:
+    """A bound on the size of each coordinate of ``c''`` between each two consecutive ``params``, increasing: the
+    largest of the spans they overlap."""
+    import numpy as np  # noqa: PLC0415
+
+    knots, _, second = spans
+    last = len(second) - 1
+    starts = np.clip(np.searchsorted(knots, params[:-1], side="right") - 1, 0, last)
+    ends = np.clip(np.searchsorted(knots, params[1:], side="left") - 1, 0, last)
+    return np.array(
+        [second[start : max(start, end) + 1, 1:].max(axis=0) for start, end in zip(starts, ends, strict=True)]
+    )
+
+
 def _edge_chords(
     edge: Any, face: Any, found: Any, location: Any, uv: Any
-) -> tuple[list[tuple[int, int]], float]:
+) -> tuple[list[tuple[int, int]], Any]:
     """The chords of one edge's polygon on the face's triangulation, by node from 0, each in the direction the face's
-    wire runs it, and the farthest ``η`` any lies from the edge's curve on the face. The polygon must run the curve's
-    whole interval, in order; ``face`` is oriented forward, so the edge's orientation is the wire's."""
+    wire runs it, and the farthest ``η`` any lies from the edge's curve on the face, in ``u`` and in ``v``. The
+    polygon must run the curve's whole interval, in order; ``face`` is oriented forward, so the edge's orientation is
+    the wire's."""
+    import numpy as np  # noqa: PLC0415
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
     from OCP.BRepAdaptor import BRepAdaptor_Curve2d  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED  # noqa: PLC0415
@@ -358,10 +632,12 @@ def _edge_chords(
     gap = max(abs(params[0] - first), abs(params[-1] - last))
     if not gap <= INTERVAL * max(1.0, abs(last - first)):
         raise Unbounded(f"an edge's polygon doesn't run its curve's whole interval, {first:g} to {last:g}")
-    speed, second = _curve_bounds(curve)
-    eta = speed * gap + max(
-        max(off[k], off[k + 1]) + second * (params[k + 1] - params[k]) ** 2 / 8 for k in range(len(steps))
+    spans = _curve_spans(curve)
+    along = np.array(params)
+    chord = (
+        np.maximum(off[:-1], off[1:]) + _curving_between(spans, along) * (np.diff(along) ** 2 / 8)[:, None]
     )
+    eta = spans[1][:, 1:].max(axis=0) * gap + chord.max(axis=0)
     if edge.Orientation() == TopAbs_REVERSED:
         nodes = nodes[::-1]
     return list(zip(nodes, nodes[1:], strict=False)), eta
@@ -373,32 +649,33 @@ def _xy(point: Any) -> tuple[float, float]:
 
 def _nearer_polygon(
     edge: Any, face: Any, triangulation: tuple[Any, Any], uv: Any, curve: Any
-) -> tuple[list[int], list[float], list[float]]:
+) -> tuple[list[int], list[float], Any]:
     """The nodes, from 0, and parameters of the edge's polygon on the triangulation, with its location, that lies
-    nearest its curve on the face, and each node's distance from that curve. A seam has two of each, one each side of
+    nearest its curve on the face, and each node's distance from that curve in ``u`` and in ``v``. A seam has two of each, one each side of
     the face's parameters, and OCCT doesn't give its polygon and its curve by the same orientation, so the nearer is
     taken: the distances are measured either way, and the two sides must take polygons of their own (``_chords``)."""
     from OCP.BRep import BRep_Tool  # noqa: PLC0415
     from OCP.TopoDS import TopoDS  # noqa: PLC0415
 
     sides = [edge, TopoDS.Edge(edge.Reversed())] if BRep_Tool.IsClosed_s(edge, face) else [edge]
-    candidates: list[tuple[float, list[int], list[float], list[float]]] = []
+    import numpy as np  # noqa: PLC0415
+
+    candidates: list[tuple[float, list[int], list[float], Any]] = []
     for side in sides:
         polygon = BRep_Tool.PolygonOnTriangulation_s(side, *triangulation)
         if polygon is None or not polygon.HasParameters():
             raise Unbounded("an edge has no polygon with parameters on it")
         nodes = [polygon.Node(i) - 1 for i in range(1, polygon.NbNodes() + 1)]
         params = [polygon.Parameter(i) for i in range(1, polygon.NbNodes() + 1)]
-        off = [
-            math.dist(uv[node], _xy(curve.Value(param))) for node, param in zip(nodes, params, strict=True)
-        ]
-        candidates.append((max(off, default=0.0), nodes, params, off))
+        off = np.abs(uv[nodes] - np.array([_xy(curve.Value(param)) for param in params]).reshape(-1, 2))
+        candidates.append((float(np.linalg.norm(off, axis=1).max(initial=0.0)), nodes, params, off))
     _, nodes, params, off = min(candidates, key=lambda each: each[0])
     return nodes, params, off
 
 
-def _chords(face: Any, found: Any, location: Any, uv: Any) -> tuple[Any, float]:
-    """The keys of the directed chords of all the face's edges' polygons, sorted, and the farthest ``η`` of any. No
+def _chords(face: Any, found: Any, location: Any, uv: Any) -> tuple[Any, Any]:
+    """The keys of the directed chords of all the face's edges' polygons, sorted, and the farthest ``η`` of any, in
+    ``u`` and in ``v``. No
     two chords may join the same nodes, either way: a seam's two sides are two polygons."""
     import numpy as np  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD  # noqa: PLC0415
@@ -407,12 +684,12 @@ def _chords(face: Any, found: Any, location: Any, uv: Any) -> tuple[Any, float]:
 
     forward = TopoDS.Face(face.Oriented(TopAbs_FORWARD))
     pairs: list[tuple[int, int]] = []
-    eta = 0.0
+    eta = np.zeros(2)
     edges = TopExp_Explorer(forward, TopAbs_EDGE)
     while edges.More():
         chords, far = _edge_chords(TopoDS.Edge(edges.Current()), forward, found, location, uv)
         pairs.extend(chords)
-        eta = max(eta, far)
+        eta = np.maximum(eta, far)
         edges.Next()
     directed = np.array(pairs, dtype=np.int64).reshape(-1, 2)
     if len(np.unique(_keys(directed, len(uv)))) != len(directed):
@@ -496,14 +773,45 @@ def face_bound(face: Any, reach_mm: float) -> float:
     both ways; ``Unbounded`` when that can't be shown within ``reach_mm``."""
     surface = surface_of(face)
     found, location, mesh = _triangulation(face)
+    mesh = _within_domain(surface, mesh)
     keys, eta = _chords(face, found, location, mesh.uv)
     if not (len(keys) == len(boundary := _boundary(mesh)) and (keys == boundary).all()):
         raise Unbounded(
             "its triangles' outline, by direction, isn't the polygon of its edges as its wires run them"
         )
     _all_kept(mesh)
-    trim = surface.stretch(float(mesh.uv[:, 1].min()) - eta, float(mesh.uv[:, 1].max()) + eta) * eta
+    along_u, along_v = surface.stretch(
+        float(mesh.uv[:, 1].min()) - eta[1], float(mesh.uv[:, 1].max()) + eta[1]
+    )
+    trim = along_u * float(eta[0]) + along_v * float(eta[1])
     return _bounded(surface, mesh, reach_mm - trim) + trim
+
+
+def _within_domain(surface: Surface, mesh: Triangulation) -> Triangulation:
+    """``mesh`` with its nodes' parameters moved into those the surface's bounds hold over, such as a B-spline's
+    knots' range, a box, so each triangle of parameters lies in it too. A node may lie past it by the rounding of its
+    parameters, ``INTERVAL`` of the range at most, else the face is ``Unbounded``. The bound follows the moved
+    parameters throughout: the node's distance from the surface, and from its edge's curve, is measured at them."""
+    import numpy as np  # noqa: PLC0415
+
+    low_u, high_u, low_v, high_v = surface.domain
+    low, high = np.array([low_u, low_v]), np.array([high_u, high_v])
+    slack = INTERVAL * np.maximum(1.0, np.where(np.isfinite(high - low), high - low, 1.0))
+    if not ((mesh.uv >= low - slack).all() and (mesh.uv <= high + slack).all()):
+        raise Unbounded("its triangulation's parameters run past the range its surface's bounds hold over")
+    return Triangulation(mesh.points, np.clip(mesh.uv, low, high), mesh.triangles)
+
+
+def evaluations(face: Any) -> int:
+    """The most points OCCT gives the bound of ``face``: none for a surface whose points the bound gives itself, else
+    its nodes and three midpoints of each sub-triangle ``DEPTH`` splits could make, ``(4^DEPTH - 1)`` a triangle."""
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.TopLoc import TopLoc_Location  # noqa: PLC0415
+
+    if readback._surface_name(face) not in EVALUATED:
+        return 0
+    found = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+    return 0 if found is None else found.NbNodes() + (4**DEPTH - 1) * found.NbTriangles()
 
 
 def shell_doubt(shell: Any, reach_mm: float) -> str | None:
@@ -525,14 +833,19 @@ def shell_doubt(shell: Any, reach_mm: float) -> str | None:
 
 def doubts(shape: Any, deflection_mm: float) -> tuple[str | None, ...]:
     """``shell_doubt`` of each shell of ``shape``, meshed in place by the export, at the bare reach, in the order
-    ``print_shapes.references`` gives them."""
+    ``print_shapes.references`` gives them. When the bound of all of them could take more than ``MAX_EVALUATIONS``,
+    each is unbounded before any is."""
     from OCP.TopAbs import TopAbs_SHELL  # noqa: PLC0415
     from OCP.TopExp import TopExp_Explorer  # noqa: PLC0415
 
     reach = readback.reach_mm(deflection_mm)
-    found: list[str | None] = []
-    shells = TopExp_Explorer(shape, TopAbs_SHELL)
-    while shells.More():
-        found.append(shell_doubt(shells.Current(), reach))
-        shells.Next()
-    return tuple(found)
+    shells: list[Any] = []
+    explorer = TopExp_Explorer(shape, TopAbs_SHELL)
+    while explorer.More():
+        shells.append(explorer.Current())
+        explorer.Next()
+    work = sum(evaluations(face) for shell in shells for face in glb.sub_shapes(shell, "Face"))
+    if work > MAX_EVALUATIONS:
+        past = f"its bound could take {work} surface points from OCCT, past the bound's {MAX_EVALUATIONS}"
+        return tuple(past for _ in shells)
+    return tuple(shell_doubt(shell, reach) for shell in shells)
