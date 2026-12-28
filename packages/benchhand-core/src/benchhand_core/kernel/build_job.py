@@ -77,7 +77,7 @@ bhn-ni4ib.8).
    and the assembly's files must read the same again after the scene is loaded, else the assembly is
    ``build.source_changed`` and nothing is swept.
 2b. The process plugins (:mod:`~benchhand_core.kernel.process_stage`; design-v8.7 §6; M3.7e): a build given
-   ``BuildCall.processes`` (``model.build`` gives the FDM plugin) makes its expected set from their check registry,
+   ``BuildCall.processes`` (``model.build`` gives the FDM and sheet plugins) makes its expected set from their check registry,
    over the made parts' resolved materials, reads each plugin's machine from the version's snapshot, and plans their
    roles with the core's, all before any stage is sent. The materials are the record's ``materials.toml`` judged from
    the bytes the version's manifest lists: a staged file that isn't them is ``build.source_changed`` and no part is
@@ -85,9 +85,13 @@ bhn-ni4ib.8).
    its plugin no machine. Once the parts stages ran, each made part its kernel built in this build is measured,
    checked and exported through its plugin, from its verified manufacturing STEP when it is built in a distinct
    manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
-   part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
-   only while its part is still built when the outputs are measured, and a ``fdm.print_readback`` pass only while
-   both of its part's print roles still hold those bytes. A reused part isn't run, so its process checks read
+   part. That manufacturing STEP is measured with the plan and listed in the receipt, as its GLB is. A print role,
+   and the hints, count only as the bytes this build published there; a plugin's results count
+   only while its part is still built when the outputs are measured, a ``fdm.print_readback`` pass only while
+   both of its part's print roles still hold those bytes, and a ``sheet.unfold`` pass only while both of its part's
+   cut roles, ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``, do; the recheck before the receipt withdraws every sheet
+   result of a part whose STEP or manufacturing STEP it found removed or replaced. A reused part isn't run, so its
+   process checks read
    ``check.not_run``, ``fdm.print_readback`` among them; its print files are its entry's, published from it, and
    count as this build's bytes (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
@@ -343,6 +347,10 @@ from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_role
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
+from benchhand_core.process.sheet.checks import UNFOLD as SHEET_UNFOLD
+from benchhand_core.process.sheet.plugin import CHECKS as SHEET_CHECKS
+from benchhand_core.process.sheet.plugin import cut_roles
+from benchhand_core.process.sheet.plugin import held as cut_held
 from benchhand_core.project.assembly import (
     ASSEMBLY_FILE,
     assembly_of_files,
@@ -541,6 +549,10 @@ class _Rows:
     manufactured: dict[str, tuple[Path, str]] = field(default_factory=dict)
     """The manufacturing STEP of each part built in a distinct manufactured state, where its kernel wrote it, with
     the verified sha256: what its process plugin measures and prints, never the installed STEP."""
+    manufacture: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The role and verified sha256 of each manufacturing STEP of ``manufactured``, in its kernel's folder: its
+    part's process checks are judged from it, so it is measured with the plan, rechecked before the receipt and
+    listed in it."""
     hints: tuple[str, int] | None = None
     """The sha256 and size of the ``print/hints.json`` this build published, once it did."""
     hinting: tuple[StageInputs, Sequence[PlannedOutput]] | None = None
@@ -1628,6 +1640,9 @@ def _record_geometry(
     manufactured = outcome.files.get(pn, {}).get(MANUFACTURE_ROLE)
     if manufactured is not None:
         built.manufactured[pn] = (out_dir / manufactured.name, manufactured.sha256)
+        made = f"{KERNEL_OUT}/{name.value}/{manufactured.name}"
+        built.producers[made] = provider
+        built.manufacture.setdefault(pn, (made, manufactured.sha256))
 
 
 def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
@@ -2316,6 +2331,7 @@ def _finish(
         *_scene_steps(built),
         *_features(built),
         *_fresh_glbs(built),
+        *_manufacture_steps(built),
         *_reused_files(built),
         *_assembly_scene(built),
     )
@@ -2418,13 +2434,15 @@ def _late_withdrawn(
     each core result judged from a part whose output changed (PR #1440 review r1, P0) the same; each sheet's pass
     whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) and each
     ``fdm.print_readback`` pass of a part whose print file it found changed (PR #1429 review r1, P0) unknown with
-    that code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
+    that code too, and so is every sheet plugin result of a part whose STEP or manufacturing STEP it found changed
+    (PR #1466 review r1, P0), ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
     missing (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own
     checks hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
     receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
     when the rewrite can't be made."""
     results, present = checked
     found = _late_readbacks(built, _late_sheets(built, _late_judged(built, results, changed)))
+    found = _late_unfolds(built, found)
     if present is not None:
         key = (present.check, present.subject)
         found = tuple(present if (each.check, each.subject) == key else each for each in found)
@@ -2541,7 +2559,7 @@ def _late_result(result: CheckResult, core: Collection[tuple[str, str]], why: tu
 
 def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
     """``results`` with each ``fdm.print_readback`` pass of a part whose print file the late recheck found removed
-    or replaced withdrawn."""
+    or replaced withdrawn, and each ``sheet.unfold`` pass of a part whose cut file it found so."""
     changed = _lost_roles(built)
     if not changed:
         return results
@@ -2549,13 +2567,36 @@ def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[Che
 
 
 def _late_readback(result: CheckResult, changed: frozenset[str]) -> CheckResult:
-    """``result`` withdrawn when it is an ``fdm.print_readback`` pass read from a print file in ``changed``."""
-    if result.check != PRINT_READBACK or result.status is not CheckResultStatus.pass_:
+    """``result`` withdrawn when it is an ``fdm.print_readback`` pass read from a print file in ``changed``, or a
+    ``sheet.unfold`` pass whose cut file is in ``changed``."""
+    if result.status is not CheckResultStatus.pass_:
         return result
-    lost = [role for role in print_roles(result.subject) if role in changed]
+    roles = {PRINT_READBACK: print_roles, SHEET_UNFOLD: cut_roles}.get(result.check)
+    lost = [role for role in roles(result.subject) if role in changed] if roles is not None else []
     if not lost:
         return result
     return _withdrawn(result, f"{lost[0]} was removed or replaced after the build measured it"[:_MESSAGE_MAX])
+
+
+def _late_unfolds(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    """``results`` with every sheet plugin result of a part whose STEP or manufacturing STEP the late recheck found
+    removed or replaced withdrawn (PR #1466 review r1, P0): each was judged from the unfold of those bytes."""
+    changed = _lost_roles(built)
+    lost = {
+        pn: role
+        for files in (built.steps, built.manufacture)
+        for pn, (role, _) in files.items()
+        if role in changed
+    }
+    if not lost:
+        return results
+    why = "was removed or replaced after the build measured it, so nothing unfolded from it is credited"
+    return tuple(
+        _withdrawn(each, f"{lost[each.subject]} {why}"[:_MESSAGE_MAX])
+        if each.check in SHEET_CHECKS and each.subject in lost
+        else each
+        for each in results
+    )
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
@@ -2607,12 +2648,13 @@ def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) 
     """The process plugins' results of each part still built, so a part the final measurement failed, such as one
     whose STEP isn't the verified bytes any more, keeps none: its pairs read ``check.not_run``. Given the final
     ``measured`` outputs, a ``fdm.print_readback`` pass counts only while both of its part's print roles hold the
-    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`)."""
+    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`), and a ``sheet.unfold`` pass
+    only while both of its cut roles do (:func:`~benchhand_core.process.sheet.plugin.held`)."""
     kept = [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
     if measured is None:
         return kept
     present = {str(each.found["role"]) for each in measured if each.found is not None}
-    return [held(each, present) for each in kept]
+    return [cut_held(held(each, present), present) for each in kept]
 
 
 def _credited_core(built: _Rows) -> list[CheckResult]:
@@ -2868,11 +2910,23 @@ def _fresh_glbs(built: _Rows) -> tuple[PlannedOutput, ...]:
     return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.glbs.items()))
 
 
+def _manufacture_steps(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The manufacturing STEP of each part built in a distinct manufactured state, in its kernel's folder, measured
+    with the plan: its process checks are judged from it, so losing it fails the part, and losing it before the
+    receipt withdraws them."""
+    return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.manufacture.items()))
+
+
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
-    """Fail each built part whose STEP, features document or GLB the measurement found missing or other than its
-    kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
+    """Fail each built part whose STEP, manufacturing STEP, features document or GLB the measurement found missing
+    or other than its kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
-    for files, what in ((built.steps, "STEP"), (built.features, "features document"), (built.glbs, "GLB")):
+    for files, what in (
+        (built.steps, "STEP"),
+        (built.manufacture, "manufacturing STEP"),
+        (built.features, "features document"),
+        (built.glbs, "GLB"),
+    ):
         for pn, (role, sha256) in sorted(files.items()):
             if built.rows.get(pn, {}).get("state") not in DONE:
                 continue
@@ -2907,7 +2961,12 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     one replaced since, or one at the role of a part that wasn't run."""
     verified = {
         role: sha256
-        for role, sha256 in (*built.steps.values(), *built.features.values(), *built.glbs.values())
+        for role, sha256 in (
+            *built.steps.values(),
+            *built.manufacture.values(),
+            *built.features.values(),
+            *built.glbs.values(),
+        )
     }
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}

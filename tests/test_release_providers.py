@@ -23,7 +23,7 @@ benchhand's own four distributions at the placeholder sha256, and the host fills
 checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
 (bhn-qhi2r).
 A copy of lamp-fdm, unpatched, is saved and built through the installed ``benchhand mcp`` on kernel-cadquery
-(M3.7e), and, with ``BENCHHAND_TEST_LAMP_FEA=1``, two clean builds of lamp-fdm-fea solve its load case on the real
+(M3.7e), and so is a copy of sheet-bracket, whose sheet part sheet-flatmat unfolds into its cut files (M4.16a); with ``BENCHHAND_TEST_LAMP_FEA=1``, two clean builds of lamp-fdm-fea solve its load case on the real
 gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
@@ -634,6 +634,50 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(
         LAMP_MADE, ["3mf", "stl"]
     )
+
+
+SHEET_BRACKET = ROOT / "tests" / "fixtures" / "sheet-bracket"
+BRACKET_CHECKS = {
+    "sheet.unfold": ("pass", None),
+    "sheet.k_factor": ("pass", None),
+    "sheet.min_flange": ("unknown", "bend.tooling_missing"),
+    "sheet.hole_to_bend": ("unknown", "bend.tooling_missing"),
+    "sheet.bend_relief": ("pass", None),
+    "sheet.bend_sequence": ("unknown", "bend.tooling_missing"),
+    "sheet.other_rules": ("unknown", "bend.tooling_missing"),
+}
+"""BRK-0001's sheet results on the fixture's ``brake-a``, whose v12 isn't flatmat's catalogue die
+(``packages/benchhand-core/tests/kernel/test_build_sheet_process.py``)."""
+
+
+def test_an_installed_candidate_builds_sheet_bracket_with_its_cut_files_and_sheet_results(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """M4.16a (bhn-hdcaj.37): from the installed candidate, ``model.build`` of a saved copy of sheet-bracket builds
+    BRK-0001 on kernel-cadquery and runs the sheet plugin: both rounds of ``cad-app/unfold`` on the installed
+    sheet-flatmat, ``cut/BRK-0001.dxf`` from the second, produced by it, and ``cut/BRK-0001.bends.json`` with K
+    0.42 from the press brake's coupon row, each listed in the receipt, and the seven sheet checks judged. It builds
+    the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier."""
+    result, job = _lamp_build(candidate, tmp_path, SHEET_BRACKET)
+
+    kept = result["result"]
+    assert kept["status"] == "ok", kept
+    assert {row["pn"]: row["state"] for row in kept["payload"]["parts"]} == {"BRK-0001": "built"}
+    receipt = json.loads((job / "receipt.json").read_bytes())
+    producers = {row["role"]: row["producer"] for row in receipt["outputs"]}
+    assert {role: producers.get(role) for role in ("cut/BRK-0001.dxf", "cut/BRK-0001.bends.json")} == {
+        "cut/BRK-0001.dxf": "sheet-flatmat",
+        "cut/BRK-0001.bends.json": "benchhand",
+    }
+    bends = json.loads((job / "cut" / "BRK-0001.bends.json").read_bytes())
+    assert {bend["kFactor"] for bend in bends["bends"]} == {0.42}
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    sheet = {
+        each["check"]: (each["status"], each.get("reason"))
+        for each in checks
+        if each["check"].startswith("sheet.")
+    }
+    assert sheet == BRACKET_CHECKS
 
 
 LAMP_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"

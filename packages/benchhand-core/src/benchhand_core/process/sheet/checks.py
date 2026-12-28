@@ -109,6 +109,9 @@ _V_CODES = frozenset(
 )
 """flatmat's findings judged by the die's V, which flatmat takes from the thickness when it isn't given the tools."""
 _V_TOLERANCE = 1e-6
+_FORCE_ROUNDING = 5e-7
+"""Half the 6-decimal increment the provider rounds each bend's force to: the most a reported force can lie below
+the force it measured. A force above the capacity by more than this is over it."""
 _BED_MARGIN = 1e-6
 """The flat size is rounded to 6 decimal places, so its diagonal is taken this much longer."""
 _NEEDS = {
@@ -509,11 +512,18 @@ def _other_basis(i: Inputs) -> CheckResultBasis:
     return CheckResultBasis.machine if held else CheckResultBasis.generic
 
 
+def _wire(force: float) -> str:
+    """``force`` to the 6 decimal places the provider reports, so a force a rounding increment over the capacity
+    doesn't read as the capacity."""
+    return f"{force:.6f}".rstrip("0").rstrip(".")
+
+
 def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     """The tonnage against the press brake's capacity, None when another step already says why it isn't judged (no
     press brake, a fault or a rule not run that flatmat names, a V that isn't the die's) or when no bend is the press
     brake's. Unknown naming ``max_force_kn`` when the press brake states no capacity, whatever flatmat lists, and
-    unknown when a press-brake bend has no force; else a pass to show beside the other steps."""
+    unknown when a press-brake bend has no force; a fail when a press-brake bend's force is over the capacity, which
+    flatmat's silence doesn't excuse; else a pass to show beside the other steps."""
     machine = i.machine
     judged = {each["code"] for each in (*block["findings"], *block["notRun"])}
     if machine is None or "DFM_TONNAGE" in judged:
@@ -533,7 +543,14 @@ def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     forces = [each["forceKn"] for each in block["bends"] if each["id"] in brake]
     if not forces:
         return None
-    message = f"the largest bend force is {max(forces):g} kN of the press brake's {machine.max_force_kn:g} kN"
+    largest = max(forces)
+    if largest > machine.max_force_kn + _FORCE_ROUNDING:
+        message = (
+            f"the largest bend force of {pn} is {_wire(largest)} kN, over the press brake's {machine.max_force_kn:g} kN, "
+            "though flatmat lists no DFM_TONNAGE"
+        )
+        return Step(CheckResultStatus.fail, message, CheckResultBasis.machine)
+    message = f"the largest bend force is {largest:g} kN of the press brake's {machine.max_force_kn:g} kN"
     return ok(message, CheckResultBasis.machine)
 
 
