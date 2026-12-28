@@ -12,8 +12,10 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.project.assembly_schema import ProjectRole
+from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectRole
+from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.provider.protocol_schema import KernelToolReachOutput
+from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.reach import (
     CHECK,
     CLEARANCE_UNBOUNDED,
@@ -323,3 +325,43 @@ def test_a_subject_no_reach_of_the_request_is_makes_every_reach_inconsistent() -
 
     assert (result.status.value, result.reason) == ("unknown", REPLY_INCONSISTENT)
     assert "which no reach of the request is" in result.message
+
+
+def _expected(*operations: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    """The ``assembly.tool_reach`` pairs a build expects of an assembly of ``operations``, as (check, subject, gap)."""
+    assembly = AssemblyFile.model_validate(
+        {
+            "occurrence": {"housing": {"pn": "TST-0101"}, "screw": {"pn": "TST-0104"}},
+            "operation": list(operations),
+        }
+    )
+    flow = FlowFile.model_validate({"build": {"checks": ["assembly.tool_reach"]}})
+    found = expected_set(CheckRegistry(), Record({}, assembly), flow)
+    return [(each.check, each.subject, each.gap) for each in found.pairs if each.check == CHECK]
+
+
+FASTEN = {
+    "id": "fasten",
+    "kind": "fasten",
+    "part": "TST-0104",
+    "into": "TST-0101",
+    "direction": [0, 0, -1],
+    "acceptance": {"kind": "seated", "features": ["head_face", "cover_top"]},
+}
+
+
+def test_a_build_expects_one_result_for_each_step_with_tool_access_and_none_for_the_rest() -> None:
+    reached = {**FASTEN, "tool_access": [{"tool": "socket"}]}
+    plain = {**FASTEN, "id": "plain", "tools": ["torque driver"]}
+    other = {**FASTEN, "id": "other", "tool_access": [{"tool": "hex key"}, {"tool": "ratchet"}]}
+
+    assert _expected(reached, plain, other) == [
+        (CHECK, "fasten", "not_built"),
+        (CHECK, "other", "not_built"),
+    ]
+
+
+def test_a_step_id_the_record_repeats_is_ambiguous_and_takes_no_result() -> None:
+    reached = {**FASTEN, "tool_access": [{"tool": "socket"}]}
+
+    assert _expected(reached, reached) == [(CHECK, "fasten", "ambiguous")]

@@ -62,6 +62,21 @@ def iron(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
     return _project(tmp_path_factory.mktemp("iron"))
 
 
+@pytest.fixture(scope="module")
+def named(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    return _project(tmp_path_factory.mktemp("named"), 'tool_access = [{ tool = "3 mm hex key" }]\n')
+
+
+@pytest.fixture(scope="module")
+def bare(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    return _project(tmp_path_factory.mktemp("bare"), "")
+
+
+@pytest.fixture(scope="module")
+def unlisted(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    return _project(tmp_path_factory.mktemp("unlisted"), listed=False)
+
+
 def _build(project: World, version: str, kernel: FakeKernel) -> BuildDone:
     done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), None))
     assert isinstance(done, BuildDone), done
@@ -230,8 +245,10 @@ def test_a_call_that_gives_no_reply_leaves_the_step_not_run_and_the_build_goes_o
     assert (done.job.folder / "receipt.json").is_file()
 
 
-def test_a_tool_known_by_name_only_stays_unknown_and_the_kernel_is_never_asked(tmp_path: Path) -> None:
-    project, version = _project(tmp_path, 'tool_access = [{ tool = "3 mm hex key" }]\n')
+def test_a_tool_known_by_name_only_stays_unknown_and_the_kernel_is_never_asked(
+    named: tuple[World, str],
+) -> None:
+    project, version = named
     kernel = FakeKernel()
 
     done = _build(project, version, kernel)
@@ -246,9 +263,9 @@ def test_a_tool_known_by_name_only_stays_unknown_and_the_kernel_is_never_asked(t
 
 
 def test_a_project_with_no_step_that_has_tool_access_sends_no_request_and_the_listed_check_reads_not_run(
-    tmp_path: Path,
+    bare: tuple[World, str],
 ) -> None:
-    project, version = _project(tmp_path, "")
+    project, version = bare
     kernel = FakeKernel()
 
     done = _build(project, version, kernel)
@@ -258,8 +275,10 @@ def test_a_project_with_no_step_that_has_tool_access_sends_no_request_and_the_li
     assert (result["subject"], result["status"], result["reason"]) == ("project", "unknown", "check.not_run")
 
 
-def test_a_build_whose_flow_leaves_the_check_out_marks_it_excluded_and_asks_nothing(tmp_path: Path) -> None:
-    project, version = _project(tmp_path, listed=False)
+def test_a_build_whose_flow_leaves_the_check_out_marks_it_excluded_and_asks_nothing(
+    unlisted: tuple[World, str],
+) -> None:
+    project, version = unlisted
     kernel = FakeKernel()
 
     done = _build(project, version, kernel)

@@ -824,10 +824,11 @@ def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path)
 
 
 def test_a_step_with_tool_access_is_judged_for_its_order_alone(tmp_path: Path) -> None:
-    """Retires ``test_a_step_with_tool_access_is_unknown_with_reach_unknown`` (bhn-bn3w.9.21). A save once left such a
-    step ``unknown`` with ``access.reach_unknown``, for no geometric access check ran on a save. A tool's reach is no
-    fact the record holds, so the save judges the step's order only, and the build's ``assembly.tool_reach`` judges its
-    reach from the kernel (``kernel/test_build_reach.py``). A plain ``tools`` name stays display text."""
+    """Retires the test that a step with ``tool_access`` is ``unknown`` on a save (bhn-bn3w.9.21). A save once left such
+    a step ``unknown`` with a code that said no check established the tool's reach, for no geometric access check ran on
+    a save. A tool's reach is no fact the record holds, so the save judges the step's order only, and the build's
+    ``assembly.tool_reach`` judges its reach from the kernel (``kernel/test_build_reach.py``). A plain ``tools`` name
+    stays display text."""
     items = steps(*VALID)
     items[2]["tool_access"] = [{"tool": "3 mm hex socket on a ratchet", "approach": [0, 0, -1]}]
     items[3]["tools"] = ["torque driver"]
@@ -839,7 +840,7 @@ def test_a_step_with_tool_access_is_judged_for_its_order_alone(tmp_path: Path) -
         "mount-bracket": "pass",
         PRODUCT: "pass",
     }
-    assert [each for each in results.values() if each.report and "access.reach_unknown" in str(each.report)] == []
+    assert [each.report for each in results.values()] == [None] * 5
 
 
 # --------------------------------------------------------------------------- never a pass on what isn't judged
