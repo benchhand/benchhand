@@ -473,21 +473,32 @@ def _fit_unpainted(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str
     """A fit the request sent that the sheet doesn't paint after a size of its feature: a value that doesn't end
     with its class, or with "unconfirmed" for unconfirmed limits, or that carries nothing after the size, so a
     provider that drew no fit is never credited with one."""
-    sizes: dict[str, list[str]] = {}
-    for dimension in asked.drawing.dimensions or ():
-        if _operation(dimension) in fits.SIZE_OPERATIONS - {"radius"}:
-            for feature in dimension.features:
-                sizes.setdefault(feature, []).append(dimension.id)
-    values: dict[str, list[str]] = {}
-    for item in sheet.get("items") or []:
-        if isinstance(item, Mapping) and item.get("kind") == "text" and item.get("role") == "value":
-            values.setdefault(str(item.get("owner")), []).append(str(item.get("text")))
+    sizes, values = _fitted_sizes(asked), _painted_values(sheet)
     for each in asked.fits or ():
         fit = getattr(each, "root", each)
         for dimension in sizes.get(fit.feature, ()):
             if not any(_shows(fit, text) for text in values.get(dimension, ())):
                 return f"a sheet that paints no fit {fit.interface} after its size {dimension}"
     return None
+
+
+def _fitted_sizes(asked: KernelDrawSheetInput) -> dict[str, list[str]]:
+    """The ids of the size dimensions a fit follows, by each feature they name."""
+    sizes: dict[str, list[str]] = {}
+    for dimension in asked.drawing.dimensions or ():
+        if _operation(dimension) in fits.SIZE_OPERATIONS - {"radius"}:
+            for feature in dimension.features:
+                sizes.setdefault(feature, []).append(dimension.id)
+    return sizes
+
+
+def _painted_values(sheet: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Each painted value text of the sheet, by its owner."""
+    values: dict[str, list[str]] = {}
+    for item in sheet.get("items") or []:
+        if isinstance(item, Mapping) and item.get("kind") == "text" and item.get("role") == "value":
+            values.setdefault(str(item.get("owner")), []).append(str(item.get("text")))
+    return values
 
 
 def _shows(fit: Any, text: str) -> bool:
