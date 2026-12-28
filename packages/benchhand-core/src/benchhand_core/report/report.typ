@@ -165,6 +165,16 @@ runs at either end of a range.
   }
 }
 
+== FreeCAD document
+
+#if "document" in report {
+  let c = report.document
+  let reason = if "reason" in c { " (" + c.reason + ")" } else { "" }
+  [#block[Document #c.subject: #c.status#reason. #c.message] <document-check>]
+} else [
+  #block[Not assessed: this build made no FreeCAD document.] <document-none>
+]
+
 == Assembly steps
 
 #if report.steps.len() == 0 [

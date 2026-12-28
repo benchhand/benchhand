@@ -4,7 +4,7 @@
   "title": "BuildReport",
   "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
-  "x-version": "0.7.0",
+  "x-version": "0.8.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -83,6 +83,10 @@
       "items": {
         "$ref": "#/$defs/ReportStep"
       }
+    },
+    "document": {
+      "description": "The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts",
+      "$ref": "../process/check-result.schema.json"
     }
   },
   "examples": [

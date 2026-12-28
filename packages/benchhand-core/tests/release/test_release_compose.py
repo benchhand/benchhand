@@ -33,16 +33,18 @@ from benchhand_contracts.models.release.view_schema import ReleaseWaiver
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_contracts.models.store.release_tag_schema import ReleaseTagMessage
 from benchhand_core.kernel import attach as attaching
-from benchhand_core.kernel.attach import build_ref
+from benchhand_core.kernel.attach import ATTACHED, AttachedBuild, build_ref
 from benchhand_core.project.open import Opened, open_project
-from benchhand_core.project.store import find_store, project_store_dir
+from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.release import archive as archiving
 from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.compose import Composed, compose
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT, git
-from kernel.test_attach import _attached, _build
+from kernel.test_attach import _attached, _build, whole_build
+from kernel.test_build_document import DOCUMENT, FakeFreeCAD
+from kernel.test_build_imported import _imported_part_toml, _step_bytes
 from kernel.test_build_lock import Launching
 from project.save_support import World, saved, world
 
@@ -437,3 +439,101 @@ def test_the_zip_holds_one_entry_s_bytes_at_a_time(tmp_path: Path) -> None:
     finally:
         tracemalloc.stop()
     assert peak < 2 * size
+
+
+# ---- the FreeCAD document in the handover (design-v8.7 §§10, 22; M4.21) -----------------------------------------
+_FCSTD = "cad/lamp-fdm.FCStd"
+_FREECAD_GONE = "FreeCAD can't be located: a host without FreeCAD"
+_IMPORTED = "parts/LMP-0003/part.step"
+
+
+def documented(project: World, freecad: FakeFreeCAD | None = None) -> tuple[str, AttachedBuild]:
+    """``project`` saved, built with its FreeCAD document through ``freecad`` (a credited one by default) and
+    attached whole: the version and its attached build."""
+    version = saved(project.save("the lamp"))
+    done = whole_build(project, version.version, freecad, tamper=_volume)
+    assert _attached(project, done).outcome == ATTACHED, done.findings
+    store = find_store(project.folder)
+    assert isinstance(store, Store), store
+    build = attaching.attached_build(store, project.open().project_id, version.version_commit)
+    assert isinstance(build, AttachedBuild), build
+    return version.version, build
+
+
+def _released(project: World, version: str) -> tuple[ReleaseManifest, dict[str, bytes]]:
+    """The release of ``version`` approved with every waiver it needs and composed: its zip's manifest and entries."""
+    approved(project, version)
+    found = entries((project.folder / composed(project, version).zip).read_bytes())
+    return ReleaseManifest.model_validate_json(found["manifest.json"]), found
+
+
+def test_a_waived_release_holds_the_builds_freecad_document_with_the_builds_digest(tmp_path: Path) -> None:
+    """The attached build holds ``cad/lamp-fdm.FCStd``; the release's zip holds those bytes, and its manifest lists
+    the entry with the build's digest."""
+    project = world(tmp_path, lamp=True, subfolder=FOLDER)
+    version, build = documented(project)
+
+    manifest, found = _released(project, version)
+
+    assert found[_FCSTD] == DOCUMENT
+    assert build.outputs[_FCSTD] == hashlib.sha256(DOCUMENT).hexdigest()
+    (entry,) = [each for each in manifest.entries if each.path == _FCSTD]
+    assert (entry.sha256, entry.size) == (build.outputs[_FCSTD], len(DOCUMENT))
+
+
+def test_with_no_freecad_the_release_is_refused_until_cad_document_is_waived_and_its_zip_has_no_cad_folder(
+    tmp_path: Path,
+) -> None:
+    """Design-v8.7 §22, No FreeCAD: the build plans no document, so ``release.prepare`` lists ``cad.document`` on the
+    project as needing a waiver for ``fcstd.freecad_missing``. An approval without that waiver is
+    ``release.blocked``; with it, the release composes, ``manifest.json`` lists the waiver and the zip has no
+    ``cad/``."""
+    project = world(tmp_path, lamp=True, subfolder=FOLDER)
+    version, build = documented(project, FakeFreeCAD(missing=_FREECAD_GONE))
+    assert _FCSTD not in build.outputs
+    view = prepared(project, version)
+    (document,) = [pair for pair in view.view.waivable if pair.check == "cad.document"]
+    assert (document.subject, document.reasons) == ("project", ["fcstd.freecad_missing"])
+    others = [waiver for waiver in _waivers(view) if waiver.check != "cad.document"]
+
+    refused = approve(project.open(), _approval(view, waivers=others))
+
+    assert _code(refused) == "release.blocked"
+    assert isinstance(refused, Finding) and "cad.document" in refused.message
+    manifest, found = _released(project, version)
+    (waived,) = [each for each in manifest.waivers if each.check == "cad.document"]
+    assert (waived.subject, waived.reason) == ("project", "accepted for the bench prototype: cad.document")
+    assert not [path for path in found if path.startswith("cad/")]
+
+
+def _private(folder: Path) -> None:
+    """``lamp-fdm-private``: LMP-0003 imported as a STEP that ``[source] no_redistribute`` matches (O27)."""
+    part = folder / "parts" / "LMP-0003"
+    (part / "model.py").unlink()
+    (part / "part.step").write_bytes(_step_bytes("LMP-0003"))
+    toml = part / "part.toml"
+    toml.write_text(_imported_part_toml(toml.read_text(encoding="utf-8")), encoding="utf-8")
+    settings = folder / "benchhand.toml"
+    settings.write_text(settings.read_text() + f'\n[source]\nno_redistribute = ["{_IMPORTED}"]\n')
+
+
+def test_an_existing_parts_step_kept_out_of_source_still_ships_its_solid_in_the_freecad_document(
+    tmp_path: Path,
+) -> None:
+    """O27 (c): on ``lamp-fdm-private`` the zip's ``source/`` leaves LMP-0003's STEP out, and the release holds the
+    build's document, whose scene sent LMP-0003 with the build's STEP of its imported geometry. The solid read back
+    from a real FreeCAD document is ``providers/freecad``'s ``wheel`` test."""
+    project = world(tmp_path, lamp=True, subfolder=FOLDER)
+    _private(project.folder)
+    freecad = FakeFreeCAD()
+    version, build = documented(project, freecad)
+
+    manifest, found = _released(project, version)
+
+    assert f"source/{_IMPORTED}" not in found
+    assert f"source/{_IMPORTED}" not in {each.path for each in manifest.entries}
+    assert hashlib.sha256(found[_FCSTD]).hexdigest() == build.outputs[_FCSTD]
+    ((_, scene),) = freecad.asked
+    (part,) = [each for each in scene.parts if each.pn == "LMP-0003"]
+    assert part.supply.value == "existing"
+    assert Path(part.step).parts[-5:] == ("kernel", "cadquery", "parts", "LMP-0003", "part.step")

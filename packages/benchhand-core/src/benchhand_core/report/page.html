@@ -164,6 +164,12 @@ for (const w of report.sweeps) {
   const travel = c.measured === undefined ? "" : " Travel: " + c.measured.value + " " + c.measured.unit + ".";
   add("p", "Sweep " + c.subject + ": " + c.status + (c.reason === undefined ? "" : " (" + c.reason + ")") + ". " + c.message + travel);
 }
+add("h2", "FreeCAD document");
+if (report.document === undefined) add("p", "Not assessed: this build made no FreeCAD document.");
+else {
+  const d = report.document;
+  add("p", "Document " + d.subject + ": " + d.status + (d.reason === undefined ? "" : " (" + d.reason + ")") + ". " + d.message);
+}
 </script>
 </body>
 </html>

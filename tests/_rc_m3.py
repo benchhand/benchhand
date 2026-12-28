@@ -361,7 +361,7 @@ def check_m3(run: M3Run, not_compared: Mapping[str, frozenset[str]] | None = Non
         _check_readback(run, build, (not_compared or {}).get(name, frozenset()), run.builds[BUILDS[0]])
         _check_sweep(run, build)
         _check_analysis(run, build)
-        assert build.results("cad.document")["project"]["status"] != "pass"
+        _check_document(build)
         guide = run.payload(f"guide.{name}")
         assert guide["stage"] == before["stage"], guide
         assert run.replies[f"guide.{name}"]["next_actions"], run.replies[f"guide.{name}"]
@@ -486,6 +486,14 @@ def _check_sweep(run: M3Run, build: Build) -> None:
             assert (row["status"], row.get("reason")) == ("not_applicable", "joint.fixed"), row
         if row["status"] == "pass":
             assert row["measured"]["quantity"] == "travel", row
+
+
+def _check_document(build: Build) -> None:
+    """``cad.document`` passes only for a build whose receipt lists its FreeCAD document, which a host with a
+    supported FreeCAD writes (M4.21); any other build's is ``unknown``, never a pass."""
+    document = build.results("cad.document")["project"]
+    held = [row["role"] for row in build.receipt["outputs"] if row["role"].endswith(".FCStd")]
+    assert (document["status"], len(held)) in (("pass", 1), ("unknown", 0)), (document, held)
 
 
 def _check_analysis(run: M3Run, build: Build) -> None:

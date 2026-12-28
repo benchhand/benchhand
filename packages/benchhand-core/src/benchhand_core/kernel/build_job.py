@@ -104,7 +104,12 @@ bhn-ni4ib.8).
    ``build.document_refused``, and a request the host couldn't send, as with no ``freecad`` provider, is
    ``build.document_failed``, both warnings: the role is ``output.missing`` and the receipt is due. A reply to a
    request that was sent that isn't credited (``build.document_failed``, ``build.document_mismatch``) leaves the role
-   empty and fails the build, which gets no receipt; its parts and its assembly keep their results.
+   empty and fails the build, which gets no receipt; its parts and its assembly keep their results. A host where no
+   supported FreeCAD serves the hook (``DocumentExport.unserved``) plans no document: the warning
+   ``fcstd.freecad_missing`` says why. ``cad.document`` reads what came of it (M4.21): ``pass`` for a credited
+   document, ``fail`` for a tree that isn't the expected one (``fcstd.tree_mismatch``) or a Label collision, else
+   ``unknown`` with the finding's code, ``fcstd.freecad_missing`` among them. A build of some parts has none, so
+   it reads ``check.not_run``.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    planned outputs, the core's and each process plugin's (:func:`~benchhand_core.process.run.planned_outputs`), and
    ``outputs_present``, matched
@@ -147,7 +152,8 @@ bhn-ni4ib.8).
    is no longer the file measured, removed or replaced since, fails the build with
    ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. Either rewrites
    each ``motion.hold`` result in ``checks.json`` and the build's checks as unknown with that code and no
-   ``measured``: the cases ran over a scene the build no longer vouches for. So
+   ``measured``: the cases ran over a scene the build no longer vouches for, and the ``cad.document`` pass of an FCStd
+   so found goes the same way. So
    a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
    was killed before it has none: a job is credited only from its own receipt (ADR-0026), which
    :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
@@ -258,12 +264,15 @@ from benchhand_core.kernel.build_stage import (
 )
 from benchhand_core.kernel.core_checks import Evidence, Judged, judge_features, judge_parts
 from benchhand_core.kernel.document_stage import (
+    CAD_DOCUMENT,
     DOCUMENT_OUT,
     DOCUMENT_PROVIDER,
     DocumentExport,
     DocumentRequest,
+    document_result,
     expected_tree,
     exported,
+    freecad_missing,
 )
 from benchhand_core.kernel.drift import BuiltParts, Drift, drift_check
 from benchhand_core.kernel.fea_stage import (
@@ -532,6 +541,9 @@ class _Rows:
     document_error: Finding | None = None
     """The error of a ``cad-app/document-export`` request that was sent and whose reply isn't credited, or of the
     document published since changed: either fails the build."""
+    document_gap: Finding | None = None
+    """The warning that left a build of every part with no document, such as ``fcstd.freecad_missing``: what its
+    ``cad.document`` result reads."""
     checks: CheckRegistry = field(default_factory=CheckRegistry)
     """The check registry the expected set is made from: the core's, and each process plugin's the build runs."""
     process: ProcessRun = field(default_factory=ProcessRun)
@@ -2189,16 +2201,24 @@ def _features_of(built: _Rows, pn: str) -> bytes | None:
 def _plan_document(call: BuildCall, built: _Rows) -> None:
     """Plan the project's FreeCAD document, before any stage is sent, for a build of every part of a version with
     an assembly, as the build read its files: its role is named after the project path the version's manifest
-    recorded (C-45). A project at its repository's root records no name, so it has none, and a warning says why."""
+    recorded (C-45). A project at its repository's root records no name, so it has none, and a warning says why;
+    so does a host where no supported FreeCAD serves the hook (``fcstd.freecad_missing``)."""
     if call.parts is not None or not isinstance(built.assembly_source, dict) or not built.assembly_source:
         return
+    assert call.document is not None  # the caller plans only with an exporter
     project = project_name(built.job.project_path)
     if project is None:
         why = (
             "the project was saved at its repository's root, so its manifest records no name for its document"
         )
         message = f"the build has no FreeCAD document: {why}"
-        built.findings.append(warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT))
+        built.document_gap = warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT)
+        built.findings.append(built.document_gap)
+        return
+    unserved = call.document.unserved()
+    if unserved is not None:
+        built.document_gap = freecad_missing(unserved)
+        built.findings.append(built.document_gap)
         return
     built.document_role = document_role(project)
 
@@ -2220,6 +2240,7 @@ def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
         if found.severity.value == "error":
             built.document_error = found
         else:
+            built.document_gap = found
             built.findings.append(found)
         return
     published = _publish_document(built.job, role, found.data)
@@ -2347,6 +2368,7 @@ def _finish(
             *_credited_motion(built),
             *drifted.results,
             *credited(built.sheets, measured, _kept(built)),
+            *_document_check(built),
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
@@ -2424,7 +2446,9 @@ def _late_withdrawn(
     receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
     when the rewrite can't be made."""
     results, present = checked
-    found = _late_readbacks(built, _late_sheets(built, _late_judged(built, results, changed)))
+    found = _late_document(
+        built, _late_readbacks(built, _late_sheets(built, _late_judged(built, results, changed)))
+    )
     if present is not None:
         key = (present.check, present.subject)
         found = tuple(present if (each.check, each.subject) == key else each for each in found)
@@ -2546,6 +2570,23 @@ def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[Che
     if not changed:
         return results
     return tuple(_late_readback(each, changed) for each in results)
+
+
+def _late_document(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    """``results`` with the ``cad.document`` pass withdrawn when the late recheck found the FreeCAD document removed
+    or replaced after the build measured it (PR #1470 review r1, P0): ``build.output_changed``, as for each core
+    check, so neither ``checks.json`` nor the build's own checks hold a pass from a file the build no longer
+    vouches for."""
+    role = built.document_role
+    if role is None or role not in _lost_roles(built):
+        return results
+    why = f"{role} was removed or replaced after the build measured it, so it isn't credited"
+    return tuple(
+        _withdrawn(each, why[:_MESSAGE_MAX])
+        if each.check == CAD_DOCUMENT and each.status is CheckResultStatus.pass_
+        else each
+        for each in results
+    )
 
 
 def _late_readback(result: CheckResult, changed: frozenset[str]) -> CheckResult:
@@ -2684,6 +2725,16 @@ def _settled(
     return stopped
 
 
+def _document_check(built: _Rows) -> list[CheckResult]:
+    """The ``cad.document`` result (:func:`~benchhand_core.kernel.document_stage.document_result`) of a build that
+    planned a document or says why it has none; none for a build that asked nothing of it, such as one of some
+    parts, whose pair then reads ``check.not_run``."""
+    if built.document_credited:
+        return [document_result(built.document_role, None)]
+    found = built.document_error or built.document_gap
+    return [] if found is None else [document_result(built.document_role, found)]
+
+
 def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequence[CheckResult]) -> None:
     """Publish the viewer and the report of a build whose assembly is credited, once its files are still the
     verified bytes, before the outputs are measured; the report's checks hold the joint sweep's results. A build
@@ -2708,6 +2759,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
             *fea,
             *built.sheets.results.values(),
             *built.sheets.limit_results.values(),
+            *_document_check(built),
         ],
     ).results
     source = _report_source(built)
@@ -3009,9 +3061,16 @@ def _late_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Fin
     """The recheck of a build that gets no receipt, of every measured file when it published a sheet, whose credit
     needs its own (PR #1406 review r1, P0), else of each a part owns (PR #1440 delta review, P0). Each file no
     longer the one measured goes in ``built.late_changed``, so the sheets, ``outputs_present`` and core results
-    credited from it are withdrawn. ``build.output_changed`` names the first a part owns, so nothing judged from
+    credited from it are withdrawn, and with them the ``cad.document`` pass of an FCStd found so (PR #1470 review r1,
+    P0), whose role is rechecked though no part owns it. ``build.output_changed`` names the first a part owns, so nothing judged from
     its part is credited; the refusal of the job's folder is returned; else None."""
-    files = [each for each in measured if built.sheets.published or each.output.subject in built.rows]
+    files = [
+        each
+        for each in measured
+        if built.sheets.published
+        or each.output.subject in built.rows
+        or each.output.role == built.document_role
+    ]
     changed = _changed_late(job, files)
     if isinstance(changed, Finding):
         return changed

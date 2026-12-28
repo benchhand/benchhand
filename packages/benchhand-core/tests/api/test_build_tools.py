@@ -40,9 +40,11 @@ from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS
 from benchhand_core.kernel import assemble_stage, build_documents, build_job, build_stage
+from benchhand_core.kernel.attach import AttachedBuild, attached_build
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost, builtin, residency
 from benchhand_core.providers import deadlines as deadlines_module
@@ -1391,9 +1393,16 @@ def _exporting(moved_mm: float) -> Callable[..., HookOutcome]:
     return export
 
 
+def served(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host answers that a supported FreeCAD serves ``cad-app/document-export``, so the build plans the document
+    (the server's host has no ``freecad`` provider)."""
+    monkeypatch.setattr(assemble_stage.HostKernel, "unserved", lambda _kernel: None)
+
+
 def export_documents(monkeypatch: pytest.MonkeyPatch) -> None:
     """A named project's FreeCAD document exported as :func:`_exporting` gives it, with no offset, by a ``freecad``
     launched in ``FREECAD``, so its build is whole. The server's kernel must reply ``measured``."""
+    served(monkeypatch)
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(0.0))
     launched = assemble_stage.HostKernel.launched
     monkeypatch.setattr(
@@ -1431,6 +1440,17 @@ def test_a_named_projects_build_publishes_its_credited_document_and_jobs_result_
         len(FCSTD),
         "freecad",
     )
+    # M4.21: the attached build holds the document, and its cad.document passes.
+    project = named[0]
+    store = find_store(project.folder)
+    assert isinstance(store, Store), store
+    commit = pygit2.Oid(hex=receipt["recipe"]["version_commit"])
+    attached = attached_build(store, project.open().project_id, commit)
+    assert isinstance(attached, AttachedBuild), attached
+    assert attached.outputs[DOCUMENT_ROLE] == hashlib.sha256(FCSTD).hexdigest()
+    checks = json.loads((server.job_dir(job_id) / "checks.json").read_bytes())["checks"]
+    (document,) = [each for each in checks if each["check"] == "cad.document"]
+    assert (document["subject"], document["status"]) == ("project", "pass")
 
 
 def test_a_dispatched_document_whose_tree_differs_fails_the_build_and_a_same_key_replay_never_credits_it(
@@ -1440,6 +1460,7 @@ def test_a_dispatched_document_whose_tree_differs_fails_the_build_and_a_same_key
     on a named project, the hook passes with the ``head`` link 1 mm off: the job fails with
     ``build.document_mismatch``, no FCStd or receipt, its parts and assembly built, and the same key never answers a
     succeeded handle. Over 1 s: a provider process."""
+    served(monkeypatch)
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(1.0))
     server = make_server(tmp_path, *named, wrong="measured")
     try:
@@ -1474,6 +1495,7 @@ def test_a_leased_provider_that_doesnt_declare_the_export_hook_leaves_the_docume
     hook, is a request that wasn't sent: the warning ``build.document_failed``, the role ``output.missing``, and the
     build has its receipt, which lists no FCStd. Its ``outputs_present`` fails, so attach records it under
     ``build-failed/`` and the job fails with that payload (design-v8.7 §5 Attach). Over 1 s: a provider process."""
+    served(monkeypatch)
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _undeclared)
     server = make_server(tmp_path, *named, wrong="measured")
     try:
