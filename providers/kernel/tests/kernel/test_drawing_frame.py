@@ -1,0 +1,455 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The lamp's reference sheets on the drawing layer (design-v8.7 §10 Part sheets; bead bhn-hdcaj.36, M4.15b): the
+coordinate frame, the views ``along_axis`` and ``opposite``, and the axis features of several faces, on LMP-0001's
+and LMP-0004's real STEPs. Both are CadQuery parts, and no environment holds both kernels, so the STEPs and their
+``features.json`` are committed under ``fixtures/lamp-fdm-cq/`` (its README says how they were built). Each sheet is
+composed in process and checked, as ``draw_sheet`` does.
+
+The reference's blocks are copied verbatim from ``reference/examples/lamp-arm/hw/parts/`` without their
+``manufacturing``, which ``[drawing]`` doesn't hold (the kernel suite reads no YAML). They still ask for what the layer doesn't draw
+(``test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks``). The trimmed tables keep each
+block's frame and views, and only what the layer draws beside them."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_kernel import adapters
+
+SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
+if SUITE not in adapters.KERNELS:
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
+if SUITE != "build123d":
+    pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
+
+import build123d as bd  # noqa: E402
+from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
+from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
+from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
+from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
+from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features  # noqa: E402
+from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
+from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
+from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq"
+DEFAULTS = ProjectProductDrawing.model_validate(
+    {
+        "definition": "model_and_drawing",
+        "projection": "first_angle",
+        "general_tolerance_policy": "fdm_bureau",
+        "standards": {"dimensioning": "ISO 129-1:2018", "tolerancing": "ISO 1101:2017"},
+        "default_sheet": {"sizes": ["A4", "A3", "A2"]},
+        "tolerance_policies": {
+            "fdm_bureau": {
+                "kind": "limits",
+                "linear_mm": 0.2,
+                "angular_deg": 1,
+                "applies_to": ["fdm"],
+                "reference": "FDM bureau capability +/-0.2 mm, +/-1 deg (DR-004)",
+            }
+        },
+    }
+)  # the reference's product.yaml drawing defaults that the sheet reads
+
+
+def _shape(pn: str) -> Any:
+    return bd.import_step(str(FIXTURE / f"{pn}.step"))
+
+
+@pytest.fixture(scope="module")
+def shapes() -> dict[str, Any]:
+    return {pn: _shape(pn) for pn in ("LMP-0001", "LMP-0004")}
+
+
+def _entry(pn: str) -> dict[str, Any]:
+    return json.loads((FIXTURE / "features.json").read_text(encoding="utf-8"))["parts"][pn]["features"]
+
+
+def _compose(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
+    title = Title(pn, "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
+    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS)
+    return compose(shapes[pn], _entry(pn), asked, title)
+
+
+REFERENCE_BLOCKS: dict[str, dict[str, Any]] = {
+    "LMP-0001": {
+        "type": "detail",
+        "tolerance_policy": "fdm_bureau",
+        "datum_features": {
+            "A": {"feature": "bed_face", "role": "plane"},
+            "B": {"feature": "seat", "role": "axis"},
+            "C": {"feature": "mount_slots", "role": "clocking_feature"},
+        },
+        "coordinate_frame": {
+            "origin": {"intersection": ["A", "B"]},
+            "z": {"normal_to": "A", "toward": "boss_top"},
+            "x": {"toward": "C"},
+        },
+        "views": [
+            {"id": "plan", "kind": "orthographic", "normal_to": "top_face"},
+            {"id": "section_profile", "kind": "section", "through": "B"},
+            {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+        ],
+        "features": {
+            "bed_face": {"size": "general"},
+            "seat": {"size": "interface"},
+            "seat_chamfer": {"size": "general"},
+            "boss_top": {"size": "general"},
+            "boss_chamfer": {"size": "general"},
+            "boss": {"size": "general"},
+            "boss_root_round": {"size": "general"},
+            "top_face": {"size": "general"},
+            "top_round": {"size": "general"},
+            "rim": {"size": "general"},
+            "bed_chamfer": {"size": "general"},
+            "cavity_outer_wall": {"size": "general"},
+            "cavity_flanks": {"size": "general"},
+            "cavity_roof": {"size": "general"},
+            "cavity_inner_wall": {"size": "general"},
+            "clip_pocket": {"size": "general"},
+            "mount_slots": {"size": "general"},
+            "mount_counterbores": {"size": "general"},
+            "foot_recesses": {"size": "general"},
+            "engraving": {"size": "general"},
+        },
+        "dimensions": [
+            {"id": "cavity_wall_height", "operation": "length", "features": ["cavity_outer_wall"]},
+            {"id": "plate_thickness", "operation": "thickness", "features": ["bed_face", "top_face"]},
+            {
+                "id": "cavity_roof_thickness",
+                "operation": "thickness",
+                "features": ["top_face", "cavity_roof"],
+            },
+        ],
+        "geometric_tolerances": [
+            {
+                "id": "seat_perpendicularity",
+                "characteristic": "perpendicularity",
+                "features": ["seat"],
+                "zone_mm": 0.2,
+                "diameter_zone": True,
+                "datum_frame": ["A"],
+            }
+        ],
+        "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
+        "surface_texture": {
+            "open": "no standard or vendor specification in the record gives an "
+            "as-printed PETG roughness; the print bureau's surface "
+            "specification is needed (DR-004)"
+        },
+        "notes": [
+            {"kind": "process", "text": "FDM, printed boss-up with datum face A on the build plate."},
+            {
+                "kind": "finish",
+                "text": "As printed, burrs and stringing removed; the bushing seat is drilled or "
+                "reamed to its limits after printing.",
+            },
+            {
+                "kind": "general",
+                "text": "Engrave the text LMP in FreeCAD TechDraw Osifont Bold, centred on the "
+                "stated position.",
+                "reference": "engraving",
+            },
+            {
+                "kind": "inspection",
+                "text": "Heat-set the LMP-0008 bushing flush with the boss top after drilling (DR-004).",
+            },
+        ],
+        "sheet": {"sizes": ["A3", "A2"], "scale": "auto"},
+    },
+    "LMP-0004": {
+        "type": "detail",
+        "tolerance_policy": "fdm_bureau",
+        "datum_features": {
+            "A": {"feature": "knuckle_seating_face", "role": "plane"},
+            "B": {"feature": "seat", "role": "axis"},
+            "C": {"feature": "cap", "role": "axis"},
+        },
+        "coordinate_frame": {
+            "origin": {"intersection": ["A", "B"]},
+            "y": {"normal_to": "A"},
+            "z": {"parallel_to": "C", "toward": "cap_top"},
+        },
+        "views": [
+            {"id": "plan", "kind": "orthographic", "along_axis": "C", "toward": "cap_top"},
+            {"id": "section_mid", "kind": "section", "through": "C"},
+            {"id": "side", "kind": "orthographic", "along_axis": "B", "toward": "knuckle_seating_face"},
+            {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+        ],
+        "features": {
+            "knuckle_seating_face": {"size": "general"},
+            "knuckle_far_face": {"size": "general"},
+            "knuckle_upper_flat": {"size": "general"},
+            "knuckle_lower_flat": {"size": "general"},
+            "knuckle_round": {"size": "general"},
+            "knuckle_rounds": {"size": "general"},
+            "seat": {"size": "interface"},
+            "seat_counterbore": {"size": "general"},
+            "counterbore_floor": {"size": "general"},
+            "bore_entry_chamfers": {"size": "general"},
+            "neck_transition": {"profile": "controlled_model"},
+            "neck": {"size": "general"},
+            "neck_end": {"size": "general"},
+            "cable_run": {"size": "general"},
+            "cable_entry": {"size": "general"},
+            "cable_entry_floor": {"size": "general"},
+            "cap": {"size": "general"},
+            "cap_roll": {"size": "general"},
+            "cap_top": {"size": "general"},
+            "cap_inner_wall": {"size": "general"},
+            "cap_ceiling": {"size": "general"},
+            "socket_boss": {"size": "general"},
+            "boss_face": {"size": "general"},
+            "insert_hole": {"size": "interface"},
+            "grip_flutes": {"size": "general"},
+            "flute_lower_ends": {"size": "general"},
+            "flute_upper_ends": {"size": "general"},
+            "shade_profile": {"profile": "controlled_model"},
+            "rim_round": {"size": "general"},
+        },
+        "dimensions": [
+            {
+                "id": "counterbore_depth",
+                "operation": "location",
+                "features": ["counterbore_floor"],
+                "tolerance": {"deviation_mm": [0.0, 0.1]},
+            },
+            {
+                "id": "knuckle_width",
+                "operation": "location",
+                "features": ["knuckle_far_face"],
+                "tolerance": {"deviation_mm": [0.0, 0.2]},
+            },
+            {"id": "cap_inner_depth", "operation": "length", "features": ["cap_inner_wall"]},
+            {"id": "cable_entry_depth", "operation": "length", "features": ["cable_entry"]},
+            {
+                "id": "insert_floor_thickness",
+                "operation": "thickness",
+                "features": ["insert_hole", "cap_top"],
+            },
+        ],
+        "geometric_tolerances": [
+            {
+                "id": "seat_perpendicularity",
+                "characteristic": "perpendicularity",
+                "features": ["seat"],
+                "zone_mm": 0.2,
+                "diameter_zone": True,
+                "datum_frame": ["A"],
+            },
+            {
+                "id": "insert_hole_coaxiality",
+                "characteristic": "coaxiality",
+                "features": ["insert_hole"],
+                "zone_mm": 0.2,
+                "diameter_zone": True,
+                "datum_frame": ["C"],
+            },
+            {
+                "id": "form_profile",
+                "characteristic": "profile_surface",
+                "features": ["neck_transition", "shade_profile"],
+                "zone_mm": 0.4,
+                "datum_frame": ["A", "B", "C"],
+            },
+        ],
+        "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
+        "surface_texture": {
+            "open": "no standard or vendor specification in the record gives an "
+            "as-printed PETG roughness; the print bureau's surface "
+            "specification is needed (DR-004)"
+        },
+        "notes": [
+            {
+                "kind": "process",
+                "text": "FDM, printed shade-down; drill or ream the bushing seat and the insert "
+                "hole to their limits after printing.",
+            },
+            {
+                "kind": "finish",
+                "text": "As printed, burrs and stringing removed; the bushing seat and the insert "
+                "hole are post-processed.",
+            },
+            {
+                "kind": "inspection",
+                "text": "Heat-set the LMP-0009 bushing with its head in the counterbore, and the "
+                "LMP-0010 M10x1-6H insert flush with the boss face (DR-004).",
+            },
+        ],
+        "sheet": {"sizes": ["A3", "A2"], "scale": "auto"},
+    },
+}
+"""The two parts' ``drawing`` blocks of ``reference/examples/lamp-arm/hw/parts/<PN>/part.yaml``, as they stand at
+``release.toml``'s ``reference_commit``, without ``manufacturing``, which ``[drawing]`` doesn't hold."""
+
+
+def test_a_bore_split_into_two_cylinder_faces_is_one_axis(shapes: dict[str, Any]) -> None:
+    """LMP-0004's bushing seat: two faces of one ⌀7.77 cylinder along y, from the knuckle to its counterbore."""
+    seat = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"seat"})["seat"]
+    assert seat == AxisFeature(
+        "seat", (360.0, -3.1, 40.0), (0.0, 1.0, 0.0), 3.885, ((360.0, -3.1, 40.0), (360.0, 2.5, 40.0))
+    )
+
+
+def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str, Any]) -> None:
+    """LMP-0004's insert hole: its cylinder and its floor, square to the axis at 63.7 mm, the end of the axis."""
+    hole = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"insert_hole"})["insert_hole"]
+    assert hole == AxisFeature(
+        "insert_hole", (430.0, 0.0, 50.0), (0.0, 0.0, 1.0), 5.975, ((430.0, 0.0, 50.0), (430.0, 0.0, 63.7))
+    )
+
+
+def test_the_shade_cap_s_two_faces_are_one_shaft(shapes: dict[str, Any]) -> None:
+    cap = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"cap"})["cap"]
+    assert cap == AxisFeature(
+        "cap", (430.0, 0.0, 34.0), (0.0, 0.0, 1.0), 17.0, ((430.0, 0.0, 34.0), (430.0, 0.0, 62.0))
+    )
+
+
+def test_cylinder_faces_of_two_bores_are_not_one_axis(shapes: dict[str, Any]) -> None:
+    """LMP-0001's mount counterbores: four faces, two at each slot's end, on four axes."""
+    with pytest.raises(DrawingRefused) as refusal:
+        resolve_features(shapes["LMP-0001"], _entry("LMP-0001"), {"mount_counterbores"})
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "feature mount_counterbores: its 4 cylinder faces don't share one axis and radius",
+        )
+    ]
+
+
+def test_a_feature_a_frame_is_toward_is_centred_whatever_its_faces(shapes: dict[str, Any]) -> None:
+    """LMP-0001's mount slots, at 120 and 240 degrees, are no plane or axis; their centre lies on -x."""
+    ((x, y, _),) = resolve_centres(shapes["LMP-0001"], _entry("LMP-0001"), {"mount_slots"}).values()
+    assert x < -25 and abs(y) < 1e-6
+
+
+BASE_PLATE: dict[str, Any] = {
+    "type": "detail",
+    "coordinate_frame": {
+        "origin": {"intersection": ["bed_face", "seat"]},
+        "z": {"normal_to": "bed_face", "toward": "boss_top"},
+        "x": {"toward": "mount_slots"},
+    },
+    "views": [
+        {"id": "plan", "kind": "orthographic", "normal_to": "top_face"},
+        {"id": "section_profile", "kind": "section", "through": "seat"},
+        {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+    ],
+    "dimensions": [{"id": "seat_diameter", "operation": "diameter", "features": ["seat"]}],
+    "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
+    "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
+}
+"""LMP-0001's block with its frame and views, its datums B and C named by their features, as the layer draws no axis
+or clocking datum yet, and the one dimension of the seat's size it places on these views."""
+
+
+def test_the_base_plate_s_plan_is_seen_down_its_frame_s_z_with_the_mount_slots_on_the_right(
+    shapes: dict[str, Any],
+) -> None:
+    """The frame's x points toward the slots, at -x of the model, so the plan draws them right of the seat and the
+    view opposite it, from below, draws them left of it."""
+    sheet = _compose(shapes, "LMP-0001", BASE_PLATE)
+    assert check_sheet(sheet) == []
+    plan, underside = sheet.views["plan"], sheet.views["underside"]
+    assert (plan.plan.beside, plan.plan.up, plan.plan.right) == (
+        "principal",
+        (0.0, -1.0, 0.0),
+        (-1.0, 0.0, 0.0),
+    )
+    assert underside.plan.beside == "rear" and underside.box.x0 > plan.box.x1
+    (slots,) = resolve_centres(shapes["LMP-0001"], _entry("LMP-0001"), {"mount_slots"}).values()
+    seat = (0.0, 0.0, 0.0)
+    assert plan.to_sheet(slots).x > plan.to_sheet(seat).x
+    assert underside.to_sheet(slots).x < underside.to_sheet(seat).x
+    (section,) = sheet.sections
+    assert (section.parent, section.view.plan.direction, section.view.plan.up) == (
+        "plan",
+        (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0),
+    )
+
+
+HEAD: dict[str, Any] = {
+    "type": "detail",
+    "coordinate_frame": {
+        "origin": {"intersection": ["knuckle_seating_face", "seat"]},
+        "y": {"normal_to": "knuckle_seating_face"},
+        "z": {"parallel_to": "cap", "toward": "cap_top"},
+    },
+    "views": [
+        {"id": "plan", "kind": "orthographic", "along_axis": "cap", "toward": "cap_top"},
+        {"id": "section_mid", "kind": "section", "through": "cap"},
+        {"id": "side", "kind": "orthographic", "along_axis": "seat", "toward": "knuckle_seating_face"},
+        {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+    ],
+    "dimensions": [
+        {
+            "id": "knuckle_width",
+            "operation": "plane_separation",
+            "features": ["knuckle_seating_face", "knuckle_far_face"],
+        }
+    ],
+    "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
+    "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
+}
+"""LMP-0004's block with its frame and views, datums B and C named by their features."""
+
+
+def test_the_head_is_seen_along_its_cap_from_the_cap_top_and_along_its_seat_from_the_knuckle(
+    shapes: dict[str, Any],
+) -> None:
+    """About 9 s, over the 5 s budget: it draws the real housing's four views and its section, which is the case.
+    It runs in the kernel suites (``provider-conformance``), never on a pull request."""
+    sheet = _compose(shapes, "LMP-0004", HEAD)
+    assert check_sheet(sheet) == []
+    plans = {name: view.plan for name, view in sheet.views.items()}
+    assert {name: (p.direction, p.up, p.beside) for name, p in plans.items()} == {
+        "plan": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0), "principal"),
+        "side": ((0.0, 1.0, 0.0), (-0.0, -0.0, -1.0), "below"),
+        "underside": ((-0.0, -0.0, -1.0), (0.0, 1.0, 0.0), "rear"),
+    }
+    assert sheet.views["side"].box.y0 > sheet.views["plan"].box.y1
+    (section,) = sheet.sections
+    assert section.parent == "plan"
+
+
+def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(shapes: dict[str, Any]) -> None:
+    """Verbatim, neither block is refused for its frame or its views any longer. What is left: sizes no dimension
+    gives, interface sizes no fit states, axis and clocking datums, profiles and a note's reference (Known gaps of
+    docs/phases/m4-15b-lamp-sheets.md)."""
+    left: dict[str, list[str]] = {}
+    for pn in ("LMP-0001", "LMP-0004"):
+        with pytest.raises(DrawingRefused) as refusal:
+            _compose(shapes, pn, REFERENCE_BLOCKS[pn])
+        assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
+        left[pn] = [f.message for f in refusal.value.findings if "size general" not in f.message]
+    assert left == {
+        "LMP-0001": [
+            "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
+            "has no fit to draw",
+            "datum B: role axis: the sheet draws plane datums only",
+            "datum C: role clocking_feature: the sheet draws plane datums only",
+            "note 3: reference: the sheet paints a note's text only",
+        ],
+        "LMP-0004": [
+            "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
+            "has no fit to draw",
+            "feature neck_transition: profile: the sheet draws no feature profile yet",
+            "feature insert_hole: size interface: no fit interface states an ISO 286 class or limits for it, so the "
+            "sheet has no fit to draw",
+            "feature shade_profile: profile: the sheet draws no feature profile yet",
+            "datum B: role axis: the sheet draws plane datums only",
+            "datum C: role axis: the sheet draws plane datums only",
+        ],
+    }

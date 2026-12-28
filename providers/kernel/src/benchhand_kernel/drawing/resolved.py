@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A ``[drawing]`` feature id resolved on the part's STEP: a plane or an axis, in the STEP's coordinates, in mm. The
-kernel-free half of ``resolve``, which the annotation model, the views and the layout read."""
+"""A ``[drawing]`` feature id resolved on the part's STEP: a plane or an axis, in the STEP's coordinates, in mm, and
+the drawing's coordinate frame. The kernel-free half of ``resolve``, which the annotation model, the views and the
+layout read."""
 
 from __future__ import annotations
 
@@ -37,6 +38,30 @@ class AxisFeature:
 
 
 Feature = PlaneFeature | AxisFeature
+
+
+@dataclass(frozen=True)
+class Frame:
+    """The drawing's coordinate frame: its origin and its unit axes, right-handed, in the STEP's coordinates.
+    ``stated`` is False for the model's own frame, which a table without a ``coordinate_frame`` is drawn in."""
+
+    origin: Vector
+    x: Vector
+    y: Vector
+    z: Vector
+    stated: bool = True
+
+
+MODEL_FRAME = Frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), stated=False)
+
+
+def centre(feature: Feature) -> Vector:
+    """A feature's centre: the middle of an axis in the material, or the centre of the box round a plane's faces,
+    measured on the faces' geometry, so a circular pocket's floor is centred in its middle, not on its rim."""
+    if isinstance(feature, AxisFeature):
+        (a, b) = feature.ends
+        return ((a[0] + b[0]) / 2 + 0.0, (a[1] + b[1]) / 2 + 0.0, (a[2] + b[2]) / 2 + 0.0)
+    return feature.centre
 
 
 def dot(a: tuple[float, ...], b: tuple[float, ...]) -> float:

@@ -5,13 +5,17 @@
 """Resolve: each ``[drawing]`` feature id to the faces of the part's STEP that hold that id's witness points in
 ``features.json`` (design-v8.7 §10 Part sheets, Draw; §2 Features). The spike's hand-written feature table isn't
 ported: a plane feature is the plane faces its witnesses lie on, and an axis feature the cylinder face its witnesses
-lie on, both measured on the STEP, never on the hook's numbers.
+lie on, both measured on the STEP, never on the hook's numbers. An axis feature may hold several cylinder faces, as a
+bore split by its seam or by a counterbore holds, when they are one cylinder: one axis line and one radius. It may
+hold plane faces too, when each is a floor square to its axis at one of its ends, as a blind bore's floor is
+(M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
+faces its witnesses lie on, whatever they are (``resolve_centres``).
 
 Every witness must hold on its own: its point lies on exactly one face of the STEP whose surface is the patch's
 support type and whose outward normal there is the patch's normal. One witness that doesn't, beside others that do,
 refuses the whole feature, so a stale witness never hides behind a current one. An id that ``features.json`` lacks,
 or with a witness that matches no face, is refused with ``drawing.feature_unknown``; a witness on a surface other than
-a plane or a cylinder, or faces that aren't one plane or one cylinder, with ``drawing.unsupported``."""
+a plane or a cylinder, or faces that aren't one plane, one cylinder, or one cylinder with its floors, with ``drawing.unsupported``."""
 
 from __future__ import annotations
 
@@ -114,21 +118,60 @@ def _canonical(direction: bd.Vector) -> bd.Vector:
     return direction
 
 
-def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
-    if len(faces) != 1:
-        raise _Unresolved(
-            UNSUPPORTED, f"feature {name}: an axis feature holds one cylinder face, not {len(faces)}"
-        )
-    face = faces[0]
+AXIS_MM = 1e-6
+"""How far apart two cylinder faces' axis lines, radii or a floor and an axis end may be and still be one feature."""
+
+
+def _cylinder(name: str, face: bd.Face) -> tuple[bd.Vector, bd.Vector, float]:
     axis = face.axis_of_rotation
     if axis is None or face.radius is None:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: the cylinder has no axis")
-    origin, direction = axis.position, _canonical(axis.direction)
-    along = sorted((v.center() - origin).dot(direction) for v in face.vertices())
+    return axis.position, _canonical(axis.direction), face.radius
+
+
+def _one_cylinder(name: str, cylinders: list[bd.Face]) -> tuple[bd.Vector, bd.Vector, float]:
+    """The one axis line and radius every cylinder face holds; ``_Unresolved`` when they are not one cylinder."""
+    origin, direction, radius = _cylinder(name, cylinders[0])
+    for face in cylinders[1:]:
+        other, along, size = _cylinder(name, face)
+        off = (other - origin) - direction * (other - origin).dot(direction)
+        if (along - direction).length > AXIS_MM or off.length > AXIS_MM or abs(size - radius) > AXIS_MM:
+            raise _Unresolved(
+                UNSUPPORTED,
+                f"feature {name}: its {len(cylinders)} cylinder faces don't share one axis and radius",
+            )
+    return origin, direction, radius
+
+
+def _floors(
+    name: str, planes: list[bd.Face], origin: bd.Vector, direction: bd.Vector, span: tuple[float, float]
+) -> None:
+    """``_Unresolved`` unless each plane face is a floor: square to the axis, at one of its ends."""
+    for face in planes:
+        square = abs(_cosine(face.normal_at(), direction)) >= 1 - 1e-9
+        at = (face.center() - origin).dot(direction)
+        if not square or min(abs(at - span[0]), abs(at - span[1])) > AXIS_MM:
+            raise _Unresolved(
+                UNSUPPORTED,
+                f"feature {name}: a plane face isn't a floor square to its axis at one of its ends",
+            )
+
+
+def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
+    cylinders = [face for face in faces if face.geom_type == bd.GeomType.CYLINDER]
+    origin, direction, radius = _one_cylinder(name, cylinders)
+    along = sorted((v.center() - origin).dot(direction) for face in cylinders for v in face.vertices())
     if not along:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: the cylinder face has no vertex to end its axis at")
+    _floors(
+        name,
+        [face for face in faces if face.geom_type == bd.GeomType.PLANE],
+        origin,
+        direction,
+        (along[0], along[-1]),
+    )
     start, end = (_vector(origin + direction * t) for t in (along[0], along[-1]))
-    return AxisFeature(name, start, _vector(direction), round(face.radius, 9), (start, end))
+    return AxisFeature(name, start, _vector(direction), round(radius, 9), (start, end))
 
 
 def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
@@ -138,9 +181,29 @@ def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
         return _plane(name, held)
-    if kinds == {bd.GeomType.CYLINDER}:
-        return _axis(name, held)
-    raise _Unresolved(UNSUPPORTED, f"feature {name}: its witnesses lie on a plane and a cylinder")
+    return _axis(name, held)  # cylinder faces, and any plane faces are its floors
+
+
+def _centred(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Vector:
+    if entry is None:
+        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
+    return _centre(_faces(name, faces, entry["locator"]["patches"]))
+
+
+def resolve_centres(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, Vector]:
+    """The centre of the box round the faces each id in ``ids`` holds, as ``resolve_features`` finds the faces.
+    ``DrawingRefused`` lists every id that can't be."""
+    centres: dict[str, Vector] = {}
+    findings: list[Finding] = []
+    faces = list(shape.faces()) if ids else []
+    for name in sorted(ids):
+        try:
+            centres[name] = _centred(faces, name, features.get(name))
+        except _Unresolved as failure:
+            findings.append(Finding(failure.code, str(failure)))
+    if findings:
+        raise DrawingRefused(findings)
+    return centres
 
 
 def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, Feature]:
