@@ -100,7 +100,9 @@ def _step(found: KernelPrintReadback) -> Step:
         )
     if found.reason == READBACK_NOT_COMPARED and found.status is not KernelReadbackStatus.pass_:
         return unknown(
-            "the kernel couldn't hold the print files' bodies to the STEP within its bounded comparison",
+            "the kernel couldn't hold the print files' bodies to the STEP: the comparison was past its bounds, or the "
+            "export's own mesh of the STEP lies too far from it at some point to tell a correct file from a wrong "
+            "one, as it can at a thin rounded rim (docs/design/print-readback-reach.md)",
             READBACK_NOT_COMPARED,
         )
     if found.status is KernelReadbackStatus.unknown:
