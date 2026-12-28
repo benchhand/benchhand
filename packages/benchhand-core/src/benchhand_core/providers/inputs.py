@@ -44,6 +44,7 @@ from benchhand_core.providers.diagnostics import (
     ProviderFailure,
     host_failure,
 )
+from benchhand_core.storage.inside import FileOverCapError, read_regular
 
 if TYPE_CHECKING:
     from benchhand_core.config.load import ConfigRead
@@ -314,6 +315,32 @@ def check_unchanged(files: Iterable[InputFile]) -> ProviderFailure | None:
             return _changed(file, "is gone or unreadable")
         if len(data) > MAX_INPUT_BYTES or hashlib.sha256(data).hexdigest() != file.sha256:
             return _changed(file, "changed")
+    return None
+
+
+def check_lock(file: InputFile) -> ProviderFailure | None:
+    """Why the lock ``file`` no longer holds the bytes its manifest's sha256 names, which every environment key the
+    host resolved for its provider was resolved from, or None when it does. The file is read as a regular file, at
+    most ``MAX_INPUT_BYTES`` and once, with no step interface: this is a check, never an input of the call. One that
+    carries a refusal, is gone, isn't a regular file, can't be read, is over the cap or hashes otherwise is
+    ``provider-environment-failed`` (fail closed), as its build would refuse it (bead bhn-qmn20)."""
+    if file.refusal is not None:
+        return host_failure(PROVIDER_ENVIRONMENT_FAILED, file.refusal)
+    try:
+        data = read_regular(file.real, MAX_INPUT_BYTES)
+    except FileOverCapError:
+        return over_cap(file)
+    except (OSError, ValueError):
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{file.subject} is gone or unreadable since its environment key was resolved",
+        )
+    if hashlib.sha256(data).hexdigest() != file.sha256:
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"{file.subject} changed since its environment key was resolved: it no longer hashes to its manifest's "
+            "sha256",
+        )
     return None
 
 

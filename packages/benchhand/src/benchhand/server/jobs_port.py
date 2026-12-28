@@ -140,23 +140,57 @@ class SessionHosts:
     """The provider host of the bound project, made once by ``make`` when the start had none for it. It is the
     provenance step's port to those hosts too (``provider_use``): a call that ran on a host made here, such as an
     ``analysis.topopt`` or ``model.build`` job after the ``project.open`` that bound the session, is stamped with the
-    providers it used on that host."""
+    providers it used on that host.
 
-    def __init__(self, make: Callable[[Path], ProviderHost | None]) -> None:
+    ``warm``, set by the edge once it exists, starts the warm-up of a host the moment it is made, on a thread of
+    its own, as the server's start does for the start host: the host's builds then have the warm inputs their
+    preflight keys from (bead bhn-qmn20). The warm-up is never waited for here: a build that asks before it has
+    bound its inputs gets no key and reports ``kernel.reuse_unkeyed``, as before.
+
+    ``bound`` gives the root of the session's published binding: a host is made only for it, so a call that asks for
+    the host of another folder, such as one an inspection resolved through a link switched since the bind, is
+    refused and starts no warm-up. Once ``close`` began, no host is made, so none starts a warm-up its close never
+    sees."""
+
+    def __init__(self, make: Callable[[Path], ProviderHost | None], bound: Callable[[], Path | None]) -> None:
         self._make = make
+        self._bound = bound
         self._lock = threading.Lock()
         self._hosts: dict[Path, ProviderHost | None] = {}
+        self._closed = False
+        self.warm: Callable[[ProviderHost, Path], None] | None = None
+        """What starts the warm-up of a host made for the project at the path, run on its own thread."""
 
     def __call__(self, root: Path) -> ProviderHost | None:
-        """The host of ``root``, made once; None, and none kept, while its project's settings can't be known: the
-        chain refuses its calls, and the host is made from the fixed file on the next ask."""
+        """The host of ``root``, made once, and its warm-up started when it is; None, and none kept, while its
+        project's settings can't be known: the chain refuses its calls, and the host is made from the fixed file on
+        the next ask. None, and nothing made, for a root other than the session's published binding, and once the
+        close began."""
         with self._lock:
-            if root not in self._hosts:
-                try:
-                    self._hosts[root] = self._make(root)
-                except LimitsRefused:
-                    return None
-            return self._hosts[root]
+            if self._closed:
+                return None
+            if root in self._hosts:
+                return self._hosts[root]
+            if root != self._bound():
+                return None
+            try:
+                host = self._make(root)
+            except LimitsRefused:
+                return None
+            self._hosts[root] = host
+        if host is not None and self.warm is not None:
+            threading.Thread(
+                target=self.warm, args=(host, root), name="benchhand-warm-up", daemon=True
+            ).start()
+        return host
+
+    def make_at_bind(self, root: Path) -> None:
+        """Make the host of ``root``, a project that just bound, so its warm-up starts at the bind. A host that
+        can't be made is logged and left to the next call that asks for it, which raises what it raises."""
+        try:
+            self(root)
+        except Exception as failure:  # noqa: BLE001 - the bind that asked has succeeded, and stays so
+            log.warning("the provider host of the bound project wasn't made: %s", type(failure).__name__)
 
     def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
         """The provider ``name`` as the call ``call_id`` used it, on the host made here that recorded the call's use
@@ -171,7 +205,9 @@ class SessionHosts:
         return None
 
     def close(self) -> None:
+        """Close every host made, and make none after: a call or a bind that asks later gets None."""
         with self._lock:
+            self._closed = True
             hosts, self._hosts = list(self._hosts.values()), {}
         for host in hosts:
             if host is not None:

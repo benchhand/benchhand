@@ -1220,10 +1220,10 @@ def _reused(
     pinned. The header is read once the staged source's snapshot is taken, so a save between the two refuses the
     replacement or fails the build's source check, never approves one model while another is built; it is read
     whether or not the part has a key document. One whose key doesn't hold the pinned inputs (:func:`_unpinned_key`)
-    is built with no key, neither looked up nor stored, but its key document is kept, so its staged source is still
-    checked again once it is built, as is that of a part a provider serves with no key, its kernel included
-    (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header and source checks never depend on cache
-    eligibility."""
+    or names a stale lock (:func:`_stale_lock`) is built with no key, neither looked up nor stored, but its key
+    document is kept, so its staged source is still checked again once it is built, as is that of a part a provider
+    serves with no key, its kernel included (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header
+    and source checks never depend on cache eligibility."""
     documents: dict[str, _Staged] = {}
     hits: dict[str, _Hit] = {}
     if built.reuse is None:
@@ -1241,7 +1241,7 @@ def _reused(
         if found is None:
             continue
         document, keyed = found
-        placed = _hit_of(request, document, built) if keyed else None
+        keyed, placed = _keyed_hit(name, (request, document), keyed, built)
         if placed is None:
             documents[request.pn] = _Staged(request, document, keyed=keyed)
         else:
@@ -1260,6 +1260,39 @@ def _inputs_changed(name: KernelName, stage: KernelBuildPartsInput, built: _Rows
     for request in stage.parts:
         built.fail(request.pn, changed.code, changed.message, changed.action)
     return True
+
+
+def _keyed_hit(
+    name: KernelName, part: tuple[KernelPartRequest, PartKeyDocument], keyed: bool, built: _Rows
+) -> tuple[bool, Placement | None]:
+    """Whether the part of ``part``'s request stays keyed by its key document, which a stale lock
+    (:func:`_stale_lock`) ends before any hit is credited, and where its files go from a verified entry, or None
+    when it is unkeyed or missed."""
+    request, document = part
+    if not keyed or _stale_lock(name, document, built):
+        return False, None
+    return True, _hit_of(request, document, built)
+
+
+def _stale_lock(name: KernelName, document: PartKeyDocument, built: _Rows) -> bool:
+    """True when the lock of a provider ``document``'s key names, the kernel's, the print exporter's or the solver's,
+    no longer holds the bytes that key was resolved from, read now, before the part is looked up: the part is then
+    built with no key, neither reused nor stored under it, and the build reports that provider's
+    ``kernel.reuse_unkeyed`` once (bead bhn-qmn20)."""
+    assert built.reuse is not None  # the caller checks locks only with a reuse
+    providers = {provider_of(name)}
+    if document.exporter is not None:
+        providers.add(document.exporter.provider)
+    if document.solver is not None:
+        providers.add(SOLVER)
+    stale = False
+    for provider in sorted(providers):
+        finding = built.reuse.stale_lock(provider)
+        if finding is not None:
+            stale = True
+            if finding not in built.findings:
+                built.findings.append(finding)
+    return stale
 
 
 def _staged_document(request: KernelPartRequest, built: _Rows) -> tuple[PartKeyDocument, bool] | None:

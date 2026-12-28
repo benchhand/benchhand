@@ -181,7 +181,11 @@ def _world(tmp_path: Path, mode: str) -> World:
     user = tmp_path / "xdg" / "benchhand"
     (user / "kernel").mkdir(parents=True)
     (user / "kernel" / "benchhand-provider.toml").write_text(_manifest(mode, signals))
-    (user / "benchhand.toml").write_text('[providers]\nmanifests = ["kernel/benchhand-provider.toml"]\n')
+    # only the fixture kernel is selected: a server whose project.open binds warms each runnable provider, and the
+    # shipped ones would build their environments, and start the build tools' daemons, under this test's watch
+    (user / "benchhand.toml").write_text(
+        '[providers]\nmanifests = ["kernel/benchhand-provider.toml"]\nselect = ["kernel-cadquery"]\n'
+    )
     environ = {
         "BENCHHAND_STATE_DIR": str(tmp_path / "state"),
         "PATH": os.environ.get("PATH", ""),

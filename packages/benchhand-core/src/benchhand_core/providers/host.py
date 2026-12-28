@@ -71,7 +71,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -142,6 +142,7 @@ from benchhand_core.providers.inputs import (
     InputFile,
     InputRoots,
     OpenedInputs,
+    check_lock,
     check_opened,
     check_unchanged,
     lock_file,
@@ -570,6 +571,22 @@ class ProviderHost:
         session, so after such a change its inspection no longer shows the settings, and a lease would refuse the
         call: a caller reports nothing from it and builds nothing for it. Starts nothing and reloads nothing."""
         return self._target_refusal() or check_unchanged(self._call_files(None))
+
+    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+        """The reuse check of the locks of the runnable providers ``names``: None while each one's manifest names
+        holds the bytes its sha256 names, which every key the host resolved for it came from, else the first
+        refusal (``check_lock``). A warm-up keeps the lock bytes it opened, and preflight keys from those, so without
+        this a part stored under that key would be reused after its provider's lock changed or was removed, which a
+        build of the part would refuse (bead bhn-qmn20). A name that isn't runnable, or a provider with no lock,
+        checks nothing. Starts nothing and reloads nothing."""
+        discovery = self.discover()
+        roots = self.input_roots
+        for provider in (each for each in discovery.providers if each.name in names):
+            lock = lock_file(provider, roots)
+            refused = None if lock is None else check_lock(lock)
+            if refused is not None:
+                return refused
+        return None
 
     def adopt_settings(
         self, loaded: LoadedConfig[BenchhandConfig], *, start: str | None, installed: str

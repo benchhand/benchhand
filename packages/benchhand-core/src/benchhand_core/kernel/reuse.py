@@ -93,8 +93,10 @@ from benchhand_core.kernel.keys import (
     REUSE_UNKEYED,
     EnvironmentKeys,
     InputCheck,
+    LockCheck,
     Runtime,
     eligible,
+    lock_unkeyed,
     reuse_unkeyed,
     runtime_of,
 )
@@ -219,6 +221,9 @@ class PartReuse:
     inputs: InputCheck | None = None
     """The host's input check, asked before each stage's reuse (:meth:`inputs_changed`); None for an accessor that
     serves none."""
+    locks: LockCheck | None = None
+    """The host's lock check, asked before a keyed part is looked up (:meth:`stale_lock`); None for an accessor that
+    serves none."""
 
     def inputs_changed(self, kernel: KernelName) -> Finding | None:
         """The error of the refusal ``infra.provider.manifest_changed`` when a settings or manifest file the host
@@ -227,6 +232,14 @@ class PartReuse:
         let a later one reuse under the key given before it (bead bhn-fy5lh)."""
         changed = None if self.inputs is None else self.inputs.check_inputs()
         return None if changed is None else failure_finding(changed, provider_of(kernel), "kernel", "build")
+
+    def stale_lock(self, provider: str) -> Finding | None:
+        """The ``kernel.reuse_unkeyed`` of ``provider`` when its lock no longer holds the bytes the key the build
+        holds for it was resolved from, read now (``LockCheck``), else None. Preflight keys from the lock bytes a
+        warm-up opened, and a hit is credited before any stage is sent, so without this a part would be reused under
+        the key of a lock its build would now refuse (bead bhn-qmn20)."""
+        refused = None if self.locks is None else self.locks.check_locks((provider,))
+        return None if refused is None else lock_unkeyed(provider, refused)
 
     def document(
         self, source: Path, request: KernelPartRequest
@@ -315,7 +328,8 @@ def part_reuse(
     except ValueError:  # a project id no store folder can be named by
         return None, findings
     inputs = keys if isinstance(keys, InputCheck) else None
-    return PartReuse(cache, runtimes, version, environments, solver, inputs=inputs), findings
+    locks = keys if isinstance(keys, LockCheck) else None
+    return PartReuse(cache, runtimes, version, environments, solver, inputs=inputs, locks=locks), findings
 
 
 def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
