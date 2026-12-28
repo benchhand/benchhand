@@ -23,7 +23,7 @@ and material, with the volume of each part's STEP. Each sentence of the bead's a
 
 It needs the ``freecadcmd`` of the FreeCAD that ``FREECAD_VERSION`` names (``FREECADCMD``, a path or a name on ``PATH``, or ``freecadcmd`` on ``PATH``)
 and skips without it, as the other real-FreeCAD tests do. ``freecad-qualification.yml`` installs FreeCAD and runs it,
-on a dispatch and on a release-candidate tag, and its evidence record needs each case below passed
+on a dispatch, and its evidence record needs each case below passed
 (``tools/ci/freecad_evidence.py``, ``REQUIRED_CASES``): a skip or a deselected case fails the leg. That is a
 qualification run's evidence, not a gate on publishing the candidate, whose release job waits for the smoke job
 only, which installs no FreeCAD. It stamps and builds every wheel, then builds the CadQuery and FreeCAD environments from

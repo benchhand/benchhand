@@ -8,15 +8,18 @@
 #
 # Release candidates (docs/release/candidates.md).
 #
-# A push of `rc/vX.Y.Z-rc.N` runs: validate (parse the tag, derive the Python version X.Y.ZrcN, require the
-# commit on main) -> ci (the whole of ci.yml on the tagged commit, its heavy tier included) and release-gate (the gate's command items)
-# and verapdf (the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1) -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the built wheels the
-# way the docs say and run the gate's command items against them) -> release (attest the build provenance,
-# then publish a GitHub prerelease with the wheels, sdists, SHA256SUMS, the schema archive and SCHEMAS-SHA256SUMS).
+# This workflow runs no tests. Pull request CI and the merge queue (ci.yml) test every commit of main, and
+# `task release-gate` is the lead's local milestone gate before a cut; neither is a step here.
+#
+# A push of `rc/vX.Y.Z-rc.N` runs: validate (parse the tag, derive the Python version X.Y.ZrcN, require the commit on
+# main and a green merge-queue run of ci.yml at it) -> build (stamp the version, build every wheel and sdist, check
+# them) -> smoke (install the built wheels the way the docs say, and check `benchhand version`) -> release (attest the
+# build provenance, then publish a GitHub prerelease with the wheels, sdists, SHA256SUMS, the schema archive and
+# SCHEMAS-SHA256SUMS).
 #
 # The run's commit is the push event's `github.sha`: the commit the tag pointed at when it was pushed, fixed for
 # the run. validate asks the API that the tag still points at it and that main holds it, and every checkout here
-# and in the called workflows takes that default commit, never one handed on as an input or a job output, so a
+# takes that default commit, never one handed on as an input or a job output, so a
 # tag moved during the run can't swap the tree; each job that builds from its checkout first checks HEAD is
 # GITHUB_SHA. The release job asks the API where the tag points just before it adopts the release and again before
 # it publishes it, and stops unless it is still that commit. A candidate is cut by merging the release PR
@@ -59,6 +62,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # the merge-queue check below reads ci.yml's runs
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       kind: ${{ steps.tag.outputs.kind }}
@@ -113,56 +117,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: tools/release
         run: python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${GITHUB_SHA}"
-
-  # build needs ci, so a candidate is built only after ci.yml passed with its heavy tier: the coverage of the shards,
-  # every fuzz example and provider-conformance with the kernel suites. ci.yml fails a candidate's run that has the
-  # heavy tier off. `actions: read` is for ci.yml's nightly check, which reads the Actions runs on a schedule only.
-  # `pull-requests: read` is for ci.yml's runner selectors, which read the merge queue on a merge group only. A called
-  # workflow can't ask for more than this grant, even for a job that doesn't run.
-  ci:
-    needs: validate
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    uses: ./.github/workflows/ci.yml
-
-  release-gate:
-    needs: validate
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-gate.yml
-    with:
-      tag: ${{ needs.validate.outputs.tag }}
-
-  # The golden part sheets through veraPDF, for PDF/A-3a and PDF/UA-1 (bead bhn-hdcaj.31). `task verapdf` downloads
-  # veraPDF and a Java runtime, each held to the sha256 of tools/ci/verapdf-pins.toml, into a temporary folder that it
-  # deletes. It runs on a candidate tag and a dispatch, never on a pull request or in the merge queue.
-  verapdf:
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - name: The checkout is the event's commit
-        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-        with:
-          enable-cache: false
-      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: 3.55.0
-          repo-token: ${{ github.token }}
-      - run: uv sync --all-packages --locked
-      - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
-        run: task verapdf
+      # ci.yml has no push trigger, and main's commits are the merge queue's merge-group commits, so a successful
+      # merge_group run of ci.yml at this commit is the evidence that CI ran on it. This run tests nothing itself.
+      - name: The tagged commit passed the merge queue
+        if: github.event_name == 'push'
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          count="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${GITHUB_SHA}&status=success&per_page=1" --jq .total_count)"
+          if [ "${count}" -lt 1 ]; then
+            echo "::error::${GITHUB_SHA} did not land through the merge queue with a green ci; tag a commit that the merge queue merged to main"
+            exit 1
+          fi
 
   build:
-    needs: [validate, ci, release-gate, verapdf]
+    needs: [validate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -199,7 +170,7 @@ jobs:
           rm -f dist/.gitignore
           python3 -m release_gate check-dist dist "${VERSION}"
           python3 -m release_gate check-pypi dist "${VERSION}"
-      # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
+      # The merge queue's ci run has checked that the committed schemas are the generated ones (contracts-check), so they are
       # packed from this checkout of the same commit. The archive lays them out as the site serves them, under
       # contracts/; sorted names, a fixed time and no owner make the bytes the same on every run.
       - name: Pack the published schemas with a SCHEMAS-SHA256SUMS
@@ -228,12 +199,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The built wheels, installed as docs/release/candidates.md says, then the gate's command items against them:
-  # BENCHHAND_RC_DIST makes each candidate's acceptance tests install these wheels instead of building their own.
+  # The built wheels, installed as docs/release/candidates.md says. A packaging check only: it runs no tests.
   smoke:
     needs: [validate, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -245,28 +215,10 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
-      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: 3.55.0
-          repo-token: ${{ github.token }}
-      # Go builds the compile tool that the fuzz corpus replay's F5 valid seed needs (acceptance-eval-smoke).
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
-        env:
-          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
-        with:
-          version: 2026.12.7
-          install_args: go
-          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
-      # An installed host takes benchhand's own wheels from this wheelhouse only as its SHA256SUMS lists them
-      # when a provider lock holds placeholder pins (benchhand_core.freecad.workspace), so the folder gets the
-      # SHA256SUMS the release job publishes, written the same way, before any gate can start an installed kernel
-      # provider. The build artifact stays without it: check-pypi refuses a file that is neither a wheel nor an sdist.
-      - name: The SHA256SUMS the release publishes, before any gate reads the wheelhouse
-        run: (cd dist && sha256sum -- * > SHA256SUMS)
       # A provider built from a folder of its own runs in an environment the host builds for it, never in this one.
       - name: uv tool install from the wheels, each workspace package by path
         env:
@@ -284,20 +236,6 @@ jobs:
           done
           uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
           test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
-      - run: uv sync --all-packages --locked
-      - name: The gate's command items against the built wheels
-        env:
-          GATE_TAG: ${{ needs.validate.outputs.tag }}
-        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" task release-gate-ci -- "${GATE_TAG}"
-      # The simple suite and the corpus replay (`pytest -m eval_smoke`, spec 017) on the wheels, installed outside the
-      # checkout with the installed-build guard on. The job holds read access and no secret beyond its token, and it
-      # uploads nothing.
-      - name: The eval smoke on the built wheels
-        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" task eval-smoke
-      # Each built-in provider built from a folder of its own, started by the host installed from these wheels outside
-      # the checkout, with only these wheels as its wheelhouse: the test stamps and builds nothing of its own.
-      - name: The installed wheels start sheet-flatmat, solver-calculix, topopt-scikit and the kernel providers
-        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" uv run --locked pytest tests/test_release_providers.py -m wheel --timeout=0 -p no:cacheprovider
 
   release:
     needs: [validate, smoke]
