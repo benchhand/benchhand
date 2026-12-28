@@ -104,9 +104,9 @@ def tessellate(shape: Any) -> Mesh:
     index: dict[Vertex, int] = {}
     vertices: list[Vertex] = []
     triangles: list[Triangle] = []
-    for meshed in glb.face_meshes(shape):
+    for number, meshed in enumerate(glb.face_meshes(shape)):
         if meshed is None:
-            raise glb.MeshError("a face has no triangle")
+            raise glb.no_triangle(number, glb.deflection_mm(shape))
         points, local = meshed
         slot = []
         for point in map(_rounded, points):
