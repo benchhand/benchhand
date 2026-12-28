@@ -22,7 +22,8 @@ again, to ``DEPTH`` levels. A triangle still over is unbounded. The bound closes
 sphere and a torus, whose ``M`` are their radii and angles, and a linear extrusion of a curve whose ``|C''|`` it
 follows, as an engraving's walls are. It closes too for a B-spline surface that is C1, whose ``M`` come from its
 control net: the net of each derivative holds it in its hull, and a rational one, ``A / w``, is bounded through ``A``'s
-and ``w``'s (``_net_bounds``). The sizes of their derivatives' control points are taken without squaring them, and
+and ``w``'s (``_net_bounds``), its control points centred on theirs, with what floats round away in centring them
+added back; a net whose weights are all the same is taken as it is. The sizes of their derivatives' control points are taken without squaring them, and
 raised past the floats' rounding (``OUTWARD``), and a surface whose parameters' range is so far from its points' size
 that floats lose a derivative's control point is unbounded. And for a surface of revolution of a profile whose ``|C'|`` and ``|C''|`` it follows,
 whose ``M_uu`` is the profile's distance from the axis (bhn-l0vrv). Their points come from OCCT, one call a point, so
@@ -541,27 +542,40 @@ def _net_bounds(
     """Bounds on ``|S_u|``, ``|S_v|``, ``|S_uu|``, ``|S_uv|`` and ``|S_vv|`` of a B-spline, C1 and not periodic, of
     control points ``poles`` (u by v by coordinate) and ``weights``, with each direction's knots and degree (a curve
     is one column of degree 0 in ``v``). The B-spline holds each derivative's control points in their hull, so the
-    largest bounds it. A rational one is ``S = A / w``, and ``Q = S - c`` for the poles' centre ``c`` is ``B / w`` with
-    ``B``'s control points ``w_i (P_i - c)``: then ``Q_u = (B_u - w_u Q) / w``, ``Q_uu = (B_uu - 2 w_u Q_u - w_uu Q) /
-    w`` and ``Q_uv = (B_uv - w_u Q_v - w_v Q_u - w_uv Q) / w``, with ``|Q|`` at most the farthest pole from ``c`` and
+    largest bounds it. With every weight the same it is the net of the poles, whose steps the bounds take as they
+    are. A rational one is ``S = A / w``, and ``Q = S - c`` for the poles' centre ``c`` is ``B / w`` with ``B``'s
+    control points ``w_i (P_i - c)``: then ``Q_u = (B_u - w_u Q) / w``, ``Q_uu = (B_uu - 2 w_u Q_u - w_uu Q) / w``
+    and ``Q_uv = (B_uv - w_u Q_v - w_v Q_u - w_uv Q) / w``, with ``|Q|`` at most the farthest pole from ``c`` and
     ``w`` at least the least weight, as both are averages of the poles' and the weights by the positive ``N_i w_i``
-    and ``N_i``. With every weight 1, ``w``'s derivatives are 0 and the bounds are the net's own."""
+    and ``N_i``. Floats round each of ``B``'s control points by ``CENTRING`` of its size at most, which can be far
+    more than a step between two of them, so each bound on ``B``'s derivatives is raised by what that rounding
+    could add to it (``_centring_loss``): a step centring rounds away is never taken as 0."""
     import numpy as np  # noqa: PLC0415
 
     lowest = float(weights.min())
     if not lowest > 0:
         raise Unbounded("it is a B-spline with a weight that isn't positive")
-    centred = poles - poles.reshape(-1, poles.shape[-1]).mean(axis=0)
-    reach = float(_lengths(centred).max())
-    net = np.concatenate([centred * weights[..., None], weights[..., None]], axis=-1)
     (u_knots, u_degree), (v_knots, v_degree) = knots
+    if lowest == float(weights.max()):
+        net, reach, loss = np.concatenate([poles, np.ones(poles.shape[:-1] + (1,))], axis=-1), 0.0, None
+        lowest = 1.0
+    else:
+        centred = poles - poles.reshape(-1, poles.shape[-1]).mean(axis=0)
+        reach = float(_lengths(centred).max())
+        net = np.concatenate([centred * weights[..., None], weights[..., None]], axis=-1)
+        loss = _centring_loss(net, knots)
     along_u, along_v = _differenced(net, u_knots, u_degree, 0), _differenced(net, v_knots, v_degree, 1)
-    (bu, wu), (bv, wv) = _largest(along_u), _largest(along_v)
-    (buu, wuu), (bvv, wvv) = (
+    found = [
+        _largest(along_u),
+        _largest(along_v),
         _largest(_differenced(along_u, u_knots[1:-1], u_degree - 1, 0)),
+        _largest(_differenced(along_u, v_knots, v_degree, 1)),
         _largest(_differenced(along_v, v_knots[1:-1], v_degree - 1, 1)),
+    ]
+    (bu, wu), (bv, wv), (buu, wuu), (buv, wuv), (bvv, wvv) = (
+        (size + (0.0 if loss is None else loss[number]), weight)
+        for number, (size, weight) in enumerate(found)
     )
-    buv, wuv = _largest(_differenced(along_u, v_knots, v_degree, 1))
     su, sv = _outward((bu + wu * reach) / lowest), _outward((bv + wv * reach) / lowest)
     return (
         su,
@@ -570,6 +584,30 @@ def _net_bounds(
         _outward((buv + wu * sv + wv * su + wuv * reach) / lowest),
         _outward((bvv + 2 * wv * sv + wvv * reach) / lowest),
     )
+
+
+CENTRING = 2.0**-51
+"""How far floats may round each of a rational B-spline's centred control points ``w_i (P_i - c)``, as a fraction of
+its length: a subtraction and a product, each by a part in 2^53 at most, with room to spare."""
+
+
+def _centring_loss(net: Any, knots: tuple[tuple[Any, int], tuple[Any, int]]) -> tuple[float, ...]:
+    """Bounds on how much the rounding of a homogeneous ``net``'s centred points, ``CENTRING`` of each one's length
+    at most, can add to the largest length of its derivatives' control points, in ``_net_bounds``' order: ``u``,
+    ``v``, ``uu``, ``uv`` and ``vv``. A derivative's control point is a step between two of the net's, scaled, so
+    the rounding it takes is at most the sum of theirs, scaled the same (``_differenced``, ``summed``)."""
+    error = CENTRING * _lengths(net[..., :-1])[..., None]
+    (u_knots, u_degree), (v_knots, v_degree) = knots
+    along_u = _differenced(error, u_knots, u_degree, 0, summed=True)
+    along_v = _differenced(error, v_knots, v_degree, 1, summed=True)
+    nets = (
+        along_u,
+        along_v,
+        _differenced(along_u, u_knots[1:-1], u_degree - 1, 0, summed=True),
+        _differenced(along_u, v_knots, v_degree, 1, summed=True),
+        _differenced(along_v, v_knots[1:-1], v_degree - 1, 1, summed=True),
+    )
+    return tuple(_outward(float(each.max(initial=0.0))) for each in nets)
 
 
 def _lengths(points: Any) -> Any:
@@ -590,11 +628,12 @@ def _largest(net: Any) -> tuple[float, float]:
     )
 
 
-def _differenced(poles: Any, knots: Any, degree: int, axis: int) -> Any:
+def _differenced(poles: Any, knots: Any, degree: int, axis: int, *, summed: bool = False) -> Any:
     """The control points of a B-spline's derivative along ``axis``; a span of no width has none, and a B-spline of
-    degree 0 none at all, as one that is C1 is constant there. ``Unbounded`` when floats can't hold one: a step
-    between two poles that isn't 0 rounds to 0 or below the floats' least normal size, or one overflows, as where its
-    parameters' range is far from the size of its points."""
+    degree 0 none at all, as one that is C1 is constant there. ``summed`` takes the sum of each two poles' sizes in
+    place of their step, which bounds how far rounding them can move the step. ``Unbounded`` when floats can't hold
+    one: a step between two poles that isn't 0 rounds to 0 or below the floats' least normal size, or one overflows,
+    as where its parameters' range is far from the size of its points."""
     import numpy as np  # noqa: PLC0415
 
     moved = np.moveaxis(poles, axis, 0)
@@ -603,7 +642,7 @@ def _differenced(poles: Any, knots: Any, degree: int, axis: int) -> Any:
     count = len(moved) - 1
     widths = knots[degree + 1 : degree + 1 + count] - knots[1 : 1 + count]
     kept = widths > 0
-    steps = np.diff(moved, axis=0)[kept]
+    steps = (np.abs(moved[1:]) + np.abs(moved[:-1]) if summed else np.diff(moved, axis=0))[kept]
     with np.errstate(all="ignore"):
         scale = (degree / widths[kept]).reshape((-1,) + (1,) * (moved.ndim - 1))
         derived = steps * scale

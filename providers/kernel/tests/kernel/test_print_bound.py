@@ -459,13 +459,19 @@ def test_an_edge_polygon_over_a_sliver_of_its_circle_leaves_a_disk_unbounded() -
 def bspline_patch(columns: list[tuple[float, float]], span: float) -> Any:
     """The B-spline surface quadratic in ``u``, over 0 to ``span``, and linear in ``v``, over 0 to 1, whose poles are
     ``(x, v, z)`` for each ``(x, z)`` of ``columns`` and ``v`` 0 and 1: one Bezier patch."""
+    return bspline_net([[(x, 0.0, z), (x, 1.0, z)] for x, z in columns], span, 1.0)
+
+
+def bspline_net(rows: list[list[tuple[float, float, float]]], u_span: float, v_span: float) -> Any:
+    """The B-spline surface quadratic in ``u``, over 0 to ``u_span``, and linear in ``v``, over 0 to ``v_span``, whose
+    poles are ``rows``, three of two each, every weight 1: one Bezier patch."""
     from OCP.Geom import Geom_BSplineSurface  # noqa: PLC0415
     from OCP.OCP.collections import Array1_double, Array1_int, Array2_gp_Pnt  # noqa: PLC0415
 
-    poles = Array2_gp_Pnt(1, len(columns), 1, 2)
-    for row, (x, z) in enumerate(columns, start=1):
-        for column in (1, 2):
-            poles.SetValue(row, column, gp_Pnt(x, column - 1, z))
+    poles = Array2_gp_Pnt(1, len(rows), 1, 2)
+    for row, pair in enumerate(rows, start=1):
+        for column, point in enumerate(pair, start=1):
+            poles.SetValue(row, column, gp_Pnt(*point))
 
     def array(kind: Any, values: list[Any]) -> Any:
         made = kind(1, len(values))
@@ -475,8 +481,8 @@ def bspline_patch(columns: list[tuple[float, float]], span: float) -> Any:
 
     return Geom_BSplineSurface(
         poles,
-        array(Array1_double, [0.0, span]),
-        array(Array1_double, [0.0, 1.0]),
+        array(Array1_double, [0.0, u_span]),
+        array(Array1_double, [0.0, v_span]),
         array(Array1_int, [3, 3]),
         array(Array1_int, [2, 2]),
         2,
@@ -532,6 +538,50 @@ def test_a_trim_whose_curves_run_past_a_b_splines_knots_leaves_its_face_unbounde
         print_bound.Unbounded, match="curve on it runs past the range its surface's bounds hold"
     ):
         print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+CENTRED_SPAN, CENTRED_FAR = 2e155, 2.0**58
+"""The review's knot domain ``[0, U] × [0, M]`` of a net whose centring rounds away a step its bound needs."""
+
+
+def centred_away() -> list[list[tuple[float, float, float]]]:
+    """The review's net: ``x`` poles 0, 5 and 10 in both columns, ``(y, z)`` of ``(0, [0, 2, 0])`` in the first and
+    ``(M, M)`` in the second. Its poles' centre lies about ``M / 2`` from the first column's ``z``, where floats
+    step by 32, so centring the poles makes the first column's three ``z`` the same."""
+    first = [(x, 0.0, z) for x, z in ((0.0, 0.0), (5.0, 2.0), (10.0, 0.0))]
+    return [[pole, (pole[0], CENTRED_FAR, CENTRED_FAR)] for pole in first]
+
+
+def test_a_b_splines_bound_takes_its_steps_before_centring_could_round_them_away() -> None:
+    """The review's net over ``[0, U] × [0, M]``, ``U = 2e155``, ``M = 2^58``, every weight 1, meshed as two
+    triangles joining the corners of ``[0, U] × [0, 1]``: its middle lies about 0.707 mm from the mesh. Centring its
+    poles made the first column's ``z`` the same, so its curving came to 0 and the mesh cleared the reach. Its
+    steps are taken from its own poles, and its curving, ``8 / U²``, is below the floats' least normal size, so the
+    face is unbounded."""
+    import numpy as np  # noqa: PLC0415
+
+    poles = np.array(centred_away())
+    knots = ((np.array([0.0] * 3 + [CENTRED_SPAN] * 3), 2), (np.array([0.0] * 2 + [CENTRED_FAR] * 2), 1))
+    with pytest.raises(print_bound.Unbounded, match="too far from its points' size"):
+        print_bound._net_bounds(poles, np.ones(poles.shape[:2]), knots)
+    face = BRepBuilderAPI_MakeFace(bspline_net(centred_away(), CENTRED_SPAN, CENTRED_FAR), 1e-7).Face()
+    with pytest.raises(print_bound.Unbounded, match="too far from its points' size"):
+        surface = print_bound.surface_of(face)
+        uv = np.array([(0.0, 0.0), (CENTRED_SPAN, 0.0), (CENTRED_SPAN, 1.0), (0.0, 1.0)])
+        mesh = print_bound.Triangulation(surface.at(uv), uv, np.array([(0, 1, 2), (0, 2, 3)]))
+        print_bound._bounded(surface, mesh, SPHERE_REACH_MM)
+
+
+def test_a_rational_b_splines_bound_holds_what_centring_its_poles_rounds_away() -> None:
+    """The review's net over ``[0, 1]²``, its first column's weights 1 and its second's 2: at ``v = 0`` it is its
+    first column's parabola, whose ``|S_uu|`` is 8. Centring its poles rounds the first column's ``z`` to one, as
+    in the case above, and the bound on ``|S_uu|`` came to 0; the rounding centring makes is now part of it."""
+    import numpy as np  # noqa: PLC0415
+
+    poles = np.array(centred_away())
+    weights = np.array([[1.0, 2.0]] * 3)
+    knots = ((np.array([0.0] * 3 + [1.0] * 3), 2), (np.array([0.0] * 2 + [1.0] * 2), 1))
+    assert print_bound._net_bounds(poles, weights, knots)[2] >= 8.0
 
 
 TINY_SPAN = 4e-11
