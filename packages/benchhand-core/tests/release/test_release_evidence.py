@@ -32,6 +32,8 @@ from benchhand_contracts.models.release.view_schema import ReleaseResult, Releas
 from benchhand_contracts.models.store.approval_schema import ReleaseApproval
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_core.kernel.attach import build_ref
+from benchhand_core.preview.api import answer
+from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.ulid import new_ulid
@@ -215,12 +217,23 @@ def _without_requirements_met(folder: Path) -> None:
     flow.write_text(text.replace(listed, "", 1))
 
 
+def _served_req_101(project: World, version: str) -> dict[str, Any]:
+    """REQ-101's outcome as ``GET /api/requirements?version=<version>`` of ``serve`` gives it."""
+    reply = answer(KeptBuilds(project.open()), "/api/requirements", f"version={version}")
+    assert reply.status == 200, reply.body[:300]
+    rows = {row["id"]: row for row in json.loads(reply.body)["requirements"]}
+    return rows["REQ-101"]["outcome"]
+
+
 def test_a_requirement_the_release_list_leaves_out_is_waived_never_credited_as_measured(
     tmp_path: Path,
 ) -> None:
+    """The release gate and ``serve``'s ``/api/requirements`` count REQ-101 alike, before and after an approval
+    that waives it: ``unknown`` with ``check.excluded``, never measured credit (PR #1439 r1, P0)."""
     project, version = _built(tmp_path, _without_requirements_met)
     _rebuild(project, version, checks=_head_mass(_mass(45)))
     prepared = _prepared(project, version)
+    served_before = _served_req_101(project, version)
 
     found = _result(prepared, "requirements_met", "REQ-101")
     assert (found.status.value, found.reason) == ("unknown", "check.excluded")
@@ -233,6 +246,10 @@ def test_a_requirement_the_release_list_leaves_out_is_waived_never_credited_as_m
     manifest = ReleaseManifest.model_validate_json(_data(tree, "manifest.json"))
     stored = next(each for each in manifest.release_checks if each.subject == "REQ-101")
     assert stored.reading.value == "waived" and stored.credit is not RequirementCredit.measured
+    served_after = _served_req_101(project, version)
+    for served in (served_before, served_after):
+        assert (served["credit"], served.get("reason")) == ("unknown", "check.excluded")
+        assert served["evaluation"]["measured"]["value"] == 45
 
 
 def test_a_kept_build_whose_receipt_and_checks_both_leave_out_a_print_file_is_release_unplanned_entry(

@@ -65,6 +65,7 @@ __all__ = [
     "REUSE_UNBOUND",
     "ReleaseFacts",
     "Sorted",
+    "as_listed",
     "release_checks",
     "sort_pairs",
 ]
@@ -298,12 +299,23 @@ def _excluded(result: ReleaseResult) -> ReleaseResult:
     return result.model_copy(update=update)
 
 
+def as_listed(
+    flow: FlowFile | None, check: ReleaseCheckId, results: Iterable[ReleaseResult]
+) -> list[ReleaseResult]:
+    """``results`` of ``check`` as the release gate counts them under ``flow``'s ``[release]`` list: as they are when
+    the list names ``check``, else each ``unknown`` with ``check.excluded`` and no ``measured`` credit, unless it
+    fails (the module's rules). It reads nothing and writes nothing, so a reader of a saved version, such as
+    ``serve``, counts a result as the release does."""
+    if _listed(flow, check):
+        return list(results)
+    return [_excluded(each) for each in results]
+
+
 def release_checks(facts: ReleaseFacts) -> list[ReleaseResult]:
     """Every release check's results, in check order (the module's rules)."""
     found: list[ReleaseResult] = []
     for check, run in _CHECKS:
-        results = run(facts)
-        found.extend(results if _listed(facts.flow, check) else [_excluded(each) for each in results])
+        found.extend(as_listed(facts.flow, check, run(facts)))
     return found
 
 
