@@ -1,26 +1,41 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.verify.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/verify.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "version.verify arguments, provisional",
-  "description": "Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload",
+  "description": "Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: version.not_sealed on the old layout, verify.version_unknown on a v8 project",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "version": {
-      "description": "The sealed version to verify; absent verifies the latest sealed version alone, which keeps the sync call bounded (spec 011, FR-011)",
-      "$ref": "#/$defs/record.common.version"
+      "description": "The version to verify: a saved version's semver on a v8 project, or a sealed label on the old layout. Absent verifies the latest version alone, which keeps the sync call bounded (spec 011, FR-011)",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/record.common.version"
+        },
+        {
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
+        }
+      ]
+    },
+    "recompose": {
+      "description": "True composes the release's zip again from its kept build and compares it with the issued zip (design-v8.7 §5 Reproduce); absent or false re-deflates nothing. The old layout has no release and ignores it",
+      "type": "boolean"
     }
   },
   "examples": [
     {},
     {
       "version": "v4"
+    },
+    {
+      "version": "0.1.0",
+      "recompose": true
     }
   ],
   "$defs": {
@@ -28,6 +43,11 @@
       "description": "A built version label",
       "type": "string",
       "pattern": "^v[1-9][0-9]*$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
     }
   }
 }

@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
 
-MCP tools: 131 (76 planned, 49 proposed, 6 dropped). CLI commands: 41 (13 built, 15 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 131 (76 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -58,7 +58,7 @@ MCP tools: 131 (76 planned, 49 proposed, 6 dropped). CLI commands: 41 (13 built,
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 3 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 4 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
@@ -703,6 +703,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand versions` | [version-snapshots](#version-snapshots) | planned | P3 | `version.list` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 | `benchhand machine list` | [machine-profile](#machine-profile) | planned | P3 | `machine.list` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 | `benchhand machine show` | [machine-profile](#machine-profile) | planned | P3 | `machine.show` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
+| `benchhand verify` | [version-snapshots](#version-snapshots) | planned | P3 | `version.verify` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 
 ## Prototype commands
 
@@ -1463,7 +1464,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
 - MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.restore`, `write.replay`
-- CLI: `benchhand parts list`, `benchhand parts show`, `benchhand versions`
+- CLI: `benchhand parts list`, `benchhand parts show`, `benchhand versions`, `benchhand verify`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
 - Note: ADR-0023 places the sealed bundles under .benchhand/sealed/, seals versions on the main line only and refuses a version-label collision at a merge (docs/adr/0023-storage-layout.md). The prototype's sealed history stays readable where it lies under hw/. The record service writes design/ and never hw/ (spec 003, FR-002).

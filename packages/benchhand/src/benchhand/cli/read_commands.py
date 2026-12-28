@@ -44,11 +44,12 @@ V8_READ_ONLY_COMMANDS: Mapping[Words, str] = MappingProxyType(
         ("versions",): "version.list",
         ("machine", "list"): "machine.list",
         ("machine", "show"): "machine.show",
+        ("verify",): "version.verify",
     }
 )
 """The read-only commands 0.3.0 keeps on a project that ``benchhand.toml`` marks, as ``benchhand mcp`` binds one,
 and the MCP tool each runs (design-v8.7 §13, ``cli/``). A run outside a project mounts them too, and each refuses
-there with ``cli.project_required``. ``verify`` arrives with its tool's v8 body (M4.7), and ``recovered list`` is a
+there with ``cli.project_required``. ``verify`` runs ``version.verify``'s v8 body (M4.7), and ``recovered list`` is a
 command of its own (``cli.recovered``)."""
 
 RETIRED_ON_V8: frozenset[Words] = frozenset(

@@ -327,6 +327,7 @@ def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
         ("measure",),
         ("parts", "list"),
         ("parts", "show"),
+        ("verify",),
         ("versions",),
     ]
     code, out, err = _run(["parts", "list"], capsys)
@@ -811,6 +812,21 @@ def test_on_a_v8_project_a_kept_command_gives_the_mcp_tools_result(
     assert (code, command["status"]) == (debug_code, served["status"]) == (0, "ok")
     assert command["provenance"]["tool"] == tool
     assert (command["findings"], command["payload"]) == (served["findings"], served["payload"])
+
+
+def test_on_a_v8_project_verify_runs_version_verify_s_v8_body_with_its_recompose_option(
+    v8_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``benchhand verify --recompose true`` binds the project and runs ``version.verify``'s v8 body, as the MCP
+    surface does (design-v8.7 §5 Verify; M4.7): with no saved version, the same error and finding."""
+    del v8_project
+    code, out, _ = _run(["verify", "--recompose", "true", "--json"], capsys)
+    command = _envelope(out)
+    _, debug_out, _ = _run(["debug", "call", "version.verify", '{"recompose": true}', "--json"], capsys)
+    served = _envelope(debug_out)
+    assert (code, command["status"], command["provenance"]["tool"]) == (1, "error", "version.verify")
+    assert [finding["code"] for finding in command["findings"]] == ["verify.version_unknown"]
+    assert command["findings"] == served["findings"]
 
 
 def test_outside_a_project_a_v8_command_refuses_with_the_project_it_needs(

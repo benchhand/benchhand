@@ -7,6 +7,10 @@
         {},
         {
           "version": "v4"
+        },
+        {
+          "version": "0.1.0",
+          "recompose": true
         }
       ],
       "invalid": [
@@ -42,12 +46,88 @@
           "instance": {
             "version": 12345
           }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.1.0",
+            "recompose": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "recompose": true
+          }
         }
       ]
     },
     {
       "schema_id": "https://benchhand.dev/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
       "valid": [
+        {
+          "version": "0.1.0",
+          "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+          "checks": [
+            {
+              "check": "manifest",
+              "verdict": "pass"
+            },
+            {
+              "check": "machines",
+              "verdict": "pass"
+            },
+            {
+              "check": "build",
+              "verdict": "pass"
+            },
+            {
+              "check": "reuse",
+              "verdict": "pass"
+            },
+            {
+              "check": "release_tag",
+              "verdict": "pass"
+            },
+            {
+              "check": "zip",
+              "verdict": "pass"
+            },
+            {
+              "check": "entries",
+              "verdict": "pass"
+            },
+            {
+              "check": "recompose",
+              "verdict": "warn"
+            }
+          ],
+          "zip": {
+            "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+            "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+            "present": true,
+            "recomposed": "encoder_differs"
+          },
+          "untagged": [
+            "lamp-fdm-v0.1.0-0b7c41aa.zip"
+          ],
+          "findings": [
+            {
+              "code": "zip.encoder_differs",
+              "severity": "warning",
+              "subject": "0.1.0",
+              "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+              "message": "The zip composed again holds every entry its manifest lists, and its deflate bytes differ from the issued zip's.",
+              "action": "Nothing to fix: the issued zip and its entries are verified; another zlib gave other deflate bytes."
+            }
+          ]
+        },
         {
           "bundles": [
             {
@@ -96,13 +176,199 @@
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/bundles",
+          "pointer": "/findings",
           "instance": {
-            "findings": []
+            "version": "0.1.0",
+            "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+            "checks": [
+              {
+                "check": "manifest",
+                "verdict": "pass"
+              },
+              {
+                "check": "machines",
+                "verdict": "pass"
+              },
+              {
+                "check": "build",
+                "verdict": "pass"
+              },
+              {
+                "check": "reuse",
+                "verdict": "pass"
+              },
+              {
+                "check": "release_tag",
+                "verdict": "pass"
+              },
+              {
+                "check": "zip",
+                "verdict": "pass"
+              },
+              {
+                "check": "entries",
+                "verdict": "pass"
+              },
+              {
+                "check": "recompose",
+                "verdict": "warn"
+              }
+            ],
+            "zip": {
+              "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+              "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+              "present": true,
+              "recomposed": "encoder_differs"
+            },
+            "untagged": [
+              "lamp-fdm-v0.1.0-0b7c41aa.zip"
+            ]
           }
         },
         {
           "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.1.0",
+            "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+            "checks": [
+              {
+                "check": "manifest",
+                "verdict": "pass"
+              },
+              {
+                "check": "machines",
+                "verdict": "pass"
+              },
+              {
+                "check": "build",
+                "verdict": "pass"
+              },
+              {
+                "check": "reuse",
+                "verdict": "pass"
+              },
+              {
+                "check": "release_tag",
+                "verdict": "pass"
+              },
+              {
+                "check": "zip",
+                "verdict": "pass"
+              },
+              {
+                "check": "entries",
+                "verdict": "pass"
+              },
+              {
+                "check": "recompose",
+                "verdict": "warn"
+              }
+            ],
+            "zip": {
+              "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+              "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+              "present": true,
+              "recomposed": "encoder_differs"
+            },
+            "untagged": [
+              "lamp-fdm-v0.1.0-0b7c41aa.zip"
+            ],
+            "findings": [
+              {
+                "code": "zip.encoder_differs",
+                "severity": "warning",
+                "subject": "0.1.0",
+                "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+                "message": "The zip composed again holds every entry its manifest lists, and its deflate bytes differ from the issued zip's.",
+                "action": "Nothing to fix: the issued zip and its entries are verified; another zlib gave other deflate bytes."
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+            "checks": [
+              {
+                "check": "manifest",
+                "verdict": "pass"
+              },
+              {
+                "check": "machines",
+                "verdict": "pass"
+              },
+              {
+                "check": "build",
+                "verdict": "pass"
+              },
+              {
+                "check": "reuse",
+                "verdict": "pass"
+              },
+              {
+                "check": "release_tag",
+                "verdict": "pass"
+              },
+              {
+                "check": "zip",
+                "verdict": "pass"
+              },
+              {
+                "check": "entries",
+                "verdict": "pass"
+              },
+              {
+                "check": "recompose",
+                "verdict": "warn"
+              }
+            ],
+            "zip": {
+              "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+              "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+              "present": true,
+              "recomposed": "encoder_differs"
+            },
+            "untagged": [
+              "lamp-fdm-v0.1.0-0b7c41aa.zip"
+            ],
+            "findings": [
+              {
+                "code": "zip.encoder_differs",
+                "severity": "warning",
+                "subject": "0.1.0",
+                "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+                "message": "The zip composed again holds every entry its manifest lists, and its deflate bytes differ from the issued zip's.",
+                "action": "Nothing to fix: the issued zip and its entries are verified; another zlib gave other deflate bytes."
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/findings",
+          "instance": {
+            "bundles": [
+              {
+                "path": ".benchhand/sealed/versions/v4",
+                "verdict": "pass"
+              },
+              {
+                "path": ".benchhand/sealed/checks/v4/LMP-0001",
+                "verdict": "pass"
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -121,7 +387,7 @@
           }
         },
         {
-          "example": 0,
+          "example": 1,
           "mutation": "wrong-type",
           "pointer": "/bundles",
           "instance": {
@@ -132,32 +398,24 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "remove-property",
-          "pointer": "/bundles",
+          "pointer": "/findings",
           "instance": {
-            "findings": [
+            "bundles": [
               {
-                "code": "version.file_changed",
-                "severity": "error",
-                "subject": ".benchhand/sealed/versions/v4",
-                "path": ".benchhand/sealed/versions/v4/build/metrics.json",
-                "message": "build/metrics.json changed after it was sealed.",
-                "action": "Restore the bundle from a copy or a Git checkout."
+                "path": ".benchhand/sealed/versions/v4",
+                "verdict": "fail"
               },
               {
-                "code": "version.bytes_absent",
-                "severity": "info",
-                "subject": ".benchhand/sealed/versions/v5",
-                "path": ".benchhand/sealed/versions/v5/build/arm.step",
-                "message": "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
-                "action": "Fetch the binaries, or build the version again."
+                "path": ".benchhand/sealed/versions/v5",
+                "verdict": "not_assessed"
               }
             ]
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -193,7 +451,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/bundles",
           "instance": {

@@ -34,6 +34,7 @@ from typing import Any
 
 import pygit2
 from benchhand_contracts.models.store.release_tag_schema import ReleaseTagMessage
+from benchhand_contracts.validation import violations
 
 from benchhand_core.env.probe import ProbeLimits
 from benchhand_core.middleware.digest import canonical_json
@@ -64,6 +65,7 @@ __all__ = [
 ]
 
 TAG_FORMAT = "benchhand.release-tag/1"
+_TAG_SCHEMA = "https://benchhand.dev/contracts/store/release-tag.schema.json"
 SIGN_LIMITS = ProbeLimits(timeout_s=120.0, max_output_bytes=64 * 1024)
 """``git tag -s``: 120 s, because gpg may ask for a passphrase, and 64 KiB of output (design-v8.7 §12)."""
 CONFIG_LIMITS = ProbeLimits(timeout_s=5.0, max_output_bytes=64 * 1024)
@@ -103,13 +105,16 @@ def tag_message(approval: dict[str, Any], zip_name: str, zip_sha256: str) -> byt
 
 def held_message(repo: pygit2.Repository, ref: str, build: pygit2.Oid | None = None) -> dict[str, Any] | None:
     """The message document of the release tag ``ref`` when it is a tag object, within :data:`MESSAGE_CAP`, whose
-    first line is a ``ReleaseTagMessage`` (and which targets ``build`` when given), else None. A signature after
-    that line is left out."""
+    first line is a ``ReleaseTagMessage`` (and which targets ``build`` when given), else None. The document is held
+    to its published schema before the model reads it, so a value the model would coerce, such as a quoted size,
+    isn't one. A signature after that line is left out."""
     first = _first_line(repo, ref, build)
     if first is None:
         return None
     try:
         document = json.loads(first)
+        if violations(_TAG_SCHEMA, document):
+            return None
         ReleaseTagMessage.model_validate(document)
     except ValueError:
         return None
