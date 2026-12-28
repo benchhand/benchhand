@@ -32,7 +32,7 @@ from benchhand_core.process.sheet import unfold as flat
 from benchhand_core.process.sheet.materials import BUILTIN_MATERIALS
 from benchhand_core.process.sheet.unfold import KChoice
 
-__all__ = ["CUT_MISSING", "SheetPlugin", "bends_role", "cut_roles", "dxf_role", "held"]
+__all__ = ["CHECKS", "CUT_MISSING", "SheetPlugin", "bends_role", "cut_roles", "dxf_role", "held"]
 
 CUT_MISSING = "unfold.cut_missing"
 
@@ -45,6 +45,8 @@ _CHECKS = (
     (checks.BEND_SEQUENCE, checks.bend_sequence),
     (checks.OTHER_RULES, checks.other_rules),
 )
+CHECKS = tuple(name for name, _ in _CHECKS)
+"""The sheet plugin's checks, each judged from the part's unfold of its verified STEP."""
 
 
 def _typed[T](found: BaseModel | None, model: type[T]) -> T | None:
@@ -137,7 +139,8 @@ class SheetPlugin:
         probed = probe.output if probe is not None else None
         choice = None if probed is None else self._choice(part, machine, probed["thickness"])
         if unfolded is not None and probed is not None and choice is not None:
-            unfolded = flat.judged(unfolded, probed, choice)
+            asked = flat.material_name(part) if _typed(material, SheetMaterial) is not None else None
+            unfolded = flat.judged(unfolded, probed, choice, asked)
         return checks.Inputs(
             part,
             _typed(material, SheetMaterial),

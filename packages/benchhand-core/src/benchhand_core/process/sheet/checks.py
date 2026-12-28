@@ -513,7 +513,8 @@ def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     """The tonnage against the press brake's capacity, None when another step already says why it isn't judged (no
     press brake, a fault or a rule not run that flatmat names, a V that isn't the die's) or when no bend is the press
     brake's. Unknown naming ``max_force_kn`` when the press brake states no capacity, whatever flatmat lists, and
-    unknown when a press-brake bend has no force; else a pass to show beside the other steps."""
+    unknown when a press-brake bend has no force; a fail when a press-brake bend's force is over the capacity, which
+    flatmat's silence doesn't excuse; else a pass to show beside the other steps."""
     machine = i.machine
     judged = {each["code"] for each in (*block["findings"], *block["notRun"])}
     if machine is None or "DFM_TONNAGE" in judged:
@@ -533,7 +534,16 @@ def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     forces = [each["forceKn"] for each in block["bends"] if each["id"] in brake]
     if not forces:
         return None
-    message = f"the largest bend force is {max(forces):g} kN of the press brake's {machine.max_force_kn:g} kN"
+    largest = max(forces)
+    if (
+        largest > machine.max_force_kn + _V_TOLERANCE
+    ):  # the forces are rounded to 6 decimal places on the wire
+        message = (
+            f"the largest bend force of {pn} is {largest:g} kN, over the press brake's {machine.max_force_kn:g} kN, "
+            "though flatmat lists no DFM_TONNAGE"
+        )
+        return Step(CheckResultStatus.fail, message, CheckResultBasis.machine)
+    message = f"the largest bend force is {largest:g} kN of the press brake's {machine.max_force_kn:g} kN"
     return ok(message, CheckResultBasis.machine)
 
 

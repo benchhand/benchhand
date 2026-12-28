@@ -189,10 +189,12 @@ def final(measured: PartMeasurements) -> Unfold | None:
     return read(measured, UNFOLD)
 
 
-def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice) -> Unfold:
+def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice, material: str | None) -> Unfold:
     """``unfolded``, the second round's, marked ``inconsistent`` when it contradicts the ``probe`` output the K was
     chosen by: a thickness that keys to another step of the bend table than the probe's, bends that aren't the
-    probe's, or a bend developed with another K than the one ``choice`` asked for."""
+    probe's, or a bend developed with another K than the one ``choice`` asked for; or when it contradicts the request:
+    a check block judged by another material than the ``material`` it named, or one it wasn't asked for when it named
+    none."""
     output = unfolded.output
     if output is None or unfolded.inconsistent is not None:
         return unfolded
@@ -200,8 +202,28 @@ def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice) -> Unfol
         _thickness_differs(output["thickness"], probe["thickness"])
         or _bends_differ(output["bends"], probe["bends"])
         or _k_differs(output, choice.row)
+        or _material_differs(output, material)
     )
     return unfolded if why is None else replace(unfolded, inconsistent=why)
+
+
+def material_name(part: Part) -> str:
+    """The material name the check block names for ``part``: its record's ``material``, ``sheet`` when it names
+    none, cut to the contract's 64 characters."""
+    return (part.file.material or "sheet")[:64]
+
+
+def _material_differs(output: Mapping[str, Any], material: str | None) -> str | None:
+    """Why the output's check block isn't the one asked for by ``material``, the name the request's block gave, None
+    when no block was asked: a block judged by another material, or one given unasked. None when it is."""
+    block = output.get("check")
+    if not isinstance(block, Mapping):
+        return None
+    if material is None:
+        return f"the unfold's check block judges by {block['material']}, but the request asked for no check"
+    if block["material"] != material:
+        return f"the unfold's check block judges by {block['material']}, not the {material} the request named"
+    return None
 
 
 def _identity(bend: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -340,7 +362,7 @@ def _check(
 ) -> dict[str, Any]:
     check: dict[str, Any] = {
         "material": {
-            "name": (part.file.material or "sheet")[:64],
+            "name": material_name(part),
             "rmMpa": material.rm_mpa,
             "airRadiusPct": AIR_RADIUS_PCT,
             "minROverT": material.min_r_over_t,

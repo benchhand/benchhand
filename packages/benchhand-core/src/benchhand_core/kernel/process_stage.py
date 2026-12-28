@@ -53,7 +53,10 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published create-only, its sha256 and size kept
   as the print files' are. The build publishes it after the static analysis, which the suggestion reads.
 - **Cut files.** The sheet plugin's two rounds of ``cad-app/unfold`` (:mod:`~benchhand_core.process.sheet.unfold`) go
-  to ``sheet-flatmat``, each in a new folder ``process/<pn>/<n>/``, over the part's verified STEP, with the DXF
+  to ``sheet-flatmat``, each in a new folder ``process/<pn>/<n>/``, over the build's own copy of the part's verified
+  STEP, ``process/<pn>/<pn>.step``, outside every provider's folder: the STEP its kernel wrote, read once within
+  ``sheet-flatmat``'s cap and published create-only only when its sha256 is the verified one, else
+  ``build.process_unrun`` and no unfold is sent. The DXF is
   written there as ``<pn>.dxf``. The plugin's measurement is the hook's result as it reads it: its coverage and its
   output, which the host checked (:mod:`~benchhand_core.providers.unfold`). A request the host didn't send for an
   outdated provider is ``unknown`` with ``sheet.provider_outdated``, so the plugin says so; any other call that gave
@@ -127,6 +130,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import FAIL, PASS, UNKNOWN, HookOutcome, failed
 from benchhand_core.providers.unfold import PROVIDER_OUTDATED
 from benchhand_core.record.finding import error, warning
+from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "PRINT_KERNEL",
@@ -159,6 +163,8 @@ _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"}
 _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
 _EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
 _MESSAGE_MAX = 4000
+_UNFOLD_STEP_MAX = 256 * 1024**2
+"""The most bytes of a STEP copied for an unfold: ``sheet-flatmat``'s own cap on the STEP it reads."""
 PRINT_KERNEL = KernelName.build123d
 """The kernel whose provider exports and reads back the print files: the only environment with lib3mf and trimesh."""
 
@@ -521,6 +527,8 @@ class _Stage:
     """Each measurement the kernel gave, by part number, with the request it answered, as its entry stores it."""
     dxfs: dict[tuple[str, str], bytes] = field(default_factory=dict)
     """The verified DXF of each passing unfold, by part number and the measurement's key."""
+    copies: dict[str, Path | Finding] = field(default_factory=dict)
+    """The build's copy of each sheet part's verified STEP its unfolds read, or why there is none, by part number."""
 
     def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
         found: dict[str, Any] = {}
@@ -569,18 +577,32 @@ class _Stage:
         return data
 
     def _unfolded(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding:
-        """One ``cad-app/unfold`` request on ``sheet-flatmat`` of the part's verified STEP, with its DXF written in a
-        new folder: the result as the sheet plugin reads it, with the DXF kept from a pass, or why there is none."""
+        """One ``cad-app/unfold`` request on ``sheet-flatmat`` of the build's own copy of the part's verified STEP,
+        with its DXF written in a new folder: the result as the sheet plugin reads it, with the DXF kept from a pass,
+        or why there is none."""
+        step = self._step_copy(pn)
+        if isinstance(step, Finding):
+            return step
         folder = self._folder(pn)
         if isinstance(folder, Finding):
             return folder
-        _, files = self.given.geometry[pn]
-        asked = {**request.arguments, "step": str(files.step), _DXF: str(folder / f"{pn}.dxf")}
+        asked = {**request.arguments, "step": str(step), _DXF: str(folder / f"{pn}.dxf")}
         outcome = self.kernel.request(SHEET_PROVIDER, folder, asked, _UNFOLD_HOOK)
         found, dxf = _unfold_result(pn, request.key, outcome)
         if dxf is not None:
             self.dxfs[(pn, request.key)] = dxf
         return found
+
+    def _step_copy(self, pn: str) -> Path | Finding:
+        """The build's copy of the part's verified STEP that each of its unfolds reads, ``process/<pn>/<pn>.step``,
+        outside every provider's folder: the STEP its kernel wrote, read once within :data:`_UNFOLD_STEP_MAX`
+        and published create-only only when its sha256 is the verified one, so no unfold reads other bytes. Made
+        once for the part; why there is none, for every round, when the read or the digest doesn't hold."""
+        made = self.copies.get(pn)
+        if made is None:
+            made = _verified_copy(self.job, pn, self.given.geometry[pn][1])
+            self.copies[pn] = made
+        return made
 
     def _folder(self, pn: str) -> Path | Finding:
         """A new folder for the next request of ``pn``: ``process/<pn>/<n>/``."""
@@ -695,6 +717,25 @@ class _Stage:
 def _unrun(pn: str, why: str) -> Finding:
     message = f"{why}, so the plugin's checks that need it read unknown"
     return error(PROCESS_UNRUN, PROCESS_OUT, message[:_MESSAGE_MAX], subject=pn)
+
+
+def _verified_copy(job: Job, pn: str, files: PartFiles) -> Path | Finding:
+    """``process/<pn>/<pn>.step``, published create-only from one bounded read of ``files.step`` whose sha256 is
+    ``files.step_sha256``; ``build.process_unrun`` when the read fails or its bytes aren't the verified STEP, and
+    the refusal of the publish."""
+    try:
+        data = read_regular(files.step, _UNFOLD_STEP_MAX)
+    except OSError as refused:
+        return _unrun(pn, f"the verified STEP of {pn} can't be read for its unfold: {refused}")
+    if hashlib.sha256(data).hexdigest() != files.step_sha256:
+        return _unrun(
+            pn, f"{files.step.name} isn't the verified STEP its kernel gave any more, so it isn't unfolded"
+        )
+    role = f"{PROCESS_OUT}/{pn}/{pn}.step"
+    try:
+        return publish_in_job(job, role, data)
+    except FileExistsError:
+        return _unrun(pn, f"{role} already holds an entry, so the STEP isn't copied there to be unfolded")
 
 
 def _unfold_result(

@@ -7,7 +7,7 @@
 The kernel is :class:`SheetFake`, the FDM tests' :class:`~kernel.test_build_process.ProcessFake` with
 ``sheet-flatmat``'s ``cad-app/unfold``: it answers each of the plugin's two rounds with the real provider's recorded
 reply for BRK-0001 on the fixture's press brake (``process/sheet_unfolds.json``, case ``bracket-fixture-brake``), only
-for the request the plugin made, and writes the DXF at the destination the request names. Each test reads back what
+for the request the plugin made, and writes the DXF at the destination the request names; it reads the STEP each request names, as the provider does. Each test reads back what
 the build wrote into the job directory: ``checks.json``, the cut files and ``receipt.json``."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -64,10 +64,11 @@ def _dxf_of(round_: str) -> bytes:
 class SheetFake(ProcessFake):
     """:class:`ProcessFake` with ``sheet-flatmat``'s ``cad-app/unfold``, answering each round with its recorded reply.
     ``unfold`` may replace the second round's outcome, and ``at_unfold`` runs on the job directory as the second
-    round returns."""
+    round returns. ``read`` holds the bytes of the STEP each round named, as it read them."""
 
     unfold: Callable[[], HookOutcome | ProviderFailure] | None = None
     at_unfold: Callable[[Path], None] | None = None
+    read: list[bytes] = field(default_factory=list)
 
     def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> Any:
         if hook != "cad-app/unfold":
@@ -75,6 +76,7 @@ class SheetFake(ProcessFake):
         asked = json.loads(json.dumps(stage))
         self.requests.append((name, out_dir, asked, hook))
         assert name == FLATMAT
+        self.read.append(Path(asked["step"]).read_bytes())
         found = recorded()
         given = {key: value for key, value in asked.items() if key not in {"step", "dxf"}}
         probe = given == found["probes"][f"{PN}.step"]["input"]
@@ -134,8 +136,8 @@ def test_a_sheet_part_is_unfolded_twice_by_sheet_flatmat_over_its_verified_step(
     bracket: tuple[World, str, pygit2.Oid],
 ) -> None:
     """Both rounds of the sheet plugin go to ``sheet-flatmat``'s ``cad-app/unfold``, each in its own new folder
-    ``process/BRK-0001/<n>/``, over the STEP the kernel verified, with the DXF written there; no kernel hook sees the
-    sheet part."""
+    ``process/BRK-0001/<n>/``, with the DXF written there, over the build's own copy of the STEP the kernel verified,
+    ``process/BRK-0001/BRK-0001.step``, outside both folders; no kernel hook sees the sheet part."""
     project, version, _ = bracket
     kernel = SheetFake()
 
@@ -149,11 +151,36 @@ def test_a_sheet_part_is_unfolded_twice_by_sheet_flatmat_over_its_verified_step(
         (FLATMAT, f"process/{PN}/1"),
         (FLATMAT, f"process/{PN}/2"),
     ]
-    step = job / "kernel" / "cadquery" / "parts" / PN / "part.step"
+    copy = job / "process" / PN / f"{PN}.step"
     assert {
         (asked["step"], Path(asked["dxf"]).relative_to(out_dir).as_posix()) for _, out_dir, asked in unfolds
-    } == {(str(step), f"{PN}.dxf")}
+    } == {(str(copy), f"{PN}.dxf")}
+    verified = (job / "step" / f"{PN}.step").read_bytes()
+    assert kernel.read == [verified, verified]
     assert [hook for _, _, _, hook in kernel.requests if hook != "cad-app/unfold"] == []
+
+
+def _foreign_step(job: Path) -> None:
+    (job / "kernel" / "cadquery" / "parts" / PN / "part.step").write_bytes(FOREIGN)
+
+
+def test_a_step_that_isn_t_the_verified_bytes_is_never_unfolded(
+    bracket: tuple[World, str, pygit2.Oid],
+) -> None:
+    """The STEP BRK-0001's kernel wrote is replaced once the kernel's reply is verified, before either unfold. The
+    build's one read of it for its copy finds a sha256 that isn't the verified one, so no unfold reads those bytes:
+    neither cut file is written and no sheet check passes, saying why with ``build.process_unrun``."""
+    project, version, _ = bracket
+    kernel = SheetFake(at_parts=_foreign_step)
+
+    done = _built(project, version, kernel)
+
+    assert FOREIGN not in kernel.read
+    assert not (done.job.folder / DXF).exists()
+    assert not (done.job.folder / BENDS).exists()
+    assert {DXF, BENDS} <= set(_missing(done))
+    assert {status for status, _ in _sheet(done).values()} == {"unknown"}
+    assert "build.process_unrun" in {each.code for each in done.findings}
 
 
 def test_a_sheet_bracket_build_writes_its_cut_files_and_judges_its_sheet_checks(
@@ -226,19 +253,34 @@ def test_a_cut_file_counts_only_as_the_bytes_this_build_published(
     assert _sheet(done) == {**SHEET_CHECKS, ("sheet.unfold", PN): ("unknown", "unfold.cut_missing")}
 
 
-def test_a_cut_file_removed_before_the_receipt_withdraws_the_unfold_pass(
-    bracket: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+WITHDRAWN = ("unknown", "build.output_changed")
+
+
+@pytest.mark.parametrize(
+    ("role", "withdrawn"),
+    [
+        pytest.param(BENDS, {("sheet.unfold", PN): WITHDRAWN}, id="bend table"),
+        pytest.param(f"step/{PN}.step", dict.fromkeys(SHEET_CHECKS, WITHDRAWN), id="step"),
+    ],
+)
+def test_a_file_removed_before_the_receipt_withdraws_the_sheet_results_judged_from_it(
+    bracket: tuple[World, str, pygit2.Oid],
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    withdrawn: dict[tuple[str, str], tuple[str, str]],
 ) -> None:
-    """Just after the build writes ``checks.json``, ``cut/BRK-0001.bends.json`` is removed. The build publishes no
-    receipt, and ``sheet.unfold`` reads ``unknown`` with ``build.output_changed`` in both ``checks.json`` and the
-    build's own checks, never the pass it judged over the first bytes."""
+    """Just after the build writes ``checks.json``, a file of BRK-0001 is removed, and the build publishes no
+    receipt. With ``cut/BRK-0001.bends.json`` gone, ``sheet.unfold`` reads ``unknown`` with ``build.output_changed``
+    and the checks judged from the unfold's figures keep their results; with ``step/BRK-0001.step`` gone, every
+    sheet result does, as each was judged from its unfold. Both ``checks.json`` and the build's own checks say so,
+    never the passes judged over the first bytes."""
     project, version, _ = bracket
     publish = build_job.publish_in_job
 
     def then_remove(job: Any, relative: str, data: bytes) -> Any:
         published = publish(job, relative, data)
         if relative == build_job.CHECKS_FILE:
-            (job.folder / BENDS).unlink()
+            (job.folder / role).unlink()
         return published
 
     monkeypatch.setattr(build_job, "publish_in_job", then_remove)
@@ -249,7 +291,7 @@ def test_a_cut_file_removed_before_the_receipt_withdraws_the_unfold_pass(
     assert not (done.job.folder / "receipt.json").exists()
     checks = {(each.check, each.subject): (each.status.value, each.reason) for each in done.checks}
     for found in (_sheet(done), checks):
-        assert found[("sheet.unfold", PN)] == ("unknown", "build.output_changed")
+        assert {key: found[key] for key in SHEET_CHECKS} == {**SHEET_CHECKS, **withdrawn}
 
 
 def _outdated() -> ProviderFailure:
