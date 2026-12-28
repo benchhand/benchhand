@@ -16,6 +16,7 @@ from pathlib import Path
 
 import benchhand_core
 import pytest
+from benchhand_core.freecad import workspace
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS, read_lock
 from benchhand_core.freecad.workspace import (
     CALCULIX_MEMBERS,
@@ -533,6 +534,23 @@ def test_an_empty_wheel_listed_with_its_sha256_is_refused(tmp_path: Path) -> Non
     lines = [f"{sha(path.read_bytes())}  {path.name}\n" for path in sorted((tmp_path / "house").glob("*.*"))]
     (tmp_path / "house" / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
     with pytest.raises(EnvironmentBuildFailure, match=f"its {sdk.name} is empty"):
+        from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
+
+
+def test_a_wheel_over_the_read_cap_is_refused_and_one_at_the_cap_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wheel's sha256 is read in chunks and at most ``WHEEL_CAP`` bytes of it, so a huge file in a wheelhouse
+    can't stall a preflight or a launch: one byte over is refused, one at the cap is hashed."""
+    digests = wheelhouse(tmp_path / "house")
+    largest = max((tmp_path / "house").glob("*.whl"), key=lambda path: len(path.read_bytes()))
+    size = len(largest.read_bytes())
+    monkeypatch.setattr(workspace, "_WHEEL_CHUNK", 7)
+    monkeypatch.setattr(workspace, "WHEEL_CAP", size)
+    filled = from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
+    assert all(f"--hash=sha256:{digest}" in filled for name, digest in digests.items() if name in filled)
+    monkeypatch.setattr(workspace, "WHEEL_CAP", size - 1)
+    with pytest.raises(EnvironmentBuildFailure, match=f"its {largest.name} is over {size - 1} bytes"):
         from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
 
 

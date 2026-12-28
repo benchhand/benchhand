@@ -628,7 +628,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the

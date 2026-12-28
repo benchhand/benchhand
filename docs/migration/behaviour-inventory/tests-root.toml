@@ -37,6 +37,12 @@ bead = "bhn-gp6tx.16"
 reason = "new v8 test module: the M2 gate's rc.6 acceptance, benchhand mcp from installed wheels saving a copy of lamp-fdm twice, diffing, restoring, approving and retitling decisions, and replaying a killed restore both ways"
 
 [[module]]
+path = "tests/test_acceptance_rc9.py"
+disposition = "keep"
+bead = "bhn-ni4ib.27"
+reason = "new v8 test module: the M3 gate's rc.9 acceptance, benchhand mcp from the release tooling's installed wheels building a saved copy of lamp-fdm-fea as a job three times, its receipt, checks, print readback, joint sweep and static analysis, with the part cache reusing its parts and missing an edited one"
+
+[[module]]
 path = "tests/test_acceptance_document.py"
 disposition = "keep"
 bead = "M4.18"
@@ -411,6 +417,12 @@ path = "tests/test_gate_m2.py"
 disposition = "keep"
 bead = "bhn-gp6tx.16"
 reason = "new v8 test module: the M2 gate's owner scenario, rc.6's flow from installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
+path = "tests/test_gate_m3.py"
+disposition = "keep"
+bead = "bhn-ni4ib.27"
+reason = "new v8 test module: the M3 gate's owner scenario, rc.9's build flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
 
 [[module]]
 path = "tests/test_hold_cost.py"

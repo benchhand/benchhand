@@ -16,6 +16,8 @@ A check whose implementation is deferred to a later bead is still expected, so i
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
 §2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids,
 ``fea.strength`` and ``fea.stiffness`` for each load case of a made part (two pairs per case, on ``<PN>/<case>``),
+and, when no made part declares a load case, each one a list names on :data:`PROJECT`, declared inapplicable with
+``fea.no_load_case``, as there is nothing to analyse,
 ``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
 build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
@@ -49,6 +51,7 @@ from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 __all__ = [
     "CORE",
     "DEFERRED",
+    "FEA_NO_LOAD_CASE",
     "JOINT_FIXED",
     "OUTPUTS_PRESENT",
     "PROJECT",
@@ -74,6 +77,10 @@ PROJECT = "project"
 OUTPUTS_PRESENT = "outputs_present"
 # The reason the registry declares ``joint_sweep`` inapplicable to a fixed joint: it has no travel to sweep (C-23).
 JOINT_FIXED = "joint.fixed"
+# The reason the registry declares ``fea.strength`` and ``fea.stiffness`` inapplicable to the project when a list
+# names them and no made part declares a ``[[load_case]]``: FEA is per load case, so there is nothing to analyse
+# (design-v8.7 §2 Expected set, §6 Static analysis).
+FEA_NO_LOAD_CASE = "fea.no_load_case"
 # The two sides of a swept joint's ``nominal``, in the order the kernel gives them.
 SWEEP_SIDES = ("low", "high")
 
@@ -262,6 +269,12 @@ def _load_case_subjects(record: Record) -> list[str]:
     ]
 
 
+def _fea_inapplicable(record: Record, subject: str) -> str | None:
+    """FEA is per load case, so the pair a list adds on PROJECT, which stands only when no made part declares one,
+    has nothing to analyse. A load case's ``<PN>/<case>`` holds a slash, so it is never PROJECT."""
+    return FEA_NO_LOAD_CASE if subject == PROJECT else None
+
+
 def _hold_subjects(record: Record) -> list[str]:
     """``<case>/<joint>`` for each held joint of each motion case, in the record's order. A case id given twice gives
     its subjects twice, which the expected set marks ambiguous."""
@@ -296,8 +309,8 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("mount", subjects=_mount_subjects),
     Deferred("drawing.sheet", applies=_made_part_with("drawing")),
     Deferred("drawing.limit_source"),
-    Deferred("fea.strength", subjects=_load_case_subjects),
-    Deferred("fea.stiffness", subjects=_load_case_subjects),
+    Deferred("fea.strength", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
+    Deferred("fea.stiffness", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("motion.hold", subjects=_hold_subjects),
     Deferred("cad.document", applies=_every_build),
     Deferred("save_checks", _RELEASE, _every_build),

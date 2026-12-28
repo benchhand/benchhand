@@ -16,12 +16,11 @@ that part's `title`: gate-test's parts are STEP parts with no parameters."""
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import pytest
 from _rc_m2 import check_m2, copied, first_edit, run_m2
-from _rc_mcp import gate_record, installed_contracts, v8_view
+from _rc_mcp import gate_record, installed_contracts, record_digests, v8_view
 from _rc_wheels import UV, install_wheels
 
 pytestmark = [pytest.mark.m2_gate]
@@ -34,21 +33,12 @@ def test_the_installed_server_saves_twice_diffs_restores_and_replays_a_copy_of_t
     record = gate_record()
     assert UV is not None, "the M2 gate installs the wheels with uv"
     venv = install_wheels(tmp_path)
-    before = _digests(record)
+    before = record_digests(record)
     project = copied(record, tmp_path / "gate-test")
     edit = first_edit(project)
 
     run = run_m2(venv, tmp_path, project, edit)
 
     check_m2(run, project)
-    assert _digests(record) == before, "the flow changed the gate-test record it copied"
+    assert record_digests(record) == before, "the flow changed the gate-test record it copied"
     assert [tool["name"] for tool in run.tools] == v8_view(installed_contracts(venv))
-
-
-def _digests(record: Path) -> dict[str, str]:
-    """The sha256 of every file of `record`, followed through any link, by its path."""
-    return {
-        path.relative_to(record).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(record.rglob("*"))
-        if path.is_file()
-    }

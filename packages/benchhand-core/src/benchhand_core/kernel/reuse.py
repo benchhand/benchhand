@@ -140,6 +140,7 @@ __all__ = [
     "SOURCE_CHANGED",
     "STORE_CONFLICT",
     "STORE_FAILED",
+    "Placement",
     "PartReuse",
     "Reused",
     "analysis_unpinned",
@@ -150,11 +151,12 @@ __all__ = [
     "launch_mismatch",
     "model_unselected",
     "part_reuse",
-    "place",
+    "placement",
     "plugin_roles",
     "print_exporter",
     "process_unpinned",
     "producer_of",
+    "publish",
     "reused_paths",
     "source_changed",
     "stored",
@@ -518,11 +520,21 @@ def _destination(job: Job, named: Mapping[str, Any], role: str) -> str | None:
     return None if destination is None else Path(destination).relative_to(job.folder).as_posix()
 
 
-def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reused | Finding | None:
-    """Publish the entry ``hit`` of ``request``'s part at the destinations its request names below ``out_dir``,
-    and each file of its plugin's roles at that role in the job directory: exactly the bytes the lookup hashed,
-    each create-only. None when the request names no destination for a kernel role of the entry, so the part is
-    built instead; the finding of a write the job's folder refused."""
+@dataclass(frozen=True)
+class Placement:
+    """Where each file of a part-cache hit goes below the job directory, by role, with the bytes its lookup hashed:
+    planned before the part's kernel stage is sent and published once it has run (:func:`publish`), since the host
+    refuses a stage whose outDir holds a file its result doesn't list (M3.R, bead bhn-ni4ib.27)."""
+
+    pn: str
+    key: str
+    rows: tuple[tuple[str, str, bytes], ...]
+
+
+def placement(job: Job, request: KernelPartRequest, hit: Hit) -> Placement | None:
+    """Where the entry ``hit`` of ``request``'s part goes: each kernel role at the destination its request names,
+    and each file of its plugin's roles at that role in the job directory. None when the request names no
+    destination for a kernel role of the entry, so the part is built instead."""
     named = request.outputs.model_dump(by_alias=True)
     rows: list[tuple[str, bytes]] = [(row.role, data) for row, data in hit.outputs]
     rows.append((RECORD_ROLE, hit.measurements))
@@ -532,22 +544,26 @@ def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reus
         if relative is None:
             return None
         planned.append((role, relative, data))
+    return Placement(request.pn, hit.entry.key, tuple(planned))
+
+
+def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
+    """Publish the files of ``placed`` below the job directory, those of a kernel role below ``out_dir``: exactly the
+    bytes the lookup hashed, each create-only. The finding of a write the job's folder refused."""
     files: dict[str, VerifiedArtifact] = {}
     paths: dict[str, str] = {}
-    for role, relative, data in planned:
+    for role, relative, data in placed.rows:
         try:
             published = publish_in_job(job, relative, data)
         except FileExistsError:
-            message = (
-                f"{relative} already holds a file, so {request.pn}'s reused output isn't written over it"
-            )
-            return error("build.path_refused", relative, message, subject=request.pn)
+            message = f"{relative} already holds a file, so {placed.pn}'s reused output isn't written over it"
+            return error("build.path_refused", relative, message, subject=placed.pn)
         if isinstance(published, Finding):
             return published
         name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
-    return Reused(hit.entry.key, files, paths)
+    return Reused(placed.key, files, paths)
 
 
 def source_changed(

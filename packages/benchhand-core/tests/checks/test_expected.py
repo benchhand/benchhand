@@ -12,6 +12,7 @@ from __future__ import annotations
 from benchhand_contracts.models.project.assembly_schema import ProjectJointType, ProjectMount
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
+from benchhand_core.checks.matching import match
 from benchhand_core.project.load import PART, judge
 from checks_support import EXAMPLE_BUILD, build_list, fdm_registry, flow, lamp_flow, lamp_record
 from pydantic import ConfigDict
@@ -117,14 +118,13 @@ def test_an_entry_that_names_no_registry_check_adds_no_pair() -> None:
 
 
 def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_each_sweep_side() -> None:
+    """lamp-fdm has no load case, so its listed ``fea.*`` pairs are declared inapplicable, not ``not_built``."""
     expected = expected_set(fdm_registry(), lamp_record(), lamp_flow())
     deferred = sorted(pair.key for pair in expected.pairs if pair.gap == "not_built")
     on_project = (
         "features_present",
         "no_interference",
         "drawing.sheet",
-        "fea.strength",
-        "fea.stiffness",
         "cad.document",
         "save_checks",
         "build_checks",
@@ -297,7 +297,7 @@ def test_the_fea_beam_fixture_s_load_case_makes_strength_and_stiffness_expected_
 
 def test_the_lamp_s_load_case_makes_strength_and_stiffness_expected_on_the_base_plate_alone() -> None:
     """lamp-fdm-fea's one load case of LMP-0001 gives the two pairs on ``LMP-0001/head`` (M3.18). lamp-fdm has no load
-    case: its flow list's ``fea.*`` names the two on the project alone, as it did, so M4.5 and M4.6 don't change."""
+    case: its flow list's ``fea.*`` names the two on the project alone, declared inapplicable with ``fea.no_load_case``."""
     record = lamp_record(LAMP_FDM_FEA)
     assert {pn: [each.id for each in part.load_case or []] for pn, part in record.parts.items()} == {
         "LMP-0001": ["head"],
@@ -348,15 +348,31 @@ def test_a_part_the_build_doesn_t_make_expects_no_fea_pair_for_its_load_case() -
     assert fea(expected) == []
 
 
-def test_a_list_naming_fea_on_a_record_with_no_load_case_expects_each_once_on_the_project() -> None:
+def test_a_list_naming_fea_on_a_record_with_no_load_case_declares_each_inapplicable_on_the_project() -> None:
+    """FEA is per load case (design-v8.7 §2, §6), so a project none of whose made parts declares one has nothing to
+    analyse: the pair a list adds is declared inapplicable with ``fea.no_load_case``, never dispatched, and reads
+    ``not_applicable``, also in a build that ran FEA, never ``check.not_run``. Unlisted, it has no pair at all."""
     lamp = lamp_record()
 
     expected = expected_set(fdm_registry(), lamp, build_list("fea.*"))
 
-    assert [(pair.key, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")] == [
-        (("fea.strength", "project"), "not_built"),
-        (("fea.stiffness", "project"), "not_built"),
+    assert [
+        (pair.key, pair.inapplicable, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")
+    ] == [
+        (("fea.strength", "project"), "fea.no_load_case", None),
+        (("fea.stiffness", "project"), "fea.no_load_case", None),
     ]
+    assert fea(ExpectedSet(expected.to_dispatch)) == []
+    ran = expected.built("fea.strength").built("fea.stiffness")
+    assert [
+        (each.check, each.status.value, each.reason)
+        for each in match(ran, []).results
+        if each.check.startswith("fea.")
+    ] == [
+        ("fea.strength", "not_applicable", "fea.no_load_case"),
+        ("fea.stiffness", "not_applicable", "fea.no_load_case"),
+    ]
+    assert fea(expected_set(fdm_registry(), lamp, build_list())) == []
 
 
 def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_fea_pair() -> None:

@@ -406,6 +406,29 @@ class ProviderHost:
                 f"{error.strerror or error}",
             ) from error
 
+    def _filled_request(self, provider: DiscoveredProvider, request: BuildRequest) -> BuildRequest:
+        """``request`` with the lock an installed release launches ``provider`` from, for the preflight: a provider
+        ``INSTALLED_PROVIDERS`` names, at the manifest its installed distribution ships, has its placeholder pins
+        given the sha256 of the release's own wheels in the wheelhouse (``_installed_locked``). That reads and hashes
+        the wheelhouse's files and builds nothing, so the preflight resolves the key of the environment the launch
+        builds and runs, and a kernel of an installed release is keyed and its parts reused (M3.R, bead
+        bhn-ni4ib.27). A checkout's workspace wheels are built only by a warm-up or a launch, so its answer keeps
+        the placeholder, which keys nothing (``kernel.keys.runtime_of``). A failure to fill the pins raises, so the
+        caller gets no key."""
+        builder = self._builder
+        pinned = getattr(provider.manifest.environment, "lock", None)
+        if builder is None or request.lock is None or pinned is None:
+            return request
+        try:
+            installed = _installed_locked(provider, builder, request.lock, pinned.sha256)
+        except OSError as error:
+            raise host_failure(
+                PROVIDER_ENVIRONMENT_FAILED,
+                f"the wheelhouse of {provider.name} can't be read, so it has no environment key: "
+                f"{error.strerror or error}",
+            ) from error
+        return request if installed is None else replace(request, lock=installed)
+
     def _state_of(self, name: str) -> EnvironmentState:
         if self._warmer is None:
             return EnvironmentState(name, "missing", "unavailable")
@@ -589,7 +612,7 @@ class ProviderHost:
             raise _not_runnable(discovery, name)
         if (changed := self.check_inputs()) is not None:
             raise changed
-        resolved = None if self._warmer is None else self._warmer.resolve(provider)
+        resolved = None if self._warmer is None else self._warmer.resolve(provider, fill=self._filled_request)
         if resolved is None:
             raise host_failure(
                 PROVIDER_ENVIRONMENT_FAILED,

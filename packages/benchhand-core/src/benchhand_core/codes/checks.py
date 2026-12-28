@@ -28,6 +28,7 @@ CODES: Mapping[str, str] = {
     "fea.load_unapplied": "a force of a load case falls on a feature whose faces hold no mesh node, so the case isn't solved and both checks are unknown",
     "fea.material_missing": "a load case's material states no e_mpa and nu, or no strength_mpa for fea.strength, so the value it needs isn't judged and the result is unknown",
     "fea.mesh_failed": "gmsh couldn't mesh the part's STEP at a level's size, so the load case has no converged solve and both checks are unknown",
+    "fea.no_load_case": "no made part of the project declares a [[load_case]], so the check registry declares fea.strength and fea.stiffness, which a flow.toml list names, not applicable to the project: FEA is per load case, there is nothing to analyse and it needs no waiver",
     "fea.not_converged": "a load case's largest displacement or stress outside the zone still changed by 3 % or more between the last two of its five mesh levels, so no measured value is set and both checks are unknown",
     "fea.solver_failed": "ccx failed on a load case's deck or gave results the provider couldn't tie to it, or the gmsh or ccx version changed between the levels or the solver's tools changed while the build solved them, so the case has no converged solve and both checks are unknown",
     "fea.solver_missing": "no gmsh or ccx of an accepted version is installed, or the solver provider can't run, so no load case is solved and both checks are unknown",
@@ -91,3 +92,7 @@ CODES: Mapping[str, str] = {
     "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
     "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
 }
+
+# A reason the check registry declares (`checks/expected.py`) and matching records from the expected pair, which
+# passes it on, so it stands in no code position of the package.
+UNEMITTED: frozenset[str] = frozenset({"fea.no_load_case"})

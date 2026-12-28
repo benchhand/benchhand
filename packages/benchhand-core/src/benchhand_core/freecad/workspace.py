@@ -189,6 +189,10 @@ SUMS_FILE = "SHA256SUMS"
 """The release's asset that lists the sha256 of each of its files, beside them in the downloaded wheelhouse."""
 SUMS_CAP = 1 << 20
 """A release's ``SHA256SUMS`` is a few kilobytes; a larger one is refused rather than read."""
+WHEEL_CAP = 1 << 28
+"""The most bytes read of a wheelhouse wheel to take its sha256: 256 MiB, many times a benchhand wheel. A larger one
+is refused after that many bytes, so a huge file in a wheelhouse can't stall the preflight or a launch."""
+_WHEEL_CHUNK = 1 << 20
 
 
 def source_checkout(
@@ -479,7 +483,9 @@ def _checked_wheel(wheelhouse: Path, listed: Mapping[str, str], name: str, versi
     wheel = wheels[0]
     try:
         with _regular(wheel) as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            digest = _bounded_digest(handle)
+    except _TooLargeError:
+        raise _wheelhouse_refusal(f"its {wheel.name} is over {WHEEL_CAP} bytes") from None
     except OSError as error:
         raise _wheelhouse_refusal(f"its {wheel.name} can't be read ({error.__class__.__name__})") from None
     except _NotRegularError:
@@ -491,6 +497,23 @@ def _checked_wheel(wheelhouse: Path, listed: Mapping[str, str], name: str, versi
             f"its {wheel.name} has sha256 {digest}, which its {SUMS_FILE} doesn't list for it"
         )
     return digest
+
+
+class _TooLargeError(Exception):
+    """A wheelhouse wheel past ``WHEEL_CAP``."""
+
+
+def _bounded_digest(handle: io.BufferedReader) -> str:
+    """The sha256 of ``handle``'s bytes, read in chunks and at most ``WHEEL_CAP`` of them: raises ``_TooLargeError``
+    on one more byte."""
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := handle.read(min(_WHEEL_CHUNK, WHEEL_CAP + 1 - size)):
+        size += len(chunk)
+        if size > WHEEL_CAP:
+            raise _TooLargeError
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 class _NotRegularError(Exception):
