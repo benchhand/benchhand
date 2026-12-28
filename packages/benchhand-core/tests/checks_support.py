@@ -14,7 +14,7 @@ from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.checks.expected import CheckRegistry, Record
 from benchhand_core.project.assembly import load_assembly
-from benchhand_core.project.load import FLOW, judge, load_part
+from benchhand_core.project.load import FLOW, judge, load_interfaces, load_part
 from repo_support import CHECKOUT
 
 LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
@@ -31,11 +31,13 @@ def lamp_parts(root: Path = LAMP_FDM) -> dict[str, PartFile]:
 
 
 def lamp_record(root: Path = LAMP_FDM) -> Record:
-    """lamp-fdm's parts and its assembly, with the revolute head tilt J-003 and six occurrences; ``root`` names a copy
-    of it, such as lamp-fdm-fea."""
+    """lamp-fdm's parts, its assembly, with the revolute head tilt J-003 and six occurrences, and its interfaces,
+    whose ends name features; ``root`` names a copy of it, such as lamp-fdm-fea."""
     assembly = load_assembly(root)
     assert assembly.model is not None, assembly.findings
-    return Record(lamp_parts(root), assembly.model)
+    interfaces = load_interfaces(root)
+    assert interfaces.model is not None, interfaces.findings
+    return Record(lamp_parts(root), assembly.model, interfaces.model.root)
 
 
 def flow(text: str) -> FlowFile:

@@ -42,6 +42,7 @@ by it (C-20)."""
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -61,18 +62,27 @@ from benchhand_contracts.models.project.interfaces_schema import (
     ProjectInterfaceKind,
     ProjectRegion,
 )
+from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, Pair2
 from pydantic import BaseModel
+
+from benchhand_core.kernel.scene import Instance
 
 __all__ = [
     "CHECK",
     "FIT_BOUNDARY",
     "FIT_UNLOCALIZED",
+    "MAX_PAIRS",
+    "NOT_RUN",
     "REGION_TOLERANCE_MM",
     "REPLY_INCONSISTENT",
     "VOLUME_REL_TOLERANCE",
     "Placed",
     "declared_not_assessed",
+    "interference_input",
     "interference_result",
+    "interference_results",
+    "not_run",
+    "scene_pairs",
     "subject_of",
 ]
 
@@ -80,6 +90,13 @@ CHECK: Final = "no_interference"
 FIT_BOUNDARY: Final = "interference.fit_boundary"
 FIT_UNLOCALIZED: Final = "interference.fit_unlocalized"
 REPLY_INCONSISTENT: Final = "interference.reply_inconsistent"
+NOT_RUN: Final = "interference.not_run"
+MAX_PAIRS: Final = next(
+    int(each.max_length)
+    for each in KernelInterferenceInput.model_fields["pairs"].metadata
+    if getattr(each, "max_length", None) is not None
+)
+"""The most ``pairs`` an ``interference`` request holds, as the generated contract bounds them."""
 VOLUME_REL_TOLERANCE: Final = 1e-9
 """How far a reply's ``overlap_mm3`` may differ, relative to the larger, from the sum of its components' volumes:
 the rounding of a sum taken in another order. A total of zero matches only no volume at all."""
@@ -326,3 +343,81 @@ def interference_result(
     boundary = any(kind == _BOUNDARY for kind, _ in verdicts)
     code = (FIT_BOUNDARY if boundary else FIT_UNLOCALIZED) if status is CheckResultStatus.unknown else None
     return _record(pair, status, code, _message(pair, status, verdicts) + _note(declared), report)
+
+
+def scene_pairs(instances: Sequence[Instance]) -> list[tuple[str, str]]:
+    """Each pair of the scene's instance paths, in scene order: the pairs one ``interference`` request asks and the
+    build expects a result for. A scene with more pairs than a request holds (:data:`MAX_PAIRS`) has none listed, so
+    no pair is asked and none is credited."""
+    count = len(instances)
+    if count * (count - 1) // 2 > MAX_PAIRS:
+        return []
+    return list(itertools.combinations((each.path for each in instances), 2))
+
+
+def interference_input(
+    instances: Sequence[Instance], geometry: Sequence[Any], pairs: Sequence[tuple[str, str]]
+) -> dict[str, Any]:
+    """The kernel's ``interference`` request, as JSON, over the scene's ``instances`` and the ``geometry`` of the
+    version, naming each of ``pairs`` so that the reply holds a row for each, an overlap of none included. The caller
+    validates it against the contract."""
+    return {
+        "operation": "interference",
+        "geometry": list(geometry),
+        "occurrences": [
+            {"occurrence": each.path, "pn": each.pn, "placement": list(each.placement)} for each in instances
+        ],
+        "pairs": [{"a": one, "b": other} for one, other in pairs],
+    }
+
+
+def not_run(subjects: Sequence[str], why: str) -> list[CheckResult]:
+    """One ``unknown`` result with ``interference.not_run`` for each of ``subjects``: the build couldn't ask the
+    kernel, or its reply gave nothing to judge, as ``why`` says."""
+    return [
+        _unknown(subject, NOT_RUN, f"{subject} has no interference measurement, so it isn't judged: {why}.")
+        for subject in subjects
+    ]
+
+
+def _unknown(subject: str, code: str, message: str) -> CheckResult:
+    """The ``unknown`` build result of ``subject``'s ``no_interference``, with the finding ``code`` that says why."""
+    return CheckResult(
+        milestone=CheckResultMilestone.build,
+        check=CHECK,
+        subject=subject,
+        status=CheckResultStatus.unknown,
+        reason=code,
+        message=message,
+    )
+
+
+def interference_results(
+    asked: Sequence[tuple[str, str]],
+    rows: Sequence[Pair2],
+    instances: Sequence[Instance],
+    interfaces: Mapping[str, ProjectInterface],
+) -> list[CheckResult]:
+    """One ``no_interference`` result for each pair of ``asked``, in order, judged from the kernel's ``rows`` against
+    ``interfaces``. A pair the reply holds no row for, or more than one, is ``interference.not_run``: nothing is
+    credited for a pair the kernel didn't measure. A row for a pair that wasn't asked is not read."""
+    placed = {each.path: Placed(each.pn, each.placement) for each in instances}
+    found: dict[frozenset[str], list[Pair2]] = {}
+    for row in rows:
+        found.setdefault(frozenset((row.a, row.b)), []).append(row)
+    results = []
+    for one, other in asked:
+        measured = found.get(frozenset((one, other)), [])
+        if len(measured) != 1:
+            why = (
+                "the kernel's reply holds " + ("no row" if not measured else "more than one row") + " for it"
+            )
+            results.extend(not_run([f"{one}+{other}"], why))
+            continue
+        (row,) = measured
+        components = [each.model_dump(mode="json") for each in row.components]
+        pair = Pair.model_validate(
+            {"a": one, "b": other, "overlap_mm3": row.overlap_mm3, "components": components}
+        )
+        results.append(interference_result(pair, placed, interfaces))
+    return results

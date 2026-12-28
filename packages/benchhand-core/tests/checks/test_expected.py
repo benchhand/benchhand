@@ -25,6 +25,27 @@ SWEEP = [
     ("joint_sweep", "j-008"),
     ("joint_sweep", "j-009"),
 ]
+INTERFERENCE = [
+    ("no_interference", pair)
+    for pair in (
+        "base+base-bushing",
+        "base+upper-link",
+        "base+head",
+        "base+head-bushing",
+        "base+head-insert",
+        "base-bushing+upper-link",
+        "base-bushing+head",
+        "base-bushing+head-bushing",
+        "base-bushing+head-insert",
+        "upper-link+head",
+        "upper-link+head-bushing",
+        "upper-link+head-insert",
+        "head+head-bushing",
+        "head+head-insert",
+        "head-bushing+head-insert",
+    )
+]
+"""Each pair of the lamp's six placed occurrences, in scene order: no_interference is expected once per pair."""
 APPLICABLE = [
     ("readback", "LMP-0001"),
     ("readback", "LMP-0004"),
@@ -38,7 +59,9 @@ APPLICABLE = [
     # Deferred checks the lamp's assembly makes applicable: the revolute j-003 and its fixed neighbours, and six placed
     # parts (§2).
     *SWEEP,
-    ("no_interference", "project"),
+    *INTERFERENCE,
+    # features_present, as the lamp's interface ends name features (§2 Features).
+    ("features_present", "project"),
     # Deferred checks the design declares applicable to every build (§§2, 22).
     ("cad.document", "project"),
     ("save_checks", "project"),
@@ -123,7 +146,6 @@ def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_e
     deferred = sorted(pair.key for pair in expected.pairs if pair.gap == "not_built")
     on_project = (
         "features_present",
-        "no_interference",
         "drawing.sheet",
         "cad.document",
         "save_checks",
@@ -132,7 +154,7 @@ def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_e
         "drift_accepted",
         "machine_resolved",
     )
-    assert deferred == sorted([*SWEEP[:2], *((check, "project") for check in on_project)])
+    assert deferred == sorted([*SWEEP[:2], *INTERFERENCE, *((check, "project") for check in on_project)])
     assert excluded(expected) == []
 
 

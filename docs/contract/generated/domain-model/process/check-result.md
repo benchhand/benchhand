@@ -39,7 +39,8 @@ The scalar quantity a check establishes, with its value and unit, such as a part
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `quantity` | `string` | yes | The quantity's name, as a requirement's quantity names it, such as mass |
-| `value` | `number` | yes |  |
+| `value` | `number` | yes | The value as a float, as the report shows it |
+| `exact` | `string` | no | The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value |
 | `unit` | `units` | yes |  |
 
 ## Enums

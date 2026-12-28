@@ -62,11 +62,11 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def record_of(pn: str, step: str | None = None, box: list[float] = BOX) -> bytes:
+def record_of(pn: str, step: str | None = None, box: list[float] = BOX, glb: str | None = None) -> bytes:
     """A build record of one solid, measured at ``box`` and the identity, as a kernel of protocol 2.11.0 writes, that
     names the STEP of sha256 ``step`` (by default the part's own, ``step_of(pn)``) at its canonical entry; ``"none"``
-    lists no STEP."""
-    outputs = [{"path": f"parts/{pn}.glb", "sha256": "0" * 64}]
+    lists no STEP. It names the GLB of sha256 ``glb``, by default the one ``FakeKernel`` writes."""
+    outputs = [{"path": f"parts/{pn}.glb", "sha256": glb or sha256(f"glb of {pn}".encode())}]
     if step != "none":
         entry = {
             "path": f"parts/{pn}.step",
