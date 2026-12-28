@@ -300,6 +300,17 @@ from benchhand_core.kernel.reuse import (
 )
 from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
+from benchhand_core.kernel.sheet_stage import CHECK as SHEET_CHECK
+from benchhand_core.kernel.sheet_stage import (
+    SheetPart,
+    SheetRun,
+    Sheets,
+    credited,
+    draw_sheets,
+    plan_sheets,
+    sheet_role,
+    uncredited,
+)
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
@@ -519,6 +530,10 @@ class _Rows:
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
     lock: tuple[str, int] | None = None
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
+    sheets: SheetRun = field(default_factory=SheetRun)
+    """The part sheets the build planned, drew and published (:mod:`~benchhand_core.kernel.sheet_stage`)."""
+    late_changed: tuple[str, ...] = ()
+    """Each measured role the recheck after ``checks.json`` found removed or replaced since the measurement."""
 
     @property
     def document_credited(self) -> bool:
@@ -607,8 +622,10 @@ class BuildCall:
     with none, the build plans no document, ``processes``, the process plugins and the kernel that measures their
     parts: with none, no plugin runs and a made part's process pair is ``unknown`` with ``process.unsupported``, and
     ``dynamics``, the port a motion case's masses and hold are sent through
-    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``, and ``drift``, what
+    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``, ``drift``, what
     the build's ``drift_accepted`` is judged with (:mod:`~benchhand_core.kernel.drift`): with none, it stays
+    ``check.not_built``, and ``sheets``, the part sheets' kernel and painter
+    (:mod:`~benchhand_core.kernel.sheet_stage`): with none, the build plans no sheet and ``drawing.sheet`` reads
     ``check.not_built``."""
 
     version: str
@@ -621,6 +638,7 @@ class BuildCall:
     processes: Processes | None = None
     dynamics: Requests | None = None
     drift: Drift | None = None
+    sheets: Sheets | None = None
 
 
 def build_version(
@@ -674,7 +692,7 @@ def build_version(
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
-    plan = (*plan, *_document_plan(built))
+    plan = (*plan, *_document_plan(built), *_plan_sheets(call, built, record))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -701,6 +719,7 @@ def build_version(
     _hinted(call, built, record)
     if call.document is not None:
         _document(call.document, built, call)
+    _draw_sheets(call, built)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
     return _finish(call, built, (expected, plan, swept), (record, order))
 
@@ -1870,6 +1889,38 @@ def _sweep_request(
         return f"its request breaks the kernel's contract at {where}: {first['msg']}"
 
 
+def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[PlannedOutput, ...]:
+    """Plan the part sheets before any stage is sent, from the record the build read once and its pinned
+    ``interfaces.toml``, judged as it is, when the call draws sheets
+    (:func:`~benchhand_core.kernel.sheet_stage.plan_sheets`)."""
+    if call.sheets is None:
+        return ()
+    job, pinned = built.job, built.pinned
+    product = (pinned.settings.model, _materials_of(pinned))
+    built.sheets = plan_sheets(record, pinned.interfaces, product, (job.tag, job.committed))
+    return built.sheets.outputs
+
+
+def _draw_sheets(call: BuildCall, built: _Rows) -> None:
+    """Draw, paint and publish each planned sheet from its part's published STEP and verified features, built or
+    reused; the providers that answered count as served, and each refusal's findings are the build's."""
+    if call.sheets is None or not built.sheets.planned:
+        return
+    sources = {
+        pn: SheetPart((built.job.folder / built.steps[pn][0], built.steps[pn][1]), _features_of(built, pn))
+        for pn in built.sheets.planned
+        if built.rows.get(pn, {}).get("state") in DONE and pn in built.steps
+    }
+    draw_sheets(call.sheets, built.sheets, built.job, (sources, call.cancelled))
+    built.served |= built.sheets.served
+    built.findings.extend(built.sheets.findings)
+
+
+def _features_of(built: _Rows, pn: str) -> bytes | None:
+    features = built.analysis.get(pn, (None, None, None))[1]
+    return None if features is None else features.data
+
+
 def _plan_document(call: BuildCall, built: _Rows) -> None:
     """Plan the project's FreeCAD document, before any stage is sent, for a build of every part of a version with
     an assembly, as the build read its files: its role is named after the project path the version's manifest
@@ -1992,6 +2043,8 @@ def _finish(
     record, order = recorded
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
+    if built.sheets.ran:
+        expected = expected.built(SHEET_CHECK)
     _documents(call, built, expected, swept)
     _lock(built)
     extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
@@ -2021,6 +2074,7 @@ def _finish(
             *_credited_fea(built, record),
             *_credited_motion(built),
             *drifted.results,
+            *credited(built.sheets, measured, _kept(built)),
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
@@ -2033,7 +2087,8 @@ def _finish(
     stopped = _settled(call, built, (expected, measured, data))
     if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
         return stopped
-    results = _late_withdrawn(job, built, matched.results, _late_change(stopped, before, built))
+    present = _late_present(built, expected, plan, measured)
+    results = _late_withdrawn(job, built, (matched.results, present), _late_change(stopped, before, built))
     if isinstance(results, Finding):
         return results
     findings = [*built.findings, *_missing(results)]
@@ -2081,25 +2136,106 @@ def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) 
 
 
 def _late_withdrawn(
-    job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
+    job: Job,
+    built: _Rows,
+    checked: tuple[tuple[CheckResult, ...], CheckResult | None],
+    changed: Finding | None,
 ) -> tuple[CheckResult, ...] | Finding:
-    """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
-    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and ``checks.json``
-    rewritten to match, so neither it nor the build's own checks hold a motion pass from a scene the build no longer
-    vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill before the
-    rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
+    """The ``checked`` results, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271
+    delta review, P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, each
+    sheet's pass whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown
+    with that code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
+    missing (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own
+    checks hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
+    receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
+    when the rewrite can't be made."""
+    results, present = checked
+    found = _late_sheets(built, _late_motion(built, results, changed))
+    if present is not None:
+        key = (present.check, present.subject)
+        found = tuple(present if (each.check, each.subject) == key else each for each in found)
+    if found == results:
+        return results
+    data = _checks_bytes(job, found, built.declared)
+    if isinstance(data, Finding):
+        return data
+    written = replace_in_job(job, CHECKS_FILE, data)
+    return written if isinstance(written, Finding) else found
+
+
+def _late_present(
+    built: _Rows, expected: ExpectedSet, plan: Sequence[PlannedOutput], measured: Sequence[Measured]
+) -> CheckResult | None:
+    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced
+    counted as missing, as ``expected`` settles it, or None when it found none of them."""
+    changed = frozenset(built.late_changed)
+    taken = measured[: len(plan)]
+    if not changed.intersection(each.output.role for each in taken):
+        return None
+    lost = [Measured(each.output, None) if each.output.role in changed else each for each in taken]
+    present = outputs_present(plan, None, built.process.unplanned, measured=lost)
+    key = (present.check, present.subject)
+    return next(
+        (each for each in match(expected, [present]).results if (each.check, each.subject) == key), None
+    )
+
+
+def _late_motion(
+    built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
+) -> tuple[CheckResult, ...]:
     if changed is None or not built.motion:
         return results
     why = (
         f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
         "over is credited"
     )
-    found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
-    data = _checks_bytes(job, found, built.declared)
-    if isinstance(data, Finding):
-        return data
-    written = replace_in_job(job, CHECKS_FILE, data)
-    return written if isinstance(written, Finding) else found
+    return tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
+
+
+def _late_sheets(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    """``results`` with each sheet's pass whose evidence the late recheck found removed or replaced withdrawn."""
+    changed = frozenset(built.late_changed)
+    if not changed:
+        return results
+    evidence = _sheet_evidence(built)
+    found: list[CheckResult] = []
+    for each in results:
+        lost = sorted(evidence.get(each.subject, set()) & changed) if each.check == SHEET_CHECK else []
+        if lost and each.status is CheckResultStatus.pass_:
+            why = f"{each.subject}: {lost[0]} was removed or replaced after the build measured it"
+            each = uncredited(each.subject, f"{why}, so its sheet isn't credited")
+        found.append(each)
+    return tuple(found)
+
+
+def _sheet_evidence(built: _Rows) -> dict[str, set[str]]:
+    """The roles each planned sheet is credited from, by part number: its PDF, and its part's STEP, features
+    document and each file its part-cache entry gave."""
+    roles = {pn: {sheet_role(pn)} for pn in built.sheets.planned}
+    for files in (built.steps, built.features):
+        for pn, (role, _) in files.items():
+            if pn in roles:
+                roles[pn].add(role)
+    for role, (pn, _) in built.reused.items():
+        if pn in roles:
+            roles[pn].add(role)
+    return roles
+
+
+def _kept(built: _Rows) -> frozenset[str]:
+    """The part numbers still built or reused after the measurement."""
+    return frozenset(pn for pn, row in built.rows.items() if row.get("state") in DONE)
+
+
+def _late_roles(job: Job, measured: Sequence[Measured]) -> tuple[str, ...]:
+    """Each ``measured`` role removed or replaced since, every one when the job's folder can't be opened again."""
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return tuple(each.output.role for each in measured)
+    try:
+        return tuple(changed_since(measured, root))
+    finally:
+        os.close(root)
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
@@ -2208,6 +2344,8 @@ def _settled(
         and all(row["state"] in DONE for row in built.rows.values())
     )
     if not whole:
+        if built.sheets.published:  # no receipt is due, so no recheck ran: a sheet's credit needs its own
+            built.late_changed = _late_roles(built.job, measured[1])
         if (
             built.assembly_error is None
         ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
@@ -2235,7 +2373,9 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
         built.assembly_error = held
         return
     fea = _made_fea(built)
-    checks = match(expected, [*swept, *_credited_process(built), *fea]).results
+    checks = match(
+        expected, [*swept, *_credited_process(built), *fea, *built.sheets.results.values()]
+    ).results
     source = _report_source(built)
     inputs = DocumentInputs(
         built.scene, built.product_glb, checks, source, built.infill, _solves(fea), built.field_images
@@ -2434,6 +2574,8 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
             published[built.document_role] = built.fcstd
     documents |= {each.output.role for each in measured if _plugin_role(each.output)}
     published |= _process_published(built)
+    documents |= built.sheets.roles  # a sheet counts only as the PDF this build painted there
+    published |= built.sheets.published
     if built.lock is not None:
         published[ENV_LOCK_ROLE] = built.lock
     return tuple(
@@ -2488,6 +2630,7 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
+        built.late_changed = tuple(changed)
         first = next((role for role in changed if role in built.assembled), changed[0])
         message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
         return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)

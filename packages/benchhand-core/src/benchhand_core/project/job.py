@@ -48,7 +48,8 @@ import secrets
 import shutil
 import socket
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pygit2
@@ -167,6 +168,11 @@ class Job:
     machines: Mapping[str, str] = field(default_factory=dict)
     """The sha256 of each machine snapshot of the version, by process, as its manifest's ``machines`` lists them: the
     bytes a build reads a process's machine from must be these, else it reads no machine."""
+    tag: str = ""
+    """The version's tag name, ``<pfx><semver>``: the revision a part sheet's title block reads (design-v8.7 §10)."""
+    committed: str = ""
+    """The version commit's committer date in UTC, ``YYYY-MM-DD``: the date a part sheet's title block reads, so every
+    build of one version draws the same sheet (design-v8.7 §10 Title block)."""
 
 
 class _Refused(Exception):
@@ -217,7 +223,7 @@ def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job 
     tag = _version_tag(repo, opened, version)
     if isinstance(tag, Finding):
         return tag
-    commit, folder = tag
+    commit, folder, name = tag
     manifest = read_manifest(repo, commit, folder)
     if manifest is None or manifest.project_id != opened.project_id or manifest.project != folder:
         return _version_unknown(version, "its commit holds no manifest of this project a named save writes")
@@ -232,7 +238,8 @@ def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job 
             folders = _create_job_folder(opened.folder, job_id)
         except _Refused as stopped:
             return stopped.finding
-    return _stage(folders, repo, (commit, folder), manifest, opened)
+    job = _stage(folders, repo, (commit, folder), manifest, opened)
+    return job if isinstance(job, Finding) else replace(job, tag=name)
 
 
 def _stage(
@@ -276,7 +283,14 @@ def _stage(
         dict(manifest.source),
         manifest.project,
         dict(manifest.machines),
+        committed=_committed(repo, commit),
     )
+
+
+def _committed(repo: pygit2.Repository, commit: pygit2.Oid) -> str:
+    """The committer date of ``commit`` in UTC, ``YYYY-MM-DD``."""
+    seconds = repo[commit].peel(pygit2.Commit).commit_time
+    return datetime.fromtimestamp(seconds, UTC).date().isoformat()
 
 
 def write_receipt(
@@ -464,15 +478,17 @@ def saved_commit(opened: Opened, version: str) -> str | Finding:
     return tag if isinstance(tag, Finding) else str(tag[0])
 
 
-def _version_tag(repo: pygit2.Repository, opened: Opened, version: str) -> tuple[pygit2.Oid, str] | Finding:
-    """The commit of this project's version ``version``, by its name or its tag's, and the project folder its tag
-    records, in which ``saved_versions`` found the version's manifest."""
+def _version_tag(
+    repo: pygit2.Repository, opened: Opened, version: str
+) -> tuple[pygit2.Oid, str, str] | Finding:
+    """The commit of this project's version ``version``, by its name or its tag's, the project folder its tag
+    records, in which ``saved_versions`` found the version's manifest, and the tag's name, ``<pfx><semver>``."""
     saved = saved_versions(repo, opened.project_id, opened.project_path)
     found = [tag for tag in saved.tags if version in (tag.version, tag.name)]
     if len(found) != 1 or found[0].commit is None:
         why = "this project saved no version of that name" if not found else "more than one tag names it"
         return _version_unknown(version, why)
-    return found[0].commit, found[0].folder
+    return found[0].commit, found[0].folder, found[0].name
 
 
 def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | None:

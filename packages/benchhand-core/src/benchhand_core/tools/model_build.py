@@ -60,6 +60,7 @@ from benchhand_core.kernel.drift_base import drift_of
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
 from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.kernel.sheet_stage import Sheets
 from benchhand_core.middleware import (
     CallState,
     Envelope,
@@ -160,6 +161,7 @@ class _Building:
             processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel),
             dynamics=kernel,
             drift=drift_of(self._opened, kernel, work.cancel.is_set),
+            sheets=Sheets(kernel),
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

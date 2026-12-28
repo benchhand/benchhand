@@ -1,0 +1,543 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The part sheets of a build job: the plan before dispatch, the ``draw_sheet`` request after the part's STEP, the
+painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12; ADR-0029; bead bhn-hdcaj.12).
+
+- **The plan** (:func:`plan_sheets`), before any stage is sent, from the record the build read once. Each made part
+  whose ``part.toml`` has a ``[drawing]`` table is a subject of ``drawing.sheet``. The layer can't draw it when a
+  size dimension of its table, a ``diameter``, ``radius``, ``width``, ``thickness``, ``length`` or
+  ``plane_separation``, falls on a feature that a ``fit`` interface of the version names on this part, and that fit
+  states neither a nonblank ISO 286 designation nor limits for this part's end. Nor can it when ``benchhand.toml``
+  has no ``[drawing]`` defaults, which the request needs. Such a part plans no
+  sheet, and its ``drawing.sheet`` is ``unknown`` with ``drawing.unsupported``, naming the fit, the dimension and the
+  feature, or the missing table: a release waives it (O11). A pinned ``interfaces.toml`` that breaks its contract
+  isn't an empty one: a part with a size dimension that an entry of the file names plans no sheet either, and its
+  ``drawing.sheet`` is ``unknown`` with ``record.schema`` and the file's findings, since whether a fit covers its
+  sizes isn't known. Every other such part plans ``drawings/<PN>.pdf``.
+- **The draw** (:func:`draw_sheets`), once every stage ran: one ``kernel/inspect`` ``draw_sheet`` request per
+  planned part that is built or reused, on kernel-build123d, the only provider that serves it. It names the
+  part's STEP as the build published it, and a copy of its verified ``features.json`` in the request's new folder
+  ``sheets/<PN>/``, with the provider's ``outDir`` ``sheets/<PN>/out``. The title block's revision is the version's
+  tag name, ``<pfx><semver>``, and its date the version commit's committer date in UTC, so every build of one
+  version asks for the same sheet. A sheet is never cached: a ``[drawing]`` change leaves the part's key as it is (M3.9), so the part is
+  reused and its sheet is drawn from the new table.
+- **The reply.** The sheet the kernel returns must be of this part, this revision and this date, else the reply is
+  ``kernel.reply_invalid``. The painter (:func:`benchhand_core.drawing.paint_sheet`) sets it as PDF/A-3a with
+  PDF/UA-1 and the painted list attached as ``sheet.json``. The PDF is published at its role, create-only.
+- **The result.** ``pass`` only for a sheet painted and published by this build. A refusal by the kernel or the
+  painter, a call that gave no sheet, a request past its contract, or a role already taken is ``fail``, with the
+  first finding's code as the reason and every finding in the report and in the build's findings, so the
+  ``build-failed`` log names them. The role stays empty, so ``outputs_present`` reads ``output.missing`` and the
+  build isn't attached. A part that didn't build, or a build cancelled first, leaves the sheet ``unknown`` with
+  ``check.not_run``. At the measurement, a ``pass`` whose role no longer holds the published bytes, or whose part's
+  STEP or features document isn't verified any more, becomes ``unknown`` with ``build.output_changed``
+  (:func:`credited`); so does one whose evidence the recheck after ``checks.json`` finds removed or replaced
+  (:func:`uncredited`)."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
+from benchhand_contracts.models.project.interfaces_schema import InterfacesFile, ProjectInterface
+from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelDrawSheetInput,
+    KernelDrawSheetOutput,
+    KernelDrawSheetValues1,
+    KernelName,
+)
+from pydantic import ValidationError
+
+from benchhand_core.checks.expected import Record, made_parts
+from benchhand_core.checks.matching import CHECK_NOT_RUN
+from benchhand_core.checks.outputs import Measured, PlannedOutput
+from benchhand_core.drawing import SheetRefusedError, paint_sheet
+from benchhand_core.kernel.build_stage import REPLY_INVALID
+from benchhand_core.kernel.link import KernelReply
+from benchhand_core.kernel.replies import answer_inspect
+from benchhand_core.project.job import Job, make_new_job_folder, publish_in_job
+from benchhand_core.project.load import RECORD_SCHEMA, Loaded, part_file
+from benchhand_core.providers import ProviderFailure
+from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.record.finding import error
+
+__all__ = [
+    "CHECK",
+    "SHEETS_OUT",
+    "SHEET_KERNEL",
+    "UNSUPPORTED",
+    "KernelSheet",
+    "SheetKernel",
+    "SheetPart",
+    "SheetRun",
+    "Sheets",
+    "credited",
+    "draw_sheets",
+    "plan_sheets",
+    "sheet_of",
+    "sheet_role",
+    "uncredited",
+]
+
+CHECK = "drawing.sheet"
+SHEET_KERNEL = KernelName.build123d
+"""The kernel whose provider draws sheets: ``draw_sheet`` is on the build123d manifest only (M4.11)."""
+SHEETS_OUT = "sheets"
+"""The folder of the sheets' requests in the job directory, one new folder per part below it."""
+UNSUPPORTED = "drawing.unsupported"
+REQUEST_INVALID = "build.request_invalid"
+OUTPUT_CHANGED = "build.output_changed"
+PATH_REFUSED = "build.path_refused"
+SIZE_OPERATIONS = frozenset({"diameter", "radius", "width", "thickness", "length", "plane_separation"})
+"""The dimension operations that state a size, the ones a fit's text would follow (design-v8.7 §10): the drawing
+provider's own set (``benchhand_kernel.drawing.intent.SIZE_OPERATIONS``)."""
+_OPERATION = "draw_sheet"
+_INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
+_MESSAGE_MAX = 4000
+_FINDINGS_MAX = 100
+_SCHEMA_FINDINGS_MAX = 10
+
+
+def sheet_role(pn: str) -> str:
+    """The build-tree role of ``pn``'s sheet: ``drawings/<PN>.pdf``."""
+    return f"drawings/{pn}.pdf"
+
+
+@dataclass(frozen=True)
+class KernelSheet:
+    """What one ``draw_sheet`` request came to: the ``provider`` asked, the painted list it returned as the reply's
+    JSON, or the ``findings`` that say why there is none. ``refused`` is True when they are the sheet's own."""
+
+    provider: str
+    sheet: Mapping[str, Any] | None = None
+    findings: tuple[Finding, ...] = ()
+    refused: bool = False
+
+
+class SheetKernel(Protocol):
+    """The way a build job reaches the ``kernel/inspect`` hook of :data:`SHEET_KERNEL`'s provider for its sheets."""
+
+    def draw_sheet(self, out_dir: Path, request: KernelDrawSheetInput) -> KernelSheet:
+        """One ``draw_sheet`` request, with ``out_dir`` as its ``outDir``."""
+        ...
+
+
+@dataclass(frozen=True)
+class Sheets:
+    """What a build draws and paints its sheets with: the ``kernel`` and the ``paint`` function, the core's painter
+    unless a test gives another."""
+
+    kernel: SheetKernel
+    paint: Callable[[Mapping[str, Any]], bytes] = paint_sheet
+
+
+@dataclass(frozen=True)
+class SheetPart:
+    """What a planned sheet's request reads of its built or reused part: the published STEP's absolute path and
+    sha256, and the bytes of its verified ``features.json``, None when the build has none."""
+
+    step: tuple[Path, str]
+    features: bytes | None
+
+
+@dataclass
+class SheetRun:
+    """The sheets of one build: each planned part's request but its files, by part number, the result of each
+    subject of ``drawing.sheet``, the sha256 and size of each PDF this build published, by role, the findings of each
+    refusal, and the providers that answered."""
+
+    planned: dict[str, dict[str, Any]] = field(default_factory=dict)
+    results: dict[str, CheckResult] = field(default_factory=dict)
+    published: dict[str, tuple[str, int]] = field(default_factory=dict)
+    findings: list[Finding] = field(default_factory=list)
+    served: set[str] = field(default_factory=set)
+
+    @property
+    def ran(self) -> bool:
+        """Whether the build gives ``drawing.sheet`` its results: it has a subject, planned or not."""
+        return bool(self.planned or self.results)
+
+    @property
+    def roles(self) -> frozenset[str]:
+        return frozenset(sheet_role(pn) for pn in self.planned)
+
+    @property
+    def outputs(self) -> tuple[PlannedOutput, ...]:
+        """The planned sheets, one output of each part, in part-number order."""
+        return tuple(PlannedOutput(sheet_role(pn), pn) for pn in sorted(self.planned))
+
+
+def plan_sheets(
+    record: Record,
+    interfaces: Loaded[InterfacesFile],
+    product: tuple[BenchhandConfig | None, Mapping[str, Any]],
+    version: tuple[str, str],
+) -> SheetRun:
+    """The sheets the build plans before dispatch, from the ``record`` and its ``interfaces.toml`` the build read
+    once, ``product``'s ``benchhand.toml`` and materials by key, and the ``version``'s tag name and commit date."""
+    settings, materials = product
+    defaults = settings.drawing if settings is not None else None
+    dumped = None if defaults is None else defaults.model_dump(mode="json", by_alias=True, exclude_none=True)
+    run = SheetRun()
+    for pn, part in made_parts(record.parts):
+        if part.drawing is None:
+            continue
+        why = _no_defaults(pn) if dumped is None else _unplanned(pn, part, record, interfaces)
+        if why is not None or dumped is None:
+            run.results[pn] = why or _no_defaults(pn)
+            continue
+        run.planned[pn] = {
+            "operation": _OPERATION,
+            "pn": pn,
+            "drawing": part.drawing.model_dump(mode="json", by_alias=True, exclude_none=True),
+            "defaults": dumped,
+            "title_block": _title(part, materials, version),
+        }
+    return run
+
+
+def _title(part: PartFile, materials: Mapping[str, Any], version: tuple[str, str]) -> dict[str, Any]:
+    """The title block fields of the part and the version: the material by its name in ``materials.toml``, as the
+    part's key when the file has none for it."""
+    material = materials.get(part.material) if part.material else None
+    name = getattr(material, "name", None) or part.material or ""
+    revision, date = version
+    block = {"title": part.title, "material": name, "revision": revision, "date": date}
+    if part.finish:
+        block["finish"] = part.finish
+    return block
+
+
+def _no_defaults(pn: str) -> CheckResult:
+    message = (
+        f"{pn}: the sheet isn't drawn: benchhand.toml has no [drawing] table, whose projection, standards, sheet "
+        "sizes and tolerance policies every part sheet takes"
+    )
+    return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, {"field": "benchhand.toml [drawing]"})
+
+
+def _unplanned(
+    pn: str, part: PartFile, record: Record, interfaces: Loaded[InterfacesFile]
+) -> CheckResult | None:
+    """Why ``pn``'s sheet can't be planned from its version's ``interfaces``, or None when it can."""
+    if interfaces.model is None:
+        return _interfaces_invalid(pn, part, record, interfaces)
+    return _unsupported(pn, part, record, interfaces.model.root)
+
+
+def _interfaces_invalid(
+    pn: str, part: PartFile, record: Record, interfaces: Loaded[InterfacesFile]
+) -> CheckResult | None:
+    """``record.schema`` with the file's findings when the pinned ``interfaces.toml`` breaks its contract and an
+    entry of it names this part, or the file can't be read for its ends, and the part's table has a size dimension:
+    no fit of the file is known, so none is taken as absent. None when the file can't touch the part's sizes."""
+    named = _named_parts(interfaces.document, record)
+    if not _sized(part) or (named is not None and pn not in named):
+        return None
+    kept = interfaces.findings[:_SCHEMA_FINDINGS_MAX]
+    first = kept[0].message if kept else "it breaks its contract"
+    message = (
+        f"{pn}: the sheet isn't drawn: {interfaces.path} breaks its contract, so whether a fit interface names a "
+        f"feature this sheet sizes isn't known: {first}"
+    )
+    found = [{"code": each.code, "path": each.path, "message": each.message[:_MESSAGE_MAX]} for each in kept]
+    report = {"file": interfaces.path, "findings": found}
+    return _result(pn, CheckResultStatus.unknown, RECORD_SCHEMA, message[:_MESSAGE_MAX], report)
+
+
+def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str] | None:
+    """Each part an end of the parsed ``interfaces.toml`` ``document`` names, or None when an entry or an end isn't
+    a table with an ``occ``, or an ``occ`` resolves to no part, as every one does when the assembly is invalid: any
+    part may be named then (PR #1406 delta review, P0)."""
+    if not isinstance(document, Mapping):
+        return None
+    named: set[str] = set()
+    for entry in document.values():
+        ends = [entry.get("a"), entry.get("b")] if isinstance(entry, Mapping) else [None]
+        for end in ends:
+            occ = end.get("occ") if isinstance(end, Mapping) else None
+            if not isinstance(occ, str):
+                return None
+            part = _part_of(occ, record)
+            if part is None:
+                return None
+            named.add(part)
+    return named
+
+
+def _sized(part: PartFile) -> bool:
+    dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
+    return any(_operation(each) in SIZE_OPERATIONS for each in dimensions)
+
+
+def _unsupported(
+    pn: str, part: PartFile, record: Record, interfaces: Mapping[str, ProjectInterface]
+) -> CheckResult | None:
+    """``drawing.unsupported`` when a size dimension of the part's table falls on a feature that a ``fit`` interface
+    names on this part with neither a designation nor limits for its end, else None."""
+    unstated = _unstated_fits(pn, record, interfaces)
+    dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
+    for dimension in dimensions:
+        if _operation(dimension) not in SIZE_OPERATIONS:
+            continue
+        for feature in dimension.features:
+            if feature in unstated:
+                interface = unstated[feature]
+                message = (
+                    f"{pn}: the sheet isn't drawn: the size dimension {dimension.id} falls on {feature}, which the "
+                    f"fit interface {interface} names, and that fit states neither an ISO 286 designation nor limits"
+                )
+                report = {"interface": interface, "dimension": dimension.id, "feature": feature}
+                return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
+    return None
+
+
+def _operation(dimension: Any) -> str:
+    operation = dimension.operation
+    return str(getattr(operation, "value", operation))
+
+
+def _unstated_fits(pn: str, record: Record, interfaces: Mapping[str, ProjectInterface]) -> dict[str, str]:
+    """Each feature of part ``pn`` that a ``fit`` interface names with no nonblank designation and no limits for
+    that end, with the first such interface's id, in id order. An end whose ``occ`` resolves to no part, as every
+    one does when the assembly is invalid, may name ``pn``, so its feature counts too (PR #1406 delta review, P0)."""
+    found: dict[str, str] = {}
+    for interface_id, interface in sorted(interfaces.items()):
+        if _kind(interface) != "fit":
+            continue
+        for side, end in (("a", interface.a), ("b", interface.b)):
+            if _part_of(end.occ, record) in (pn, None) and not _stated(interface, side):
+                found.setdefault(end.feature, interface_id)
+    return found
+
+
+def _kind(interface: ProjectInterface) -> str:
+    return str(getattr(interface.kind, "value", interface.kind))
+
+
+def _stated(interface: ProjectInterface, side: str) -> bool:
+    """Whether the fit states what the ``side`` end is drawn to: a designation with a character other than space,
+    or that end's limits."""
+    fit = interface.fit
+    if fit is None:
+        return False
+    if fit.designation is not None and fit.designation.strip():
+        return True
+    return fit.limits is not None and getattr(fit.limits, side) is not None
+
+
+def _part_of(occ: str, record: Record) -> str | None:
+    """The part an interface end names: its occurrence's part, or the part of that number."""
+    placed = (record.assembly.occurrence or {}) if record.assembly is not None else {}
+    occurrence = placed.get(occ)
+    if occurrence is not None:
+        return getattr(occurrence, "pn", None)
+    return occ if occ in record.parts else None
+
+
+def draw_sheets(
+    sheets: Sheets, run: SheetRun, job: Job, parts: tuple[Mapping[str, SheetPart], Callable[[], bool]]
+) -> None:
+    """Draw, paint and publish each planned sheet whose part is in ``parts``, built or reused, in part-number order,
+    each from its STEP and features; a part not there, or every part once ``cancelled``, is ``check.not_run``."""
+    sources, cancelled = parts
+    for pn in sorted(run.planned):
+        source = sources.get(pn)
+        if source is None or cancelled():
+            why = (
+                "the build was cancelled before it"
+                if source is not None
+                else f"{pn} wasn't built, so nothing"
+            )
+            message = f"{pn}: the sheet isn't drawn: {why} drew the sheet"
+            run.results[pn] = _result(pn, CheckResultStatus.unknown, CHECK_NOT_RUN, message, {})
+            continue
+        _draw_one(sheets, run, job, (pn, source))
+
+
+def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPart]) -> None:
+    pn, source = part
+    request = _request(run, job, pn, source)
+    if isinstance(request, Finding):
+        _refused(run, pn, (request,))
+        return
+    out_dir, asked = request
+    reply = sheets.kernel.draw_sheet(out_dir, asked)
+    run.served.add(reply.provider)
+    sheet = reply.sheet
+    if sheet is None:
+        _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
+        return
+    mismatch = _mismatch(sheet, asked)
+    if mismatch is not None:
+        _refused(run, pn, (_invalid(reply.provider, pn, mismatch),))
+        return
+    try:
+        pdf = sheets.paint(sheet)
+    except SheetRefusedError as refusal:
+        found = tuple(error(each.code, sheet_role(pn), each.message, subject=pn) for each in refusal.findings)
+        _refused(run, pn, found)
+        return
+    _publish(run, job, (pn, sheet), pdf)
+
+
+def _request(
+    run: SheetRun, job: Job, pn: str, source: SheetPart
+) -> tuple[Path, KernelDrawSheetInput] | Finding:
+    """The request of ``pn``'s sheet, with its features copied into the new folder ``sheets/<PN>/`` and the
+    provider's new ``outDir`` below it, or the finding that says why there is none."""
+    if source.features is None:
+        message = f"{pn} has a [drawing] table, and its build gave no features.json for the sheet to resolve it from"
+        return error(REQUEST_INVALID, part_file(pn), message, subject=pn)
+    base = f"{SHEETS_OUT}/{pn}"
+    folder = make_new_job_folder(job, base)
+    if isinstance(folder, Finding):
+        return folder
+    features = publish_in_job(job, f"{base}/features.json", source.features)
+    if isinstance(features, Finding):
+        return features
+    out_dir = make_new_job_folder(job, f"{base}/out")
+    if isinstance(out_dir, Finding):
+        return out_dir
+    step, step_sha256 = source.step
+    value = {
+        **run.planned[pn],
+        "step": {"path": str(step), "sha256": step_sha256},
+        "features": {"path": str(features), "sha256": hashlib.sha256(source.features).hexdigest()},
+    }
+    try:
+        return out_dir, KernelDrawSheetInput.model_validate(value)
+    except ValidationError as failure:
+        message = f"{pn}'s sheet can't be sent to its kernel: {failure.errors()[0]['msg']}"
+        return error(REQUEST_INVALID, part_file(pn), message[:_MESSAGE_MAX], subject=pn)
+
+
+def _mismatch(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | None:
+    """Why the returned ``sheet`` isn't the one asked for: another part, revision or date in its title block."""
+    fields = {
+        each.get("key"): each.get("value") for each in sheet.get("fields") or [] if isinstance(each, Mapping)
+    }
+    wanted = {
+        "identification_number": asked.pn,
+        "revision": asked.title_block.revision,
+        "date_of_issue": asked.title_block.date,
+    }
+    if sheet.get("pn") != asked.pn:
+        return f"a sheet of {sheet.get('pn')!r}, not of {asked.pn}"
+    for key, value in wanted.items():
+        if fields.get(key) != value:
+            return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
+    return None
+
+
+def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf: bytes) -> None:
+    pn, sheet = drawn
+    role = sheet_role(pn)
+    try:
+        published = publish_in_job(job, role, pdf)
+    except FileExistsError:
+        message = f"{role} already holds an entry before the build published it, so nothing is written there"
+        published = error(PATH_REFUSED, role, message, subject=pn)
+    if isinstance(published, Finding):
+        _refused(run, pn, (published,))
+        return
+    sha256 = hashlib.sha256(pdf).hexdigest()
+    run.published[role] = (sha256, len(pdf))
+    page = sheet.get("page") or {}
+    message = (
+        f"{pn}: {role} is painted on {page.get('size')} at {sheet.get('scale')}, with sheet.json attached"
+    )
+    report = {"role": role, "sha256": sha256, "size": page.get("size"), "scale": sheet.get("scale")}
+    run.results[pn] = _result(pn, CheckResultStatus.pass_, None, message, report)
+
+
+def _refused(run: SheetRun, pn: str, findings: Sequence[Finding]) -> None:
+    """Fail ``pn``'s sheet with ``findings``, which the build's findings carry too."""
+    kept = [each.model_copy(update={"subject": pn}) for each in findings[:_FINDINGS_MAX]]
+    codes = ", ".join(dict.fromkeys(each.code for each in kept))
+    message = f"{pn}: the sheet is refused, so {sheet_role(pn)} isn't written: {codes}: {kept[0].message}"
+    report = {"findings": [{"code": each.code, "message": each.message} for each in kept]}
+    run.results[pn] = _result(pn, CheckResultStatus.fail, kept[0].code, message[:_MESSAGE_MAX], report)
+    run.findings.extend(kept)
+
+
+def _invalid(provider: str, subject: str, why: str) -> Finding:
+    message = f"the kernel/inspect draw_sheet reply of {provider} has {why}"
+    return error(REPLY_INVALID, provider, message[:_MESSAGE_MAX], subject=subject)
+
+
+def _result(
+    pn: str, status: CheckResultStatus, code: str | None, message: str, report: Mapping[str, Any]
+) -> CheckResult:
+    return CheckResult(
+        milestone=CheckResultMilestone.build,
+        check=CHECK,
+        subject=pn,
+        status=status,
+        reason=code,
+        message=message,
+        report=dict(report) or None,
+    )
+
+
+def credited(run: SheetRun, measured: Sequence[Measured], kept: Collection[str]) -> list[CheckResult]:
+    """Each sheet's result, with a ``pass`` whose role the measurement doesn't find holding the bytes this build
+    published there, or whose part isn't among those ``kept`` built or reused, as one whose STEP or features
+    document isn't the verified file any more, ``unknown`` with ``build.output_changed``: no sheet is credited that
+    the build doesn't hold, or that was drawn from evidence it doesn't hold."""
+    found = {each.output.role: each.found for each in measured}
+    results: list[CheckResult] = []
+    for pn, result in sorted(run.results.items()):
+        role = sheet_role(pn)
+        row = found.get(role)
+        held = row is not None and (row.get("sha256"), row.get("size")) == run.published.get(role)
+        if result.status is CheckResultStatus.pass_ and not held:
+            why = f"{pn}: {role} isn't the file the build painted any more"
+            result = uncredited(pn, f"{why}, so its sheet isn't credited")
+        elif result.status is CheckResultStatus.pass_ and pn not in kept:
+            why = f"{pn}: its STEP or features document isn't the verified file the sheet was drawn from any more"
+            result = uncredited(pn, f"{why}, so its sheet isn't credited")
+        results.append(result)
+    return results
+
+
+def uncredited(pn: str, why: str) -> CheckResult:
+    """``pn``'s sheet ``unknown`` with ``build.output_changed`` and ``why``: its pass is withdrawn."""
+    return _result(
+        pn, CheckResultStatus.unknown, OUTPUT_CHANGED, why[:_MESSAGE_MAX], {"role": sheet_role(pn)}
+    )
+
+
+def sheet_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSheet:
+    """The sheet of the hook's ``outcome`` on the provider ``name``: the painted list of a reply whose coverage is
+    ``pass``, as its JSON; the findings of a sheet the kernel refused; or the finding of a failed call, a refusal of
+    the request, or a reply that answers another operation or breaks its contract."""
+    hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
+    raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
+    if raw is not None and violations(_INSPECT_OUTPUT, raw):
+        return KernelSheet(name, findings=(_invalid(name, _OPERATION, "an output its contract refuses"),))
+    answer = answer_inspect(KernelReply(hooked, name), _OPERATION, _OPERATION)
+    if answer.refused:
+        return KernelSheet(name, findings=answer.findings, refused=True)
+    output = answer.output
+    if (
+        raw is not None
+        and isinstance(output, KernelDrawSheetOutput)
+        and isinstance(output.values, KernelDrawSheetValues1)
+        and hooked.coverage == "pass"
+    ):
+        return KernelSheet(name, sheet=raw["values"]["sheet"])
+    return KernelSheet(name, findings=answer.findings or (_invalid(name, _OPERATION, "no sheet"),))
