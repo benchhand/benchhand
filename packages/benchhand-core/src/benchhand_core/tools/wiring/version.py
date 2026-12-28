@@ -20,11 +20,17 @@ from benchhand_core.tools.version_store import (
     version_restore_body,
     version_save_body,
 )
-from benchhand_core.tools.version_verify import version_verify_body
+from benchhand_core.tools.version_verify import version_store_verify_body, version_verify_body
 from benchhand_core.tools.wiring.shared import built_factory
 
-_version_verify = built_factory(version_verify_body)
-"""Spec 003's ``version.verify`` body. It reads the project root from each call."""
+
+def _version_verify(inputs: RunInputs) -> ToolBody:
+    """``version.verify``: on a v8 project the verification of a saved version, its kept build and its release
+    (design-v8.7 §5 Verify; bead bhn-hdcaj.7), else spec 003's re-hash of a sealed version. It reads the project root
+    from each call."""
+    factory = version_store_verify_body if inputs.session.v8_layout else version_verify_body
+    return built_factory(factory)(inputs)
+
 
 _version_parts = built_factory(version_parts_body)
 """Spec 003's ``version.parts`` body. It reads the project root from each call."""

@@ -104,6 +104,7 @@ __all__ = [
     "Working",
     "diff_versions",
     "read_working",
+    "saved_snapshot",
 ]
 
 UNKNOWN = "version.unknown"
@@ -376,6 +377,15 @@ def _snapshot(side: _Side, process: str) -> dict[str, Any] | Finding:
     fields: dict[str, Any] = {"id": document["id"], "provenance": document["provenance"]}
     fields.update(document["machine"])
     return fields
+
+
+def saved_snapshot(
+    repo: pygit2.Repository, commit: pygit2.Oid, folder: str, process: str, expected: str
+) -> dict[str, Any] | None:
+    """The snapshot of ``process`` that the version commit ``commit`` holds in ``folder``, when it is what a save
+    writes: bounded, the sha256 ``expected`` its manifest records, and a ``store/machine-snapshot`` of that process;
+    else None. ``version.verify`` judges each snapshot so (M4.7)."""
+    return _snapshot_document(_tree_snapshot(repo, commit, folder, process), process, expected)
 
 
 def _tree_snapshot(repo: pygit2.Repository, commit: pygit2.Oid, folder: str, process: str) -> bytes | None:

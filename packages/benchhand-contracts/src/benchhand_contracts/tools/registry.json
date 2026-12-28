@@ -1705,12 +1705,13 @@
     {
       "descriptor": {
         "name": "version.verify",
-        "title": "Verify sealed versions",
-        "description": "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies the latest sealed version only, so the call stays synchronous; name each older version to verify it. A version whose label claim is missing fails. Needs a sealed version. Changes nothing.",
+        "title": "Verify a version",
+        "description": "Verifies a saved version. On a project that benchhand.toml marks: its manifest against its tree, its machine snapshots, its kept build's identity and outputs, the key of each reused part, and its release: the release tag's build, the issued zip against the tag's zip_sha256 and each entry against the manifest; recompose composes the zip again. Lists every zip of exports/ that no release tag names. On the old layout, re-hashes a sealed version's bundles against their manifest.json. Without version, verifies the latest version only. Changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -1720,11 +1721,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/verify.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "version.verify.input.schema.json",
       "output_schema": "version.verify.output.schema.json"

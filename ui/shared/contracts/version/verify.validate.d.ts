@@ -5,5 +5,10 @@ import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
 export declare const validateVersionVerifyPayload: ValidateFunction;
+export declare const validateverify_check: ValidateFunction;
+export declare const validateverify_check_id: ValidateFunction;
+export declare const validateverify_verdict: ValidateFunction;
+export declare const validateverify_zip: ValidateFunction;
+export declare const validatezip_name: ValidateFunction;
 export declare const validateverified_bundle: ValidateFunction;
 export declare const validatebundle_verdict: ValidateFunction;
