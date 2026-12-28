@@ -379,6 +379,116 @@ def test_the_open_syncs_the_tombstone_again_before_it_removes_the_refs_it_protec
     assert (tags(bracket.root), _refs(bracket, build), _refs(bracket, name)) == (["v0.2.0"], [], [name])
 
 
+def _failing_sync_of(ref_name: str) -> object:
+    """The B2 of :func:`~benchhand_core.project.refs.sync_ref`, failing only for the ref ``ref_name``."""
+    real = tombstones.sync_ref
+
+    def sync(store: object, ref: str, *, published: bool = False) -> None:
+        if ref == ref_name:
+            raise RefSyncError(ref, published, OSError(errno.EIO, "injected"))
+        real(store, ref, published=published)  # type: ignore[arg-type]
+
+    return sync
+
+
+@pytest.mark.parametrize(("point", "tag_left"), [("ref.created", True), ("delete.untagged", False)])
+def test_a_tombstone_whose_d1_sync_fails_keeps_its_build_from_every_other_tombstone_of_the_open(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str, tag_left: bool
+) -> None:
+    """The review's P0: 0.1.0's tag object A is deleted with its build. Another tag object B of the same commit is
+    fetched back with the build, and B's delete is killed after its tombstone is written. An open whose sync of B's
+    D1 alone fails settles A's tombstone and keeps B's raw tag, when the kill left it, and the build ref: B's
+    tombstone may be lost in a crash. The next open, whose syncs work, deletes both."""
+    commit = git(bracket.root, "rev-parse", "refs/tags/v0.1.0^{commit}")
+    build = _build_ref(bracket, commit)
+    build_target = git(bracket.root, "rev-parse", build)
+    other = _clone(bracket, tmp_path, "other")
+    theirs = _another_tag_object(other, "0.1.0", "another clone")
+    _deleted(bracket, "0.1.0")
+    git(bracket.root, "fetch", "-q", str(other.root), "refs/tags/v0.1.0:refs/tags/v0.1.0", f"{build}:{build}")
+    project_id = bracket.open().project_id
+    _kill_delete_at(bracket, tmp_path, "0.1.0", point)
+    b_tombstone = f"refs/benchhand/{project_id}/deleted/{theirs}"
+    assert b_tombstone in _refs(bracket, b_tombstone)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tombstones, "sync_ref", _failing_sync_of(b_tombstone), raising=False)
+        opened = open_project(bracket.folder)
+        assert isinstance(opened, Opened), opened
+        assert [finding.code for finding in opened.findings if finding.code == "store.sync_failed"] == [
+            "store.sync_failed"
+        ]
+        assert ("refs/tags/v0.1.0" in _refs(bracket, "refs/tags/"), _refs(bracket, build)) == (
+            tag_left,
+            [build],
+        )
+        assert git(bracket.root, "rev-parse", build) == build_target
+
+    open_project(bracket.folder)
+    assert (tags(bracket.root), _refs(bracket, build)) == (["v0.2.0"], [])
+
+
+def test_the_open_keeps_the_build_of_a_same_commit_tag_that_replaced_the_deleted_one_during_its_d1_sync(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's P0: a delete of 0.1.0's tag object A is killed after D1. While the open syncs D1 again, after
+    any scan of the live tags, a fetch replaces the tag with another tag object B of the same commit. D2 leaves B,
+    and the build ref B needs stays exactly as it was."""
+    commit = git(bracket.root, "rev-parse", "refs/tags/v0.1.0^{commit}")
+    build = _build_ref(bracket, commit)
+    build_target = git(bracket.root, "rev-parse", build)
+    first = _object(bracket, "0.1.0")
+    theirs = _another_tag_object(bracket, "0.1.0", "another clone")
+    git(bracket.root, "update-ref", "refs/tags/v0.1.0", first)
+    _kill_delete_at(bracket, tmp_path, "0.1.0", "delete.tombstoned")
+    real = tombstones.sync_ref
+    fetched: list[str] = []
+
+    def fetched_during(store: object, ref: str, *, published: bool = False) -> None:
+        if "/deleted/" in ref and not fetched:
+            git(bracket.root, "update-ref", "refs/tags/v0.1.0", theirs)
+            fetched.append(ref)
+        real(store, ref, published=published)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tombstones, "sync_ref", fetched_during, raising=False)
+        opened = open_project(bracket.folder)
+        assert isinstance(opened, Opened), opened
+
+    assert fetched, "the open never synced D1 again"
+    assert _object(bracket, "0.1.0") == theirs
+    assert _refs(bracket, build) == [build]
+    assert git(bracket.root, "rev-parse", build) == build_target
+    assert _visible(bracket) == ["0.1.0", "0.2.0"]
+
+
+def test_a_tombstone_moved_below_the_canonical_ref_deletes_nothing_and_is_record_invalid(
+    bracket: World, tmp_path: Path
+) -> None:
+    """The review's P0: a delete of 0.1.0 killed after D1, and its tombstone moved to ``<P>/deleted/archive/<A>``,
+    which no reader consults. Each of two opens is ``write.record_invalid``, and 0.1.0's tag stays visible with its
+    build ref."""
+    commit = git(bracket.root, "rev-parse", "refs/tags/v0.1.0^{commit}")
+    build = _build_ref(bracket, commit)
+    build_target = git(bracket.root, "rev-parse", build)
+    tag_object = _object(bracket, "0.1.0")
+    project_id = bracket.open().project_id
+    _kill_delete_at(bracket, tmp_path, "0.1.0", "delete.tombstoned")
+    canonical = f"refs/benchhand/{project_id}/deleted/{tag_object}"
+    blob = git(bracket.root, "rev-parse", canonical)
+    git(bracket.root, "update-ref", f"refs/benchhand/{project_id}/deleted/archive/{tag_object}", blob)
+    git(bracket.root, "update-ref", "-d", canonical)
+
+    for _ in range(2):
+        opened = open_project(bracket.folder)
+        assert isinstance(opened, Opened), opened
+        assert "write.record_invalid" in [finding.code for finding in opened.findings]
+        assert (_object(bracket, "0.1.0"), _refs(bracket, build)) == (tag_object, [build])
+
+    assert _visible(bracket) == ["0.1.0", "0.2.0"]
+    assert git(bracket.root, "rev-parse", build) == build_target
+
+
 def test_the_open_runs_the_delete_barrier_again_for_a_tag_a_killed_delete_removed(
     bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

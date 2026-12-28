@@ -290,13 +290,14 @@ def tombstoned(repo: pygit2.Repository, project_id: str, target: pygit2.Oid) -> 
     every reader hides, even when a fetch brought the same object back (design-v8.7 §5 Delete). Only a tombstone that
     :func:`tombstone_at` reads counts, so a ref under ``target``'s key that names another object's tombstone, or no
     tombstone, hides nothing; the open reports it."""
-    return tombstone_at(repo, tombstone_ref(project_id, target)) is not None
+    return tombstone_at(repo, project_id, target) is not None
 
 
-def tombstone_at(repo: pygit2.Repository, name: str) -> TombstoneRecord | None:
-    """The tombstone that the ref ``name``, ``<P>/deleted/<tag-object-oid>``, names: a blob of at most
-    :data:`TOMBSTONE_CAP` bytes that passes ``store/tombstone`` and whose ``tag_object`` is the ref's last segment.
-    None when the ref is gone, or names anything else, such as another version's tombstone copied under this key."""
+def tombstone_at(repo: pygit2.Repository, project_id: str, tag_object: pygit2.Oid) -> TombstoneRecord | None:
+    """The tombstone that the ref ``<P>/deleted/<tag_object>`` of the project ``project_id`` names: a blob of at most
+    :data:`TOMBSTONE_CAP` bytes that passes ``store/tombstone`` and whose ``tag_object`` is ``tag_object``. None when
+    the ref is gone, or names anything else, such as another version's tombstone copied under this key."""
+    name = tombstone_ref(project_id, tag_object)
     reference = repo.references.get(name)
     try:
         target = None if reference is None else reference.resolve().target
@@ -312,12 +313,14 @@ def tombstone_at(repo: pygit2.Repository, name: str) -> TombstoneRecord | None:
     if not isinstance(document, dict) or violations(_TOMBSTONE_SCHEMA, document):
         return None
     record = TombstoneRecord.model_validate(document)
-    return record if tombstone_key_matches(name, record) else None
+    return record if tombstone_key_matches(project_id, name, record) else None
 
 
-def tombstone_key_matches(name: str, record: TombstoneRecord) -> bool:
-    """Whether ``record`` is the tombstone of the tag object that its ref ``name`` is keyed by, its last segment."""
-    return name.rsplit("/", 1)[-1] == record.tag_object
+def tombstone_key_matches(project_id: str, name: str, record: TombstoneRecord) -> bool:
+    """Whether ``record`` is the tombstone of the tag object that its ref ``name`` is keyed by: ``name`` is exactly
+    ``<P>/deleted/<record.tag_object>`` of the project ``project_id``, the one ref every reader consults for that
+    object, never another ref below ``<P>/deleted/`` whose last segment is the same."""
+    return name == tombstone_ref(project_id, record.tag_object)
 
 
 def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:

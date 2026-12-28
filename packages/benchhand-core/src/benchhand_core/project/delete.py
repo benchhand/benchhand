@@ -27,9 +27,11 @@ Each call names the version and ``tag_object``, the tag object the caller read f
    tag's exact name, its tag object, its version commit, its build commit (the target of ``<P>/builds/<V>``, or none),
    the time, and the ``previous`` and ``merged`` edges from its manifest. B1, then B2: the commit point, so every
    reader hides the tag from here on (:func:`~benchhand_core.project.versions.tombstoned`).
-5. **D2.** Delete the version tag only while it still holds that tag object, then B2.
-6. **D3.** Delete ``<P>/builds/<V>`` only while it still holds that build commit and no live tag still peels to the
-   version commit, then B2.
+5. **D2.** Delete the version tag only while it still holds that tag object, then B2. A tag that holds another
+   object by then stays, and so does the build: no D3 follows.
+6. **D3.** Delete ``<P>/builds/<V>`` only while it still holds that build commit and no live tag, read again now,
+   still peels to the version commit, then B2. A tag another tombstone holds is live here, and so is the version
+   commit of a tombstone whose D1 the settling couldn't sync.
 
 A ref that moved since the delete read it counts as done and is left as it is, as the open's settling counts it. The
 pause points ``delete.tombstoned`` (after D1's B2) and ``delete.untagged`` (after D2's) serve the kill tests."""
@@ -56,7 +58,7 @@ from benchhand_core.project.tombstones import (
     delete_tag,
     live_commits,
     names_deleted,
-    settle_tombstones,
+    settle,
     tombstone_of,
 )
 from benchhand_core.project.versions import VersionTag, read_manifest, saved_versions
@@ -238,7 +240,8 @@ def _tombstone(store: Store, project_id: str, record: TombstoneRecord) -> str:
 def _delete_locked(store: Store, opened: Opened, version: str, tag_object: str) -> Deleted:
     project_id = opened.project_id
     _swept(store, project_id, version)
-    findings = tuple(settle_tombstones(store, project_id))
+    settled = settle(store, project_id)
+    findings = settled.findings
     already = _deleted_already(store, project_id, version, tag_object)
     if already is not None:
         return replace(already, findings=findings)
@@ -250,9 +253,10 @@ def _delete_locked(store: Store, opened: Opened, version: str, tag_object: str) 
     record = _record(store, project_id, tag)
     name = _tombstone(store, project_id, record)
     pause("delete.tombstoned")
-    delete_tag(store, record)
-    pause("delete.untagged")
-    delete_build(store, project_id, record, live_commits(store.repo, project_id))
+    if delete_tag(store, record):
+        pause("delete.untagged")
+        live = live_commits(store.repo, {pygit2.Oid(hex=record.tag_object)}) | settled.kept
+        delete_build(store, project_id, record, live)
     return Deleted(tag.version, name, record, findings)
 
 

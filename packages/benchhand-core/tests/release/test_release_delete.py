@@ -27,6 +27,7 @@ from benchhand_contracts import Finding
 from benchhand_core.project.delete import Deleted, delete_version
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release import approve as approve_module
 from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import prepare
@@ -191,6 +192,32 @@ def test_a_withdraw_retried_after_a_newer_approval_was_stored_leaves_that_approv
     assert (
         repo_of(project).references[pending_ref(project.open().project_id, version)].target == second.commit
     )
+
+
+def test_a_withdraw_retried_after_an_identical_re_approval_in_the_same_second_leaves_it_pending(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's P0: with the approval's ``at`` and the commit's signature time frozen, approval A is withdrawn
+    and the reply lost, and an approval with identical words, view and build is stored. Its commit is its own, so the
+    retry of the original request, bound to A's commit, is ``release.pending_moved``, and the new approval stays
+    pending."""
+    project, version = lamp
+    monkeypatch.setattr(approve_module, "_now", lambda: "2026-07-14T12:00:00Z")
+    monkeypatch.setattr(approve_module, "_SIGNATURE", ("benchhand", "benchhand@localhost", 1_784_030_400, 0))
+    approval = _approval(prepared(project, version))
+    first = approve(project.open(), approval)
+    assert isinstance(first, Approved), first
+    withdrawn = withdraw(project.open(), version, first.commit)
+    assert isinstance(withdrawn, Withdrawn), withdrawn
+    second = approve(project.open(), approval)
+    assert isinstance(second, Approved), second
+    assert (second.approval, second.manifest_sha256) == (first.approval, first.manifest_sha256)
+
+    again = withdraw(project.open(), version, first.commit)
+
+    assert _code(again) == "release.pending_moved"
+    assert repo_of(project).references[second.ref].target == second.commit
+    assert _pending(project, version)
 
 
 def test_a_withdraw_after_a_compose_killed_with_its_zip_linked_keeps_the_zip_byte_for_byte(
