@@ -74,6 +74,7 @@ K_EXTRAPOLATED = "K_EXTRAPOLATED"
 BEND_TOLERANCE = 1e-6
 """How far a bend's angle or inner radius in the unfold may lie from the probe's: the hook rounds each figure to 6
 decimal places."""
+_UNSOLICITED_PROBE_CHECK = "the probe's reply holds a check block, which the probe didn't ask for"
 _STATUSES = frozenset({"pass", "unknown", "fail"})
 _CAMEL_FIELDS = {
     "min_flange_v": "minFlangeV",
@@ -143,7 +144,8 @@ class KChoice:
 def read(measured: PartMeasurements, key: str) -> Unfold | None:
     """The result ``measured`` holds under ``key``, None when it holds none of the hook's shape: an ``output`` is read
     as ``CadAppUnfoldOutput`` reads it, unknown fields dropped, and one that breaks it or holds a number that isn't
-    finite is no result, so a missing or null ``warnings`` is never read as no warnings."""
+    finite is no result, so a missing or null ``warnings`` is never read as no warnings. A probe reply that holds a
+    check block, which the probe never asks for, is an unverified result with no output: nothing in it is used."""
     found = measured.get(key)
     if not isinstance(found, Mapping):
         return None
@@ -156,9 +158,10 @@ def read(measured: PartMeasurements, key: str) -> Unfold | None:
         if output is None:
             return None
     reason = coverage.get("reason")
-    return Unfold(
-        coverage["status"], reason if isinstance(reason, str) else None, output, _readback_contradicts(output)
-    )
+    why = reason if isinstance(reason, str) else None
+    if key == PROBE and output is not None and "check" in output:
+        return Unfold(coverage["status"], why, None, _UNSOLICITED_PROBE_CHECK)
+    return Unfold(coverage["status"], why, output, _readback_contradicts(output))
 
 
 def _received(output: Any) -> Mapping[str, Any] | None:
@@ -189,10 +192,12 @@ def final(measured: PartMeasurements) -> Unfold | None:
     return read(measured, UNFOLD)
 
 
-def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice) -> Unfold:
+def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice, material: str | None) -> Unfold:
     """``unfolded``, the second round's, marked ``inconsistent`` when it contradicts the ``probe`` output the K was
     chosen by: a thickness that keys to another step of the bend table than the probe's, bends that aren't the
-    probe's, or a bend developed with another K than the one ``choice`` asked for."""
+    probe's, or a bend developed with another K than the one ``choice`` asked for; or when it contradicts the request:
+    a check block judged by another material than the ``material`` it named, or one it wasn't asked for when it named
+    none."""
     output = unfolded.output
     if output is None or unfolded.inconsistent is not None:
         return unfolded
@@ -200,8 +205,28 @@ def judged(unfolded: Unfold, probe: Mapping[str, Any], choice: KChoice) -> Unfol
         _thickness_differs(output["thickness"], probe["thickness"])
         or _bends_differ(output["bends"], probe["bends"])
         or _k_differs(output, choice.row)
+        or _material_differs(output, material)
     )
     return unfolded if why is None else replace(unfolded, inconsistent=why)
+
+
+def material_name(part: Part) -> str:
+    """The material name the check block names for ``part``: its record's ``material``, ``sheet`` when it names
+    none, cut to the contract's 64 characters."""
+    return (part.file.material or "sheet")[:64]
+
+
+def _material_differs(output: Mapping[str, Any], material: str | None) -> str | None:
+    """Why the output's check block isn't the one asked for by ``material``, the name the request's block gave, None
+    when no block was asked: a block judged by another material, or one given unasked. None when it is."""
+    block = output.get("check")
+    if not isinstance(block, Mapping):
+        return None
+    if material is None:
+        return f"the unfold's check block judges by {block['material']}, but the request asked for no check"
+    if block["material"] != material:
+        return f"the unfold's check block judges by {block['material']}, not the {material} the request named"
+    return None
 
 
 def _identity(bend: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -340,7 +365,7 @@ def _check(
 ) -> dict[str, Any]:
     check: dict[str, Any] = {
         "material": {
-            "name": (part.file.material or "sheet")[:64],
+            "name": material_name(part),
             "rmMpa": material.rm_mpa,
             "airRadiusPct": AIR_RADIUS_PCT,
             "minROverT": material.min_r_over_t,
