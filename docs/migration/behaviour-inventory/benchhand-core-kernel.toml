@@ -126,3 +126,9 @@ path = "packages/benchhand-core/tests/release/test_release_tag.py"
 disposition = "port"
 bead = "M4.6"
 reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: each row of the release kill table killed and reopened, an older zip left untagged, a zip name holding other bytes left as it is, and a signing git past its bound leaving the pending release for a signed rerun (M4.6, bhn-hdcaj.6)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_version_verify_release.py"
+disposition = "port"
+bead = "M4.7"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: version.verify of a released lamp, a tampered manifest, machine snapshot and output each caught, a release tag on a foreign build, a zip that isn't its zip_sha256, no deflate on a plain verify, recompose equal and encoder_differs, the untagged older zip, and reused part keys recomputed after eviction and a prune (M4.7, bhn-hdcaj.7)"

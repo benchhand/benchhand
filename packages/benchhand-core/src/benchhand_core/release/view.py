@@ -39,7 +39,7 @@ from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
 
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
-from benchhand_core.kernel.build_evidence import unbound_part
+from benchhand_core.kernel.build_evidence import unbound_part, unbound_rows
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.committed import committed_assembly, load_committed, read_blob
@@ -78,6 +78,7 @@ __all__ = [
     "Pinned",
     "Prepared",
     "prepare",
+    "reuse_unbound",
     "version_tree",
     "view_digest",
 ]
@@ -222,13 +223,28 @@ def _snapshots(pinned: Pinned) -> dict[str, str | None]:
 
 def _reuse(store: Store, opened: Opened, pinned: Pinned) -> str | None:
     """Why a receipt part row's key doesn't bind to the version's source, staged from git, or None."""
-    receipt = pinned.build.receipt
+    return reuse_unbound(store, opened, pinned.tag, pinned.manifest, pinned.build.receipt)
+
+
+def reuse_unbound(
+    store: Store, opened: Opened, tag: VersionTag, manifest: VersionManifest, receipt: Mapping[str, Any]
+) -> str | None:
+    """Why a part row of the kept build's ``receipt`` that has a key doesn't bind to the version ``tag`` names,
+    its source staged from git into a temporary folder outside the project, as a job stages it, or None when every
+    one does. No part-cache entry and no provider is read, so the key recomputes after eviction, after a prune and
+    with no provider installed [O19, C-08]; ``version.verify`` reads it too (M4.7). The rows are held to the
+    receipt's outputs before any key is, so a receipt whose rows were dropped doesn't read as one with no key."""
+    rows = unbound_rows(receipt)
+    if rows is not None:
+        return rows
     if not any("key" in row for row in receipt["parts"]):
         return None
+    if tag.commit is None:
+        return "the version's tag names no commit to recompute its part keys from"
     with tempfile.TemporaryDirectory(prefix="benchhand-release-") as scratch:
         source = Path(scratch) / "source"
         source.mkdir()
-        staged = materialise_version(store.repo, pinned.commit, pinned.tag.folder, source, pinned.manifest)
+        staged = materialise_version(store.repo, tag.commit, tag.folder, source, manifest)
         if isinstance(staged, Finding):
             return f"the version's source can't be staged to recompute its part keys ({staged.message})"
         return unbound_part(opened.folder, source, receipt)

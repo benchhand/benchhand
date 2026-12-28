@@ -79,6 +79,7 @@ __all__ = [
     "ZIP_CONFLICT",
     "Composed",
     "compose",
+    "payload_bytes",
 ]
 
 NOT_APPROVED = "release.not_approved"
@@ -221,16 +222,28 @@ def _source(tree: pygit2.Tree, path: str) -> bytes | None:
     return entry.data if entry.size <= OUTPUT_MAX_BYTES else None
 
 
-def _entry(
-    store: Store, opened: Opened, build: AttachedBuild, tree: pygit2.Tree, entry: PayloadEntry
-) -> bytes:
+def payload_bytes(
+    store: Store, project_id: str, build: AttachedBuild, tree: pygit2.Tree, entry: PayloadEntry
+) -> bytes | None:
+    """The bytes of the payload entry ``entry``, from the kept build ``build`` or, for ``source/``, the version's
+    tree of the project folder ``tree``, held to its planned sha256 and size; None when they aren't there with
+    those bytes. ``version.verify`` reads each entry so too (M4.7)."""
     role = entry_role(entry.path)
     if role is None:
         data = _source(tree, entry.path.removeprefix(SOURCE_PREFIX))
     else:
-        found = attached_output(store, opened.project_id, build, role, OUTPUT_MAX_BYTES)
+        found = attached_output(store, project_id, build, role, OUTPUT_MAX_BYTES)
         data = None if isinstance(found, Finding) else found
     if data is None or len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.sha256:
+        return None
+    return data
+
+
+def _entry(
+    store: Store, opened: Opened, build: AttachedBuild, tree: pygit2.Tree, entry: PayloadEntry
+) -> bytes:
+    data = payload_bytes(store, opened.project_id, build, tree, entry)
+    if data is None:
         message = (
             f"the zip entry {entry.path} isn't in the kept build or the version with the bytes the approval planned, "
             "so the release isn't composed"

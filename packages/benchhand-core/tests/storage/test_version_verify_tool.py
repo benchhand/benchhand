@@ -154,23 +154,30 @@ def test_the_registry_carries_version_verify_with_its_arguments_and_its_payload(
 
     assert {key: value for key, value in entry["descriptor"].items() if key != "description"} == {
         "name": "version.verify",
-        "title": "Verify sealed versions",
+        "title": "Verify a version",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": True,
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     }
     assert (entry["input"]["id"], entry["payload"]["id"]) == (base, f"{base}#/$defs/VersionVerifyPayload")
     assert (arguments["required"] if "required" in arguments else [], list(arguments["properties"])) == (
         [],
-        ["version"],
+        ["version", "recompose"],
     )
 
 
 @pytest.mark.parametrize(
     ("arguments", "refused"),
-    [({}, None), ({"version": "v3"}, None), ({"version": "../v1"}, "/version"), ({"pn": "LMP-0001"}, "")],
+    [
+        ({}, None),
+        ({"version": "v3"}, None),
+        ({"version": "0.1.0"}, None),
+        ({"version": "../v1"}, "/version"),
+        ({"pn": "LMP-0001"}, ""),
+    ],
 )
 def test_the_arguments_are_an_optional_version_label_and_nothing_else(
     layout: ProjectLayout, arguments: dict[str, Any], refused: str | None

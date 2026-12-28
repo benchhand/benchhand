@@ -284,6 +284,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("versions",): (Row(tool="version.list", audit="project"),),
     ("diff",): (Row(("--from", "@working", "--to", "@working"), "version.diff", audit="project"),),
     ("machine", "list"): (Row(tool="machine.list", audit="project"),),
+    # The world's project has no saved version, so `version.verify` refuses with `verify.version_unknown`, exit 1.
+    ("verify",): (Row(tool="version.verify", code=1, audit="project"),),
     # The world's project has no machine in use, so `machine.show` refuses with `machine.missing`, exit 1.
     ("machine", "show"): (
         Row(tool="machine.show", code=1, audit="project"),
@@ -752,6 +754,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),
     ("machine", "show"): JsonResult("refused", ("machine.missing",), ()),
+    ("verify",): JsonResult("error", ("verify.version_unknown",), ()),
 }
 """Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails the
 collection of ``TestEachCommandResult``."""

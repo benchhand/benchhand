@@ -133,6 +133,7 @@ __all__ = [
     "receipts_by_commit",
     "receipts_of",
     "unbound_part",
+    "unbound_rows",
 ]
 
 EVIDENCE_MISSING = "build.evidence_missing"
@@ -778,10 +779,25 @@ def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) 
         raise _Missing(f"its {paths['part-build']} isn't the build record {row['pn']}'s row names")
 
 
+def unbound_rows(receipt: Mapping[str, Any]) -> str | None:
+    """Why the part rows of ``receipt`` don't bind to its outputs, or None: no part twice, each key with its key
+    document, each reused row naming its key's entry, and each output named by a part-cache entry owned by its part's
+    reused row (the module's rules). A receipt whose rows were dropped, its outputs left naming entries, is so."""
+    try:
+        _check_rows(receipt)
+    except _Missing as missing:
+        return missing.why
+    return None
+
+
 def unbound_part(root: Path, source: Path, receipt: Mapping[str, Any]) -> str | None:
     """Why a part row of ``receipt`` that has a key isn't bound to its version commit through ``source``, a folder
     holding the version's source as a job stages it, or None when every one is (the module's rules). A release
-    reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone."""
+    reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone. The
+    rows are held to the receipt's outputs first (:func:`unbound_rows`)."""
+    rows = unbound_rows(receipt)
+    if rows is not None:
+        return rows
     keyed = [row for row in receipt["parts"] if "key" in row]
     if not keyed:
         return None
