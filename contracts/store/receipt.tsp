@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `store/receipt.schema.json` moves from 0.3.1 to 0.4.0, announced by the minor version while the contract is 0.x (design-v8.7 §9 Part cache, Binding; bead `bhn-lykus`). `ReceiptReusedPart` gains the optional `process_sha256`: the sha256 of the `process.json` (`store/part-cache-process`) the lookup verified in the part's entry, the measurements its process plugin's checks ran again over, so the receipt names the process bytes the build consumed after the entry is evicted or replaced. Migration note: none: a 0.3.1 receipt still validates, and its reused parts name no process bytes.
+        """,
+    },
+    #{
       version: "0.3.1",
       note: """
         `store/receipt.schema.json` moves from 0.3.0 to 0.3.1, a patch: the shape is unchanged, and only the description of `outputs` changes (design-v8.7 §6 Topology optimisation; M3.21, bead `bhn-ni4ib.22`). After the STEP of each built part that isn't made, the outputs list the features document of each built part at its path in its kernel's folder, such as `kernel/cadquery/parts/LMP-0001/features.json`: no release output, but what a reader of the part's features, such as a topology run, holds them to. A reused part's features document was already an output, the entry's. Migration note: a 0.3.0 receipt lists no features document for a built part, so a topology run refuses its build until it is built again.
@@ -52,7 +58,7 @@ namespace Store.Receipt;
 /** Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree) */
 @summary("BuildReceipt")
 @id("https://benchhand.dev/contracts/store/receipt.schema.json")
-@extension("x-version", "0.3.1")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model BuildReceipt {
   /** The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id */
@@ -123,6 +129,9 @@ model ReceiptReusedPart {
 
   /** The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs */
   measurements_sha256: Provider.Protocol.Sha256;
+
+  /** The sha256 of the entry's process.json (store/part-cache-process), which the lookup verified: the measurements the part's process plugin's checks ran again over. Absent for a part no plugin serves, and from an entry that holds none */
+  process_sha256?: Provider.Protocol.Sha256;
 }
 
 /** One (check, subject) pair the build expects exactly one result for. The object is closed */

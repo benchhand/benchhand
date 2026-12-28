@@ -125,3 +125,7 @@ class PartCacheEntry(ContractModel):
     """
     The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries
     """
+    process_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the entry's process.json (store/part-cache-process): the measurements the build that stored it ran for the part's process plugin over its outputs. Absent for a part no plugin served, and from an entry stored before 0.3.0
+    """
