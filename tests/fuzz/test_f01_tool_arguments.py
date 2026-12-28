@@ -370,7 +370,10 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "record.edit": ("refused", ["write.conflict"]),  # the example's start digest isn't the file's
     "version.diff": ("error", ["version.unknown"]),  # the example's versions aren't sealed
     "version.list": ("ok", []),
-    "version.verify": ("error", ["verify.version_unknown"]),  # the example names a version the copy never saved
+    "version.verify": (
+        "error",
+        ["verify.version_unknown"],
+    ),  # the example names a version the copy never saved
     "version.restore": ("error", ["op.expired"]),  # the example's operation id is a fixed one from the past
     "version.save": (
         "ok",
