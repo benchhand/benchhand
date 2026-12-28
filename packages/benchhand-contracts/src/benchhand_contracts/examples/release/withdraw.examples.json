@@ -5,7 +5,8 @@
       "schema_id": "https://benchhand.dev/contracts/release/withdraw.schema.json",
       "valid": [
         {
-          "version": "0.1.0"
+          "version": "0.1.0",
+          "pending_commit": "4444444444444444444444444444444444444444"
         }
       ],
       "invalid": [
@@ -13,7 +14,9 @@
           "example": 0,
           "mutation": "remove-property",
           "pointer": "/version",
-          "instance": {}
+          "instance": {
+            "pending_commit": "4444444444444444444444444444444444444444"
+          }
         },
         {
           "example": 0,
@@ -21,6 +24,7 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "version": "0.1.0",
+            "pending_commit": "4444444444444444444444444444444444444444",
             "x-conformance-unknown": true
           }
         },
@@ -29,7 +33,8 @@
           "mutation": "wrong-type",
           "pointer": "/version",
           "instance": {
-            "version": 12345
+            "version": 12345,
+            "pending_commit": "4444444444444444444444444444444444444444"
           }
         }
       ]

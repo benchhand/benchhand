@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class ReleaseWithdrawArguments(ContractModel):
     """
-    Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it. The payload is ReleaseWithdrawPayload
+    Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it; pending_commit is the commit of the approval to withdraw, as release.approve gave it. The payload is ReleaseWithdrawPayload
     """
 
     model_config = ConfigDict(
@@ -21,6 +21,10 @@ class ReleaseWithdrawArguments(ContractModel):
     version: Annotated[str, Field(max_length=300, min_length=1)]
     """
     The saved version, by its name or its tag's
+    """
+    pending_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    The commit of the pending approval, as release.approve gave it
     """
 
 

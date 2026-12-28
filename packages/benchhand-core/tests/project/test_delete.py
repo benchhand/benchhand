@@ -12,19 +12,27 @@ with ``SIGKILL`` at a named pause point, and a fresh open settles what it left. 
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 
 import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.store.tombstone_schema import TombstoneRecord
+from benchhand_core.project import tombstones
 from benchhand_core.project.delete import Deleted, delete_version
+from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.named_save import SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.pause import pause
+from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.tombstones import read_tombstones
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.versions import read_manifest, saved_versions
+from benchhand_core.release.view import prepare
 from git_support import git
 
-from .save_support import BRACKET, Child, World, branched, pending, saved, tags, world
+from .save_support import BRACKET, Child, World, branched, pending, saved, stopped, tags, world
 
 _SPEC = "spec.md"
 
@@ -39,14 +47,19 @@ def _save(project: World, version: str, text: str) -> str:
     return str(saved(project.save(version=version)).version_commit)
 
 
-def _deleted(project: World, version: str) -> Deleted:
-    found = delete_version(project.open(), version)
+def _object(project: World, version: str) -> str:
+    """The tag object ``refs/tags/v<version>`` names now: what ``version.list`` gives a caller to delete it by."""
+    return git(project.root, "rev-parse", f"refs/tags/v{version}")
+
+
+def _deleted(project: World, version: str, tag_object: str | None = None) -> Deleted:
+    found = delete_version(project.open(), version, tag_object or _object(project, version))
     assert isinstance(found, Deleted), found
     return found
 
 
-def _refused(project: World, version: str) -> Finding:
-    found = delete_version(project.open(), version)
+def _refused(project: World, version: str, tag_object: str | None = None) -> Finding:
+    found = delete_version(project.open(), version, tag_object or _object(project, version))
     assert isinstance(found, Finding), found
     return found
 
@@ -60,6 +73,11 @@ def _visible(project: World) -> list[str]:
     opened = project.open()
     repo = pygit2.Repository(str(project.root))
     return sorted(tag.version for tag in saved_versions(repo, opened.project_id, opened.project_path).tags)
+
+
+def _code(found: object) -> str:
+    assert isinstance(found, Finding), found
+    return found.code
 
 
 def _tombstones(project: World) -> list[TombstoneRecord]:
@@ -90,8 +108,15 @@ def bracket(tmp_path: Path) -> World:
 
 
 def _kill_delete_at(project: World, tmp_path: Path, version: str, point: str) -> None:
+    """Kill a delete of ``version`` at the pause point or fault point ``point``, such as ``ref.created``."""
     opened = project.open()
-    child = Child(tmp_path, lambda: delete_version(opened, version), [point])  # type: ignore[arg-type, return-value]
+    tag_object = _object(project, version)
+
+    def delete() -> object:
+        with fault_hook(pause):
+            return delete_version(opened, version, tag_object)
+
+    child = Child(tmp_path, delete, [point])  # type: ignore[arg-type]
     child.wait_for(point)
     child.kill()
 
@@ -122,7 +147,7 @@ def test_a_kill_after_d1_and_one_after_d2_are_each_settled_on_open_ref_by_ref(
     assert tags(bracket.root) == ["v0.2.0"]
     assert _refs(bracket, build) == []
     assert _visible(bracket) == ["0.2.0"]
-    again = _deleted(bracket, "0.1.0")
+    again = _deleted(bracket, "0.1.0", tag_object)
     assert (again.version, again.record) == ("0.1.0", record)
 
 
@@ -248,3 +273,192 @@ def test_a_deleted_version_s_tombstone_still_links_its_line_after_git_gc_prune_n
     assert (record.previous.version, record.previous.version_commit) == ("1.0.0", first)
     assert _visible(project) == ["1.0.0", "1.2.0"]
     assert pygit2.Oid(hex=middle) not in repo, "gc kept 1.1.0's commit, so the tombstone was never needed"
+
+
+def _another_tag_object(project: World, version: str, who: str) -> str:
+    """A tag object of ``v<version>`` other than the one there, with the same message and target, made by ``who``:
+    what another clone gets for the same version commit."""
+    name = f"refs/tags/v{version}"
+    message = git(project.root, "for-each-ref", "--format=%(contents)", name)
+    commit = git(project.root, "rev-parse", f"{name}^{{commit}}")
+    scratch = project.root.parent / f"message-{who}"
+    scratch.write_text(message)
+    git(project.root, "-c", f"user.name={who}", "tag", "-f", "-a", "-F", str(scratch), f"v{version}", commit)
+    scratch.unlink()
+    return _object(project, version)
+
+
+def test_a_delete_retried_after_a_lost_reply_deletes_nothing_a_fetch_brought_since(tmp_path: Path) -> None:
+    """The review's P0: 0.1.0 is deleted and the reply lost; a fetch brings another clone's own 0.1.0, with a kept
+    build. The retry of the original request, bound to the first tag object, replies with the first tombstone, and
+    the other clone's tag and build stay."""
+    project = world(tmp_path)
+    other = _clone(project, tmp_path, "other")
+    _save(project, "0.1.0", "first")
+    _save(project, "0.2.0", "second")
+    theirs_commit = _save(other, "0.1.0", "the other clone's first")
+    first = _object(project, "0.1.0")
+    deleted = _deleted(project, "0.1.0", first)  # the reply is lost
+    git(project.root, "fetch", "-q", str(other.root), "refs/tags/v0.1.0:refs/tags/v0.1.0")
+    theirs = _object(project, "0.1.0")
+    theirs_build = _build_ref(project, theirs_commit)
+    build_target = git(project.root, "rev-parse", theirs_build)
+
+    again = _deleted(project, "0.1.0", first)
+
+    assert (again.tombstone, again.record) == (deleted.tombstone, deleted.record)
+    assert _object(project, "0.1.0") == theirs
+    assert git(project.root, "rev-parse", theirs_build) == build_target
+    assert _visible(project) == ["0.1.0", "0.2.0"]
+    assert [record.tag_object for record in _tombstones(project)] == [first]
+
+
+def test_a_delete_bound_to_one_tag_object_refuses_the_tag_another_clone_made_under_its_name(
+    tmp_path: Path,
+) -> None:
+    """A caller that read 0.1.0's tag object before a fetch replaced it is ``delete.tag_moved``: nothing is
+    written, and the tag the fetch brought stays."""
+    project = world(tmp_path)
+    other = _clone(project, tmp_path, "other")
+    _save(project, "0.1.0", "first")
+    _save(project, "0.2.0", "second")
+    _save(other, "0.1.0", "the other clone's first")
+    read = _object(project, "0.1.0")
+    git(project.root, "fetch", "-q", "-f", str(other.root), "refs/tags/v0.1.0:refs/tags/v0.1.0")
+    theirs = _object(project, "0.1.0")
+
+    refused = _refused(project, "0.1.0", read)
+
+    assert (refused.code, _object(project, "0.1.0"), _tombstones(project)) == ("delete.tag_moved", theirs, [])
+
+
+def test_the_open_keeps_a_build_that_another_live_tag_object_of_the_same_commit_still_needs(
+    bracket: World, tmp_path: Path
+) -> None:
+    """The review's P0: another clone holds another valid tag object of 0.1.0, of the same version commit. Once
+    0.1.0 is deleted here and that tag and the build ref are fetched back, the open keeps both: the tag is a live
+    version, and its build is still needed."""
+    commit = git(bracket.root, "rev-parse", "refs/tags/v0.1.0^{commit}")
+    build = _build_ref(bracket, commit)
+    build_target = git(bracket.root, "rev-parse", build)
+    other = _clone(bracket, tmp_path, "other")
+    theirs = _another_tag_object(other, "0.1.0", "another clone")
+    _deleted(bracket, "0.1.0")
+    assert _refs(bracket, build) == []
+
+    git(bracket.root, "fetch", "-q", str(other.root), "refs/tags/v0.1.0:refs/tags/v0.1.0", f"{build}:{build}")
+    _visible(bracket)  # an open settles the tombstone
+
+    assert _object(bracket, "0.1.0") == theirs
+    assert git(bracket.root, "rev-parse", build) == build_target
+    assert _visible(bracket) == ["0.1.0", "0.2.0"]
+
+
+def test_the_open_syncs_the_tombstone_again_before_it_removes_the_refs_it_protects(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's P0: a delete killed after D1's ref is written and before its B2. An open whose sync of D1
+    fails warns and leaves the tag and the build ref; the next open, whose sync works, deletes both."""
+    commit = git(bracket.root, "rev-parse", "refs/tags/v0.1.0^{commit}")
+    build = _build_ref(bracket, commit)
+    _kill_delete_at(bracket, tmp_path, "0.1.0", "ref.created")
+    [name] = [ref for ref in _refs(bracket, "refs/benchhand/") if "/deleted/" in ref]
+
+    def unsynced(store: object, ref: str, *, published: bool = False) -> None:
+        raise RefSyncError(ref, published, OSError(errno.EIO, "injected"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tombstones, "sync_ref", unsynced, raising=False)
+        opened = open_project(bracket.folder)
+        assert isinstance(opened, Opened), opened
+        warned = [finding for finding in opened.findings if finding.code == "store.sync_failed"]
+        assert [finding.subject for finding in warned] == ["0.1.0"]
+        assert ("refs/tags/v0.1.0" in _refs(bracket, "refs/tags/"), _refs(bracket, build)) == (True, [build])
+
+    assert _tombstones(bracket)[0].tag_name == "v0.1.0"  # this open syncs D1 and settles
+    assert (tags(bracket.root), _refs(bracket, build), _refs(bracket, name)) == (["v0.2.0"], [], [name])
+
+
+def test_the_open_runs_the_delete_barrier_again_for_a_tag_a_killed_delete_removed(
+    bracket: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's P0: a delete killed after D2 may have died before D2's barrier. The open runs the barrier again
+    for the tag the tombstone names, though the ref is gone."""
+    _kill_delete_at(bracket, tmp_path, "0.1.0", "delete.untagged")
+    synced: list[str] = []
+    monkeypatch.setattr(tombstones, "sync_deleted", lambda _store, ref: synced.append(ref), raising=False)
+
+    opened = open_project(bracket.folder)
+
+    assert isinstance(opened, Opened), opened
+    assert "refs/tags/v0.1.0" in synced
+
+
+def test_a_save_retried_after_its_version_was_deleted_is_result_stale_and_not_published(
+    tmp_path: Path,
+) -> None:
+    """The review's P0: 0.1.0 saved with a fixed op_id, 0.2.0 after it, and a delete of 0.1.0 killed after D1, so
+    its tag is still there. The save retried on the handle it was opened with is ``save.result_stale`` with
+    ``published: false``: every reader hides that version."""
+    project = world(tmp_path)
+    op_id = new_ulid()
+    handle = project.open()
+    _edit(project, "first")
+    saved(save_version(handle, SaveRequest("a save", op_id, "0.1.0", library=project.library)))
+    _save(project, "0.2.0", "second")
+    _kill_delete_at(project, tmp_path, "0.1.0", "delete.tombstoned")
+
+    retried = stopped(save_version(handle, SaveRequest("a save", op_id, "0.1.0", library=project.library)))
+
+    assert (retried.finding.code, retried.published) == ("save.result_stale", False)
+    assert "refs/tags/v0.1.0" in _refs(project, "refs/tags/")
+
+
+def test_a_deleted_version_is_matched_by_its_exact_names_only_after_its_tag_object_is_pruned(
+    tmp_path: Path,
+) -> None:
+    """The review's P0: once ``git gc --prune=now`` dropped the deleted tag object, a prefixed name the project never
+    had is ``delete.version_unknown`` and ``release.version_unknown``, and the exact former tag name ``r20.1.0``, whose
+    prefix ends in a digit, and the exact semver both find the tombstone."""
+    project = world(tmp_path)
+    config = project.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "r2"\n')
+    project.git("commit", "-qam", "the prefix r2")
+    _save(project, "0.1.0", "first")
+    _save(project, "0.2.0", "second")
+    first = git(project.root, "rev-parse", "refs/tags/r20.1.0")
+    found = delete_version(project.open(), "r20.1.0", first)
+    assert isinstance(found, Deleted), found
+    git(project.root, "gc", "--quiet", "--prune=now")
+    assert pygit2.Oid(hex=first) not in pygit2.Repository(str(project.root))
+
+    typo = delete_version(project.open(), "typo-0.1.0", first)
+    exact = delete_version(project.open(), "r20.1.0", first)
+    semver = delete_version(project.open(), "0.1.0", first)
+
+    assert isinstance(typo, Finding) and typo.code == "delete.version_unknown"
+    assert isinstance(exact, Deleted) and isinstance(semver, Deleted)
+    assert exact.record == semver.record == found.record
+    assert [_code(prepare(project.open(), name)) for name in ("typo-0.1.0", "r20.1.0")] == [
+        "release.version_unknown",
+        "release.version_deleted",
+    ]
+
+
+def test_a_tombstone_under_another_tag_object_s_key_hides_and_deletes_nothing(bracket: World) -> None:
+    """The review's P0: ``<P>/deleted/<0.2.0's tag object>`` names 0.1.0's valid tombstone, as a bad ref copy leaves
+    it. The open reports the record invalid, and 0.2.0's tag stays visible with its build."""
+    other_commit = git(bracket.root, "rev-parse", "refs/tags/v0.2.0^{commit}")
+    build = _build_ref(bracket, other_commit)
+    deleted = _deleted(bracket, "0.1.0")
+    live = _object(bracket, "0.2.0")
+    blob = git(bracket.root, "rev-parse", deleted.tombstone)
+    project_id = bracket.open().project_id
+    git(bracket.root, "update-ref", f"refs/benchhand/{project_id}/deleted/{live}", blob)
+
+    opened = open_project(bracket.folder)
+
+    assert isinstance(opened, Opened), opened
+    assert "write.record_invalid" in [finding.code for finding in opened.findings]
+    assert _visible(bracket) == ["0.2.0"]
+    assert (_object(bracket, "0.2.0"), _refs(bracket, build)) == (live, [build])

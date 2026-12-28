@@ -207,7 +207,7 @@ def release_withdraw_body(session: ProjectSession | None = None) -> ToolBody:
         opened = _opened(call, session)
         if isinstance(opened, Finding):
             return _failed([opened], "release.withdraw")
-        withdrawn = withdraw(opened, arguments.version)
+        withdrawn = withdraw(opened, arguments.version, arguments.pending_commit)
         if isinstance(withdrawn, Finding):
             return _failed([withdrawn], "release.withdraw")
         return _ok(_withdrawn(withdrawn))

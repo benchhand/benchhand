@@ -6,6 +6,7 @@ direction: right
   label: "withdraw  «document»"
   shape: sql_table
   "version": "string" { constraint: "req" }
+  "pending_commit": "CommitId" { constraint: "req" }
 }
 "release_withdraw__ReleaseWithdrawPayload": {
   class: owned

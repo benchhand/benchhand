@@ -5,8 +5,11 @@
 """The ``version.delete`` tool body (design-v8.7 §5 Delete; bead bhn-dvcjf.3, M5.3).
 
 It runs :func:`~benchhand_core.project.delete.delete_version` on the project open in this worktree and adds no rule of
-its own. A deleted version is ``ok`` with its tombstone, and a rerun after a crash gives the same reply. Any
-refusal, such as a version that is released, pending or unknown, is an ``error`` with the core's finding, as
+its own. The session records the project and worktree it bound, and a folder that holds another project or worktree
+now, such as another project's folder moved to its path, is ``project.stale_open`` before anything is swept or
+written, as ``release.withdraw`` gives it. A deleted version is ``ok`` with its tombstone, and a rerun with the same
+``tag_object`` after a lost reply or a crash gives the same reply. Any refusal, such as a version that is released,
+pending, unknown or whose tag holds another tag object now, is an ``error`` with the core's finding, as
 ``version.restore`` gives its own, and changes nothing."""
 
 from __future__ import annotations
@@ -19,10 +22,11 @@ from benchhand_contracts.models.version.delete_schema import VersionDeleteArgume
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.delete import Deleted, delete_version
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error
+from benchhand_core.tools.write_replay import bound_project, stale_binding
 
 __all__ = ["version_delete_body"]
 
@@ -41,8 +45,9 @@ def _deleted(deleted: Deleted) -> dict[str, Any]:
     }
 
 
-def version_delete_body() -> ToolBody:
-    """The body of ``version.delete``."""
+def version_delete_body(session: ProjectSession | None = None) -> ToolBody:
+    """The body of ``version.delete``; a session's folder that holds another project or worktree than ``session``
+    bound is ``project.stale_open``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -52,7 +57,12 @@ def version_delete_body() -> ToolBody:
         opened = None if root is None else inspect_project(root)
         if not isinstance(opened, Opened):
             return _failed(error(NO_PROJECT, ".", _NO_PROJECT) if opened is None else opened.finding)
-        deleted = delete_version(opened, arguments.version)
+        stale = stale_binding(
+            opened, None if session is None or root is None else bound_project(session, root)
+        )
+        if stale is not None:
+            return _failed(stale)
+        deleted = delete_version(opened, arguments.version, arguments.tag_object)
         if isinstance(deleted, Finding):
             return _failed(deleted)
         payload = _deleted(deleted)

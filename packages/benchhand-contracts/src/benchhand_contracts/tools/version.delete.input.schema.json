@@ -7,12 +7,13 @@
     "version": "0.1.0"
   },
   "title": "benchhand version.delete arguments, provisional",
-  "description": "Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, without its tag prefix or with it. The payload is VersionDeletePayload",
+  "description": "Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeletePayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "version"
+    "version",
+    "tag_object"
   ],
   "properties": {
     "version": {
@@ -20,11 +21,23 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 300
+    },
+    "tag_object": {
+      "description": "The tag object of the version's tag, as version.list or version.save gave it",
+      "$ref": "#/$defs/store.intent.ObjectId"
     }
   },
   "examples": [
     {
-      "version": "0.2.0"
+      "version": "0.2.0",
+      "tag_object": "1111111111111111111111111111111111111111"
     }
-  ]
+  ],
+  "$defs": {
+    "store.intent.ObjectId": {
+      "description": "A git object id: 40 lowercase hex digits",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    }
+  }
 }

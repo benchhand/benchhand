@@ -1427,7 +1427,7 @@
       "descriptor": {
         "name": "release.withdraw",
         "title": "Withdraw a pending release",
-        "description": "Clears a release that release.approve stored and release.compose hasn't issued: it deletes the pending ref refs/benchhand/<project-id>/release-pending/<semver>, so the stored approval no longer composes. A zip already composed from it stays untagged in exports/. The version can then be approved again, or deleted with version.delete. A version with no pending release gives release.not_pending, and a released one gives release.released; each changes nothing. Runs under the project lock, at any flow stage.",
+        "description": "Clears a release that release.approve stored and release.compose hasn't issued: it deletes the pending ref refs/benchhand/<project-id>/release-pending/<semver>, so the stored approval no longer composes. A zip already composed from it stays untagged in exports/. The version can then be approved again, or deleted with version.delete. pending_commit binds the call to one approval, the commit release.approve gave: a pending ref that names another commit, such as an approval stored since, gives release.pending_moved and stays pending, so a retry never withdraws a newer approval. A version with no pending release gives release.not_pending, which is also what a retry finds after the first call withdrew it, and a released one gives release.released; each changes nothing. Runs under the project lock, at any flow stage.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1565,7 +1565,7 @@
       "descriptor": {
         "name": "version.delete",
         "title": "Delete a saved version",
-        "description": "Deletes a saved version of the open project: it writes the version's tombstone, refs/benchhand/<project-id>/deleted/<tag-object-oid>, then deletes the version's tag and its kept build ref. The tombstone keeps the version's name taken, so no later save takes it, and keeps its previous and merged line edges. Every reader hides the tag from then on, even when a fetch brings it back, and the next open deletes it again. A released version gives delete.released. A version with a pending release gives delete.pending until release.withdraw clears it or release.compose issues it; so does one that a worktree's head, running write plan or unfinished save names, such as the version the last save made. A worktree state that can't be read gives delete.worktree_unreadable, and a version this project has no live tag of gives delete.version_unknown; each changes nothing. A rerun after a crash finishes the delete and gives the same reply. Runs under the project lock, at any flow stage.",
+        "description": "Deletes a saved version of the open project: it writes the version's tombstone, refs/benchhand/<project-id>/deleted/<tag-object-oid>, then deletes the version's tag and its kept build ref. The tombstone keeps the version's name taken, so no later save takes it, and keeps its previous and merged line edges. Every reader hides the tag from then on, even when a fetch brings it back, and the next open deletes it again. A released version gives delete.released. A version with a pending release gives delete.pending until release.withdraw clears it or release.compose issues it; so does one that a worktree's head, running write plan or unfinished save names, such as the version the last save made. A worktree state that can't be read gives delete.worktree_unreadable, and a version this project has no live tag of gives delete.version_unknown; each changes nothing. tag_object binds the call to one tag object, as version.list or version.save gave it: a live tag of that version that holds another object, such as one another clone made and a fetch brought, gives delete.tag_moved and stays. A rerun after a lost reply or a crash finds the tombstone of that object, finishes the delete and gives the same reply. Runs under the project lock, at any flow stage, on the project the session bound; a folder that holds another project now gives project.stale_open.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1636,11 +1636,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "input_schema": "version.list.input.schema.json",
       "output_schema": "version.list.output.schema.json"

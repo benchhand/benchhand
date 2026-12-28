@@ -2,13 +2,17 @@
 // Source: contracts/release/withdraw.tsp
 
 /**
- * Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it. The payload is ReleaseWithdrawPayload
+ * Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it; pending_commit is the commit of the approval to withdraw, as release.approve gave it. The payload is ReleaseWithdrawPayload
  */
 export interface ReleaseWithdrawArguments {
   /**
    * The saved version, by its name or its tag's
    */
   version: string;
+  /**
+   * The commit of the pending approval, as release.approve gave it
+   */
+  pending_commit: string;
 }
 /**
  * What release.withdraw returns: the version, the pending ref it deleted and the commit that ref named

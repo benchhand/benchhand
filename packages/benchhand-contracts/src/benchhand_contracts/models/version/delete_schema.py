@@ -11,7 +11,7 @@ from ..store import tombstone_schema
 
 class VersionDeleteArguments(ContractModel):
     """
-    Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, without its tag prefix or with it. The payload is VersionDeletePayload
+    Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeletePayload
     """
 
     model_config = ConfigDict(
@@ -22,6 +22,10 @@ class VersionDeleteArguments(ContractModel):
     version: Annotated[str, Field(max_length=300, min_length=1)]
     """
     The saved version, by its name or its tag's
+    """
+    tag_object: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    The tag object of the version's tag, as version.list or version.save gave it
     """
 
 

@@ -1177,6 +1177,13 @@
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
     },
+    "store.pending-save.TagName": {
+      "description": "A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+$"
+    },
     "store.result.ResultTimestamp": {
       "description": "A date-time in UTC to the second, RFC 3339-shaped: an uppercase T and the offset Z",
       "type": "string",
@@ -1184,14 +1191,15 @@
     },
     "store.tombstone": {
       "title": "TombstoneRecord",
-      "description": "Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_object and version_commit are what its tag named and peeled to; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed",
+      "description": "Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_name the exact name its tag had, without refs/tags/; tag_object and version_commit are what its tag named and peeled to, and tag_object equals the last segment of the ref that names this blob; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "format",
         "version",
+        "tag_name",
         "tag_object",
         "version_commit",
         "build_commit",
@@ -1205,6 +1213,9 @@
         },
         "version": {
           "$ref": "#/$defs/store.manifest.ManifestSemver"
+        },
+        "tag_name": {
+          "$ref": "#/$defs/store.pending-save.TagName"
         },
         "tag_object": {
           "$ref": "#/$defs/store.intent.ObjectId"
@@ -1250,6 +1261,7 @@
         {
           "format": "benchhand.tombstone/1",
           "version": "0.2.0",
+          "tag_name": "v0.2.0",
           "tag_object": "1111111111111111111111111111111111111111",
           "version_commit": "2222222222222222222222222222222222222222",
           "build_commit": null,
@@ -1526,6 +1538,7 @@
           "record": {
             "format": "benchhand.tombstone/1",
             "version": "0.2.0",
+            "tag_name": "v0.2.0",
             "tag_object": "1111111111111111111111111111111111111111",
             "version_commit": "2222222222222222222222222222222222222222",
             "build_commit": null,

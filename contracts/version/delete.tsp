@@ -19,7 +19,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `version/delete.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Delete; bead `bhn-dvcjf.3`, M5.3). Its root, `VersionDeleteArguments`, is the arguments of `version.delete`, only `version`, and carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`, destructive, idempotent since a rerun gives the first reply). The payload, `VersionDeletePayload`, names the deleted `version`, its `tombstone` ref `<P>/deleted/<tag-object-oid>` and the tombstone `record` that ref names. Migration note: none, because the contract is new.
+        `version/delete.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Delete; bead `bhn-dvcjf.3`, M5.3). Its root, `VersionDeleteArguments`, is the arguments of `version.delete`: `version`, and `tag_object`, the tag object the caller read for it from `version.list` or `version.save`, which binds the call to that one object, and it carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`, destructive, idempotent since a rerun with the same `tag_object` gives the first reply and never deletes another object). The payload, `VersionDeletePayload`, names the deleted `version`, its `tombstone` ref `<P>/deleted/<tag-object-oid>` and the tombstone `record` that ref names. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -29,7 +29,7 @@ namespace Version.Delete;
 const versionDeleteTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.delete",
   title: "Delete a saved version",
-  description: "Deletes a saved version of the open project: it writes the version's tombstone, refs/benchhand/<project-id>/deleted/<tag-object-oid>, then deletes the version's tag and its kept build ref. The tombstone keeps the version's name taken, so no later save takes it, and keeps its previous and merged line edges. Every reader hides the tag from then on, even when a fetch brings it back, and the next open deletes it again. A released version gives delete.released. A version with a pending release gives delete.pending until release.withdraw clears it or release.compose issues it; so does one that a worktree's head, running write plan or unfinished save names, such as the version the last save made. A worktree state that can't be read gives delete.worktree_unreadable, and a version this project has no live tag of gives delete.version_unknown; each changes nothing. A rerun after a crash finishes the delete and gives the same reply. Runs under the project lock, at any flow stage.",
+  description: "Deletes a saved version of the open project: it writes the version's tombstone, refs/benchhand/<project-id>/deleted/<tag-object-oid>, then deletes the version's tag and its kept build ref. The tombstone keeps the version's name taken, so no later save takes it, and keeps its previous and merged line edges. Every reader hides the tag from then on, even when a fetch brings it back, and the next open deletes it again. A released version gives delete.released. A version with a pending release gives delete.pending until release.withdraw clears it or release.compose issues it; so does one that a worktree's head, running write plan or unfinished save names, such as the version the last save made. A worktree state that can't be read gives delete.worktree_unreadable, and a version this project has no live tag of gives delete.version_unknown; each changes nothing. tag_object binds the call to one tag object, as version.list or version.save gave it: a live tag of that version that holds another object, such as one another clone made and a fetch brought, gives delete.tag_moved and stays. A rerun after a lost reply or a crash finds the tombstone of that object, finishes the delete and gives the same reply. Runs under the project lock, at any flow stage, on the project the session bound; a folder that holds another project now gives project.stale_open.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -43,7 +43,7 @@ const versionDeleteTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, without its tag prefix or with it. The payload is VersionDeletePayload */
+/** Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeletePayload */
 @summary("benchhand version.delete arguments, provisional")
 @id("https://benchhand.dev/contracts/version/delete.schema.json")
 @extension("x-version", "0.1.0")
@@ -55,6 +55,9 @@ model VersionDeleteArguments {
   @minLength(1)
   @maxLength(300)
   version: string;
+
+  /** The tag object of the version's tag, as version.list or version.save gave it */
+  tag_object: Store.Intent.ObjectId;
 }
 
 /** What version.delete returns: the deleted version, its tombstone's ref and the tombstone record that ref names */
@@ -69,7 +72,10 @@ model VersionDeletePayload {
   record: Store.Tombstone.TombstoneRecord;
 }
 
-@@example(VersionDeleteArguments, #{ version: "0.2.0" });
+@@example(
+  VersionDeleteArguments,
+  #{ version: "0.2.0", tag_object: "1111111111111111111111111111111111111111" }
+);
 @@example(
   VersionDeletePayload,
   #{
@@ -78,6 +84,7 @@ model VersionDeletePayload {
     record: #{
       format: "benchhand.tombstone/1",
       version: "0.2.0",
+      tag_name: "v0.2.0",
       tag_object: "1111111111111111111111111111111111111111",
       version_commit: "2222222222222222222222222222222222222222",
       build_commit: null,

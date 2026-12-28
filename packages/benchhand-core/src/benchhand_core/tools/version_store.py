@@ -252,6 +252,7 @@ def _listed(repo: pygit2.Repository, tag: VersionTag) -> dict[str, Any] | None:
     entry: dict[str, Any] = {
         "version": tag.version,
         "tag": tag.name,
+        "tag_object": str(tag.target),
         "version_commit": str(tag.commit),
         "previous": None if manifest.previous is None else manifest.previous.version,
         "message": manifest.message,

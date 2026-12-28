@@ -21,6 +21,7 @@ CODES: Mapping[str, str] = {
     "release.not_approved": "the version has no stored approval (no pending release ref), so there is nothing to compose and exports/ gains no file",
     "release.not_built": "the version has no whole kept build, so there is nothing to release",
     "release.not_pending": "the version has no pending release ref, so there is nothing to withdraw",
+    "release.pending_moved": "the version's pending release ref names another approval than the commit the call names, such as one stored since, so nothing is withdrawn and it stays pending",
     "release.record_unreadable": "the version's manifest, save checks, requirements or source, or its build's receipt or checks, can't be read, so no gate view is formed",
     "release.released": "the version's release tag exists, so it isn't approved again",
     "release.sign_failed": "git couldn't sign the release tag, or couldn't say whether a signing key is set, and no release tag is there, so the approval stays pending for a rerun of release.compose",

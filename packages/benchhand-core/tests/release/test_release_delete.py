@@ -34,7 +34,8 @@ from benchhand_core.release.withdraw import Withdrawn, withdraw
 from project.save_support import World, saved
 
 from release.test_release import _approval, _code
-from release.test_release_compose import built, composed, no_signing_key, prepared, repo_of
+from release.test_release_compose import built, composed, exports, no_signing_key, prepared, repo_of
+from release.test_release_tag import _kill_compose_at
 
 __all__ = ["no_signing_key"]
 
@@ -58,6 +59,11 @@ def _pending(project: World, version: str) -> bool:
 
 def _tag(project: World, version: str) -> bool:
     return repo_of(project).references.get(f"refs/tags/v{version}") is not None
+
+
+def _object(project: World, version: str) -> str:
+    """The tag object of ``version``'s tag, as ``version.list`` gives it to a caller."""
+    return str(repo_of(project).references[f"refs/tags/v{version}"].target)
 
 
 class _Held:
@@ -113,8 +119,8 @@ def test_a_delete_that_takes_the_lock_before_a_racing_approval_ends_with_only_th
     which recomputes its view under the lock, is ``release.version_deleted``. Nothing is pending or released."""
     project, version = lamp
     approval = _approval(prepared(project, version))
-    opened = project.open()
-    held = _Held(project, "delete.tombstoned", lambda: delete_version(opened, version))
+    opened, tag_object = project.open(), _object(project, version)
+    held = _Held(project, "delete.tombstoned", lambda: delete_version(opened, version, tag_object))
 
     first, second = _racing(held, lambda: approve(project.open(), approval))
 
@@ -134,13 +140,14 @@ def test_a_delete_racing_an_approval_that_takes_the_lock_first_is_delete_pending
     opened = project.open()
     held = _Held(project, "release.recorded", lambda: approve(opened, approval))
 
-    first, second = _racing(held, lambda: delete_version(project.open(), version))
+    tag_object = _object(project, version)
+    first, second = _racing(held, lambda: delete_version(project.open(), version, tag_object))
 
     assert first == "done"
     assert isinstance(second, Finding), second
     assert (second.code, second.subject) == ("delete.pending", pending_ref(opened.project_id, version))
     composed(project, version)
-    assert _code(delete_version(project.open(), version)) == "delete.released"
+    assert _code(delete_version(project.open(), version, _object(project, version))) == "delete.released"
     assert (_tag(project, version), _pending(project, version)) == (True, False)
 
 
@@ -152,13 +159,77 @@ def test_a_pending_release_is_delete_pending_until_release_withdraw_clears_it(
     project, version = lamp
     found = approve(project.open(), _approval(prepared(project, version)))
     assert isinstance(found, Approved), found
-    assert _code(delete_version(project.open(), version)) == "delete.pending"
+    assert _code(delete_version(project.open(), version, _object(project, version))) == "delete.pending"
 
-    withdrawn = withdraw(project.open(), version)
+    withdrawn = withdraw(project.open(), version, found.commit)
 
     assert isinstance(withdrawn, Withdrawn), withdrawn
     assert (withdrawn.pending_commit, _pending(project, version)) == (found.commit, False)
-    assert _code(withdraw(project.open(), version)) == "release.not_pending"
-    deleted = delete_version(project.open(), version)
+    assert _code(withdraw(project.open(), version, found.commit)) == "release.not_pending"
+    deleted = delete_version(project.open(), version, _object(project, version))
     assert isinstance(deleted, Deleted), deleted
     assert (deleted.version, _tag(project, version)) == (version, False)
+
+
+def test_a_withdraw_retried_after_a_newer_approval_was_stored_leaves_that_approval_pending(
+    lamp: tuple[World, str],
+) -> None:
+    """The review's P0: approval A is withdrawn and the reply lost; approval B is stored. The retry of the original
+    request, bound to A's commit, is ``release.pending_moved``, and B stays pending."""
+    project, version = lamp
+    first = approve(project.open(), _approval(prepared(project, version)))
+    assert isinstance(first, Approved), first
+    withdrawn = withdraw(project.open(), version, first.commit)
+    assert isinstance(withdrawn, Withdrawn), withdrawn
+    second = approve(project.open(), _approval(prepared(project, version), quote="Yes, release it after all"))
+    assert isinstance(second, Approved), second
+    assert second.commit != first.commit
+
+    again = withdraw(project.open(), version, first.commit)
+
+    assert _code(again) == "release.pending_moved"
+    assert (
+        repo_of(project).references[pending_ref(project.open().project_id, version)].target == second.commit
+    )
+
+
+def test_a_withdraw_after_a_compose_killed_with_its_zip_linked_keeps_the_zip_byte_for_byte(
+    lamp: tuple[World, str],
+) -> None:
+    """Compose is killed with its zip linked in ``exports/`` and no tag. A withdraw on a handle opened before the
+    kill clears the pending ref and leaves the zip as it was."""
+    project, version = lamp
+    stored = approve(project.open(), _approval(prepared(project, version)))
+    assert isinstance(stored, Approved), stored
+    handle = project.open()
+    _kill_compose_at(project, version, "release.zip_linked")
+    left = exports(project)
+    assert len(left) == 1
+
+    withdrawn = withdraw(handle, version, stored.commit)
+
+    assert isinstance(withdrawn, Withdrawn), withdrawn
+    assert (exports(project), _pending(project, version)) == (left, False)
+
+
+def test_a_withdraw_after_a_compose_killed_after_its_tag_is_release_released_and_leaves_all_for_the_open(
+    lamp: tuple[World, str],
+) -> None:
+    """Compose is killed after the release tag's B2 and before the pending ref's delete. A withdraw on a handle
+    opened before the kill, so no open settles it first, is ``release.released`` and leaves the tag, the zip and
+    the pending ref for the open."""
+    project, version = lamp
+    stored = approve(project.open(), _approval(prepared(project, version)))
+    assert isinstance(stored, Approved), stored
+    handle = project.open()
+    _kill_compose_at(project, version, "release.tagged")
+    left = exports(project)
+    release = [name for name in repo_of(project).references if name.startswith("refs/tags/release/")]
+    assert len(left) == 1 and len(release) == 1
+
+    refused = withdraw(handle, version, stored.commit)
+
+    assert _code(refused) == "release.released"
+    assert exports(project) == left
+    assert repo_of(project).references.get(release[0]) is not None
+    assert repo_of(project).references[stored.ref].target == stored.commit

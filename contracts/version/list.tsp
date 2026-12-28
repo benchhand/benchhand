@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `version/list.schema.json` moves from 0.1.1 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (review of bead `bhn-dvcjf.3`, M5.3). Each `ListedVersion` gains a required `tag_object`, the tag object its tag names, which `version.delete` takes to bind its call to that one object. Migration note: nothing stored changes; a client that validates the payload takes 0.2.0's schema.
+        """,
+    },
+    #{
       version: "0.1.1",
       note: """
         `version/list.schema.json` moves from 0.1.0 to 0.1.1, a description change (review of bead `bhn-gp6tx.12`): a project with more saved versions than the 10,000 `versions` holds lists its newest 10,000, oldest first, with the warning `version.list_capped` naming how many it left out, so the result stays within its schema. Migration note: none, because no instance changes.
@@ -50,7 +56,7 @@ const versionListTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload */
 @summary("benchhand version.list arguments, provisional")
 @id("https://benchhand.dev/contracts/version/list.schema.json")
-@extension("x-version", "0.1.1")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionListTool)
 @extension("x-tool-payload", VersionListPayload)
@@ -64,10 +70,11 @@ model VersionListPayload {
   previous: Store.Manifest.ManifestSemver | null;
 }
 
-/** One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version */
+/** One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version */
 model ListedVersion {
   version: Store.Manifest.ManifestSemver;
   tag: Store.PendingSave.TagName;
+  tag_object: Store.Intent.ObjectId;
   version_commit: Store.Intent.ObjectId;
   previous: Store.Manifest.ManifestSemver | null;
 
@@ -87,6 +94,7 @@ model ListedVersion {
       #{
         version: "0.1.0",
         tag: "v0.1.0",
+        tag_object: "1111111111111111111111111111111111111111",
         version_commit: "2222222222222222222222222222222222222222",
         previous: null,
         message: "The first lamp",
@@ -96,6 +104,7 @@ model ListedVersion {
       #{
         version: "0.1.1",
         tag: "v0.1.1",
+        tag_object: "3333333333333333333333333333333333333333",
         version_commit: "4444444444444444444444444444444444444444",
         previous: "0.1.0",
         message: "Raise the knuckle radius to 9.5 mm",

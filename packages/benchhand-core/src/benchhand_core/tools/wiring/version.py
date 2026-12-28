@@ -56,8 +56,10 @@ _version_restore = built_factory(version_restore_body)
 """``version.restore``, a saved version restored over a write plan (design-v8.7 §5; bead bhn-gp6tx.12)."""
 
 
-_version_delete = built_factory(version_delete_body)
-"""``version.delete``, a saved version deleted, leaving its tombstone (design-v8.7 §5 Delete; bead bhn-dvcjf.3)."""
+def _version_delete(inputs: RunInputs) -> ToolBody:
+    """``version.delete``, a saved version deleted, leaving its tombstone, on the project the session bound
+    (design-v8.7 §5 Delete; bead bhn-dvcjf.3)."""
+    return built_factory(lambda: version_delete_body(inputs.session))(inputs)
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
