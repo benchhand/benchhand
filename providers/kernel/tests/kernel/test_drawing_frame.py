@@ -308,11 +308,18 @@ def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str
     )
 
 
-def test_the_shade_cap_s_two_faces_are_one_shaft(shapes: dict[str, Any]) -> None:
-    cap = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"cap"})["cap"]
-    assert cap == AxisFeature(
-        "cap", (430.0, 0.0, 34.0), (0.0, 0.0, 1.0), 17.0, ((430.0, 0.0, 34.0), (430.0, 0.0, 62.0))
-    )
+def test_the_shade_cap_s_two_faces_split_by_a_groove_are_refused(shapes: dict[str, Any]) -> None:
+    """LMP-0004's cap: two ⌀34 faces, z 34..49.4 and 50.6..62, with a groove between them where no edge joins them.
+    They are two features by the rule, so the cap is refused rather than the rule loosened."""
+    with pytest.raises(DrawingRefused) as refusal:
+        resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"cap"})
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "feature cap: its 2 cylinder faces are not one edge-connected surface, so they are no one bore or "
+            "shaft",
+        )
+    ]
 
 
 def _patch(
@@ -340,8 +347,66 @@ def test_two_blind_bores_from_opposite_ends_on_one_axis_are_not_one_bore() -> No
     assert _unresolved(block, *walls) == [
         (
             "drawing.unsupported",
-            "feature bore: the part's material lies between its cylinder faces along the axis, so they are no one "
-            "bore or shaft",
+            "feature bore: its 2 cylinder faces are not one edge-connected surface, so they are no one bore or "
+            "shaft",
+        )
+    ]
+
+
+NOT_ONE_SURFACE = (
+    "drawing.unsupported",
+    "feature bore: its 2 cylinder faces are not one edge-connected surface, so they are no one bore or shaft",
+)
+
+
+def test_two_bores_with_wide_cavities_round_a_thin_web_are_not_one_bore() -> None:
+    """Review r2: radius-2 walls at z -9..-5 and 5..10, radius-3 cavities beside a web 0.1 mm thick at z 0.45..0.55.
+    Every sampled point across the gap is void, but the merged centre, z = 0.5, lies in the web."""
+    block = bd.Pos(0, 0, 0.5) * bd.Box(20, 20, 19)
+    for low, high, radius in ((-9.0, -5.0, 2.0), (-5.0, 0.45, 3.0), (0.55, 5.0, 3.0), (5.0, 10.0, 2.0)):
+        block = block - bd.Pos(0, 0, (low + high) / 2) * bd.Cylinder(radius, high - low)
+    walls = (
+        _patch("cylinder", (2.0, 0.0, -7.0), (-1.0, 0.0, 0.0)),
+        _patch("cylinder", (2.0, 0.0, 7.5), (-1.0, 0.0, 0.0)),
+    )
+    assert _unresolved(block, *walls) == [NOT_ONE_SURFACE]
+
+
+def test_two_bores_split_by_an_oblique_web_are_not_one_bore() -> None:
+    """Review r2: the axial extents of the two walls overlap (z 1.9 and -1.9), so no axial gap exists to sample, yet
+    the oblique web |z - x| <= 0.1 separates the bores."""
+    web = bd.Rot(0, -45, 0) * bd.Box(40, 40, 0.2 / 2**0.5)  # the slab |z - x| <= 0.1
+    block = bd.Box(20, 20, 20) - (bd.Cylinder(2, 20) - web)
+    walls = (
+        _patch("cylinder", (2.0, 0.0, 0.0), (-1.0, 0.0, 0.0)),
+        _patch("cylinder", (-2.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+    )
+    assert _unresolved(block, *walls) == [NOT_ONE_SURFACE]
+
+
+def test_a_seam_split_cylinder_is_one_feature() -> None:
+    """The control: the two halves of a through-bore's wall share their seam edges, so they are one axis."""
+    block = bd.Box(20, 20, 20) - bd.Cylinder(2, 20)
+    walls = (
+        _patch("cylinder", (2.0, 0.0, 0.0), (-1.0, 0.0, 0.0)),
+        _patch("cylinder", (-2.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+    )
+    bore = resolve_features(block, {"bore": {"locator": {"patches": list(walls)}}}, {"bore"})["bore"]
+    assert isinstance(bore, AxisFeature)
+    assert bore.radius == 2.0
+
+
+def test_the_face_round_a_through_hole_s_mouth_is_not_its_floor() -> None:
+    """Review r2: the top face shares the bore's rim and is square at its end, but the rim is its inner boundary and
+    the bore stays open."""
+    block = bd.Box(20, 20, 20) - bd.Cylinder(2, 20)
+    mouth = _patch("plane", (5.0, 0.0, 10.0), (0.0, 0.0, 1.0))
+    wall = _patch("cylinder", (2.0, 0.0, 0.0), (-1.0, 0.0, 0.0))
+    assert _unresolved(block, wall, mouth) == [
+        (
+            "drawing.unsupported",
+            "feature bore: a plane face at the end of its axis isn't bounded by the rim of its cylinder, so it "
+            "closes no bore of the feature",
         )
     ]
 
@@ -361,8 +426,8 @@ def test_a_plane_face_at_a_bore_s_end_height_that_doesn_t_cap_it_is_not_its_floo
     assert _unresolved(_pocketed_block(), BORE_WALL, remote) == [
         (
             "drawing.unsupported",
-            "feature bore: a plane face at the end of its axis shares no edge with its cylinder, so it caps no bore "
-            "of the feature",
+            "feature bore: a plane face at the end of its axis isn't bounded by the rim of its cylinder, so it "
+            "closes no bore of the feature",
         )
     ]
 
@@ -470,11 +535,11 @@ HEAD: dict[str, Any] = {
     "coordinate_frame": {
         "origin": {"intersection": ["knuckle_seating_face", "seat"]},
         "y": {"normal_to": "knuckle_seating_face"},
-        "z": {"parallel_to": "cap", "toward": "cap_top"},
+        "z": {"parallel_to": "insert_hole", "toward": "cap_top"},
     },
     "views": [
-        {"id": "plan", "kind": "orthographic", "along_axis": "cap", "toward": "cap_top"},
-        {"id": "section_mid", "kind": "section", "through": "cap"},
+        {"id": "plan", "kind": "orthographic", "along_axis": "insert_hole", "toward": "cap_top"},
+        {"id": "section_mid", "kind": "section", "through": "insert_hole"},
         {"id": "side", "kind": "orthographic", "along_axis": "seat", "toward": "knuckle_seating_face"},
         {"id": "underside", "kind": "orthographic", "opposite": "plan"},
     ],
@@ -489,7 +554,8 @@ HEAD: dict[str, Any] = {
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
     "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
 }
-"""LMP-0004's block with its frame and views, datums B and C named by their features."""
+"""LMP-0004's block with its frame and views, datums B and C named by their features. The head's z is taken along the
+insert hole, which shares the cap's axis: the cap's two faces are split by a groove, so the resolver refuses it."""
 
 
 def test_the_head_is_seen_along_its_cap_from_the_cap_top_and_along_its_seat_from_the_knuckle(

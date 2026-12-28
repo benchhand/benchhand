@@ -6,11 +6,11 @@
 ``features.json`` (design-v8.7 §10 Part sheets, Draw; §2 Features). The spike's hand-written feature table isn't
 ported: a plane feature is the plane faces its witnesses lie on, and an axis feature the cylinder face its witnesses
 lie on, both measured on the STEP, never on the hook's numbers. An axis feature may hold several cylinder faces, as a
-bore split by its seam or by a counterbore holds, when they are one cylinder: one axis line and one radius, with no
-material across a gap between them along the axis (a groove may split it; the web between two bores drilled from
-opposite ends may not). It may hold plane faces too, when each is a floor square to its axis at one of its ends and
-bounded by an edge of its cylinder, as a blind bore's floor is
-(M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
+bore split by its seam holds, when they are one cylinder: one axis line and one radius, and one edge-connected set,
+each face sharing a B-rep edge with another. Faces apart by any gap, even with void across it, are separate features,
+so a groove splits a feature in two and refuses it, as does the web between two bores drilled from opposite ends.
+It may hold plane faces too, when each is a floor square to its axis at one of its ends and
+has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``).
 
 Every witness must hold on its own: its point lies on exactly one face of the STEP whose surface is the patch's
@@ -21,15 +21,10 @@ a plane or a cylinder, or faces that aren't one plane, one cylinder, or one cyli
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import build123d as bd
-from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-from OCP.BRepTools import BRepTools
-from OCP.gp import gp_Pnt
-from OCP.TopAbs import TopAbs_OUT
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector
@@ -157,8 +152,9 @@ def _floors(
     axis: tuple[bd.Vector, bd.Vector],
     span: tuple[float, float],
 ) -> None:
-    """``_Unresolved`` unless each plane face is a floor: square to the axis, at one of its ends, and bounded by an
-    edge of one of the cylinder faces, so it caps the cylinder rather than lying anywhere at that height."""
+    """``_Unresolved`` unless each plane face is a floor: square to the axis, at one of its ends, and with an edge of
+    one of the cylinder faces as its *outer* boundary, so it closes the cylinder's end. A face that only touches the
+    rim from outside, as the face round a through-hole's mouth does, leaves the bore open."""
     origin, direction = axis
     walls = [edge for face in cylinders for edge in face.edges()]
     for face in planes:
@@ -169,71 +165,38 @@ def _floors(
                 UNSUPPORTED,
                 f"feature {name}: a plane face isn't a floor square to its axis at one of its ends",
             )
-        if not any(edge.is_same(wall) for edge in face.edges() for wall in walls):
+        if not any(edge.is_same(wall) for edge in face.outer_wire().edges() for wall in walls):
             raise _Unresolved(
                 UNSUPPORTED,
-                f"feature {name}: a plane face at the end of its axis shares no edge with its cylinder, so it "
-                "caps no bore of the feature",
+                f"feature {name}: a plane face at the end of its axis isn't bounded by the rim of its cylinder, so "
+                "it closes no bore of the feature",
             )
 
 
-GAP_ANGLES = 16
-"""The points round the cylinder at each of ``GAP_STEPS`` places across a gap between two of its faces that must all
-lie outside the part for the faces to be one bore or shaft, split by a groove."""
-GAP_STEPS = (0.25, 0.5, 0.75)
+def _joined(name: str, cylinders: list[bd.Face]) -> None:
+    """``_Unresolved`` unless the cylinder faces are one edge-connected set: each shares a B-rep edge with another
+    of the set, as the halves of a seam-split cylinder do. Faces apart by any gap along the axis, even with void
+    across it, are two features that share an axis and a radius, as the two bores drilled from opposite ends are."""
+    edges = [[edge for edge in face.edges()] for face in cylinders]
+    reached, queue = {0}, [0]
+    while queue:
+        here = queue.pop()
+        for other in range(len(cylinders)):
+            if other not in reached and any(a.is_same(b) for a in edges[here] for b in edges[other]):
+                reached.add(other)
+                queue.append(other)
+    if len(reached) != len(cylinders):
+        raise _Unresolved(
+            UNSUPPORTED,
+            f"feature {name}: its {len(cylinders)} cylinder faces are not one edge-connected surface, so they are "
+            "no one bore or shaft",
+        )
 
 
-def _span(name: str, face: bd.Face, origin: bd.Vector, direction: bd.Vector) -> tuple[float, float]:
-    """How far along the axis the cylinder face runs, from ``origin``: a cylinder's v parameter runs along its own
-    axis, so its bounds are the face's own extent, which its vertices alone may not reach."""
-    axis = face.axis_of_rotation
-    if axis is None:
-        raise _Unresolved(UNSUPPORTED, f"feature {name}: the cylinder has no axis")
-    _, _, low, high = BRepTools.UVBounds_s(face.wrapped)
-    base, sense = (axis.position - origin).dot(direction), axis.direction.dot(direction)
-    first, second = sorted((base + sense * low, base + sense * high))
-    return first, second
-
-
-def _open(shape: bd.Shape, ring: tuple[bd.Vector, bd.Vector, float], gap: tuple[float, float]) -> bool:
-    """Whether the cylinder's surface across ``gap`` lies outside the part all round: a groove, not material."""
-    origin, direction, radius = ring
-    across = bd.Vector(1, 0, 0) if abs(direction.X) < 0.9 else bd.Vector(0, 1, 0)
-    u = direction.cross(across).normalized()
-    w = direction.cross(u)
-    classifier = BRepClass3d_SolidClassifier(shape.wrapped)
-    for step in GAP_STEPS:
-        at = origin + direction * (gap[0] + (gap[1] - gap[0]) * step)
-        for index in range(GAP_ANGLES):
-            angle = 2 * math.pi * index / GAP_ANGLES
-            point = at + u * (radius * math.cos(angle)) + w * (radius * math.sin(angle))
-            classifier.Perform(gp_Pnt(point.X, point.Y, point.Z), WITNESS_MM)
-            if classifier.State() != TopAbs_OUT:
-                return False
-    return True
-
-
-def _joined(
-    name: str, shape: bd.Shape, cylinders: list[bd.Face], ring: tuple[bd.Vector, bd.Vector, float]
-) -> None:
-    """``_Unresolved`` when material lies across a gap between the cylinder faces along the axis, as the web
-    between two bores drilled from opposite ends does: they are two features that share an axis and a radius."""
-    spans = sorted(_span(name, face, ring[0], ring[1]) for face in cylinders)
-    reach = spans[0][1]
-    for low, high in spans[1:]:
-        if low - reach > AXIS_MM and not _open(shape, ring, (reach, low)):
-            raise _Unresolved(
-                UNSUPPORTED,
-                f"feature {name}: the part's material lies between its cylinder faces along the axis, so they are "
-                "no one bore or shaft",
-            )
-        reach = max(reach, high)
-
-
-def _axis(name: str, shape: bd.Shape, faces: list[bd.Face]) -> AxisFeature:
+def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
     cylinders = [face for face in faces if face.geom_type == bd.GeomType.CYLINDER]
     origin, direction, radius = _one_cylinder(name, cylinders)
-    _joined(name, shape, cylinders, (origin, direction, radius))
+    _joined(name, cylinders)
     along = sorted((v.center() - origin).dot(direction) for face in cylinders for v in face.vertices())
     if not along:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: the cylinder face has no vertex to end its axis at")
@@ -248,14 +211,14 @@ def _axis(name: str, shape: bd.Shape, faces: list[bd.Face]) -> AxisFeature:
     return AxisFeature(name, start, _vector(direction), round(radius, 9), (start, end))
 
 
-def _feature(shape: bd.Shape, faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
+def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
     held = _faces(name, faces, entry["locator"]["patches"])
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
         return _plane(name, held)
-    return _axis(name, shape, held)  # cylinder faces, and any plane faces are its floors
+    return _axis(name, held)  # cylinder faces, and any plane faces are its floors
 
 
 def _centred(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Vector:
@@ -288,7 +251,7 @@ def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
     faces = list(shape.faces())
     for name in sorted(ids):
         try:
-            resolved[name] = _feature(shape, faces, name, features.get(name))
+            resolved[name] = _feature(faces, name, features.get(name))
         except _Unresolved as failure:
             findings.append(Finding(failure.code, str(failure)))
     if findings:
