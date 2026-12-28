@@ -182,3 +182,27 @@ def test_a_version_with_no_save_result_never_reads_save_checks_as_a_pass() -> No
 
     assert _by_check(results)["save_checks"] == (CheckResultStatus.unknown, "check.not_run")
     assert ("save_checks", "project") in {(pair.check, pair.subject) for pair in sort_pairs(results).waivable}
+
+
+def test_each_unknown_tool_reach_needs_a_waiver_and_a_collision_never_gets_one() -> None:
+    """``release.prepare`` lists every ``unknown`` pair of the kept build for a waiver, the ``assembly.tool_reach`` of a
+    step with a tool the kernel couldn't bound, one known by name only, or one nothing placed among them (bead
+    bhn-bn3w.9.21). A step whose reach collides is failed, and no waiver names it."""
+    build = [
+        _result(
+            "assembly.tool_reach", CheckResultStatus.unknown, "reach.clearance_unbounded", subject="fasten"
+        ),
+        _result("assembly.tool_reach", CheckResultStatus.unknown, "reach.envelope_missing", subject="seat"),
+        _result("assembly.tool_reach", CheckResultStatus.unknown, "reach.unplaced", subject="mount"),
+        _result("assembly.tool_reach", CheckResultStatus.fail, "reach.collision", subject="close"),
+        _result("assembly.tool_reach", CheckResultStatus.pass_, subject="pass"),
+    ]
+    pairs = sort_pairs(release_checks(_facts(_FULL_FLOW, build)))
+
+    waivable = {(pair.check, pair.subject): pair.reasons for pair in pairs.waivable}
+    assert {key: reasons for key, reasons in waivable.items() if key[0] == "assembly.tool_reach"} == {
+        ("assembly.tool_reach", "fasten"): ["reach.clearance_unbounded"],
+        ("assembly.tool_reach", "seat"): ["reach.envelope_missing"],
+        ("assembly.tool_reach", "mount"): ["reach.unplaced"],
+    }
+    assert {(pair.check, pair.subject) for pair in pairs.failed} >= {("assembly.tool_reach", "close")}

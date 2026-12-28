@@ -20,7 +20,7 @@ fixed joint, in the order the build matched them, which is the record's joint or
 joint of the record refuses the report. Only when the record has no joint is the result on ``project`` the placeholder
 of the listed check; a fixed joint named ``project`` keeps its joint. Each matched ``mount`` result is listed as the
 report's mount of its fixed joint, with its message as the report line (M4.22). The assembly's operations are the report's
-steps, in sequence (:mod:`~benchhand_core.report.steps`; M4.10). Any part the roll-up names without a revision, a
+steps, in sequence (:mod:`~benchhand_core.report.steps`; M4.10), each with its matched ``assembly.tool_reach`` result (M6.7b). Any part the roll-up names without a revision, a
 load-case id a part holds twice, an expected FEA pair with no matched result, a solver report of no expected case or
 two of one, or any file that doesn't load, refuses the report."""
 
@@ -74,6 +74,7 @@ STRENGTH = "fea.strength"
 STIFFNESS = "fea.stiffness"
 JOINT_SWEEP = "joint_sweep"
 MOUNT = "mount"
+TOOL_REACH = "assembly.tool_reach"
 
 
 class ReportRefusedError(ValueError):
@@ -142,9 +143,14 @@ def build_report(
             "sweeps": _sweeps(pinned.assembly, outcome.checks),
             "mounts": _mounts(pinned.assembly, outcome.checks),
             "infill": _infill(outcome.infill, parts),
-            "steps": report_steps(_operated(pinned.assembly)),
+            "steps": report_steps(_operated(pinned.assembly), _reaches(outcome.checks)),
         }
     )
+
+
+def _reaches(checks: Iterable[CheckResult]) -> dict[str, CheckResult]:
+    """The matched ``assembly.tool_reach`` result of each step, by its id."""
+    return {each.subject: each for each in checks if each.check == TOOL_REACH}
 
 
 def _image(pn: str, case: str, images: Mapping[str, tuple[bytes, Sequence[str]]]) -> ReportFieldImage | None:

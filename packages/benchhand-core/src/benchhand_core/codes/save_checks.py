@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "access.reach_unknown": "an assembly step names a tool in tool_access, whose reach past the parts in place no check establishes",
     "assembly.depth": "a subassembly nests more than three levels below the top assembly, by parent or by an occurrence that places it",
     "assembly.input_invalid": "the assembly isn't readable or breaks its contract, so its structure isn't linted",
     "assembly.reference_unknown": "an assembly entry names a part or a subassembly that the project doesn't hold",

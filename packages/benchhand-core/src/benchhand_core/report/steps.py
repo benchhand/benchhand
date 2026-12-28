@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectOperation
 from benchhand_contracts.models.report.report_schema import ReportStep
 
@@ -67,8 +68,11 @@ _FIELDS = (
 )
 
 
-def report_steps(assembly: AssemblyFile | None) -> list[ReportStep]:
-    """The report's steps of ``assembly``, in the assembly sequence; none when it has no operations. The scene has
+def report_steps(
+    assembly: AssemblyFile | None, reaches: Mapping[str, CheckResult] | None = None
+) -> list[ReportStep]:
+    """The report's steps of ``assembly``, in the assembly sequence; none when it has no operations. ``reaches`` is the
+    build's matched ``assembly.tool_reach`` result of each step, by its id: a step has its own beside it. The scene has
     accepted ``assembly``, so its expansion ends within the scene's bounds."""
     if assembly is None or not assembly.operation:
         return []
@@ -77,7 +81,7 @@ def report_steps(assembly: AssemblyFile | None) -> list[ReportStep]:
     ]
     paths = _Paths.of(assembly, documents)
     return [
-        _step(each, document, paths.named(number))
+        _step(each, document, (paths.named(number), (reaches or {}).get(each.id)))
         for number, (each, document) in enumerate(zip(assembly.operation, documents, strict=True))
     ]
 
@@ -130,7 +134,10 @@ class _Paths:
         ]
 
 
-def _step(operation: ProjectOperation, document: Mapping[str, Any], named: list[str]) -> ReportStep:
+def _step(
+    operation: ProjectOperation, document: Mapping[str, Any], moved: tuple[list[str], CheckResult | None]
+) -> ReportStep:
+    named, reach = moved
     kind = operation.kind.value
     moves = kind in INSTALLING or kind == _BENCH
     return ReportStep.model_validate(
@@ -138,5 +145,6 @@ def _step(operation: ProjectOperation, document: Mapping[str, Any], named: list[
             **{key: document[key] for key in _FIELDS if key in document},
             "installs": named if moves else [],
             "removes": named if kind == _DISASSEMBLE else [],
+            **({} if reach is None else {"tool_reach": reach}),
         }
     )

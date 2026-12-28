@@ -37,11 +37,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelMountDistanceInput,
     KernelMountDistanceOutput,
     KernelName,
+    KernelToolReachInput,
+    KernelToolReachOutput,
 )
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.kernel.mount_stage import KernelMount
+from benchhand_core.kernel.reach_stage import KernelReach
 from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -184,6 +187,9 @@ class FakeKernel:
     mounts: list[tuple[KernelName, Path, KernelMountDistanceInput]] = field(default_factory=list)
     measured: Callable[[KernelMountDistanceInput], KernelMount] | None = None
     """How a ``mount_distance`` request is answered, when not by :func:`mount_reply`."""
+    reaches: list[tuple[KernelName, Path, KernelToolReachInput]] = field(default_factory=list)
+    reached: Callable[[KernelToolReachInput], KernelReach] | None = None
+    """How a ``tool_reach`` request is answered, when not by :func:`reach_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -246,6 +252,38 @@ class FakeKernel:
         if self.measured is not None:
             return self.measured(request)
         return KernelMount(f"kernel-{kernel.value}", mount_reply(request))
+
+    def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
+        self.reaches.append((kernel, out_dir, request))
+        if self.reached is not None:
+            return self.reached(request)
+        return KernelReach(f"kernel-{kernel.value}", reach_reply(request))
+
+
+def reach_reply(request: KernelToolReachInput, **subjects: dict[str, Any]) -> KernelToolReachOutput:
+    """A ``tool_reach`` reply that certifies each reach of ``request`` clear over its whole travel, with the base placed
+    as the request places it, unless ``subjects`` gives a reach's whole subject by its id (the id of a step's first
+    reach is ``<step>#0``)."""
+    placed = {each.occurrence: each.placement for each in request.occurrences}
+    rows = []
+    for each in request.reaches:
+        rows.append(
+            subjects.get(each.id)
+            or {
+                "id": each.id,
+                "base_placement": placed[each.base],
+                "envelope_mm": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]},
+                "samples": 2,
+                "intervals": [{"from": 0, "to": each.reach_mm, "status": "clear", "obstacles": []}],
+                "status": "pass",
+                "measured": each.reach_mm,
+            }
+        )
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    values = {"reaches": rows, "obstacle_sets": 1, "samples": 2 * len(rows), "budget": 20000}
+    return KernelToolReachOutput.model_validate(
+        {"operation": "tool_reach", "kernel": kernel_id, "values": values}
+    )
 
 
 def mount_reply(request: KernelMountDistanceInput, **distances: float) -> KernelMountDistanceOutput:
