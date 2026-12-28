@@ -23,6 +23,7 @@ import "./pending-save.tsp";
 import "./receipt.tsp";
 import "./recovered.tsp";
 import "./release-manifest.tsp";
+import "./release-tag.tsp";
 import "./replay.tsp";
 import "./result.tsp";
 import "./save-result.tsp";

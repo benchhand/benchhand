@@ -57,6 +57,7 @@ __all__ = [
     "REF_ROOT",
     "TAG_MESSAGE_CAP",
     "TAG_OBJECT_CAP",
+    "RELEASE_TAG_MESSAGE_CAP",
     "WORKTREE_REF_KINDS",
     "RefMovedError",
     "RefSyncError",
@@ -69,6 +70,7 @@ __all__ = [
     "sync_objects",
     "sync_ref",
     "update_ref",
+    "write_release_tag",
     "write_tag",
 ]
 
@@ -89,6 +91,9 @@ TAG_MESSAGE_CAP = 64 * 1024
 """Bytes of a tag object's message read, and written; a version tag's message holds four short fields."""
 TAG_OBJECT_CAP = TAG_MESSAGE_CAP + 4 * 1024
 """Bytes of a whole tag object read, and written: its message and its own lines (object, type, tag, tagger)."""
+RELEASE_TAG_MESSAGE_CAP = 64 * 1024 * 1024
+"""Bytes of a release tag object's message read, and written: it holds the approval with every payload entry and
+waiver (design-v8.7 §5 Release, step 4; bead bhn-hdcaj.6)."""
 
 
 class WorktreeRef(str):
@@ -313,15 +318,31 @@ def write_tag(
     tagger whose name or email holds ``<``, ``>`` or a line break, raise ``ValueError``; a whole tag object past
     :data:`TAG_OBJECT_CAP`, its tagger line included, or a message past :data:`TAG_MESSAGE_CAP`, raises
     :class:`TagTooLarge`, and nothing is written."""
+    return _write_tag(store, (name, target), tagger, message, TAG_MESSAGE_CAP)
+
+
+def write_release_tag(
+    store: Store, *, name: str, target: pygit2.Oid, tagger: pygit2.Signature, message: str
+) -> pygit2.Oid:
+    """:func:`write_tag` of a release tag object, whose message may hold up to :data:`RELEASE_TAG_MESSAGE_CAP`,
+    because it carries the approval with every payload entry and waiver (design-v8.7 §5 Release, step 4)."""
+    return _write_tag(store, (name, target), tagger, message, RELEASE_TAG_MESSAGE_CAP)
+
+
+def _write_tag(
+    store: Store, of: tuple[str, pygit2.Oid], tagger: pygit2.Signature, message: str, message_cap: int
+) -> pygit2.Oid:
+    name, target = of
     if not pygit2.reference_is_valid_name(f"refs/tags/{name}"):
         raise ValueError(f"{name!r} is no valid tag name")
     kind = store.repo[target].type_str
     body = message if message.endswith("\n") else f"{message}\n"
     data = f"object {target}\ntype {kind}\ntag {name}\ntagger {_signature_line(tagger)}\n\n{body}".encode()
-    if len(body.encode()) > TAG_MESSAGE_CAP:
-        raise TagTooLarge("tag message", len(body.encode()), TAG_MESSAGE_CAP)
-    if len(data) > TAG_OBJECT_CAP:
-        raise TagTooLarge("tag object", len(data), TAG_OBJECT_CAP)
+    if len(body.encode()) > message_cap:
+        raise TagTooLarge("tag message", len(body.encode()), message_cap)
+    object_cap = message_cap + (TAG_OBJECT_CAP - TAG_MESSAGE_CAP)
+    if len(data) > object_cap:
+        raise TagTooLarge("tag object", len(data), object_cap)
     return store.repo.odb.write(ObjectType.TAG, data)
 
 

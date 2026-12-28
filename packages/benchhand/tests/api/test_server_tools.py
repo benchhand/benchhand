@@ -260,6 +260,11 @@ CASES: dict[str, Case] = {
         Call(lambda s: _release(s, s.saved()), "refused", ("release.not_built",), saved=True),
         _invalid({"version": "0.1.0", "view_sha256": "0" * 64, "by": " ", "channel": "chat", "quote": "Yes"}),
     ),
+    # A saved version that nothing approved has no pending release: tests/release (benchhand-core) composes one.
+    "release.compose": Case(
+        Call(lambda s: {"version": s.saved()}, "refused", ("release.not_approved",), saved=True),
+        _invalid({"version": ""}),
+    ),
     "release.prepare": Case(
         Call(lambda s: {"version": s.saved()}, "refused", ("release.not_built",), saved=True),
         Call(_fixed({"version": "9.9.9"}), "refused", ("release.version_unknown",)),

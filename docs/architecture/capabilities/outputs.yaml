@@ -377,6 +377,22 @@ tools:
       waiver, bound to the gate view by its digest, and stores approval.json and
       the exact manifest.json bytes under release-pending (design-v8.7 §5
       Release, step 2; O11; bead bhn-hdcaj.5).'
+  - name: release.compose
+    capability: release-packaging
+    access: write
+    input: release/compose.schema.json
+    output: release/compose.schema.json#/$defs/ReleaseComposePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/release/compose.tsp#releaseComposeTool
+    note: 'Composes the deterministic handover zip of an approved release into
+      exports/ and creates the release tag, signed through git when it can be,
+      whose message holds the approval and the zip sha256 (design-v8.7 §5
+      Release, steps 3 and 4; bead bhn-hdcaj.6).'
   - name: docset.build
     capability: product-docs
     access: write

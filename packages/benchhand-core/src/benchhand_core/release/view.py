@@ -78,6 +78,7 @@ __all__ = [
     "Pinned",
     "Prepared",
     "prepare",
+    "version_tree",
     "view_digest",
 ]
 
@@ -145,6 +146,20 @@ def _folder_tree(repo: pygit2.Repository, commit: pygit2.Oid, folder: str) -> py
     tree = repo[commit].peel(pygit2.Tree)
     prefix = tree_prefix(folder).rstrip("/")
     return repo[tree[prefix].id].peel(pygit2.Tree) if prefix else tree
+
+
+def version_tree(store: Store, opened: Opened, version: str) -> tuple[VersionTag, pygit2.Tree] | Finding:
+    """The version tag of ``opened``'s version ``version`` and its commit's tree of the project folder, refused as
+    :func:`prepare` refuses a version name or a tombstone (bead bhn-hdcaj.6, M4.6)."""
+    try:
+        tag = _tag(store.repo, opened, version)
+        if tag.commit is None:  # _tag refuses a tag with no commit
+            raise _stop(VERSION_UNKNOWN, f"{version}: its tag names no commit", version)
+        return tag, _folder_tree(store.repo, tag.commit, tag.folder)
+    except _Stop as stopped:
+        return stopped.finding
+    except (KeyError, ValueError):
+        return error(RECORD_UNREADABLE, ".", f"{version}: its project folder can't be read", subject=version)
 
 
 def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, what: str, version: str) -> bytes:

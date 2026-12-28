@@ -1368,6 +1368,34 @@
     },
     {
       "descriptor": {
+        "name": "release.compose",
+        "title": "Compose and tag an approved release",
+        "description": "Composes the handover zip of a release that release.approve stored, writes it to exports/<project>-<pfx><semver>-<sha8>.zip and creates the release tag refs/tags/release/<pfx><semver>, whose message holds the approval and the zip's sha256. Every entry is read from the kept build and the version's tree and checked against the approved plan; a missing or different one gives release.missing_output naming it, and nothing is tagged. A version with no stored approval gives release.not_approved. The tag is signed with git tag -s when git and user.signingkey are there, else it is unsigned with the warning release.unsigned; a signing that fails gives release.sign_failed and leaves the approval for a rerun. A rerun after a crash composes the same zip and finishes. Runs under the project lock, at any flow stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/release/compose.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/release/compose.schema.json#/$defs/ReleaseComposePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "release.compose.input.schema.json",
+      "output_schema": "release.compose.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "release.prepare",
         "title": "Prepare a release: the gate view",
         "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes. Show the view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",

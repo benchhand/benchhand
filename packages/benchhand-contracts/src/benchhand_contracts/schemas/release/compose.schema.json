@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/release/compose.schema.json",
+  "title": "benchhand release.compose arguments, provisional",
+  "description": "Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposePayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0"
+    }
+  ],
+  "$defs": {
+    "ReleaseComposePayload": {
+      "description": "What release.compose returns: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "release_tag",
+        "tag_object",
+        "zip",
+        "zip_sha256",
+        "signed"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "release_tag": {
+          "description": "refs/tags/release/<pfx><semver>",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "tag_object": {
+          "description": "The id of the release tag object",
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "zip": {
+          "description": "exports/<project>-<pfx><semver>-<sha8>.zip, relative to the project folder",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 420
+        },
+        "zip_sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "signed": {
+          "description": "Whether git signed the release tag",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

@@ -133,6 +133,7 @@ BUILT_SEED_RESULTS = {
     # The debug entry opens no project, so the release tools say so before they read anything. Their own cases run on
     # a v8 project in packages/benchhand-core/tests/release.
     "release.approve": ("error", ["release.no_project"]),
+    "release.compose": ("error", ["release.no_project"]),
     "release.prepare": ("error", ["release.no_project"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.approve_decision": ("error", ["decision.no_project"]),
@@ -358,8 +359,9 @@ def init_project(lane: Lane, scratch_root: Path, copies: ProjectCopies) -> None:
 
 STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     # The copy is opened with ``init`` first (``init_project``), so each tool answers with its own result.
-    # The example names a version the copy never saved, so the gate has nothing to view or approve.
+    # The example names a version the copy never saved, so the gate has nothing to view, approve or compose.
     "release.approve": ("refused", ["release.version_unknown"]),
+    "release.compose": ("refused", ["release.version_unknown"]),
     "release.prepare": ("refused", ["release.version_unknown"]),
     "analysis.topopt": (
         "error",
