@@ -841,7 +841,8 @@ def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exi
 
     lines = out.splitlines()
     assert code == 1
-    assert "alpha: running" in lines
+    # The running build's progress, once it has one, follows its state.
+    assert re.search(r"^alpha: running(: .+)?$", out, re.MULTILINE)
     assert re.search(r"^warm-up first response: \d+ ms$", out, re.MULTILINE)
     assert re.search(r"^warm-up completion: \d+ ms$", out, re.MULTILINE)
     assert out.index("warm-up first response") < out.index("warm-up completion")
