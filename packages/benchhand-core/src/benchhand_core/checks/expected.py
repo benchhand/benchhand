@@ -14,7 +14,8 @@ matching in :mod:`benchhand_core.checks.matching` turns any other ``not_applicab
 
 A check whose implementation is deferred to a later bead is still expected, so it can't drop out of the aggregate in
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
-§2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids,
+§2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids, expanded
+to one pair per two scene occurrences, ``<a>+<b>`` by instance path (:func:`_interference_subjects`),
 ``fea.strength`` and ``fea.stiffness`` for each load case of a made part (two pairs per case, on ``<PN>/<case>``),
 ``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
 build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
@@ -44,7 +45,11 @@ from typing import Literal
 from benchhand_contracts.models.process.check_result_schema import CheckResultMilestone
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint, ProjectJointType
 from benchhand_contracts.models.project.flow_schema import FlowFile
+from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
+
+from benchhand_core.checks import features, interference
+from benchhand_core.kernel.scene import SceneRefusedError, build_scene
 
 __all__ = [
     "CORE",
@@ -82,11 +87,13 @@ Parts = Mapping[str, PartFile]
 
 @dataclass(frozen=True)
 class Record:
-    """The loaded record a build plans from: its ``parts`` by part number and its merged ``assembly``, None when the
-    project has no assembly file."""
+    """The loaded record a build plans from: its ``parts`` by part number, its merged ``assembly``, None when the
+    project has no assembly file, and its ``interfaces`` by id, None when the caller gives none. An expected set made
+    with none can't tell that the record names no feature, so it keeps ``features_present`` applicable."""
 
     parts: Parts
     assembly: AssemblyFile | None
+    interfaces: Mapping[str, ProjectInterface] | None = None
 
 
 # What a process plugin expects of one made part, by its part number, before dispatch: its check ids (design-v8.7
@@ -269,6 +276,30 @@ def _hold_subjects(record: Record) -> list[str]:
     return [hold_subject(case.id, joint) for case in cases for joint in case.held]
 
 
+def _interference_subjects(record: Record) -> list[str]:
+    """``<a>+<b>`` for each pair of the record's scene, in scene order (:func:`~benchhand_core.checks.interference.scene_pairs`).
+    A record whose scene can't be made, or has more pairs than one request holds, gives none, so the check stands
+    once on :data:`PROJECT` and is never credited."""
+    if record.assembly is None:
+        return []
+    try:
+        scene = build_scene("assembly", record.assembly, record.parts)
+    except SceneRefusedError:
+        return []
+    return [f"{one}+{other}" for one, other in interference.scene_pairs(scene.instances)]
+
+
+def _features_inapplicable(record: Record, subject: str) -> str | None:
+    """``features_present`` has nothing to find in a record whose interfaces name no feature."""
+    if record.interfaces is None:
+        return None
+    return (
+        None
+        if features.named_features(record.interfaces, record.assembly, record.parts)
+        else features.NONE_NAMED
+    )
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
@@ -290,8 +321,8 @@ _RELEASE = CheckResultMilestone.release
 # The checks of design-v8.7 §§2, 5, 6, 10 and 22 that no bead has built yet. Each stands for all its subjects, on
 # PROJECT, until its bead expands it per subject and takes it out of this table.
 DEFERRED: tuple[Deferred, ...] = (
-    Deferred("features_present"),
-    Deferred("no_interference", applies=_placed_solids),
+    Deferred("features_present", inapplicable=_features_inapplicable),
+    Deferred("no_interference", applies=_placed_solids, subjects=_interference_subjects),
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount", subjects=_mount_subjects),
     Deferred("drawing.sheet", applies=_made_part_with("drawing")),

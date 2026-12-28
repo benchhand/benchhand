@@ -117,8 +117,12 @@ bhn-ni4ib.8).
    and features document must still be its kernel's verified bytes there, else the part fails with
    ``build.output_changed``, and each
    file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
-   counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
-   ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
+   counts as missing for ``outputs_present``. ``readback``, ``mass_target`` and ``features_present`` are judged from the
+   build's verified records and features documents (:mod:`~benchhand_core.kernel.core_checks`), and
+   ``no_interference`` of each scene pair from one ``interference`` request over the assembly's scene
+   (:mod:`~benchhand_core.kernel.interference_stage`); each is withdrawn, ``unknown`` with ``build.output_changed``,
+   when a part it was judged from isn't its verified bytes at the final measurement. A check this build doesn't run
+   yet, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
    The plan is made once from the record, before any stage is sent. A build whose assembly is credited, its files
    still their verified bytes, publishes its viewer page and its report first
    (:mod:`~benchhand_core.kernel.build_documents`), rendered from the record the build read before any part ran, so
@@ -176,6 +180,7 @@ from benchhand_contracts.models.project.part_schema import PartDeclaredMass, Par
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
+    KernelInterferenceInput,
     KernelJointSweepInput,
     KernelMountDistanceInput,
     KernelName,
@@ -186,7 +191,8 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import BaseModel, ValidationError
 
-from benchhand_core.checks import motion
+from benchhand_core.checks import features, motion
+from benchhand_core.checks import interference as interfering
 from benchhand_core.checks import mount as mounting
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
@@ -239,6 +245,7 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
+from benchhand_core.kernel.core_checks import Evidence, Judged, judge_features, judge_parts
 from benchhand_core.kernel.document_stage import (
     DOCUMENT_OUT,
     DOCUMENT_PROVIDER,
@@ -261,6 +268,7 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.field_image import FieldImage, caption_of, image_role, is_image_role
+from benchhand_core.kernel.interference_stage import INTERFERENCE_OUT, InterferenceKernel
 from benchhand_core.kernel.keys import EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
@@ -516,6 +524,10 @@ class _Rows:
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
     lock: tuple[str, int] | None = None
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
+    judged: list[Judged] = field(default_factory=list)
+    """The ``readback``, ``mass_target``, ``features_present`` and ``no_interference`` results, each with the parts it
+    was judged from: credited at the final measurement only while each is still the verified part
+    (:func:`_credited_core`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -690,6 +702,7 @@ def build_version(
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
+    expected = _judged(kernel, built, call, (record, flow, interfaces), expected)
     if solver is not None:
         _analyse(solver, built, record, call)
     _hinted(call, built, record)
@@ -1616,6 +1629,106 @@ def _swept(
     return expected, results
 
 
+def _judged(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
+    expected: ExpectedSet,
+) -> ExpectedSet:
+    """The expected set of a build that judged ``readback``, ``mass_target``, ``features_present`` and
+    ``no_interference``, with their results in ``built.judged`` until the final measurement credits them: each is
+    judged from evidence the build already holds, but for the interference of each scene pair, which the kernel
+    measures in one request."""
+    record, flow, interfaces = recorded
+    expected, interfered = _interfered(kernel, built, call, interfaces, expected.built(features.CHECK))
+    held = built.analysis
+    evidence = Evidence(
+        record.parts,
+        record.assembly,
+        interfaces,
+        flow,
+        {pn for pn, row in built.rows.items() if row["state"] in DONE},
+        built.records,
+        {pn: sha256 for pn, (_, sha256) in built.steps.items()},
+        _densities(record, _materials_of(built.pinned), sorted(record.parts)),
+        {pn: held[pn][1] for pn in held},
+    )
+    built.judged = [*judge_parts(evidence, expected), *judge_features(evidence, expected), *interfered]
+    return expected
+
+
+def _interfered(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    interfaces: Mapping[str, ProjectInterface],
+    expected: ExpectedSet,
+) -> tuple[ExpectedSet, list[Judged]]:
+    """The set of a build that ran ``no_interference``, and a result for each of its subjects, each judged from the
+    scene's parts: none, with the set as it is, when the build dispatches no pair of it."""
+    ran = expected.built(interfering.CHECK)
+    subjects = [pair.subject for pair in ran.to_dispatch if pair.check == interfering.CHECK]
+    if not subjects:
+        return expected, []
+    results = _interference(kernel, built, call, subjects, interfaces)
+    scene = frozenset(each.pn for each in built.scene.instances) if built.scene is not None else frozenset()
+    return ran, [Judged(each, scene) for each in results]
+
+
+def _interference(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    subjects: Sequence[str],
+    interfaces: Mapping[str, ProjectInterface],
+) -> list[CheckResult]:
+    """Send the one ``interference`` request over the scene the assembly was built from, and judge each pair of it
+    (:func:`~benchhand_core.checks.interference.interference_results`); each subject is ``interference.not_run`` when
+    there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
+    reply."""
+    request = _interference_request(built, call)
+    if isinstance(request, str):
+        return interfering.not_run(subjects, request)
+    asked, body = request
+    folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
+    if isinstance(folder, Finding):
+        return interfering.not_run(subjects, folder.message)
+    reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
+    if reply.output is None:
+        why = f"{reply.provider} gave no interference" + (
+            f": {reply.finding.message}" if reply.finding else ""
+        )
+        return interfering.not_run(subjects, why)
+    instances = (
+        built.scene.instances if built.scene is not None else ()
+    )  # the request was made from the scene
+    return interfering.interference_results(asked, reply.output.values.pairs, instances, interfaces)
+
+
+def _interference_request(
+    built: _Rows, call: BuildCall
+) -> tuple[list[tuple[str, str]], KernelInterferenceInput] | str:
+    """The pairs the scene holds and the interference request that names them, or why there is none."""
+    if built.assembly != "built" or built.scene is None:
+        return "the build has no assembly built from every part, so it has no scene to check"
+    if call.cancelled():
+        return "the build was cancelled before its interference was measured"
+    geometry = _geometry(built, built.scene)
+    if isinstance(geometry, str):
+        return geometry
+    pairs = interfering.scene_pairs(built.scene.instances)
+    if not pairs:
+        return "the scene has no pair, or more pairs than one request holds"
+    try:
+        asked = interfering.interference_input(built.scene.instances, geometry, pairs)
+        return pairs, KernelInterferenceInput.model_validate(asked)
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+
+
 def _to_run(ran: ExpectedSet, check: str) -> bool:
     """Whether the set of a build that ran ``check`` has a pair of it to dispatch."""
     return any(pair.check == check for pair in ran.to_dispatch)
@@ -1975,6 +2088,7 @@ def _finish(
             present,
             *swept,
             *_credited_process(built, measured),
+            *_credited_core(built),
             *_credited_fea(built, record),
             *_credited_motion(built),
         ],
@@ -2115,6 +2229,14 @@ def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) 
     return [held(each, present) for each in kept]
 
 
+def _credited_core(built: _Rows) -> list[CheckResult]:
+    """The core checks' results, but those judged from a part the final measurement failed, such as one whose STEP
+    isn't the verified bytes any more (``build.output_changed``): each is unknown with that code and no ``measured``."""
+    done = {pn for pn, row in built.rows.items() if row.get("state") in DONE}
+    why = "an output of a part it was judged from isn't the verified file any more, so nothing is credited"
+    return [each.result if each.parts <= done else _withdrawn(each.result, why) for each in built.judged]
+
+
 def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
     """The FEA results of each part, but those of a part the final measurement failed, such as one whose STEP isn't
     the verified bytes any more (``build.output_changed``): both checks of each of its cases are unknown with that
@@ -2191,7 +2313,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
         built.assembly_error = held
         return
     fea = _made_fea(built)
-    checks = match(expected, [*swept, *_credited_process(built), *fea]).results
+    checks = match(expected, [*swept, *_credited_process(built), *_credited_core(built), *fea]).results
     source = _report_source(built)
     inputs = DocumentInputs(
         built.scene, built.product_glb, checks, source, built.infill, _solves(fea), built.field_images
@@ -2484,7 +2606,7 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
 def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
     interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
-    return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
+    return Record(parts, loaded.assembly.model, interfaces), loaded.flow.model, interfaces
 
 
 def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] | Finding:

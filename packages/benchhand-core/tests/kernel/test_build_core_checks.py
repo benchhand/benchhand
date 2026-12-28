@@ -1,0 +1,391 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A build judges ``readback``, ``mass_target``, ``features_present`` and ``no_interference`` (design-v8.7 §2 Expected
+set, §14 M3.3b and M3.6; bead bhn-isgpj).
+
+A saved ``lamp-fdm`` is built by the real ``build_version`` and each result is read from the ``checks.json`` it wrote.
+The kernel is ``test_build_document``'s ``MeasuringKernel``: its build record of each part is a valid one that reads
+back whole, measures 1,500 mm³ and names the part's STEP, unless a test replaces it. Its ``interference`` reply
+passes every pair with no overlap, unless a test gives components. The lamp's two made parts are LMP-0001 (PETG,
+1.27 g/cm³, ``mass_target_g = 313``) and LMP-0004 (``mass_target_g = 62``), and the flow's tolerance is 10 %."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, KernelName
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.interference_stage import KernelInterference
+from benchhand_core.project.ulid import new_ulid
+from benchhand_core.record.finding import error
+from project.save_support import World, saved, world
+
+from kernel.test_build_document import MeasuringKernel, record_of
+from kernel.test_build_job import LAMP_PAIRS, interference_reply
+from kernel.test_build_reuse import _build as _build_reuse
+from kernel.test_build_reuse import _edit, _lamp, _save, _states
+
+REQUEST = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceInput"
+BOX = {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}
+OVERLAP = {"volume_mm3": 10.0, "bbox": BOX}
+PETG = 1.27
+"""The density of the lamp's PETG in g/cm³ (``tests/fixtures/lamp-fdm/materials.toml``)."""
+
+
+@pytest.fixture(scope="module")
+def lamp(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    found = world(tmp_path_factory.mktemp("lamp"), lamp=True)
+    return found, saved(found.save("the lamp")).version
+
+
+def _build(
+    project: World, version: str, kernel: MeasuringKernel, parts: list[str] | None = None
+) -> BuildDone:
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), parts))
+    assert isinstance(done, BuildDone), done
+    return done
+
+
+def _results(done: BuildDone, check: str) -> dict[str, dict[str, Any]]:
+    """The results of ``check`` in the ``checks.json`` the build wrote, by subject."""
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    return {each["subject"]: each for each in checks if each["check"] == check}
+
+
+def _outcome(result: dict[str, Any]) -> tuple[str, str | None]:
+    return result["status"], result.get("reason")
+
+
+def _record(pn: str, **changes: Any) -> bytes:
+    """The valid record of ``pn`` with the ``readback`` and ``metrics`` members ``changes`` sets."""
+    record = json.loads(record_of(pn))
+    for key, value in changes.items():
+        record["metrics" if key == "volume_mm3" else "readback"][key] = value
+    return json.dumps(record).encode()
+
+
+def _features(**held: list[str]) -> Any:
+    """A features document of each part, naming the features ``held`` gives it, by part number with ``_`` for ``-``."""
+    patch = {"point_mm": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "support_type": "plane"}
+    feature = {"kind": "plane_face", "source": "drawing_features", "locator": {"patches": [patch]}}
+
+    def document(pn: str) -> bytes:
+        names = held.get(pn.replace("-", "_"), [])
+        body = {"features": dict.fromkeys(names, feature)}
+        return json.dumps({"format": "benchhand.features/1", "parts": {pn: body}}).encode()
+
+    return document
+
+
+ALL_FEATURES = {
+    "LMP_0001": ["seat"],
+    "LMP_0003": ["head_clevis"],
+    "LMP_0004": ["seat", "insert_hole", "knuckle_seating_face"],
+    "LMP_0008": ["knurl"],
+    "LMP_0009": ["knurl"],
+    "LMP_0010": ["knurl"],
+}
+"""The features the lamp's interfaces name, on the part each end resolves to."""
+
+
+# readback
+
+
+def test_each_made_part_whose_record_reads_back_whole_passes_readback(lamp: tuple[World, str]) -> None:
+    done = _build(*lamp, MeasuringKernel())
+
+    assert {pn: _outcome(each) for pn, each in _results(done, "readback").items()} == {
+        "LMP-0001": ("pass", None),
+        "LMP-0004": ("pass", None),
+    }
+
+
+def test_a_part_whose_shape_reads_back_invalid_fails_readback_and_the_other_still_passes(
+    lamp: tuple[World, str],
+) -> None:
+    done = _build(*lamp, MeasuringKernel(records={"LMP-0001": _record("LMP-0001", valid=False)}))
+
+    assert {pn: _outcome(each) for pn, each in _results(done, "readback").items()} == {
+        "LMP-0001": ("fail", "readback.invalid"),
+        "LMP-0004": ("pass", None),
+    }
+
+
+def test_a_part_whose_solid_count_differs_from_its_request_fails_readback(lamp: tuple[World, str]) -> None:
+    done = _build(*lamp, MeasuringKernel(records={"LMP-0004": _record("LMP-0004", solids_match=False)}))
+
+    assert _outcome(_results(done, "readback")["LMP-0004"]) == ("fail", "readback.solids_mismatch")
+
+
+def test_a_glb_whose_agreement_abstained_is_unknown_never_a_pass(lamp: tuple[World, str]) -> None:
+    done = _build(*lamp, MeasuringKernel(records={"LMP-0004": _record("LMP-0004", agreement="unknown")}))
+
+    assert _outcome(_results(done, "readback")["LMP-0004"]) == ("unknown", "readback.agreement_unknown")
+
+
+def test_a_record_that_names_another_step_than_the_one_the_build_verified_is_unknown(
+    lamp: tuple[World, str],
+) -> None:
+    done = _build(*lamp, MeasuringKernel(records={"LMP-0001": record_of("LMP-0001", step="e" * 64)}))
+
+    assert _outcome(_results(done, "readback")["LMP-0001"]) == ("unknown", "readback.record_unread")
+
+
+# mass_target
+
+
+def test_mass_target_judges_the_measured_volume_times_the_density_against_the_target_and_the_flow_s_tolerance(
+    lamp: tuple[World, str],
+) -> None:
+    records = {
+        "LMP-0001": _record("LMP-0001", volume_mm3=250000.0),  # 317.5 g, where the target is 313 g
+        "LMP-0004": _record("LMP-0004", volume_mm3=100000.0),  # 127 g, where the target is 62 g
+    }
+
+    done = _build(*lamp, MeasuringKernel(records=records))
+
+    found = _results(done, "mass_target")
+    assert {pn: _outcome(each) for pn, each in found.items()} == {
+        "LMP-0001": ("pass", None),
+        "LMP-0004": ("fail", None),
+    }
+    assert found["LMP-0001"]["measured"]["value"] == pytest.approx(250000.0 * PETG / 1000)
+    assert (found["LMP-0001"]["measured"]["quantity"], found["LMP-0001"]["measured"]["unit"]) == ("mass", "g")
+    assert found["LMP-0004"]["measured"]["value"] == pytest.approx(127.0)
+
+
+def test_a_part_whose_record_can_t_be_read_has_no_mass_to_judge(lamp: tuple[World, str]) -> None:
+    done = _build(*lamp, MeasuringKernel(records={"LMP-0001": record_of("LMP-0001", step="e" * 64)}))
+
+    assert _outcome(_results(done, "mass_target")["LMP-0001"]) == ("unknown", "measurement.missing")
+
+
+# features_present
+
+
+def test_features_present_passes_when_every_feature_an_interface_names_is_in_its_part_s_document(
+    lamp: tuple[World, str],
+) -> None:
+    done = _build(*lamp, MeasuringKernel(features=_features(**ALL_FEATURES)))
+
+    found = _results(done, "features_present")["project"]
+    assert _outcome(found) == ("pass", None)
+    assert [
+        (each["interface"], each["pn"], each["feature"], each["status"])
+        for each in found["report"]["features"]
+    ][:4] == [
+        ("IF-001", "LMP-0001", "seat", "present"),
+        ("IF-001", "LMP-0008", "knurl", "present"),
+        ("IF-003", "LMP-0004", "seat", "present"),
+        ("IF-003", "LMP-0009", "knurl", "present"),
+    ]
+
+
+def test_features_present_fails_naming_a_feature_its_part_s_document_lacks(lamp: tuple[World, str]) -> None:
+    held = {**ALL_FEATURES, "LMP_0004": ["seat", "knuckle_seating_face"]}  # no insert_hole
+
+    done = _build(*lamp, MeasuringKernel(features=_features(**held)))
+
+    found = _results(done, "features_present")["project"]
+    assert _outcome(found) == ("fail", "features.missing")
+    assert "insert_hole of LMP-0004 (IF-005)" in found["message"]
+
+
+def test_features_present_is_unknown_when_a_part_has_no_document_that_can_be_read(
+    lamp: tuple[World, str],
+) -> None:
+    """The stand-in's default features document is text, not a ``benchhand.features/1`` document."""
+    done = _build(*lamp, MeasuringKernel())
+
+    assert _outcome(_results(done, "features_present")["project"]) == ("unknown", "features.unread")
+
+
+def test_a_missing_feature_is_not_turned_into_an_unknown_by_a_part_with_no_readable_document(
+    lamp: tuple[World, str],
+) -> None:
+    held = {key: names for key, names in ALL_FEATURES.items() if key != "LMP_0009"}
+    held["LMP_0004"] = ["seat", "knuckle_seating_face"]
+    document = _features(**held)
+
+    def features(pn: str) -> bytes:
+        return b"not json" if pn == "LMP-0009" else document(pn)
+
+    done = _build(*lamp, MeasuringKernel(features=features))
+
+    assert _outcome(_results(done, "features_present")["project"]) == ("fail", "features.missing")
+
+
+# no_interference
+
+
+def test_one_interference_request_names_every_pair_of_the_scene_and_each_gets_a_result(
+    lamp: tuple[World, str],
+) -> None:
+    kernel = MeasuringKernel()
+
+    done = _build(*lamp, kernel)
+
+    ((name, out_dir, request),) = kernel.interferences
+    assert (name, out_dir) == (KernelName.cadquery, done.job.folder / "interference")
+    asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert violations(REQUEST, asked) == []
+    assert [f"{each['a']}+{each['b']}" for each in asked["pairs"]] == LAMP_PAIRS
+    assert {(each["occurrence"], each["pn"]) for each in asked["occurrences"]} == {
+        ("base", "LMP-0001"),
+        ("base-bushing", "LMP-0008"),
+        ("upper-link", "LMP-0003"),
+        ("head", "LMP-0004"),
+        ("head-bushing", "LMP-0009"),
+        ("head-insert", "LMP-0010"),
+    }
+    found = _results(done, "no_interference")
+    assert list(found) == LAMP_PAIRS
+    assert {_outcome(each) for each in found.values()} == {("pass", None)}
+
+
+def _overlapping(overlaps: dict[tuple[str, str], list[dict[str, Any]]]) -> MeasuringKernel:
+    return MeasuringKernel(
+        interfered=lambda request: KernelInterference(
+            "kernel-cadquery", interference_reply(request, overlaps)
+        )
+    )
+
+
+def test_an_overlap_no_fit_declares_fails_and_one_of_a_fit_with_no_region_is_unknown(
+    lamp: tuple[World, str],
+) -> None:
+    """``base`` and ``base-bushing`` meet at IF-001 and ``upper-link`` and ``head`` at IF-006, fits that state no
+    region; ``base`` and ``head`` have no interface."""
+    kernel = _overlapping(
+        {
+            ("base", "base-bushing"): [OVERLAP],
+            ("base", "head"): [OVERLAP],
+            ("upper-link", "head"): [OVERLAP],
+            ("head", "head-bushing"): [],
+        }
+    )
+
+    done = _build(*lamp, kernel)
+
+    found = _results(done, "no_interference")
+    assert _outcome(found["base+base-bushing"]) == ("unknown", "interference.fit_unlocalized")
+    assert _outcome(found["base+head"]) == ("fail", None)
+    assert _outcome(found["head+head-bushing"]) == ("pass", None)
+    assert found["base+head"]["report"]["components"][0]["verdict"] == "unintended"
+    assert found["upper-link+head"]["report"]["declared_not_assessed"] == [
+        {"interface": "IF-006", "declared": {"clearance_mm": 0.2}, "status": "declared, not assessed"}
+    ]
+
+
+def test_a_pair_the_reply_holds_no_row_for_is_not_credited(lamp: tuple[World, str]) -> None:
+    def dropped(request: KernelInterferenceInput) -> KernelInterference:
+        reply = interference_reply(request)
+        reply.values.pairs[:] = [each for each in reply.values.pairs if (each.a, each.b) != ("base", "head")]
+        return KernelInterference("kernel-cadquery", reply)
+
+    done = _build(*lamp, MeasuringKernel(interfered=dropped))
+
+    found = _results(done, "no_interference")
+    assert _outcome(found["base+head"]) == ("unknown", "interference.not_run")
+    assert _outcome(found["base+upper-link"]) == ("pass", None)
+
+
+def test_a_failed_interference_call_leaves_every_pair_unknown_with_not_run(lamp: tuple[World, str]) -> None:
+    failed = error("kernel.query_invalid", "kernel-cadquery", "no collision model")
+    kernel = MeasuringKernel(interfered=lambda _request: KernelInterference("kernel-cadquery", None, failed))
+
+    done = _build(*lamp, kernel)
+
+    found = _results(done, "no_interference")
+    assert {_outcome(each) for each in found.values()} == {("unknown", "interference.not_run")}
+    assert list(found) == LAMP_PAIRS
+    assert "no collision model" in found["base+head"]["message"]
+
+
+def test_a_build_of_some_parts_has_no_scene_so_each_pair_is_not_run_and_none_is_asked(
+    lamp: tuple[World, str],
+) -> None:
+    kernel = MeasuringKernel()
+
+    done = _build(*lamp, kernel, parts=["LMP-0001"])
+
+    assert kernel.interferences == []
+    found = _results(done, "no_interference")
+    assert {_outcome(each) for each in found.values()} == {("unknown", "interference.not_run")}
+
+
+# the final measurement
+
+
+@dataclass
+class ReplacingKernel(MeasuringKernel):
+    """Replaces the published STEP of LMP-0004 while the interference is measured: after the checks were judged from
+    it and before the build's final measurement."""
+
+    def interference(
+        self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput
+    ) -> KernelInterference:
+        job = out_dir.parent
+        (step,) = [
+            each
+            for each in job.rglob("LMP-0004*.step")
+            if each.relative_to(job).parts[0] not in {"kernel", "source"}
+        ]
+        os.chmod(step, 0o644)
+        step.write_bytes(b"another step")
+        return super().interference(kernel, out_dir, request)
+
+
+def test_a_part_whose_published_step_changes_after_it_was_judged_is_withdrawn_from_every_check_that_read_it(
+    lamp: tuple[World, str],
+) -> None:
+    done = _build(*lamp, ReplacingKernel(features=_features(**ALL_FEATURES)))
+
+    changed = ("unknown", "build.output_changed")
+    assert _outcome(_results(done, "readback")["LMP-0004"]) == changed
+    assert _outcome(_results(done, "mass_target")["LMP-0004"]) == changed
+    assert _outcome(_results(done, "readback")["LMP-0001"]) == ("pass", None)
+    assert _outcome(_results(done, "features_present")["project"]) == changed
+    assert {_outcome(each) for each in _results(done, "no_interference").values()} == {changed}
+
+
+# a part reused from the part cache
+
+
+def test_a_reused_part_is_judged_from_its_entry_s_record_and_the_built_part_from_its_own(
+    tmp_path: Path,
+) -> None:
+    """The first build stores LMP-0001 with a 250,000 mm³ record whose GLB agreement abstained; the second changes
+    LMP-0004 alone, so LMP-0001 is reused: its ``readback`` and ``mass_target`` are those of the entry's record, the
+    built part's those of its own fresh one (1,200 mm³)."""
+
+    def tamper(pn: str, record: dict[str, Any]) -> None:
+        if pn == "LMP-0001":
+            record["metrics"]["volume_mm3"] = 250000.0
+            record["readback"]["agreement"] = "unknown"
+
+    project = _lamp(tmp_path)
+    _build_reuse(project, _save(project, "0.1.0"), tamper=tamper)
+    _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+
+    done, _ = _build_reuse(project, _save(project, "0.2.0"))
+
+    assert _states(done)["LMP-0001"] == "reused"
+    assert _states(done)["LMP-0004"] == "built"
+    assert {pn: _outcome(each) for pn, each in _results(done, "readback").items()} == {
+        "LMP-0001": ("unknown", "readback.agreement_unknown"),
+        "LMP-0004": ("pass", None),
+    }
+    masses = _results(done, "mass_target")
+    assert _outcome(masses["LMP-0001"]) == ("pass", None)
+    assert masses["LMP-0001"]["measured"]["value"] == pytest.approx(317.5)
+    assert _outcome(masses["LMP-0004"]) == ("fail", None)
+    assert masses["LMP-0004"]["measured"]["value"] == pytest.approx(1.524)  # 1,200 mm³ at 1.27 g/cm³

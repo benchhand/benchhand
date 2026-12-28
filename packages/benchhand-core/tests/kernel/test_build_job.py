@@ -32,6 +32,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildAssembleOutput,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
+    KernelInterferenceInput,
+    KernelInterferenceOutput,
     KernelJointSweepInput,
     KernelJointSweepOutput,
     KernelMountDistanceInput,
@@ -41,6 +43,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.interference_stage import KernelInterference
 from benchhand_core.kernel.mount_stage import KernelMount
 from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
@@ -146,6 +149,25 @@ def assembled_of(key: str) -> bytes:
     return glb_of(text) if key == "productGlb" else text.encode()
 
 
+LAMP_PAIRS = [
+    "base+base-bushing",
+    "base+upper-link",
+    "base+head",
+    "base+head-bushing",
+    "base+head-insert",
+    "base-bushing+upper-link",
+    "base-bushing+head",
+    "base-bushing+head-bushing",
+    "base-bushing+head-insert",
+    "upper-link+head",
+    "upper-link+head-bushing",
+    "upper-link+head-insert",
+    "head+head-bushing",
+    "head+head-insert",
+    "head-bushing+head-insert",
+]
+"""Each pair of the lamp's six placed occurrences, in scene order: the subjects of its ``no_interference``."""
+
 ROLES = {"step": "step", "glb": "glb", "record": "part-build", "features": "features"}
 """The role of each output a ``parts`` request names, as the kernel provider lists its artifacts."""
 
@@ -184,6 +206,9 @@ class FakeKernel:
     mounts: list[tuple[KernelName, Path, KernelMountDistanceInput]] = field(default_factory=list)
     measured: Callable[[KernelMountDistanceInput], KernelMount] | None = None
     """How a ``mount_distance`` request is answered, when not by :func:`mount_reply`."""
+    interferences: list[tuple[KernelName, Path, KernelInterferenceInput]] = field(default_factory=list)
+    interfered: Callable[[KernelInterferenceInput], KernelInterference] | None = None
+    """How an ``interference`` request is answered, when not by :func:`interference_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -246,6 +271,30 @@ class FakeKernel:
         if self.measured is not None:
             return self.measured(request)
         return KernelMount(f"kernel-{kernel.value}", mount_reply(request))
+
+    def interference(
+        self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput
+    ) -> KernelInterference:
+        self.interferences.append((kernel, out_dir, request))
+        if self.interfered is not None:
+            return self.interfered(request)
+        return KernelInterference(f"kernel-{kernel.value}", interference_reply(request))
+
+
+def interference_reply(
+    request: KernelInterferenceInput, overlaps: dict[tuple[str, str], list[dict[str, Any]]] | None = None
+) -> KernelInterferenceOutput:
+    """An ``interference`` reply with a row for each pair of ``request``, in its order: no overlap, unless
+    ``overlaps`` gives the components of the pair, each ``{volume_mm3, bbox}``."""
+    rows = []
+    for pair in request.pairs or []:
+        components = (overlaps or {}).get((pair.a, pair.b), [])
+        total = sum(each["volume_mm3"] for each in components)
+        rows.append({"a": pair.a, "b": pair.b, "overlap_mm3": total, "components": components})
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    return KernelInterferenceOutput.model_validate(
+        {"operation": "interference", "kernel": kernel_id, "values": {"pairs": rows}}
+    )
 
 
 def mount_reply(request: KernelMountDistanceInput, **distances: float) -> KernelMountDistanceOutput:
@@ -454,11 +503,12 @@ def test_the_environment_lock_and_the_print_hints_are_output_missing_and_only_th
     checks = _json(done.job.folder / "checks.json")["checks"]
     passed = [(each["check"], each["subject"]) for each in checks if each["status"] == "pass"]
     assert passed == [
+        *(("no_interference", pair) for pair in LAMP_PAIRS),
         ("joint_sweep", "j-003/low"),
         ("joint_sweep", "j-003/high"),
-    ]  # the stand-in's sweep reply
+    ]  # the stand-in's interference reply, no overlap, and its sweep reply
     readback = [each["reason"] for each in checks if each["check"] == "readback"]
-    assert readback == ["check.not_run"] * len(MADE)
+    assert readback == ["readback.record_unread"] * len(MADE)  # the stand-in's records aren't JSON
     assert [finding.code for finding in done.findings] == ["kernel.reuse_unkeyed", "output.missing"]
 
 

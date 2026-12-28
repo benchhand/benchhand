@@ -70,7 +70,7 @@ The reader decides from the version commit's `parts/<pn>/part.toml` which reused
 ## Known gaps
 
 - **No process plugin runs in a build job.** The key holds no plugin and no plugin role, so a plugin's version bump misses nothing yet. The acceptance's stub-plugin miss waits for plugin dispatch in the build.
-- **`mass_target` and `readback` aren't judged.** `_finish` gives the matcher only `outputs_present`, so `mass_target` reads `unknown` in every build, and a reused part's `readback` isn't judged from its entry's record (design-v8.7 §9 Reuse). Pair enumeration and `jobs.result` are not that acceptance.
+- **`mass_target` and `readback` aren't judged.** `_finish` gives the matcher only `outputs_present`, so `mass_target` reads `unknown` in every build, and a reused part's `readback` isn't judged from its entry's record (design-v8.7 §9 Reuse). Bead bhn-isgpj closes this: a build judges `readback` and `mass_target` from each part's verified build record, a reused part's included. Pair enumeration and `jobs.result` are not that acceptance.
 - **`version.verify` doesn't read the new receipt's parts.**
 - **No `<C>/large/`.** Decision 42's store isn't built, so the damage cases overwrite the output in the entry's own folder, not in `<C>/large/`.
 - **No acceptance from installed wheels.** In the workspace the kernel provider's code is installed from its folder, so its runtime has no key and nothing is reused through the real host. The installed-wheel smoke calls `kernel/build` directly and doesn't prove a second `model.build` reuses anything; that round trip on the wheel runner isn't written, as the wheel suites don't run on this host.

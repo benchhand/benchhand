@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pygit2
 import pytest
@@ -31,10 +32,20 @@ from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT
 from kernel.test_attach import _attached, _build
+from kernel.test_build_lock import Launching
 from project.save_support import World, saved, world
 from pydantic import ValidationError
 
 _STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
+_VOLUMES = {"LMP-0001": 246457.0, "LMP-0004": 48819.0}
+"""The volume in mm³ the stand-in kernel's record gives each lamp part with a ``mass_target_g``: at PETG's 1.27 g/cm³
+313 g and 62 g, their targets, so ``mass_target`` passes and the gate view lists only what the lamp's own record leaves
+unsettled."""
+
+
+def _volume(pn: str, record: dict[str, Any]) -> None:
+    if pn in _VOLUMES:
+        record["metrics"]["volume_mm3"] = _VOLUMES[pn]
 
 
 def _built(
@@ -45,7 +56,7 @@ def _built(
     if edit is not None:
         edit(project.folder)
     version = saved(project.save("the lamp")).version
-    _attached(project, _build(project, version))
+    _attached(project, _build(project, version, Launching(tamper=_volume)))
     return project, version
 
 
