@@ -13,6 +13,7 @@ import "./features.tsp";
 import "./intent.tsp";
 import "./job-owner.tsp";
 import "./large-pointer.tsp";
+import "./live-job-pin.tsp";
 import "./location.tsp";
 import "./machine-snapshot.tsp";
 import "./manifest.tsp";

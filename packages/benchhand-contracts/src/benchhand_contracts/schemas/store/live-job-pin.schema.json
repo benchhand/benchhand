@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/live-job-pin.schema.json",
+  "title": "LiveJobPin",
+  "description": "Provisional: the large files a live job will point to. While the process owner names runs, benchhand gc removes none of them, whatever their age; once it no longer runs, the pin is no one's. The object is closed (design-v8.7 §9)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "job",
+    "owner",
+    "large"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.live-job-pin/1"
+    },
+    "job": {
+      "description": "The job that wrote the pin, whose file is <job>.json",
+      "$ref": "intent.schema.json#/$defs/Ulid"
+    },
+    "owner": {
+      "description": "The job's owner process, judged by the rules of a job directory's owner.json",
+      "$ref": "job-owner.schema.json"
+    },
+    "large": {
+      "description": "The sha256 of each file under <C>/large/ the job will point to, each once",
+      "type": "array",
+      "maxItems": 10000,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+      }
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.live-job-pin/1",
+      "job": "01KD8Z3V6Q2M7W4N9R1T5Y8B0C",
+      "owner": {
+        "format": "benchhand.job-owner/1",
+        "pid": 41210,
+        "start_time": "6f1c9e8a-2b7d-4c3e-9a41-0d5e7b2c8f13:1843302",
+        "host": "bench-01"
+      },
+      "large": [
+        "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      ]
+    }
+  ]
+}

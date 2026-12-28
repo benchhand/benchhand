@@ -352,6 +352,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/intent`](store/intent.md) |
 | [`store/job-owner`](store/job-owner.md) |
 | [`store/large-pointer`](store/large-pointer.md) |
+| [`store/live-job-pin`](store/live-job-pin.md) |
 | [`store/location`](store/location.md) |
 | [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
