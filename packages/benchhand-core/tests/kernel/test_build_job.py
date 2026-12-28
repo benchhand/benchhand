@@ -28,6 +28,7 @@ import pygit2
 import pytest
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import (
+    ExportTree,
     ExportTreeNode,
     KernelBuildAssembleInput,
     KernelBuildAssembleOutput,
@@ -55,7 +56,7 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import error
 from benchhand_core.report import ReportRefusedError
-from benchhand_core.viewer import render_viewer, scene_marks
+from benchhand_core.viewer import render_viewer, scene_joints, scene_marks
 from project.save_support import World, saved, world
 from viewer.glb_support import TAMPERED, scene_glb
 
@@ -178,16 +179,22 @@ LAMP_PAIRS = [
 """Each pair of the lamp's six placed occurrences, in scene order: the subjects of its ``no_interference``."""
 
 
-def _lamp_tree(project: World) -> ExportTreeNode:
-    """The lamp's scene tree, as the build sends it to the ``assemble`` stage."""
+def _lamp_export(project: World) -> ExportTree:
+    """The lamp's trees and joints, as the build sends them to the ``assemble`` stage."""
     built = load_scene(project.folder, "assembly")
     assert isinstance(built, Built), built
-    return built.tree.scene
+    return built.tree
+
+
+def _lamp_tree(project: World) -> ExportTreeNode:
+    """The lamp's scene tree, as the build sends it to the ``assemble`` stage."""
+    return _lamp_export(project).scene
 
 
 def lamp_scene_glb(project: World) -> bytes:
-    """The scene GLB the fake kernel writes for the lamp's scene tree."""
-    return scene_glb(_lamp_tree(project).model_dump(mode="json", by_alias=True, exclude_none=True))
+    """The scene GLB the fake kernel writes for the lamp's scene tree and joints."""
+    tree = _lamp_export(project).model_dump(mode="json", by_alias=True, exclude_none=True)
+    return scene_glb(tree["scene"], joints=tree.get("joints", ()))
 
 
 ROLES = {"step": "step", "glb": "glb", "record": "part-build", "features": "features"}
@@ -273,7 +280,11 @@ class FakeKernel:
         for key, role in ASSEMBLED.items():
             path, data = outputs[key], assembled_of(key)
             if key == "sceneGlb":
-                data = scene_glb(tree["scene"], self.assembly if self.assembly in TAMPERED else None)
+                data = scene_glb(
+                    tree["scene"],
+                    self.assembly if self.assembly in TAMPERED else None,
+                    tree.get("joints", ()),
+                )
             if key == "sceneGlb" and self.assembly == "unmarked-triangle":
                 data = glb_of("the sceneGlb of the assembly\n")
             if key == "productStep" and self.assembly == "elsewhere":
@@ -797,7 +808,8 @@ def test_a_document_edited_in_place_as_a_build_with_no_receipt_ends_keeps_the_ed
     assert [finding.code for finding in done.errors] == ["build.output_changed"]
     assert not (done.job.folder / "receipt.json").exists()
     # never unlinked: the other writer's bytes where it wrote them, else the page the build published
-    published = render_viewer(lamp_scene_glb(project), scene_marks(_lamp_tree(project))).encode("utf-8")
+    scene = [*scene_marks(_lamp_tree(project)), *scene_joints(_lamp_export(project))]
+    published = render_viewer(lamp_scene_glb(project), scene).encode("utf-8")
     assert page.read_bytes() == (edited if overwritten else published)
     assert [role for role in DOCUMENTS if (done.job.folder / role).is_file()] == DOCUMENTS
 

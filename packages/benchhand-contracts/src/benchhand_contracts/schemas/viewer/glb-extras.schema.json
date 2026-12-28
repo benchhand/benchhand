@@ -4,7 +4,7 @@
   "title": "GlbMark",
   "description": "Provisional: the `extras.benchhand` object of one node of the product or scene GLB. The viewer shows, hides and isolates occurrences by their role, and starts each one hidden when its mark says `hidden`. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "oneOf": [
     {
       "$ref": "#/$defs/GlbGroupMark"
@@ -32,6 +32,24 @@
     {
       "kind": "joint",
       "joint": "j-003",
+      "type": "revolute",
+      "parent": "upper-link",
+      "child": "head",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "origin": [
+        360,
+        0,
+        40
+      ],
+      "nominal": 0,
+      "range": [
+        -45,
+        45
+      ],
       "hidden": true
     }
   ],
@@ -45,6 +63,14 @@
         "context",
         "tooling",
         "construction"
+      ]
+    },
+    "GlbJointType": {
+      "description": "A joint's kind, as the record has it: revolute, prismatic or fixed",
+      "enum": [
+        "revolute",
+        "prismatic",
+        "fixed"
       ]
     },
     "GlbGroupMark": {
@@ -71,6 +97,13 @@
         }
       }
     },
+    "GlbInstancePath": {
+      "description": "The instance path of an occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with /",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16704,
+      "pattern": "^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+    },
     "GlbOccurrenceMark": {
       "description": "One occurrence of a part: its part number, its instance path, its role, and whether it starts hidden, which is true for a leaf under a hidden node",
       "type": "object",
@@ -91,10 +124,7 @@
         },
         "occurrence": {
           "description": "The instance path of the occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with /",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16704,
-          "pattern": "^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+          "$ref": "#/$defs/GlbInstancePath"
         },
         "role": {
           "$ref": "#/$defs/GlbRole"
@@ -105,12 +135,19 @@
       }
     },
     "GlbJointMark": {
-      "description": "A joint frame: the joint it belongs to, and whether it starts hidden",
+      "description": "A joint frame, as the record has the joint: its kind, its parent's and its child's instance paths, its axis and its origin in the parent occurrence's frame, in mm, the pose the scene is built in, `nominal`, and its travel, `range`, [min, max]; degrees for a revolute joint, mm for a prismatic one. A viewer turns or slides the child's occurrences, and those that ride on them, about the axis through the origin by a value less `nominal`, within `range`. `hidden` is true under the hidden `[Joints]` group",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "kind",
         "joint",
+        "type",
+        "parent",
+        "child",
+        "axis",
+        "origin",
+        "nominal",
+        "range",
         "hidden"
       ],
       "properties": {
@@ -119,6 +156,32 @@
         },
         "joint": {
           "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "type": {
+          "$ref": "#/$defs/GlbJointType"
+        },
+        "parent": {
+          "$ref": "#/$defs/GlbInstancePath"
+        },
+        "child": {
+          "$ref": "#/$defs/GlbInstancePath"
+        },
+        "axis": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+        },
+        "origin": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectVec3"
+        },
+        "nominal": {
+          "type": "number"
+        },
+        "range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
         },
         "hidden": {
           "type": "boolean"

@@ -11,7 +11,9 @@
 // files. Every action a reader takes goes through one transition, which keeps the URL, the selector, the check panel,
 // the switches and the canvas in step, so no control says what the canvas doesn't show. When the build has assembly
 // steps (M4.10), the page holds them too, as report.json's steps, and a step control shows the scene at step n: the
-// occurrences steps 1 to n have put in place, on top of those no step moves.
+// occurrences steps 1 to n have put in place, on top of those no step moves. Each revolute or prismatic joint the
+// scene GLB holds a frame of gets a slider over its range (src/joints.ts, M6.3b), which poses the child's occurrences,
+// and those that ride on them, at its value: kinematics only, which no check reads. A fixed joint has none.
 
 import {
   AmbientLight,
@@ -20,6 +22,7 @@ import {
   DirectionalLight,
   DoubleSide,
   LineBasicMaterial,
+  type Matrix4,
   type Mesh,
   MeshStandardMaterial,
   type Object3D,
@@ -29,14 +32,15 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { type GLTFParser, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ReportAnalysisCase, ReportStep } from "../../shared/contracts/report/report";
-import type { GlbOccurrenceMark } from "../../shared/contracts/viewer/glb-extras";
+import type { GlbJointMark } from "../../shared/contracts/viewer/glb-extras";
+import { JointsError, pointIn, type Rig, rig, unitOf } from "./joints";
+import { sceneMarks } from "./marks";
 import {
   choosePart,
   type Entry,
   isolate,
-  occurrenceMark,
   partNumbers,
   partOfHash,
   ROLES,
@@ -66,6 +70,10 @@ interface ViewerHandle {
     visible: boolean;
   }>;
   readonly canvas: () => string;
+  /** Each joint with a slider: its id, type, range and the value it is at. */
+  readonly joints: () => ReadonlyArray<{ joint: string; type: string; range: number[]; value: number }>;
+  /** Where the point `point`, in mm of the occurrence's own frame, is in the glTF world as the scene is posed. */
+  readonly locate: (occurrence: string, point: number[]) => number[];
 }
 
 /** The check rows of a part, as report.json holds them: one load case's strength and stiffness results. */
@@ -122,30 +130,72 @@ function checksOf(): CheckRows[] {
   return text === "" ? [] : (JSON.parse(text) as CheckRows[]);
 }
 
-/**
- * The occurrences of the scene: nodes the kernel marked `occurrence`, each with the role and the `hidden` flag of its
- * mark. The mark is read from the glTF node's own definition, as the host checks it (benchhand_core.viewer.marks),
- * never from `userData`, where three.js merges a scene's and a mesh's extras too (PR #1443 review r2).
- */
-function occurrences(root: Object3D, parser: GLTFParser): Part[] {
-  const nodes: unknown = parser.json.nodes;
-  const found: Part[] = [];
-  root.traverse((object) => {
-    const index = parser.associations.get(object)?.nodes;
-    if (index === undefined || !Array.isArray(nodes)) return;
-    const mark = nodeMark(nodes[index]);
-    if (mark === undefined) return;
-    found.push({ ...mark, label: object.name, object });
-  });
-  return found;
+/** Put each part's object where `posed` places it in the glTF world, by its instance path. */
+function place(parts: ReadonlyArray<Part>, posed: ReadonlyMap<string, Matrix4>): void {
+  for (const part of parts) {
+    const world = posed.get(part.occurrence);
+    const parent = part.object.parent;
+    if (world === undefined || parent === null) continue;
+    const local = parent.matrixWorld.clone().invert().multiply(world);
+    local.decompose(part.object.position, part.object.quaternion, part.object.scale);
+    part.object.updateMatrixWorld(true);
+  }
 }
 
-/** The occurrence mark in the `extras.benchhand` of a glTF node definition, or undefined when it holds none. */
-function nodeMark(node: unknown): GlbOccurrenceMark | undefined {
-  if (typeof node !== "object" || node === null || !("extras" in node)) return undefined;
-  const extras = node.extras;
-  if (typeof extras !== "object" || extras === null || !("benchhand" in extras)) return undefined;
-  return occurrenceMark(extras.benchhand);
+function jointLabel(joint: GlbJointMark): string {
+  return `${joint.joint} (${joint.type}, ${joint.range[0]} to ${joint.range[1]} ${unitOf(joint)})`;
+}
+
+/**
+ * The joint sliders: one for each revolute or prismatic joint of `posing`, over its range, starting at nominal. A
+ * value is clamped to the range before the scene is posed at it. A scene whose joints can't be posed gets no slider,
+ * and says why.
+ */
+function jointControls(view: View, posing: Rig | JointsError, values: Map<string, number>): void {
+  const status = element("joints-status");
+  if (posing instanceof JointsError) {
+    element("joints").hidden = false;
+    status.textContent = `The joints can't be moved: ${posing.message}.`;
+    return;
+  }
+  if (posing.moving.length === 0) return;
+  element("joints").hidden = false;
+  const list = element<HTMLUListElement>("joint-list");
+  for (const joint of posing.moving) {
+    const item = document.createElement("li");
+    const label = document.createElement("label");
+    const slider = document.createElement("input");
+    const shown = document.createElement("output");
+    slider.type = "range";
+    slider.min = String(joint.range[0]);
+    slider.max = String(joint.range[1]);
+    slider.step = "any";
+    slider.value = String(joint.nominal);
+    slider.dataset.joint = joint.joint;
+    shown.textContent = `${joint.nominal} ${unitOf(joint)}`;
+    slider.addEventListener("input", () => {
+      const value = posing.clamp(joint.joint, Number(slider.value));
+      values.set(joint.joint, value);
+      shown.textContent = `${value} ${unitOf(joint)}`;
+      place(view.parts, posing.pose(values));
+      view.draw();
+    });
+    label.append(` ${jointLabel(joint)}`, slider);
+    item.append(label, shown);
+    list.append(item);
+  }
+  status.textContent = "Kinematics only: no check reads these poses.";
+}
+
+/** The rig of the scene's joints over each part's world matrix as the GLB places it, or why there is none. */
+function rigOf(parts: ReadonlyArray<Part>, joints: ReadonlyArray<GlbJointMark>): Rig | JointsError {
+  const frames = new Map(parts.map((part) => [part.occurrence, part.object.matrixWorld.clone()]));
+  try {
+    return rig(joints, frames);
+  } catch (error) {
+    if (error instanceof JointsError) return error;
+    throw error;
+  }
 }
 
 /** Put each part's object, and its switch in the list, as the view says. */
@@ -387,12 +437,17 @@ function start(): void {
     (gltf) => {
       restyle(gltf.scene);
       scene.add(gltf.scene);
-      const parts = occurrences(gltf.scene, gltf.parser);
+      scene.updateMatrixWorld(true);
+      const marks = sceneMarks(gltf.scene, gltf.parser);
+      const parts: Part[] = marks.occurrences.map((mark) => ({ ...mark, label: mark.object.name }));
       const view: View = { parts, state: startState(parts), placed: parts.map(() => true), rows: checksOf(), draw };
       listParts(view);
       roleControls(view);
       stepControl(stepsOf(), view);
       partControl(view);
+      const posing = rigOf(parts, marks.joints);
+      const values = new Map<string, number>();
+      jointControls(view, posing, values);
       say(parts.length === 0 ? "This product has no parts to show." : `${parts.length} parts.`);
       frame(scene, camera, controls);
       draw();
@@ -408,6 +463,20 @@ function start(): void {
         canvas: () => {
           draw();
           return renderer.domElement.toDataURL();
+        },
+        joints: () =>
+          posing instanceof JointsError
+            ? []
+            : posing.moving.map((joint) => ({
+                joint: joint.joint,
+                type: joint.type,
+                range: [...joint.range],
+                value: values.get(joint.joint) ?? joint.nominal,
+              })),
+        locate: (occurrence, point) => {
+          const part = parts.find((found) => found.occurrence === occurrence);
+          if (part === undefined) throw new Error(`the scene has no occurrence ${occurrence}`);
+          return pointIn(part.object.matrixWorld, point).toArray();
         },
       };
     },

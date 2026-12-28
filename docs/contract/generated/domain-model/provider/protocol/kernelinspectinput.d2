@@ -54,19 +54,6 @@ direction: right
     "joints": "KernelSweepJoint[1..5000]" { constraint: "req" }
     "fits": "KernelSweepFit[0..10000]"
   }
-  "provider_protocol__KernelSweepJoint": {
-    class: owned
-    label: "KernelSweepJoint  «type»"
-    shape: sql_table
-    "joint": "KernelSlug" { constraint: "req" }
-    "type": "KernelSweepJointType = revolute|prismatic|fixed" { constraint: "req" }
-    "parent": "KernelInstancePath" { constraint: "req" }
-    "child": "KernelInstancePath" { constraint: "req" }
-    "axis": "number[3]" { constraint: "req" }
-    "origin": "number[3]" { constraint: "req" }
-    "nominal": "number" { constraint: "req" }
-    "range": "number[2]" { constraint: "req" }
-  }
   "provider_protocol__KernelDiffInput": {
     class: owned
     label: "KernelDiffInput  «type»"
@@ -113,6 +100,19 @@ direction: right
     "orientations": "KernelSupportOrientation[1..16]" { constraint: "req" }
     "overhang_max_deg": "number" { constraint: "req" }
   }
+}
+"provider_protocol__KernelSweepJoint": {
+  class: owned
+  label: "KernelSweepJoint  «type»"
+  shape: sql_table
+  "joint": "KernelSlug" { constraint: "req" }
+  "type": "KernelSweepJointType = revolute|prismatic|fixed" { constraint: "req" }
+  "parent": "KernelInstancePath" { constraint: "req" }
+  "child": "KernelInstancePath" { constraint: "req" }
+  "axis": "number[3]" { constraint: "req" }
+  "origin": "number[3]" { constraint: "req" }
+  "nominal": "number" { constraint: "req" }
+  "range": "number[2]" { constraint: "req" }
 }
 "stub__project_shared__ProjectRotation": {
   class: stub
@@ -190,7 +190,7 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."occurrences" -> "stub__provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."joints" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSweepJoint": "joints [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."joints" -> "provider_protocol__KernelSweepJoint": "joints [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."fits" -> "stub__provider_protocol__KernelSweepFit": "fits [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair" -> "stub__provider_protocol__PartGeometry": "a, b [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair": "pairs [1..10000]" { class: composition }

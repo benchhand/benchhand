@@ -44,18 +44,25 @@ One occurrence of a part: its part number, its instance path, its role, and whet
 |---|---|---|---|
 | `kind` | `const occurrence` | yes |  |
 | `pn` | `ProjectPartNumber` | yes |  |
-| `occurrence` | `string` | yes | The instance path of the occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with / |
+| `occurrence` | `GlbInstancePath` | yes | The instance path of the occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with / |
 | `role` | `GlbRole = make\|buy\|existing\|context\|tooling\|construction` | yes |  |
 | `hidden` | `boolean` | yes |  |
 
 ### `GlbJointMark`
 
-A joint frame: the joint it belongs to, and whether it starts hidden
+A joint frame, as the record has the joint: its kind, its parent's and its child's instance paths, its axis and its origin in the parent occurrence's frame, in mm, the pose the scene is built in, `nominal`, and its travel, `range`, [min, max]; degrees for a revolute joint, mm for a prismatic one. A viewer turns or slides the child's occurrences, and those that ride on them, about the axis through the origin by a value less `nominal`, within `range`. `hidden` is true under the hidden `[Joints]` group
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `kind` | `const joint` | yes |  |
 | `joint` | `ProjectEntityId` | yes |  |
+| `type` | `GlbJointType = revolute\|prismatic\|fixed` | yes |  |
+| `parent` | `GlbInstancePath` | yes |  |
+| `child` | `GlbInstancePath` | yes |  |
+| `axis` | `ProjectVec3` | yes |  |
+| `origin` | `ProjectVec3` | yes |  |
+| `nominal` | `number` | yes |  |
+| `range` | `number[2]` | yes |  |
 | `hidden` | `boolean` | yes |  |
 
 ## Enums
@@ -65,3 +72,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `GlbRole` | `make`, `buy`, `existing`, `context`, `tooling`, `construction` | What an occurrence is to a viewer: a make or a buy part that ships, an existing part, context that is checked against and never ships, tooling that builds the product and never ships, or a construction item such as a joint frame |
+| `GlbJointType` | `revolute`, `prismatic`, `fixed` | A joint's kind, as the record has it: revolute, prismatic or fixed |

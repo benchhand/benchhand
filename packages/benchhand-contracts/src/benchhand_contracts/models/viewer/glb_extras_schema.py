@@ -22,6 +22,16 @@ class GlbRole(Enum):
     construction = "construction"
 
 
+class GlbJointType(Enum):
+    """
+    A joint's kind, as the record has it: revolute, prismatic or fixed
+    """
+
+    revolute = "revolute"
+    prismatic = "prismatic"
+    fixed = "fixed"
+
+
 class GlbGroupMark(ContractModel):
     """
     A node of the tree: a subassembly instance, or the root. `hidden` is the tree's own flag, as the STEP file marks it
@@ -65,7 +75,7 @@ class GlbOccurrenceMark(ContractModel):
 
 class GlbJointMark(ContractModel):
     """
-    A joint frame: the joint it belongs to, and whether it starts hidden
+    A joint frame, as the record has the joint: its kind, its parent's and its child's instance paths, its axis and its origin in the parent occurrence's frame, in mm, the pose the scene is built in, `nominal`, and its travel, `range`, [min, max]; degrees for a revolute joint, mm for a prismatic one. A viewer turns or slides the child's occurrences, and those that ride on them, about the axis through the origin by a value less `nominal`, within `range`. `hidden` is true under the hidden `[Joints]` group
     """
 
     model_config = ConfigDict(
@@ -77,6 +87,29 @@ class GlbJointMark(ContractModel):
     """
     The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
     """
+    type: GlbJointType
+    parent: Annotated[
+        str, Field(max_length=16704, min_length=1, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with /
+    """
+    child: Annotated[
+        str, Field(max_length=16704, min_length=1, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with /
+    """
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+    nominal: float
+    range: Annotated[list[float], Field(max_length=2, min_length=2)]
     hidden: bool
 
 
@@ -94,7 +127,18 @@ class GlbMark(RootModel[GlbGroupMark | GlbOccurrenceMark | GlbJointMark]):
                     "role": "buy",
                     "hidden": False,
                 },
-                {"kind": "joint", "joint": "j-003", "hidden": True},
+                {
+                    "kind": "joint",
+                    "joint": "j-003",
+                    "type": "revolute",
+                    "parent": "upper-link",
+                    "child": "head",
+                    "axis": [0, 1, 0],
+                    "origin": [360, 0, 40],
+                    "nominal": 0,
+                    "range": [-45, 45],
+                    "hidden": True,
+                },
             ],
             title="GlbMark",
         ),

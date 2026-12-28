@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.28.0",
+      note: """
+        `provider/protocol.schema.json` 2.28.0 gives `ExportTree` the optional `joints` (bead `bhn-bn3w.9.10`; design-v8.8 M6.3b): the scene's joints, each a `KernelSweepJoint` as the record has it, whose `parent` and `child` are both leaves of the scene tree. The `assemble` stage writes each into the scene GLB as a joint frame, a node under a hidden `[Joints]` group whose `viewer/glb-extras` mark holds the joint, and the viewer poses the child's occurrences from them. The product GLB holds none. A joint whose `parent` or `child` isn't a leaf of the scene tree, or a joint given twice, is refused with `kernel.tree_refused`.
+        Migration note: a request that 2.27.0 accepted still validates and means what it did, as an omitted `joints` is none. A kernel provider that predates `joints` would drop it, as a receiver drops a field its schema doesn't define (section 9), and write a scene GLB with no joint frame, which the viewer refuses to open when the scene has joints.
+        """,
+    },
+    #{
       version: "2.27.0",
       note: """
         `provider/protocol.schema.json` 2.27.0 gives `KernelDrawSheetInput` the optional `fits`, at most 1,000 `KernelSheetFit` entries (design-v8.7 §10 Part sheets, C-10, C-20; M4.15, bead `bhn-hdcaj.15`). Each names a `feature` of the part and its fit `interface`, with either the ISO 286 tolerance `class` of this part's side, such as `H7` on the hole's part, one of the classes the core's ISO 286 data covers (H, or the shafts c, d, f, g, h, js, k, m, n, p and s, of a grade from 6 to 11), with the nominal `size_mm` its designation names, if any, and no limit deviations; or that side's stated `size_mm`, `lower_mm` and `upper_mm`, and `unconfirmed` when their source isn't known. kernel-build123d follows a size dimension on such a feature with its fit, as `⌀6 H7` or `⌀7.77 ±0.04`, with "unconfirmed" beside limits whose source isn't known, only when the size it draws reads as the fit's `size_mm`, and draws a feature whose intent is `size = "interface"` only with a fit. The same release draws `scale = "auto"` and an `open` surface texture, whose request shape is unchanged.
@@ -308,7 +315,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.27.0")
+@extension("x-version", "2.28.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

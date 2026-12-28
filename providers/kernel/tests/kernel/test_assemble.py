@@ -685,8 +685,8 @@ def test_the_glb_sha256_is_of_the_bytes_the_generator_made(
     made: list[str] = []
     asked: dict[str, Any] = {}
 
-    def made_then_overwrite(root: Any, parts: Any) -> bytes:
-        data = original(root, parts)
+    def made_then_overwrite(root: Any, parts: Any, joints: Any = ()) -> bytes:
+        data = original(root, parts, joints)
         made.append(hashlib.sha256(data).hexdigest())
         if len(made) == 2:
             Path(asked["productGlb"]).write_bytes(b"another writer's bytes\n")

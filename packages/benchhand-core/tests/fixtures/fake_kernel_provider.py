@@ -360,17 +360,17 @@ _ASSEMBLE_COVERAGE = {
 }
 
 
-def assembled_text(key: str, model: str, scene: dict[str, Any]) -> bytes:
+def assembled_text(key: str, model: str, tree: dict[str, Any]) -> bytes:
     """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text; for the scene GLB the
-    GLB of the tree ``scene``, each occurrence marked as the kernel marks it, so the build renders its viewer page from
-    it; and for the product GLB a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that
+    GLB of the scene tree of ``tree``, each occurrence and joint marked as the kernel marks it, so the build renders its
+    viewer page from it; and for the product GLB a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that
     text. With ``assemble-short-bin`` each GLB's binary chunk declares more bytes than it holds, its outer length
     still the file's own."""
     text = f"{key} of {model}\n"
     if key not in ("productGlb", "sceneGlb"):
         return text.encode()
     if key == "sceneGlb":
-        document, blob = scene_document(leaves_of(scene))
+        document, blob = scene_document(leaves_of(tree["scene"]), tree.get("joints", ()))
         return pack(document, blob, declared=len(blob) + 64 if WRONG == "assemble-short-bin" else None)
     blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
     document = {
@@ -410,11 +410,11 @@ def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:
                 reason = f"kernel.geometry_mismatch: {part['pn']}'s {kind} isn't the bytes named"
                 return HookResultBase(coverage=Coverage(status=Status.fail, reason=reason), artifacts=[])
     models, artifacts = [], []
-    scenes = {tree["model"]: tree["scene"] for tree in stage["trees"]}
+    trees = {tree["model"]: tree for tree in stage["trees"]}
     for outputs in stage["outputs"]:
         files = []
         for key, role, media in _ASSEMBLED:
-            data = assembled_text(key, outputs["model"], scenes[outputs["model"]])
+            data = assembled_text(key, outputs["model"], trees[outputs["model"]])
             written = (
                 b"replaced " + data if key == "productStep" and WRONG == "assemble-stale-sha256" else data
             )

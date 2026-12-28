@@ -112,6 +112,24 @@ def _check_cover(job: Mapping[str, Any]) -> None:
     models = [tree["model"] for tree in job["trees"]]
     if models != [each["model"] for each in job["outputs"]]:
         raise TreeRefused("the outputs don't name the trees' models in the trees' order")
+    for tree in job["trees"]:
+        _check_joints(tree)
+
+
+def _check_joints(tree: Mapping[str, Any]) -> None:
+    """``TreeRefused`` unless each joint of ``tree`` is given once, and its parent and child are leaves of the scene
+    tree, from which the scene GLB places its frame and a viewer poses its child (design-v8.8 M6.3b)."""
+    joints = tree.get("joints", [])
+    idents = [each["joint"] for each in joints]
+    if len(set(idents)) != len(idents):
+        raise TreeRefused(f"a joint of {tree['model']} is given twice")
+    leaves = {leaf["occurrence"] for leaf in _leaves(tree["scene"])}
+    for joint in joints:
+        for side in ("parent", "child"):
+            if joint[side] not in leaves:
+                raise TreeRefused(
+                    f"the {side} of joint {joint['joint']}, {joint[side][:64]}, is no leaf of the scene of {tree['model']}"
+                )
 
 
 def _load(
@@ -158,7 +176,8 @@ def _write_model(
         _publish_new(path, data)
         hashes.append(hashlib.sha256(data).hexdigest())
     for side in ("product", "scene"):
-        data = assembly_glb.assemble_glb(tree[side], {pn: glbs[pn] for pn in _parts_of(tree[side])})
+        joints = tree.get("joints", []) if side == "scene" else []
+        data = assembly_glb.assemble_glb(tree[side], {pn: glbs[pn] for pn in _parts_of(tree[side])}, joints)
         _publish_new(Path(output[f"{side}Glb"]), data)
         hashes.append(hashlib.sha256(data).hexdigest())
     return hashes

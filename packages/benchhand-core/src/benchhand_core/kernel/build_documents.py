@@ -39,6 +39,7 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
+from benchhand_contracts.models.provider.protocol_schema import ExportTree
 from benchhand_contracts.models.report.report_schema import ReportAnalysisCase, ReportStep
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 
@@ -50,7 +51,7 @@ from benchhand_core.record.finding import error
 from benchhand_core.report import JSON_PATH, BuildOutcome, ReportRefusedError, build_report, render_report
 from benchhand_core.report.build import ReportSource
 from benchhand_core.viewer import INDEX_PATH as VIEWER_INDEX
-from benchhand_core.viewer import SceneMark, ViewerError, render_viewer, scene_marks, viewer_size
+from benchhand_core.viewer import ViewerError, render_viewer, scene_joints, scene_marks, viewer_size
 
 __all__ = [
     "DOCUMENT_MAX_BYTES",
@@ -130,7 +131,7 @@ def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:
     if isinstance(report, Finding):
         return report
     files, steps, analyses = report
-    viewer = _viewer(inputs.glb, scene_marks(inputs.scene.tree.scene), (steps, analyses), limit)
+    viewer = _viewer(inputs.glb, inputs.scene.tree, (steps, analyses), limit)
     if isinstance(viewer, Finding):
         return viewer
     return {**viewer, **files}
@@ -138,17 +139,19 @@ def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:
 
 def _viewer(
     glb: bytes,
-    scene: Sequence[SceneMark],
+    tree: ExportTree,
     report: tuple[Sequence[ReportStep], Sequence[ReportAnalysisCase]],
     limit: int,
 ) -> dict[str, bytes] | Finding:
-    """The viewer's page of the ``scene`` the build pinned, sized before it is rendered, so a GLB too large to
-    inline is never encoded, and refused when the GLB doesn't depict that scene."""
+    """The viewer's page of the scene of ``tree``, the trees the build pinned, sized before it is rendered, so a GLB
+    too large to inline is never encoded, and refused when the GLB doesn't depict that scene, its occurrences and
+    its joints."""
     steps, analyses = report
     unfit = _unfit(glb, steps, limit, analyses)
     if unfit is not None:
         return unfit
     try:
+        scene = [*scene_marks(tree.scene), *scene_joints(tree)]
         page = render_viewer(glb, scene, steps, analyses).encode("utf-8")
     except ViewerError as refused:
         return _refused(VIEWER_REFUSED, VIEWER_INDEX, str(refused))

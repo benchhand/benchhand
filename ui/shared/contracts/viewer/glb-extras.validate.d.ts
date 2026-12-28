@@ -5,6 +5,8 @@ import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
 export declare const validateGlbRole: ValidateFunction;
+export declare const validateGlbJointType: ValidateFunction;
 export declare const validateGlbGroupMark: ValidateFunction;
+export declare const validateGlbInstancePath: ValidateFunction;
 export declare const validateGlbOccurrenceMark: ValidateFunction;
 export declare const validateGlbJointMark: ValidateFunction;

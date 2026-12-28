@@ -392,3 +392,59 @@ def test_each_leaf_carries_what_it_is_to_a_viewer(tmp_path: Path) -> None:
         ("arm", "make"),
         ("screw", "buy"),
     ]
+
+
+JOINTED = (
+    ARM_TWICE
+    + """
+[joint.j-002]
+type = "fixed"
+parent = "arm-l"
+child = "arm-l/ring"
+axis = [0, 0, 1]
+origin = [0, 0, 0]
+nominal = 0
+range = [0, 0]
+
+[joint.j-001]
+type = "revolute"
+parent = "arm-l/ring"
+child = "arm-r/ring"
+axis = [0, 1, 0]
+origin = [5, 0, 2]
+nominal = 10
+range = [-20, 30]
+"""
+)
+
+
+def test_the_tree_carries_each_joint_between_two_scene_occurrences_and_no_other(tmp_path: Path) -> None:
+    """j-002's parent is the occurrence that places a subassembly, no leaf of the scene, so the GLB holds no frame of
+    it, as the kernel's sweep poses no such joint."""
+    built = scene(tmp_path, JOINTED)
+
+    assert [each.model_dump(mode="json") for each in built.tree.joints or ()] == [
+        {
+            "joint": "j-001",
+            "type": "revolute",
+            "parent": "arm-l/ring",
+            "child": "arm-r/ring",
+            "axis": [0.0, 1.0, 0.0],
+            "origin": [5.0, 0.0, 2.0],
+            "nominal": 10.0,
+            "range": [-20.0, 30.0],
+        }
+    ]
+
+
+def test_a_tree_with_no_joint_carries_none(tmp_path: Path) -> None:
+    assert scene(tmp_path, ARM_TWICE).tree.joints is None
+
+
+def test_a_joint_with_a_frame_whose_nominal_lies_outside_its_range_gives_no_trees(tmp_path: Path) -> None:
+    """PR #1464 review r1 (P0): j-001 at 100 over [-20, 30], whose slider would start at 30 and claim 100 while the
+    scene shows the nominal geometry. The kernel's sweep refuses the same joint."""
+    found = refusal(tmp_path, JOINTED.replace("nominal = 10", "nominal = 100"))
+
+    (finding,) = [each for each in found.findings if each.code == "kernel.tree_refused"]
+    assert finding.message.endswith("the nominal of joint j-001, 100, is outside its range [-20, 30]")
