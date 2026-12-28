@@ -44,7 +44,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.project import pending_save, plan, refs, version_diff, versions
+from benchhand_core.project import pending_save, plan, refs, version_diff, version_list, versions
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.pause import signal_file
@@ -52,7 +52,6 @@ from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import lock
 from benchhand_core.storage.lock import hold_store_lock
-from benchhand_core.tools import version_store
 from git_support import git, plain_git
 from project.decision_support import SessionSlot
 from project.plan_support import Child, head, intent_exists, site_at
@@ -1157,7 +1156,7 @@ def test_version_list_past_its_cap_lists_the_newest_and_names_how_many_it_left_o
     _two_versions(world)
     world.edit_part("width = 22.5", "width = 25.0")
     _ok(world.save("a still wider bracket"))
-    monkeypatch.setattr(version_store, "LISTED_CAP", 2)
+    monkeypatch.setattr(version_list, "LISTED_CAP", 2)
 
     listed = world.call("version.list", {})
 
