@@ -74,7 +74,10 @@ model ReleaseWithdrawPayload {
 
 @@example(
   ReleaseWithdrawArguments,
-  #{ version: "0.1.0", pending_commit: "4444444444444444444444444444444444444444" }
+  #{
+    version: "0.1.0",
+    pending_commit: "4444444444444444444444444444444444444444",
+  }
 );
 @@example(
   ReleaseWithdrawPayload,
