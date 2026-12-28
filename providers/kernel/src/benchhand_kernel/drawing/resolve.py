@@ -11,7 +11,8 @@ each face sharing a B-rep edge with another. Faces apart by any gap, even with v
 so a groove splits a feature in two and refuses it, as does the web between two bores drilled from opposite ends.
 It may hold plane faces too, when each is a floor square to its axis at one of its ends and
 has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
-faces its witnesses lie on, whatever they are (``resolve_centres``).
+faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
+whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id.
 
 Every witness must hold on its own: its point lies on exactly one face of the STEP whose surface is the patch's
 support type and whose outward normal there is the patch's normal. One witness that doesn't, beside others that do,
@@ -21,10 +22,12 @@ a plane or a cylinder, or faces that aren't one plane, one cylinder, or one cyli
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import build123d as bd
+from OCP.BRepTools import BRepTools
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector
@@ -214,11 +217,49 @@ def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
 def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    held = _faces(name, faces, entry["locator"]["patches"])
+    return _of_faces(name, _faces(name, faces, entry["locator"]["patches"]))
+
+
+def _of_faces(name: str, held: list[bd.Face]) -> Feature:
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
         return _plane(name, held)
     return _axis(name, held)  # cylinder faces, and any plane faces are its floors
+
+
+TURN_RAD = 1e-9
+"""How near a cylinder face's angular range must come to a full turn for the face to go once round its axis."""
+
+
+def _full_turn(face: bd.Face) -> bool:
+    """Whether the cylinder face goes once round its axis: its angular parameter spans a full turn. A round's arc, half
+    a bore split along its seam or a bend's sector spans less."""
+    low, high, _, _ = BRepTools.UVBounds_s(face.wrapped)
+    return abs((high - low) - 2 * math.pi) <= TURN_RAD
+
+
+def _whole_axis(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> AxisFeature | None:
+    if entry is None:
+        return None
+    try:
+        held = _faces(name, faces, entry["locator"]["patches"])
+        feature = _of_faces(name, held)
+    except _Unresolved:
+        return None
+    cylinders = [face for face in held if face.geom_type == bd.GeomType.CYLINDER]
+    if not isinstance(feature, AxisFeature) or not all(_full_turn(face) for face in cylinders):
+        return None
+    return feature
+
+
+def resolve_whole_axes(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, AxisFeature]:
+    """Each id in ``ids`` that resolves, as ``resolve_features`` resolves it, to a whole bore or shaft: an axis
+    feature each of whose cylinder faces goes once round the axis. An id that doesn't resolve, or resolves to a plane
+    or to a cylinder face of less than a full turn, is left out, never refused: the caller keeps its own refusal
+    of it."""
+    faces = list(shape.faces()) if ids else []
+    found = {name: _whole_axis(faces, name, features.get(name)) for name in sorted(ids)}
+    return {name: feature for name, feature in found.items() if feature is not None}
 
 
 def _centred(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Vector:

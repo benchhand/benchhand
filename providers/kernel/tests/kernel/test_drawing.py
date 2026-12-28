@@ -721,7 +721,8 @@ def test_a_general_size_that_no_dimension_gives_is_refused_by_its_size(
     assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
         (
             "drawing.unsupported",
-            "feature bend_outer: size general: no [drawing] dimension gives its size, so the sheet can't paint it",
+            "feature bend_outer: size general: no [drawing] dimension gives its size, and it is no whole bore or "
+            "shaft whose diameter the sheet adds, so the sheet can't paint it",
         )
     ]
 

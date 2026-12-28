@@ -1,0 +1,152 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The diameter the sheet adds for a ``size = "general"`` feature that no dimension of the table sizes (design-v8.7
+§10 Part sheets; bead bhn-hdcaj.36, M4.15b; ``drawing/general.py``), on small build123d parts composed in process
+and checked as ``draw_sheet`` checks them. The lamp's own cases are in ``test_drawing_frame.py``."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import replace
+from typing import Any
+
+import pytest
+from benchhand_kernel import adapters
+
+SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
+if SUITE not in adapters.KERNELS:
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
+if SUITE != "build123d":
+    pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
+
+import build123d as bd  # noqa: E402
+from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing  # noqa: E402
+from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
+from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
+from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
+from benchhand_kernel.drawing.primitives import Text  # noqa: E402
+from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
+from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
+from test_drawing_frame import DEFAULTS  # noqa: E402
+
+TITLE = Title("PRT-0001", "Plate", "PETG", "As printed", "v0.1.0", "2026-12-28")
+
+
+def _patch(support: str, point: tuple[float, ...], normal: tuple[float, ...]) -> dict[str, Any]:
+    return {
+        "locator": {"patches": [{"support_type": support, "point_mm": list(point), "normal": list(normal)}]}
+    }
+
+
+PLATE = bd.Box(40, 30, 10) - bd.Cylinder(4, 10)
+"""A 40 x 30 x 10 mm plate with a ⌀8 through-bore along z."""
+PLATE_FEATURES = {
+    "top": _patch("plane", (10.0, 10.0, 5.0), (0.0, 0.0, 1.0)),
+    "bottom": _patch("plane", (10.0, 10.0, -5.0), (0.0, 0.0, -1.0)),
+    "right": _patch("plane", (20.0, 5.0, 0.0), (1.0, 0.0, 0.0)),
+    "bore": _patch("cylinder", (4.0, 0.0, 0.0), (-1.0, 0.0, 0.0)),
+}
+TAB = bd.Box(30, 20, 10) + bd.Pos(15, 0, 0) * bd.Cylinder(10, 10)
+"""A 30 x 20 x 10 mm tab with a rounded end: half a ⌀20 cylinder at x = 15."""
+TAB_FEATURES = {
+    "top": _patch("plane", (0.0, 0.0, 5.0), (0.0, 0.0, 1.0)),
+    "right": _patch("plane", (0.0, 10.0, 0.0), (0.0, 1.0, 0.0)),
+    "end": _patch("cylinder", (25.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+}
+
+
+def _table(axis: str = "bore", **changes: Any) -> dict[str, Any]:
+    """A plan down the frame's z, its origin where ``axis`` meets the top."""
+    table: dict[str, Any] = {
+        "type": "detail",
+        "coordinate_frame": {
+            "origin": {"intersection": ["top", axis]},
+            "z": {"normal_to": "top"},
+            "x": {"normal_to": "right"},
+        },
+        "views": [{"id": "plan", "kind": "orthographic", "normal_to": "top"}],
+        "features": {"bore": {"size": "general"}},
+        "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
+        "surface_texture": {"open": "no as-printed PETG roughness is specified"},
+        "sheet": {"sizes": ["A3"], "scale": "1:1"},
+    }
+    return table | changes
+
+
+def _compose(shape: Any, features: dict[str, Any], table: dict[str, Any]) -> Sheet:
+    return compose(shape, features, Asked(ProjectPartDrawing.model_validate(table), DEFAULTS), TITLE)
+
+
+def _refusal(shape: Any, features: dict[str, Any], table: dict[str, Any]) -> list[tuple[str, str]]:
+    with pytest.raises(DrawingRefused) as refusal:
+        _compose(shape, features, table)
+    return [(f.code, f.message) for f in refusal.value.findings]
+
+
+def _values(sheet: Sheet, owner: str) -> list[str]:
+    return [
+        p.text for p in sheet.annotations if isinstance(p, Text) and p.role == "value" and p.owner == owner
+    ]
+
+
+@pytest.fixture(scope="module")
+def plate() -> Sheet:
+    return _compose(PLATE, PLATE_FEATURES, _table())
+
+
+def test_a_general_size_on_a_whole_bore_no_dimension_sizes_is_drawn_as_its_diameter(plate: Sheet) -> None:
+    """The bore is ``size = "general"`` and the table has no dimension: the sheet adds and paints its diameter."""
+    assert check_sheet(plate) == []
+    assert [(d.id, d.operation, d.features) for d in plate.record.dimensions or ()] == [
+        ("bore_diameter", "diameter", ["bore"])
+    ]
+    assert [(d.id, d.value) for d in plate.model.dimensions] == [("bore_diameter", 8.0)]
+    assert _values(plate, "bore_diameter") == ["\u23008"]
+
+
+def test_the_added_diameter_is_reconciled_as_the_tables_own_are(plate: Sheet) -> None:
+    """Its painted items gone, the sheet is refused as for a table's dimension left out, so the added size is never
+    credited unpainted."""
+    unpainted = replace(plate, annotations=[p for p in plate.annotations if p.owner != "bore_diameter"])
+    assert [(f.code, f.message) for f in check_sheet(unpainted)] == [
+        (
+            "drawing.characteristic_missing",
+            "dimension bore_diameter: the sheet paints no value, not its value \u23008",
+        )
+    ]
+
+
+def test_a_feature_a_table_dimension_already_sizes_gets_no_second_diameter() -> None:
+    table = _table(dimensions=[{"id": "bore_d", "operation": "diameter", "features": ["bore"]}])
+    sheet = _compose(PLATE, PLATE_FEATURES, table)
+    assert check_sheet(sheet) == []
+    assert [d.id for d in sheet.model.dimensions] == ["bore_d"]
+
+
+GENERAL_REFUSED = (
+    "size general: no [drawing] dimension gives its size, and it is no whole bore or shaft whose diameter the sheet "
+    "adds, so the sheet can't paint it"
+)
+
+
+def test_a_general_size_on_a_cylinder_of_less_than_a_turn_is_refused() -> None:
+    """The tab's rounded end is half a cylinder: a round's size is its radius, so the sheet adds no diameter."""
+    table = _table("end", features={"end": {"size": "general"}})
+    assert _refusal(TAB, TAB_FEATURES, table) == [("drawing.unsupported", f"feature end: {GENERAL_REFUSED}")]
+
+
+def test_a_general_size_on_a_plane_is_refused() -> None:
+    table = _table(features={"top": {"size": "general"}})
+    assert _refusal(PLATE, PLATE_FEATURES, table) == [
+        ("drawing.unsupported", f"feature top: {GENERAL_REFUSED}")
+    ]
+
+
+def test_a_general_size_whose_added_id_the_table_already_uses_is_refused() -> None:
+    """The table's ``bore_diameter`` is the plate's thickness: the sheet adds no second dimension of that id."""
+    taken = [{"id": "bore_diameter", "operation": "thickness", "features": ["top", "bottom"]}]
+    assert _refusal(PLATE, PLATE_FEATURES, _table(dimensions=taken)) == [
+        ("drawing.unsupported", f"feature bore: {GENERAL_REFUSED}")
+    ]

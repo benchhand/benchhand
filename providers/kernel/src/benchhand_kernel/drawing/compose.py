@@ -57,6 +57,7 @@ from benchhand_kernel.drawing.findings import (
 )
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit
 from benchhand_kernel.drawing.frame import frame_names, resolve_frame
+from benchhand_kernel.drawing.general import with_general_sizes
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import (
@@ -633,6 +634,8 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     stated scale or the one ``auto`` chooses, each size on a feature that one of ``fits`` names followed by its fit,
     before its checks run. ``DrawingRefused`` from the stage that refused it."""
     drawing, defaults, fits = asked.drawing, asked.defaults, asked.fits
+    _budget(drawing)
+    drawing = with_general_sizes(shape, features_entry, drawing)
     _budget(drawing)
     refuse_unhonoured(drawing, defaults, frozenset(fit.feature for fit in fits))
     scale_text, sizes = _sheet_intent(drawing, defaults)
