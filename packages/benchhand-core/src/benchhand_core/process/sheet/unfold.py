@@ -74,6 +74,7 @@ K_EXTRAPOLATED = "K_EXTRAPOLATED"
 BEND_TOLERANCE = 1e-6
 """How far a bend's angle or inner radius in the unfold may lie from the probe's: the hook rounds each figure to 6
 decimal places."""
+_UNSOLICITED_PROBE_CHECK = "the probe's reply holds a check block, which the probe didn't ask for"
 _STATUSES = frozenset({"pass", "unknown", "fail"})
 _CAMEL_FIELDS = {
     "min_flange_v": "minFlangeV",
@@ -143,7 +144,8 @@ class KChoice:
 def read(measured: PartMeasurements, key: str) -> Unfold | None:
     """The result ``measured`` holds under ``key``, None when it holds none of the hook's shape: an ``output`` is read
     as ``CadAppUnfoldOutput`` reads it, unknown fields dropped, and one that breaks it or holds a number that isn't
-    finite is no result, so a missing or null ``warnings`` is never read as no warnings."""
+    finite is no result, so a missing or null ``warnings`` is never read as no warnings. A probe reply that holds a
+    check block, which the probe never asks for, is an unverified result with no output: nothing in it is used."""
     found = measured.get(key)
     if not isinstance(found, Mapping):
         return None
@@ -156,9 +158,10 @@ def read(measured: PartMeasurements, key: str) -> Unfold | None:
         if output is None:
             return None
     reason = coverage.get("reason")
-    return Unfold(
-        coverage["status"], reason if isinstance(reason, str) else None, output, _readback_contradicts(output)
-    )
+    why = reason if isinstance(reason, str) else None
+    if key == PROBE and output is not None and "check" in output:
+        return Unfold(coverage["status"], why, None, _UNSOLICITED_PROBE_CHECK)
+    return Unfold(coverage["status"], why, output, _readback_contradicts(output))
 
 
 def _received(output: Any) -> Mapping[str, Any] | None:

@@ -109,6 +109,9 @@ _V_CODES = frozenset(
 )
 """flatmat's findings judged by the die's V, which flatmat takes from the thickness when it isn't given the tools."""
 _V_TOLERANCE = 1e-6
+_FORCE_ROUNDING = 5e-7
+"""Half the 6-decimal increment the provider rounds each bend's force to: the most a reported force can lie below
+the force it measured. A force above the capacity by more than this is over it."""
 _BED_MARGIN = 1e-6
 """The flat size is rounded to 6 decimal places, so its diagonal is taken this much longer."""
 _NEEDS = {
@@ -509,6 +512,12 @@ def _other_basis(i: Inputs) -> CheckResultBasis:
     return CheckResultBasis.machine if held else CheckResultBasis.generic
 
 
+def _wire(force: float) -> str:
+    """``force`` to the 6 decimal places the provider reports, so a force a rounding increment over the capacity
+    doesn't read as the capacity."""
+    return f"{force:.6f}".rstrip("0").rstrip(".")
+
+
 def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     """The tonnage against the press brake's capacity, None when another step already says why it isn't judged (no
     press brake, a fault or a rule not run that flatmat names, a V that isn't the die's) or when no bend is the press
@@ -535,11 +544,9 @@ def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     if not forces:
         return None
     largest = max(forces)
-    if (
-        largest > machine.max_force_kn + _V_TOLERANCE
-    ):  # the forces are rounded to 6 decimal places on the wire
+    if largest > machine.max_force_kn + _FORCE_ROUNDING:
         message = (
-            f"the largest bend force of {pn} is {largest:g} kN, over the press brake's {machine.max_force_kn:g} kN, "
+            f"the largest bend force of {pn} is {_wire(largest)} kN, over the press brake's {machine.max_force_kn:g} kN, "
             "though flatmat lists no DFM_TONNAGE"
         )
         return Step(CheckResultStatus.fail, message, CheckResultBasis.machine)
