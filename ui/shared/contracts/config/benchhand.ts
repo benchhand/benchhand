@@ -335,6 +335,14 @@ export interface KernelSettings {
    */
   build_workers?: number;
   /**
+   * The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
+   */
+  diff_time_budget_s?: number;
+  /**
+   * The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
+   */
+  diff_reply_headroom_s?: number;
+  /**
    * The most source files of one part's build request: each file below the part's folder and `lib/`, which its kernel reads, checks and copies. A part over it is refused before dispatch with build.sources_too_large. The default is what a 1 MiB kernel worker frame holds at about 256 bytes of path and sha256 for each file; the ceiling is the protocol's 10,000 (bead bhn-unu8x)
    */
   source_max_files?: number;

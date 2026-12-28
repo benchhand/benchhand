@@ -83,6 +83,7 @@ CODES: Mapping[str, str] = {
     "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reply_invalid": "a kernel hook's reply breaks its contract, answers another operation than the one asked, or fails with no finding that names why",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused, or a part's staged part.toml selects another model than the request its build pinned, or keys other load cases or another material than the record its solves are made from, so that part has no key: it is built again and stored under none",
+    "kernel.runtime_changed": "the kernel provider of a part drift compares has another environment key in this build's env/lock.txt than in the previous version's build's, so the part's geometry is compared with that build's (a warning)",
     "kernel.scratch_failed": "a part's scratch folder couldn't be made, so that part failed alone without running",
     "kernel.source_changed": "a part's model or a file beside it or under lib/ is missing or isn't the bytes the request names when its kernel reads it, so the part isn't built from it and fails with build.source_changed",
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",

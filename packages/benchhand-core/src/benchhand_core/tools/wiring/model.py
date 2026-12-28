@@ -13,13 +13,14 @@ from types import MappingProxyType
 
 from benchhand_core.kernel.built_version import built_reader
 from benchhand_core.kernel.common import resolved
+from benchhand_core.kernel.diffing import diff_body
 from benchhand_core.kernel.link import BoundHostLink, HostLink, KernelLink
 from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.providers import ProviderHost
 from benchhand_core.tools.model_build import model_build_body
-from benchhand_core.tools.wiring.shared import built_factory, not_built
+from benchhand_core.tools.wiring.shared import built_factory
 
 
 def _kernel_tool(tool: str) -> BodyFactory:
@@ -41,6 +42,8 @@ def _kernel_tool(tool: str) -> BodyFactory:
         else:
             return PlaceholderBody(tool)
         versions = built_reader(inputs.jobs) if inputs.session.v8_layout else resolved
+        if tool == "model.diff":
+            return diff_body(link, versions, v8=inputs.session.v8_layout)
         return export_body(link, versions) if tool == "model.export" else inspect_body(tool, link, versions)
 
     return factory
@@ -56,11 +59,10 @@ def _model_build(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: model_build_body(jobs=inputs.jobs, host=found, hosts=hosts))(inputs)
 
 
-# STUB(bhn-ktmb): each not-built body lands with its K-block.
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "model.build": _model_build,
-        "model.diff": not_built("model.diff"),  # STUB(bhn-ktmb)
+        "model.diff": _kernel_tool("model.diff"),
         "model.export": _kernel_tool("model.export"),
         "model.inspect": _kernel_tool("model.inspect"),
         "model.interference": _kernel_tool("model.interference"),

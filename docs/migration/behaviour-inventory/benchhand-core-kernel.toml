@@ -90,3 +90,15 @@ path = "packages/benchhand-core/tests/kernel/test_build_guide.py"
 disposition = "port"
 bead = "M4.10"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: the build guide report/assembly.html planned only for a project with operations, published with the report and refused at attach when it is lost (M4.10, bhn-hdcaj.10)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_drift.py"
+disposition = "port"
+bead = "M4.4"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: drift_accepted against the last kept build, unknown for a missing, blank or unbound environment lock, a lost STEP and invalid geometry (M4.4, bhn-hdcaj.4)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_model_diff.py"
+disposition = "port"
+bead = "M4.4"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: model.diff from builds/<V>, with part coverage held to the pinned manifest, staged selectors refused and only exact unchanged pairs credited (M4.4, bhn-hdcaj.4)"

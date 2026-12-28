@@ -158,16 +158,18 @@ def test_a_freecad_wait_below_one_second_is_refused() -> None:
     assert [violation.pointer for violation in found] == ["/freecad/probe_timeout_s"]
 
 
-def test_the_kernel_table_accepts_its_limits_and_defaults_the_rest() -> None:
-    instance = tomllib.loads("[kernel]\nbuild_workers = 8\n")
+def test_the_kernel_table_accepts_its_three_limits_and_defaults_the_rest() -> None:
+    instance = tomllib.loads(
+        "[kernel]\nbuild_workers = 8\ndiff_time_budget_s = 60\ndiff_reply_headroom_s = 10\n"
+    )
 
     assert violations(CONFIG_ID, instance) == []
     kernel = BenchhandConfig.model_validate(instance).kernel
     assert kernel is not None
-    assert kernel.build_workers == 8
+    assert (kernel.build_workers, kernel.diff_time_budget_s, kernel.diff_reply_headroom_s) == (8, 60, 10)
     defaults = BenchhandConfig.model_validate(tomllib.loads("[kernel]\n")).kernel
     assert defaults is not None
-    assert defaults.build_workers == 4
+    assert (defaults.build_workers, defaults.diff_time_budget_s, defaults.diff_reply_headroom_s) == (4, 30, 5)
 
 
 def test_the_kernel_table_refuses_an_unknown_key_and_a_value_below_one() -> None:

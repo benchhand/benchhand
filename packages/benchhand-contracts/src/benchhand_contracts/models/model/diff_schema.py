@@ -205,11 +205,31 @@ class VersionDiffResult(ContractModel):
         title="benchhand version diff result, provisional",
         populate_by_name=True,
     )
-    a: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+    a: (
+        DiffStagedBuildRef
+        | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+        | Annotated[
+            str,
+            StringConstraints(
+                max_length=256,
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+            ),
+        ]
+    )
     """
     The earlier version, as the call named it
     """
-    b: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+    b: (
+        DiffStagedBuildRef
+        | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+        | Annotated[
+            str,
+            StringConstraints(
+                max_length=256,
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+            ),
+        ]
+    )
     """
     The later version, as the call named it
     """
@@ -239,18 +259,38 @@ class VersionDiffResult(ContractModel):
 
 class DiffInput(ContractModel):
     """
-    The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
+    The arguments of model.diff: the two versions to compare, a the earlier and b the later, each a saved version, a sealed version or a staged build by its job id (FR-039, FR-065). The host resolves each once per call. It carries the ModelDiffTool descriptor, and its payload is VersionDiffResult
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    a: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+    a: (
+        DiffStagedBuildRef
+        | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+        | Annotated[
+            str,
+            StringConstraints(
+                max_length=256,
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+            ),
+        ]
+    )
     """
-    A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)
+    A version model.diff compares: a sealed version by its label, a saved version by its name, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)
     """
-    b: DiffStagedBuildRef | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+    b: (
+        DiffStagedBuildRef
+        | Annotated[str, StringConstraints(max_length=16, pattern=r"^v[1-9][0-9]*$")]
+        | Annotated[
+            str,
+            StringConstraints(
+                max_length=256,
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+            ),
+        ]
+    )
     """
-    A version model.diff compares: a sealed version by its label, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)
+    A version model.diff compares: a sealed version by its label, a saved version by its name, or a staged build by its job id, as model/export's VersionSelector names it (FR-065)
     """

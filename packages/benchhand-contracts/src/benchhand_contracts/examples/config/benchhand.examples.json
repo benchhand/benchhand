@@ -37,6 +37,7 @@
           },
           "kernel": {
             "build_workers": 8,
+            "diff_time_budget_s": 60,
             "source_max_files": 2048
           }
         }
@@ -94,6 +95,7 @@
             },
             "kernel": {
               "build_workers": 8,
+              "diff_time_budget_s": 60,
               "source_max_files": 2048
             },
             "x-conformance-unknown": true
@@ -126,6 +128,7 @@
             },
             "kernel": {
               "build_workers": 8,
+              "diff_time_budget_s": 60,
               "source_max_files": 2048
             }
           }

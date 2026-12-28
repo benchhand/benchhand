@@ -204,8 +204,9 @@ def test_each_retired_flow_key_warns_while_the_flow_settings_beside_it_apply(tmp
 def test_each_key_no_code_read_is_retired_and_warns_while_the_settings_beside_it_apply(
     tmp_path: Path,
 ) -> None:
-    """Bead bhn-04j49: four registry entries that nothing read, and no setting did anything, are retired. A file that
-    still sets one loads with a warning for it, and the settings beside it apply."""
+    """Bead bhn-04j49: two registry entries that nothing read, and no setting did anything, are retired. A file that
+    still sets one loads with a warning for it, and the settings beside it apply. The two ``kernel`` diff keys were
+    retired with them and are settings again (M4.4, bead bhn-hdcaj.4), so they warn no more."""
     project = (
         "[flow]\nescalate_after_attempts = 2\nmax_view_packets = 10\nmax_issues = 7\n"
         "[kernel]\ndiff_time_budget_s = 9\ndiff_reply_headroom_s = 3\nbuild_workers = 2\n"
@@ -219,18 +220,18 @@ def test_each_key_no_code_read_is_retired_and_warns_while_the_settings_beside_it
         for pointer in (
             "/flow/escalate_after_attempts",
             "/flow/max_view_packets",
-            "/kernel/diff_time_budget_s",
-            "/kernel/diff_reply_headroom_s",
         )
     ]
     assert loaded.unusable == ()
-    assert (resolved.values["flow.max_issues"].value, resolved.values["kernel.build_workers"].value) == (7, 2)
-    assert not {
-        "flow.escalate_after_attempts",
-        "flow.max_view_packets",
-        "kernel.diff_time_budget_s",
-        "kernel.diff_reply_headroom_s",
-    } & {entry.name for entry in REGISTRY.entries()}
+    assert (
+        resolved.values["flow.max_issues"].value,
+        resolved.values["kernel.build_workers"].value,
+        resolved.values["kernel.diff_time_budget_s"].value,
+        resolved.values["kernel.diff_reply_headroom_s"].value,
+    ) == (7, 2, 9, 3)
+    assert not {"flow.escalate_after_attempts", "flow.max_view_packets"} & {
+        entry.name for entry in REGISTRY.entries()
+    }
 
 
 SPEC_009_KEYS = {

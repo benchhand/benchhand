@@ -92,7 +92,6 @@ NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
     "flow.impact": "bhn-wn9bm",
-    "model.diff": "bhn-ktmb",
     "selection.assess": "bhn-299p8",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""

@@ -26,7 +26,7 @@ from benchhand_core.config import limits as limits_module
 from benchhand_core.config.limit_owners import LIMIT_OWNERS
 from benchhand_core.record.limits import ENTRIES as RECORD_ENTRIES
 
-NAMES = ("kernel.build_workers",)
+NAMES = ("kernel.build_workers", "kernel.diff_time_budget_s", "kernel.diff_reply_headroom_s")
 SOURCE_NAMES = ("kernel.source_max_files", "kernel.source_max_bytes")
 
 
@@ -63,17 +63,23 @@ def test_with_no_file_each_kernel_limit_has_its_default(tmp_path: Path) -> None:
     assert loaded.findings == ()
     assert [resolved.values[name] for name in NAMES] == [
         LimitValue("kernel.build_workers", 4, LimitSource.default),
+        LimitValue("kernel.diff_time_budget_s", 30, LimitSource.default),
+        LimitValue("kernel.diff_reply_headroom_s", 5, LimitSource.default),
     ]
 
 
 def test_a_project_value_below_the_default_wins(tmp_path: Path) -> None:
-    loaded, resolved = _resolve(tmp_path, "[kernel]\nbuild_workers = 1\n")
+    loaded, resolved = _resolve(tmp_path, "[kernel]\nbuild_workers = 1\ndiff_time_budget_s = 10\n")
 
     assert loaded.findings == ()
     assert resolved.findings == ()
     assert resolved.values["kernel.build_workers"] == LimitValue(
         "kernel.build_workers", 1, LimitSource.project, "benchhand.toml"
     )
+    assert resolved.values["kernel.diff_time_budget_s"] == LimitValue(
+        "kernel.diff_time_budget_s", 10, LimitSource.project, "benchhand.toml"
+    )
+    assert resolved.values["kernel.diff_reply_headroom_s"].source is LimitSource.default
 
 
 def test_a_project_value_at_the_ceiling_is_used(tmp_path: Path) -> None:
@@ -84,15 +90,19 @@ def test_a_project_value_at_the_ceiling_is_used(tmp_path: Path) -> None:
 
 
 def test_a_project_value_above_a_ceiling_is_refused_with_its_key(tmp_path: Path) -> None:
-    loaded, resolved = _resolve(tmp_path, "[kernel]\nbuild_workers = 65\n")
+    loaded, resolved = _resolve(
+        tmp_path, "[kernel]\nbuild_workers = 65\ndiff_time_budget_s = 481\ndiff_reply_headroom_s = 81\n"
+    )
 
     assert sorted((f.code, f.pointer) for f in resolved.findings) == [
         (SETTINGS_LIMIT_OUT_OF_RANGE, "/kernel/build_workers"),
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/kernel/diff_reply_headroom_s"),
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/kernel/diff_time_budget_s"),
     ]
-    assert not any("65" in f.message for f in resolved.findings)
+    assert not any(value in f.message for f in resolved.findings for value in ("65", "481", "81"))
     refused = limit_refusals(loaded.layers, resolved, list(NAMES))
-    assert len(refused) == 1
-    assert [resolved.values[name].source for name in NAMES] == [LimitSource.default]
+    assert len(refused) == 3
+    assert [resolved.values[name].source for name in NAMES] == [LimitSource.default] * 3
 
 
 def test_a_value_below_the_minimum_is_refused(tmp_path: Path) -> None:
