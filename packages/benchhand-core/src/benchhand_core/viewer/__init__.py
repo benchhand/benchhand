@@ -19,7 +19,11 @@ exactly those, or that holds geometry no occurrence owns, is a :class:`ViewerErr
 The page also holds the check rows of each part, as the report's ``analyses`` hold them (M6.3a): one row for each
 load case, as its ``strength`` and ``stiffness`` results. Its part selector opens one part number in the scene,
 also through ``#part=<PN>``: every occurrence of it, where the scene places it, the rest hidden, with the part's
-rows beside it. It shows the scene's own geometry of the part, not the part's standalone built files."""
+rows beside it. It shows the scene's own geometry of the part, not the part's standalone built files.
+
+The scene the caller names holds its joints too (M6.3b), as :func:`scene_joints` gives them, and the GLB must hold
+exactly their frames. The page gives each revolute or prismatic joint a slider over its ``range``, which turns or slides the
+child's occurrences, and those that ride on them, about the joint's axis: kinematics only, which no check reads."""
 
 from __future__ import annotations
 
@@ -31,9 +35,10 @@ from importlib.resources import files
 from pathlib import Path
 
 from benchhand_contracts.models.report.report_schema import ReportAnalysisCase, ReportStep
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbJointMark
 
 from benchhand_core.storage.atomic import write_atomic
-from benchhand_core.viewer.marks import SceneMark, mark_problem, scene_marks
+from benchhand_core.viewer.marks import SceneMark, mark_problem, scene_joints, scene_marks
 
 __all__ = [
     "GLB_PATH",
@@ -41,6 +46,7 @@ __all__ = [
     "SceneMark",
     "ViewerError",
     "render_viewer",
+    "scene_joints",
     "scene_marks",
     "viewer_size",
     "write_viewer",
@@ -94,9 +100,13 @@ def _check_glb(glb: bytes) -> dict[str, object]:
     return document
 
 
-def _check_scene(document: dict[str, object], scene: Sequence[SceneMark]) -> None:
-    """``ViewerError`` unless the GLB's marks show the occurrences ``scene`` names, and only those."""
-    problem = mark_problem(document, scene)
+def _check_scene(document: dict[str, object], scene: Sequence[SceneMark | GlbJointMark]) -> None:
+    """``ViewerError`` unless the GLB's marks show the occurrences and the joints ``scene`` names, and only those."""
+    problem = mark_problem(
+        document,
+        [each for each in scene if isinstance(each, SceneMark)],
+        [each for each in scene if isinstance(each, GlbJointMark)],
+    )
     if problem is not None:
         raise ViewerError(f"the scene GLB {problem}, so no viewer is written")
 
@@ -211,13 +221,13 @@ def viewer_size(
 
 def render_viewer(
     glb: bytes,
-    scene: Sequence[SceneMark],
+    scene: Sequence[SceneMark | GlbJointMark],
     steps: Sequence[ReportStep] = (),
     analyses: Sequence[ReportAnalysisCase] = (),
 ) -> str:
-    """The text of ``viewer/index.html`` for the GLB ``glb`` of the scene whose occurrences are ``scene``, the
-    build's assembly ``steps`` and the ``analyses`` whose check rows it lists beside each part. ``ViewerError`` when
-    ``glb`` isn't a whole GLB 2.0 or doesn't depict ``scene``."""
+    """The text of ``viewer/index.html`` for the GLB ``glb`` of the scene whose occurrences and joints are ``scene``,
+    the build's assembly ``steps`` and the ``analyses`` whose check rows it lists beside each part. ``ViewerError``
+    when ``glb`` isn't a whole GLB 2.0 or doesn't depict ``scene``."""
     _check_scene(_check_glb(glb), scene)
     return _page(base64.b64encode(glb).decode("ascii"), _steps(steps), _checks(analyses))
 
@@ -225,12 +235,12 @@ def render_viewer(
 def write_viewer(
     build_root: Path,
     glb: bytes,
-    scene: Sequence[SceneMark],
+    scene: Sequence[SceneMark | GlbJointMark],
     steps: Sequence[ReportStep] = (),
     analyses: Sequence[ReportAnalysisCase] = (),
 ) -> None:
-    """Write ``viewer/product.glb`` and ``viewer/index.html`` of the scene whose occurrences are ``scene``, with the
-    build's assembly ``steps`` and ``analyses``, under ``build_root``. The GLB is checked and the page
+    """Write ``viewer/product.glb`` and ``viewer/index.html`` of the scene whose occurrences and joints are
+    ``scene``, with the build's assembly ``steps`` and ``analyses``, under ``build_root``. The GLB is checked and the page
     rendered before anything is written, so a bad GLB leaves the tree, an earlier viewer included, as it was. Each
     file goes to a temporary name and is renamed over its target; the page's temporary file is complete before the
     GLB is replaced, so a failed write of the page leaves the GLB alone."""

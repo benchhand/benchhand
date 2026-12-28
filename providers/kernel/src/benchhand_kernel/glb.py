@@ -36,6 +36,8 @@ COMPONENT_BYTES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 GROUP = "group"
 """The ``extras.benchhand.kind`` of a node that only groups other nodes: an empty one is no error."""
+JOINT = "joint"
+"""The ``extras.benchhand.kind`` of a joint frame: a node with no mesh and no children, which is no error."""
 
 
 class GlbError(ValueError):
@@ -177,7 +179,7 @@ def check_nodes(document: dict[str, Any], binary_length: int) -> None:
             if not isinstance(mesh, int):
                 raise GlbError(f"{where} names mesh {mesh!r}, which isn't an index")
             _check_mesh(document, mesh, binary_length, where)
-        elif not children and node.get("extras", {}).get("benchhand", {}).get("kind") != GROUP:
+        elif not children and node.get("extras", {}).get("benchhand", {}).get("kind") not in (GROUP, JOINT):
             raise GlbError(f"{where} has no mesh")
 
 

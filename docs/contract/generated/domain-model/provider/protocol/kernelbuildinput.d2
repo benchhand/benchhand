@@ -20,6 +20,7 @@ direction: right
     "model": "KernelModelName" { constraint: "req" }
     "product": "ExportTreeNode" { constraint: "req" }
     "scene": "ExportTreeNode" { constraint: "req" }
+    "joints": "KernelSweepJoint[0..5000]"
   }
   "provider_protocol__ExportTreeNode": {
     class: owned
@@ -66,6 +67,11 @@ direction: right
   label: "KernelBuildPartsInput"
   link: "./kernelbuildpartsinput.svg"
 }
+"stub__provider_protocol__KernelSweepJoint": {
+  class: stub
+  label: "KernelSweepJoint"
+  link: "./kernelinspectinput.svg"
+}
 "stub__provider_protocol__PartGeometry": {
   class: stub
   label: "PartGeometry"
@@ -78,6 +84,7 @@ direction: right
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildInput": { class: inheritance }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeNode"."children" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeChild": "children [0..20000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTree" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeNode": "product, scene [1]" { class: composition }
+"aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTree"."joints" -> "stub__provider_protocol__KernelSweepJoint": "joints [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."trees" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTree": "trees [1..8000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."outputs" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput__outputs": "outputs [1..8000]" { class: composition }

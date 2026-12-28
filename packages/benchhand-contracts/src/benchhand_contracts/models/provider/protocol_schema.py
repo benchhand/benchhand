@@ -5303,7 +5303,7 @@ class KernelBuildAssembleInput(ContractModel):
 
 class ExportTree(ContractModel):
     """
-    One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021)
+    One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, and `joints` the scene's joints, which the assemble stage writes into the scene GLB as joint frames under a hidden `[Joints]` group (spec 006 FR-041; design-v8.8 M6.3b). Nothing else is carried: no pose, envelope, finding, other construction item or saved view, so the assemble stage writes none of them, and no file but the scene GLB holds a joint (FR-021)
     """
 
     model_config = ConfigDict(
@@ -5316,6 +5316,10 @@ class ExportTree(ContractModel):
     """
     product: ExportTreeNode
     scene: ExportTreeNode
+    joints: Annotated[list[KernelSweepJoint] | None, Field(max_length=5000)] = None
+    """
+    The scene's joints, in joint id order, each as the record has it: every joint whose `parent` and `child` are both leaves of the scene tree, a fixed one included, because a fixed joint's child rides on its parent. The assemble stage refuses a joint whose `parent` or `child` isn't one, or a joint id given twice, with kernel.tree_refused. Omitted, the scene has none (protocol 2.26.0)
+    """
 
 
 class ExportTreeNode(ContractModel):

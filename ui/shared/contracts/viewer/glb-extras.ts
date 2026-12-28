@@ -9,6 +9,21 @@ export type GlbMark = GlbGroupMark | GlbOccurrenceMark | GlbJointMark;
  * What an occurrence is to a viewer: a make or a buy part that ships, an existing part, context that is checked against and never ships, tooling that builds the product and never ships, or a construction item such as a joint frame
  */
 export type GlbRole = "make" | "buy" | "existing" | "context" | "tooling" | "construction";
+/**
+ * A joint's kind, as the record has it: revolute, prismatic or fixed
+ */
+export type GlbJointType = "revolute" | "prismatic" | "fixed";
+/**
+ * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with /
+ */
+export type GlbInstancePath = string;
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec3 = [number, number, number];
 
 /**
  * A node of the tree: a subassembly instance, or the root. `hidden` is the tree's own flag, as the STEP file marks it
@@ -38,7 +53,7 @@ export interface GlbOccurrenceMark {
   hidden: boolean;
 }
 /**
- * A joint frame: the joint it belongs to, and whether it starts hidden
+ * A joint frame, as the record has the joint: its kind, its parent's and its child's instance paths, its axis and its origin in the parent occurrence's frame, in mm, the pose the scene is built in, `nominal`, and its travel, `range`, [min, max]; degrees for a revolute joint, mm for a prismatic one. A viewer turns or slides the child's occurrences, and those that ride on them, about the axis through the origin by a value less `nominal`, within `range`. `hidden` is true under the hidden `[Joints]` group
  */
 export interface GlbJointMark {
   kind: "joint";
@@ -46,5 +61,16 @@ export interface GlbJointMark {
    * The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
    */
   joint: string;
+  type: GlbJointType;
+  parent: GlbInstancePath;
+  child: GlbInstancePath;
+  axis: ProjectVec3;
+  origin: ProjectVec3;
+  nominal: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  range: [number, number];
   hidden: boolean;
 }

@@ -15,7 +15,7 @@ import struct
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple
 
-from benchhand_contracts.models.viewer.glb_extras_schema import GlbGroupMark, GlbOccurrenceMark
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbGroupMark, GlbJointMark, GlbOccurrenceMark
 
 CUBE_CORNERS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 CUBE_TRIANGLES = [
@@ -66,9 +66,25 @@ def _occurrence(leaf: Leaf) -> dict[str, Any]:
     return {"benchhand": mark.model_dump(mode="json")}
 
 
-def scene_document(leaves: Sequence[Leaf]) -> tuple[Document, bytes]:
+def joint_frames(joints: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The hidden ``[Joints]`` group of ``joints``, the scene's joints as a message carries them (``ExportTree``'s),
+    then one node per joint marked with it, as the kernel writes them: the group's children are the nodes after it."""
+    group = GlbGroupMark.model_validate({"kind": "group", "key": "joints", "hidden": True})
+    nodes: list[dict[str, Any]] = [
+        {"name": "[Joints]", "extras": {"benchhand": group.model_dump(mode="json")}}
+    ]
+    for each in joints:
+        mark = GlbJointMark.model_validate({"kind": "joint", **each, "hidden": True})
+        nodes.append({"name": each["joint"], "extras": {"benchhand": mark.model_dump(mode="json")}})
+    return nodes
+
+
+def scene_document(
+    leaves: Sequence[Leaf], joints: Sequence[Mapping[str, Any]] = ()
+) -> tuple[Document, bytes]:
     """The JSON and binary chunk of the GLB of ``leaves``: a group, then one node per leaf that holds the cube, each
-    moved 2 m along x from the one before. No material and no normals, as in the kernel's own GLB."""
+    moved 2 m along x from the one before, and with ``joints`` the group's last child, the ``[Joints]`` group of
+    :func:`joint_frames`. No material and no normals, as in the kernel's own GLB."""
     positions = b"".join(struct.pack("<3f", *corner) for corner in CUBE_CORNERS)
     indices = b"".join(struct.pack("<H", index) for triangle in CUBE_TRIANGLES for index in triangle)
     group = GlbGroupMark.model_validate({"kind": "group", "key": "product", "hidden": False})
@@ -88,6 +104,12 @@ def scene_document(leaves: Sequence[Leaf]) -> tuple[Document, bytes]:
         if index:
             node["translation"] = [2 * index, 0, 0]
         nodes.append(node)
+    if joints:
+        at = len(nodes)
+        frames = joint_frames(joints)
+        frames[0]["children"] = list(range(at + 1, at + len(frames)))
+        nodes[0]["children"].append(at)
+        nodes.extend(frames)
     document = {
         "asset": {"version": "2.0"},
         "scene": 0,
@@ -205,9 +227,12 @@ def mesh_mark(document: Document, owner: int) -> None:
     document["meshes"].append({**document["meshes"][0], "extras": dict(_GHOST)})
 
 
-def scene_glb(root: Mapping[str, Any], tampered: str | None = None) -> bytes:
-    """The GLB of the scene tree ``root`` as a message carries it, tampered as ``TAMPERED[tampered]`` when given."""
-    document, blob = scene_document(leaves_of(root))
+def scene_glb(
+    root: Mapping[str, Any], tampered: str | None = None, joints: Sequence[Mapping[str, Any]] = ()
+) -> bytes:
+    """The GLB of the scene tree ``root`` as a message carries it, with the frames of ``joints``, tampered as
+    ``TAMPERED[tampered]`` when given."""
+    document, blob = scene_document(leaves_of(root), joints)
     if tampered is not None:
         TAMPERED[tampered](document)
     return pack(document, blob)

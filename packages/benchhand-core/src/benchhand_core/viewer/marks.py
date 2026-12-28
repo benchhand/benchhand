@@ -18,10 +18,14 @@ true as the marks. :func:`mark_problem` walks the nodes the GLB's scene reaches 
   ``children`` is a list (PR #1443 review r2);
 - no node is reached twice, so an occurrence's geometry isn't drawn in two places;
 - the occurrences, each as its ``(occurrence, pn, role, hidden)``, are the scene's, as many of each, no more and
-  no fewer.
+  no fewer;
+- the joint frames, each mark whole, are the scene's joints, one each, no more and no fewer (M6.3b), so the
+  viewer poses no joint the scene doesn't have, and from no other axis, origin or range than the record's.
 
 :func:`scene_marks` gives the scene's own list from the tree the ``assemble`` stage was sent: each leaf's instance
-path, part number and role, and ``hidden`` when any node above it is hidden, as the kernel marks it."""
+path, part number and role, and ``hidden`` when any node above it is hidden, as the kernel marks it.
+:func:`scene_joints` gives the joint marks of the tree's ``joints``, each hidden, as the kernel writes them under
+the hidden ``[Joints]`` group."""
 
 from __future__ import annotations
 
@@ -30,11 +34,11 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from benchhand_contracts.models.provider.protocol_schema import ExportTreeLeaf, ExportTreeNode
-from benchhand_contracts.models.viewer.glb_extras_schema import GlbMark, GlbOccurrenceMark
+from benchhand_contracts.models.provider.protocol_schema import ExportTree, ExportTreeLeaf, ExportTreeNode
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbJointMark, GlbMark, GlbOccurrenceMark
 from pydantic import ValidationError
 
-__all__ = ["SceneMark", "mark_problem", "scene_marks"]
+__all__ = ["SceneMark", "mark_problem", "scene_joints", "scene_marks"]
 
 _MARK = "benchhand"
 _NAME_MAX = 64
@@ -127,9 +131,11 @@ def _check_mesh(meshes: list[object], node: Mapping[str, object], where: str) ->
         raise _Refused(f"has {where} name the mesh {index}, which has no primitives to draw")
 
 
-def _owner(index: int, node: Mapping[str, object], owner: str | None, found: list[SceneMark]) -> str | None:
+def _owner(
+    index: int, node: Mapping[str, object], owner: str | None, found: list[SceneMark | GlbJointMark]
+) -> str | None:
     """The occurrence that owns ``node`` and what is below it: ``owner``, or the node's own when it is an
-    occurrence, whose mark joins ``found``. Refused when its mark or its geometry is."""
+    occurrence, whose mark joins ``found``, as a joint frame's does. Refused when its mark or its geometry is."""
     where, raw = _named(index, node), _mark_of(node)
     if raw is not None and owner is not None:
         raise _Refused(
@@ -140,17 +146,20 @@ def _owner(index: int, node: Mapping[str, object], owner: str | None, found: lis
         if isinstance(mark, GlbOccurrenceMark):
             found.append(SceneMark(mark.occurrence, mark.pn, mark.role.value, mark.hidden))
             owner = mark.occurrence
+        elif isinstance(mark, GlbJointMark):
+            found.append(mark)
     if "mesh" in node and owner is None:
         raise _Refused(f"has geometry at {where} that no occurrence owns")
     return owner
 
 
-def _walk(document: Mapping[str, object]) -> list[SceneMark]:
-    """The occurrence marks the GLB's scene reaches, in order; refused when its nodes can't be shown as the scene."""
+def _walk(document: Mapping[str, object]) -> list[SceneMark | GlbJointMark]:
+    """The occurrence and joint marks the GLB's scene reaches, in order; refused when its nodes can't be shown as the
+    scene."""
     nodes, meshes, roots = document.get("nodes", []), document.get("meshes", []), _roots(document)
     if not isinstance(nodes, list) or not isinstance(meshes, list):
         raise _Refused("has nodes or meshes that aren't a list")
-    found: list[SceneMark] = []
+    found: list[SceneMark | GlbJointMark] = []
     seen: set[int] = set()
     drawn: set[str] = set()
     stack: list[tuple[object, str | None]] = [(each, None) for each in reversed(roots)]
@@ -165,7 +174,9 @@ def _walk(document: Mapping[str, object]) -> list[SceneMark]:
         if not isinstance(children, list):
             raise _Refused(f"gives {_named(*held)} children that aren't a list")
         stack.extend((child, owner) for child in reversed(children))
-    bare = next((each for each in found if each.occurrence not in drawn), None)
+    bare = next(
+        (each for each in found if isinstance(each, SceneMark) and each.occurrence not in drawn), None
+    )
     if bare is not None:
         raise _Refused(f"marks the occurrence {_shown(bare)}, which holds no mesh to draw")
     return found
@@ -175,13 +186,41 @@ def _shown(mark: SceneMark) -> str:
     return f"{mark.occurrence} ({mark.pn}, {mark.role}{', hidden' if mark.hidden else ''})"
 
 
-def mark_problem(document: Mapping[str, object], expected: Sequence[SceneMark]) -> str | None:
-    """Why the GLB's JSON ``document`` doesn't show the scene whose occurrences are ``expected``, or None when it
-    does: the clause after "the scene GLB"."""
+def scene_joints(tree: ExportTree) -> list[GlbJointMark]:
+    """The joint mark of each joint of ``tree``, in its order, hidden, as the kernel writes it in the scene GLB."""
+    return [
+        GlbJointMark.model_validate({"kind": "joint", **each.model_dump(mode="json"), "hidden": True})
+        for each in tree.joints or ()
+    ]
+
+
+def _joint_problem(found: Sequence[GlbJointMark], expected: Sequence[GlbJointMark]) -> str | None:
+    """Why the joint marks ``found`` aren't the scene's joints ``expected``, one each, or None when they are."""
+    keyed = Counter(each.model_dump_json() for each in found)
+    wanted = {each.joint: each.model_dump_json() for each in expected}
+    for each in found:
+        if keyed[each.model_dump_json()] > 1:
+            return f"marks the joint {each.joint} twice"
+        if each.joint not in wanted:
+            return f"marks the joint {each.joint}, which the scene doesn't hold"
+        if wanted[each.joint] != each.model_dump_json():
+            return f"marks the joint {each.joint} otherwise than the scene has it"
+    named = {each.joint for each in found}
+    missing = next((each.joint for each in expected if each.joint not in named), None)
+    return None if missing is None else f"has no joint frame of {missing}, which the scene holds"
+
+
+def mark_problem(
+    document: Mapping[str, object], expected: Sequence[SceneMark], joints: Sequence[GlbJointMark] = ()
+) -> str | None:
+    """Why the GLB's JSON ``document`` doesn't show the scene whose occurrences are ``expected`` and whose joints are
+    ``joints``, or None when it does: the clause after "the scene GLB"."""
     try:
-        found = _walk(document)
+        marks = _walk(document)
     except _Refused as refused:
         return str(refused)
+    found = [each for each in marks if isinstance(each, SceneMark)]
+    framed = [each for each in marks if isinstance(each, GlbJointMark)]
     extra, missing = Counter(found) - Counter(expected), Counter(expected) - Counter(found)
     for each in found:
         if extra[each]:
@@ -192,4 +231,4 @@ def mark_problem(document: Mapping[str, object], expected: Sequence[SceneMark]) 
     for each in expected:
         if missing[each]:
             return f"has no occurrence {_shown(each)}, which the scene holds"
-    return None
+    return _joint_problem(framed, joints)

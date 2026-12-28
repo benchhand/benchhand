@@ -24,7 +24,7 @@ direction: right
     shape: sql_table
     "kind": "const occurrence" { constraint: "req" }
     "pn": "ProjectPartNumber" { constraint: "req" }
-    "occurrence": "string" { constraint: "req" }
+    "occurrence": "GlbInstancePath" { constraint: "req" }
     "role": "GlbRole = make|buy|existing|context|tooling|construction" { constraint: "req" }
     "hidden": "boolean" { constraint: "req" }
   }
@@ -34,6 +34,13 @@ direction: right
     shape: sql_table
     "kind": "const joint" { constraint: "req" }
     "joint": "ProjectEntityId" { constraint: "req" }
+    "type": "GlbJointType = revolute|prismatic|fixed" { constraint: "req" }
+    "parent": "GlbInstancePath" { constraint: "req" }
+    "child": "GlbInstancePath" { constraint: "req" }
+    "axis": "ProjectVec3" { constraint: "req" }
+    "origin": "ProjectVec3" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+    "range": "number[2]" { constraint: "req" }
     "hidden": "boolean" { constraint: "req" }
   }
 }

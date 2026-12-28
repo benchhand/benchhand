@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.26.0",
+      note: """
+        `provider/protocol.schema.json` 2.26.0 gives `ExportTree` the optional `joints` (bead `bhn-bn3w.9.10`; design-v8.8 M6.3b): the scene's joints, each a `KernelSweepJoint` as the record has it, whose `parent` and `child` are both leaves of the scene tree. The `assemble` stage writes each into the scene GLB as a joint frame, a node under a hidden `[Joints]` group whose `viewer/glb-extras` mark holds the joint, and the viewer poses the child's occurrences from them. The product GLB holds none. A joint whose `parent` or `child` isn't a leaf of the scene tree, or a joint given twice, is refused with `kernel.tree_refused`.
+        Migration note: a request that 2.25.0 accepted still validates and means what it did, as an omitted `joints` is none. A kernel provider that predates `joints` would drop it, as a receiver drops a field its schema doesn't define (section 9), and write a scene GLB with no joint frame, which the viewer refuses to open when the scene has joints.
+        """,
+    },
+    #{
       version: "2.25.0",
       note: """
         `provider/protocol.schema.json` 2.25.0 gives `ExportTreeLeaf` the optional `role` (bead `bhn-bn3w.9.9`; design-v8.8 M6.3a): what the occurrence is to a viewer, a `viewer/glb-extras` `GlbRole`. The `assemble` stage writes it into the mark of the GLB node of the occurrence, and refuses a leaf without one with `kernel.tree_refused`. `kernel/inspect` doesn't read it.
@@ -294,7 +301,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.25.0")
+@extension("x-version", "2.26.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
