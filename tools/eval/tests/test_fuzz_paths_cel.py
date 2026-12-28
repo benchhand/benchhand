@@ -889,18 +889,30 @@ def test_the_replay_starts_the_target_s_cap_afresh_when_its_replay_begins(
     assert run.cells["F5/rules.compile/root"].budget.passed
 
 
+class FakeClock:
+    """A monotonic clock the test moves by hand, so a cap's expiry never depends on how fast the host runs."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
 @pytest.mark.parametrize("committed", [False, True], ids=["open-only", "both-roots"])
 def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
-    committed: bool, copies: ProjectCopies, tmp_path: Path
+    committed: bool, copies: ProjectCopies, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The replay runs every target's committed corpus before any open finding's reproducer. F5's cap must not run
     while another target replays between F5's two roots, nor start on a committed corpus with nothing of F5's."""
+    clock = FakeClock()
+    monkeypatch.setattr("release_eval.budget.time", clock)
     corpus, open_findings = tmp_path / "corpus", tmp_path / "open"
     if committed:
         write_reproducers(corpus, "F5", "F5/rules.compile/root", [{"root": "rules"}])
     write_reproducers(open_findings, "F5", "F5/rules.compile/root", [{"root": "rules"}])
     write_reproducers(corpus, "F9", "F9/slow", [{"root": "rules"}])
-    cap = TargetCap(0.3)
+    cap = TargetCap(10.0)
     tool = FixtureTool(refuses_everything)
     f05 = FuzzRun(
         "F5",
@@ -912,7 +924,7 @@ def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
     )
 
     def slow(_project: Path, _arguments: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-        time.sleep(0.5)
+        clock.now += 100.0  # ten times F5's whole cap
         return b"", REFUSED
 
     f09 = FuzzRun(
@@ -925,7 +937,7 @@ def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
 
     assert len(tool.calls) == (2 if committed else 1)
     assert problems == {}
-    assert cap.left() > 0
+    assert cap.left() == 10.0
 
 
 # F4: issue coordinates, known results and a bundle's own hashes
