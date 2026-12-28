@@ -14,19 +14,16 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-import time
 from collections.abc import Iterator
 from contextlib import ExitStack, closing
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobSettings, JobStatus, ReRunCall
 from benchhand_core.jobs import JobService, JobSpec, JobStart
 from benchhand_core.jobs import database as database_module
-from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.database import JobsDatabaseFile
@@ -244,46 +241,6 @@ def test_the_worker_is_spawned_only_once_its_row_is_committed_with_the_claim_and
     assert len(spawns.workers) == 1  # the spawn hook saw the committed queued row
     assert claims(project) == {handle.job_id: KEY}
     assert handle.status is JobStatus.running
-
-
-class LateCommit(JobsDatabaseFile):
-    """A loaded machine's start: its COMMIT is still syncing the WAL when `writer_hold_ms` passes. The
-    journal's clock reads past every deadline once the WAL has grown since the COMMIT began, so the deadline
-    passes after SQLite wrote the commit and before the statement returns."""
-
-    def __init__(self, project_root: Path, **options: Any) -> None:
-        super().__init__(project_root, **options)
-        self._wal = project_root / ".benchhand" / "jobs.sqlite-wal"
-        self._at_commit: int | None = None
-
-    def connect(self, wait_ms: int) -> sqlite3.Connection:
-        connection = super().connect(wait_ms)
-        connection.set_trace_callback(self._traced)
-        return connection
-
-    def _traced(self, sql: str) -> None:
-        if sql == "COMMIT" and self._at_commit is None:
-            self._at_commit = self._wal.stat().st_size
-
-    def monotonic(self) -> float:
-        written = self._at_commit is not None and self._wal.stat().st_size > self._at_commit
-        return time.monotonic() + (3600.0 if written else 0.0)
-
-
-def test_a_start_whose_commit_reached_the_file_as_writer_hold_passed_is_confirmed_and_spawned_once(
-    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
-) -> None:
-    """bhn-ewm0h: a commit past the hold that SQLite already wrote isn't reported as interrupted, so the start
-    is confirmed, not `jobs.start_undetermined`, and its one worker runs."""
-    late = LateCommit(project)
-    monkeypatch.setattr(journal_module, "time", SimpleNamespace(monotonic=late.monotonic))
-    with monkeypatch.context() as patch:
-        patch.setattr(service_module, "JobsDatabaseFile", lambda *_args, **_options: late)
-        service = services.enter_context(JobService(project, grace_seconds=0.5))
-    handle = service.start(keyed())
-    assert handle.status is JobStatus.running
-    assert len(spawns.workers) == 1  # the spawn hook saw the committed queued row
-    assert claims(project) == {handle.job_id: KEY}
 
 
 def test_a_keyed_start_that_waits_past_writer_wait_behind_another_start_raises_busy_and_spawns_nothing(

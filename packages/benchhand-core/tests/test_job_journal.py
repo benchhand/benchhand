@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -569,6 +570,38 @@ def test_a_commit_interrupted_at_the_hold_limit_rolls_back_as_busy(
     assert not has_row(project, "job000000001")
     assert journal.available
     assert_writer_free(project)
+
+
+def test_a_commit_that_reached_the_file_as_the_hold_limit_passed_commits_and_the_reread_confirms_it(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-ewm0h: on a loaded machine the hold limit can pass while the COMMIT syncs the WAL. The journal's
+    clock here reads past every deadline once the WAL has grown since the COMMIT began, after SQLite wrote the
+    commit and before the statement returns. SQLite looks at the deadline once more then, and the commit that
+    reached the file isn't reported as interrupted: the start commits and its reread confirms it."""
+    database = ConnectionOf(project)
+    journal = JobJournal(database)
+    journal.open()
+    (connection,) = database.opened
+    wal = project / ".benchhand" / "jobs.sqlite-wal"
+    at_commit: list[int] = []
+
+    def traced(sql: str) -> None:
+        if sql == "COMMIT":
+            at_commit.append(wal.stat().st_size)
+
+    def monotonic() -> float:
+        written = bool(at_commit) and wal.stat().st_size > at_commit[0]
+        return time.monotonic() + (3600.0 if written else 0.0)
+
+    connection.set_trace_callback(traced)
+    monkeypatch.setattr(journal_module, "time", SimpleNamespace(monotonic=monotonic))
+    entry = queued()
+    with journal.start() as start:
+        start.insert_queued(entry)
+    assert journal.confirm_queued(entry.job_id, entry.owner) == entry
+    assert journal.available
+    journal.close()
 
 
 def assert_writer_free(project: Path) -> None:
