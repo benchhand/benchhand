@@ -55,6 +55,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
 
 from benchhand_core.checks.expected import PROJECT, SWEEP_SIDES, load_case_subject, made_parts
+from benchhand_core.kernel.document_stage import CAD_DOCUMENT
 from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.scene import BomLine, Built
 from benchhand_core.project.assembly import load_assembly
@@ -129,6 +130,7 @@ def build_report(
     pns = sorted(set(revisions) | {each.pn for each in built.instances} | {line.pn for line in built.bom})
     pinned = source if isinstance(source, ReportSource) else _read_source(source, pns)
     parts = _parts(pinned, pns)
+    document = _document(outcome.checks)
     return BuildReport.model_validate(
         {
             "format": FORMAT,
@@ -144,8 +146,15 @@ def build_report(
             "mounts": _mounts(pinned.assembly, outcome.checks),
             "infill": _infill(outcome.infill, parts),
             "steps": report_steps(_operated(pinned.assembly), _reaches(outcome.checks)),
+            **({} if document is None else {"document": document}),
         }
     )
+
+
+def _document(checks: Iterable[CheckResult]) -> CheckResult | None:
+    """The matched ``cad.document`` result of the project (M4.21), or None when the build asked nothing of a
+    document: the report says, from its message, what the readback does and doesn't cover."""
+    return next((each for each in checks if each.check == CAD_DOCUMENT and each.subject == PROJECT), None)
 
 
 def _reaches(checks: Iterable[CheckResult]) -> dict[str, CheckResult]:

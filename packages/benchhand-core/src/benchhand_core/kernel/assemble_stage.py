@@ -142,6 +142,9 @@ class HostKernel(HostPartsKernel):
         asked = scene.model_dump(mode="json", by_alias=True, exclude_none=True)
         return self.request("freecad", out_dir, asked, "cad-app/document-export")
 
+    def unserved(self) -> str | None:
+        return self._host.freecad_unserved("freecad", "cad-app", "document-export")
+
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
     ) -> KernelAssembly:

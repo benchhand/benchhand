@@ -123,6 +123,7 @@ from benchhand_core.providers.environments.freecad import (
     FreeCADInterpreter,
     FreeCADNotFound,
     FreeCADPython,
+    is_listed,
 )
 from benchhand_core.providers.environments.key import (
     NO_SOURCE,
@@ -458,6 +459,27 @@ class ProviderHost:
         discovery = self.discover()
         found = next((each for each in discovery.providers if each.name == name), None)
         return _not_runnable(discovery, name) if found is None else found
+
+    def freecad_unserved(self, name: str, kind: str, hook: str) -> str | None:
+        """Why the runnable ``freecad`` provider ``name`` can't serve the hook ``kind``/``hook`` under a supported
+        FreeCAD here, or None when it can: it isn't runnable, doesn't declare the hook, isn't of kind ``freecad``, the
+        locator finds no FreeCAD, or the one it selects is neither ``supported`` nor ``deprecated`` (FR-052). Asks the
+        locator, as a launch does, and the real locator runs a bounded ``freecadcmd --version`` probe to read the
+        version; it starts neither the provider nor an export (design-v8.7 §22, No FreeCAD)."""
+        found = self.provider(name)
+        if isinstance(found, ProviderFailure):
+            return found.message
+        if not any(each.kind.value == kind and each.id == hook for each in found.manifest.hooks):
+            return f"the provider {name} doesn't declare the hook {kind}/{hook}"
+        if found.manifest.environment.kind != "freecad":
+            return f"the provider {name} doesn't run under FreeCAD"
+        selected = self._freecad.find()
+        if isinstance(selected, FreeCADNotFound):
+            return selected.reason
+        if not is_listed(selected.status):
+            version = selected.version or "of an unknown version"
+            return f"the FreeCAD found, {version}, is {selected.status or 'unlisted'}, not a supported one"
+        return None
 
     def record_uses(self, call_id: str, uses: Sequence[ProviderUse]) -> None:
         """Keep the providers the call ``call_id`` used, for the provenance step to stamp (FR-066)."""

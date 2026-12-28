@@ -31,6 +31,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.8.0",
+      note: """
+        `report/report.schema.json` (version `0.8.0`) is provisional. It adds the optional `document` of a `BuildReport` (M4.21, bead `bhn-hdcaj.21`): the build's `process/check-result` of `cad.document`, which says in its message that FreeCAD both writes and reads the document, so its readback checks the document's structure, not its solids against the STEP files, and that the document holds no TechDraw page. `report/index.html` and `report/report.pdf` show it. It is absent for a build that asked nothing of a document, such as one of some parts.
+        Migration note: none: a report that 0.7.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.7.0",
       note: """
         `report/report.schema.json` (version `0.7.0`) is provisional. It adds the optional `tool_reach` of a `ReportStep` (design-v8.8 §14 M6.7b, bead `bhn-bn3w.9.21`): the build's matched `process/check-result` of `assembly.tool_reach` on the step. It is `pass`, `fail` with `reach.collision` or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`, or the matched `unknown` with `check.excluded` of a flow that doesn't list the check, and it holds no `measured`. `report/index.html`, `report/report.pdf` and `report/assembly.html` show it beside the step. It is absent for a step with no `tool_access`.
@@ -93,7 +100,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.7.0")
+@extension("x-version", "0.8.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -126,6 +133,9 @@ model BuildReport {
 
   /** Each assembly operation in the assembly sequence, each assembly/<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations */
   steps: ReportStep[];
+
+  /** The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts */
+  document?: Process.CheckResult.CheckResult;
 }
 
 /** The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none */
