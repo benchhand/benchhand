@@ -32,12 +32,13 @@ What version.list returns: the project's saved versions in semver order, at most
 
 ### `ListedVersion`
 
-One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version
+One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `ManifestSemver` | yes |  |
 | `tag` | `TagName` | yes |  |
+| `tag_object` | `ObjectId` | yes |  |
 | `version_commit` | `ObjectId` | yes |  |
 | `previous` | `ManifestSemver or null` | yes |  |
 | `message` | `string` | yes |  |

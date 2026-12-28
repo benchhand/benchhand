@@ -1425,6 +1425,34 @@
     },
     {
       "descriptor": {
+        "name": "release.withdraw",
+        "title": "Withdraw a pending release",
+        "description": "Clears a release that release.approve stored and release.compose hasn't issued: it deletes the pending ref refs/benchhand/<project-id>/release-pending/<semver>, so the stored approval no longer composes. A zip already composed from it stays untagged in exports/. The version can then be approved again, or deleted with version.delete. pending_commit binds the call to one approval, the commit release.approve gave: a pending ref that names another commit, such as an approval stored since, gives release.pending_moved and stays pending, so a retry never withdraws a newer approval. A version with no pending release gives release.not_pending, which is also what a retry finds after the first call withdrew it, and a released one gives release.released; each changes nothing. Runs under the project lock, at any flow stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/release/withdraw.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/release/withdraw.schema.json#/$defs/ReleaseWithdrawPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "release.withdraw.input.schema.json",
+      "output_schema": "release.withdraw.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "result.retrieve",
         "title": "Fetch the rest of a cut result",
         "description": "Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends.",
@@ -1535,6 +1563,34 @@
     },
     {
       "descriptor": {
+        "name": "version.delete",
+        "title": "Delete a saved version",
+        "description": "Deletes a saved version of the open project: it writes the version's tombstone, refs/benchhand/<project-id>/deleted/<tag-object-oid>, then deletes the version's tag and its kept build ref. The tombstone keeps the version's name taken, so no later save takes it, and keeps its previous and merged line edges. Every reader hides the tag from then on, even when a fetch brings it back, and the next open deletes it again. A released version gives delete.released. A version with a pending release gives delete.pending until release.withdraw clears it or release.compose issues it; so does one that a worktree's head, running write plan or unfinished save names, such as the version the last save made. A worktree state that can't be read gives delete.worktree_unreadable, and a version this project has no live tag of gives delete.version_unknown; each changes nothing. tag_object binds the call to one tag object, as version.list or version.save gave it: a live tag of that version that holds another object, such as one another clone made and a fetch brought, gives delete.tag_moved and stays. A rerun after a lost reply or a crash finds the tombstone of that object, finishes the delete and gives the same reply. Runs under the project lock, at any flow stage, on the project the session bound; a folder that holds another project now gives project.stale_open.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/version/delete.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/version/delete.schema.json#/$defs/VersionDeletePayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "version.delete.input.schema.json",
+      "output_schema": "version.delete.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "version.diff",
         "title": "Compare two versions",
         "description": "Compares two sides of the open project, from and to, each a saved version or `@working`, the project's files as they are now, unsaved edits included, at the entity level: each entity added or removed, each field of an entity both hold that changed, and each element of a field that is a vector of numbers on both sides, with the value each side holds and the bump reasons the version table gives the change. Also lists each field of a machine snapshot that differs, with the reason machine.changed. Reads the saved versions' trees and, for `@working`, the project's files and the machine library, and makes no git write: the working side's loaders read from temporary trees only. A diff of two saved versions takes no lock; one with `@working` holds the project's store lock for the live read alone, so a restore or a save never starts or finishes during it, and a lock held past its wait is storage.busy. `@working` against itself is read once, so its diff is empty. While an interrupted write plan is unfinished, a diff of `@working` is write.interrupted. A machine of the working project that doesn't resolve is left out of the machine changes, with the warning version.machine_not_compared. A working project that a save would refuse, such as a file that isn't valid TOML, gives that finding and nothing is compared. A version this project hasn't saved is version.unknown, and a side whose entity documents or snapshots aren't what a save writes is version.entities_damaged or version.snapshot_damaged, with nothing compared.",
@@ -1580,11 +1636,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "input_schema": "version.list.input.schema.json",
       "output_schema": "version.list.output.schema.json"

@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
 
-MCP tools: 131 (76 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 133 (78 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -58,7 +58,7 @@ MCP tools: 131 (76 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built,
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 8 | 4 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 9 | 4 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | dropped | deferred | `packages/benchhand-core` | 0 | 0 |
@@ -120,7 +120,7 @@ MCP tools: 131 (76 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built,
 | [render-output](#render-output) | Product renders | providers | `containers.md:renderer` | planned | baseline | `providers/render-chromium` | 2 | 0 |
 | [drawings](#drawings) | Part and assembly drawings | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 5 | 0 |
 | [bom](#bom) | Engineering BOM | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
-| [release-packaging](#release-packaging) | Release packaging | core | `containers.md:release` | planned | baseline | `packages/benchhand-core` | 4 | 0 |
+| [release-packaging](#release-packaging) | Release packaging | core | `containers.md:release` | planned | baseline | `packages/benchhand-core` | 5 | 0 |
 | [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | partial | baseline | `providers/freecad`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
@@ -612,6 +612,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `release.compose` | [release-packaging](#release-packaging) | write | `release/compose.schema.json` | `release/compose.schema.json#/$defs/ReleaseComposePayload` | sync | none | P3 | planned | contract: `contracts/release/compose.tsp#releaseComposeTool` | – |
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `release.prepare` | [release-packaging](#release-packaging) | read | `release/prepare.schema.json` | `release/prepare.schema.json#/$defs/ReleasePreparePayload` | sync | none | P3 | planned | contract: `contracts/release/prepare.tsp#releasePrepareTool` | – |
+| `release.withdraw` | [release-packaging](#release-packaging) | write | `release/withdraw.schema.json` | `release/withdraw.schema.json#/$defs/ReleaseWithdrawPayload` | sync | none | P3 | planned | contract: `contracts/release/withdraw.tsp#releaseWithdrawTool` | – |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
 | `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md#functional-requirements` | – |
@@ -619,6 +620,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | `selection/assess.schema.json` | `record/selection-assessment.schema.json` | sync | none | P3 | planned | contract: `contracts/selection/assess.tsp#selectionAssessTool` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
+| `version.delete` | [version-snapshots](#version-snapshots) | write | `version/delete.schema.json` | `version/delete.schema.json#/$defs/VersionDeletePayload` | sync | none | P3 | planned | contract: `contracts/version/delete.tsp#versionDeleteTool` | – |
 | `version.diff` | [version-snapshots](#version-snapshots) | read | `version/diff.schema.json` | `version/diff.schema.json#/$defs/VersionDiffPayload` | sync | none | P3 | planned | contract: `contracts/version/diff.tsp#versionDiffTool` | – |
 | `version.list` | [version-snapshots](#version-snapshots) | read | `version/list.schema.json` | `version/list.schema.json#/$defs/VersionListPayload` | sync | none | P3 | planned | contract: `contracts/version/list.tsp#versionListTool` | – |
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
@@ -1463,7 +1465,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
-- MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.restore`, `write.replay`
+- MCP tools: `version.parts`, `version.seal`, `version.verify`, `version.save`, `version.list`, `version.diff`, `version.delete`, `version.restore`, `write.replay`
 - CLI: `benchhand parts list`, `benchhand parts show`, `benchhand versions`, `benchhand verify`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
@@ -2137,7 +2139,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`, `record/evidence-assessment.schema.json`
-- MCP tools: `release.package`, `release.prepare`, `release.approve`, `release.compose`
+- MCP tools: `release.package`, `release.prepare`, `release.approve`, `release.compose`, `release.withdraw`
 - CLI: –
 - Depends on: [version-snapshots](#version-snapshots), [evidence-assessment](#evidence-assessment), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0017, ADR-0023

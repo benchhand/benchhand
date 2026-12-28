@@ -32,6 +32,10 @@ class ServeVersion(ContractModel):
     """
     A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
     """
+    tag_object: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    A git object id: 40 lowercase hex digits
+    """
     version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """
     A git object id: 40 lowercase hex digits

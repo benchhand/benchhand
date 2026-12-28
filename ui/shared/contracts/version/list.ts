@@ -16,7 +16,7 @@ export interface VersionListPayload {
   previous: string | null;
 }
 /**
- * One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version
+ * One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version
  */
 export interface ListedVersion {
   /**
@@ -27,6 +27,10 @@ export interface ListedVersion {
    * A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
    */
   tag: string;
+  /**
+   * A git object id: 40 lowercase hex digits
+   */
+  tag_object: string;
   /**
    * A git object id: 40 lowercase hex digits
    */

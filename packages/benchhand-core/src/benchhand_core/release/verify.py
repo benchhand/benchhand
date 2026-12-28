@@ -96,7 +96,7 @@ from benchhand_core.project.manifest import derive_version
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.store import Store
 from benchhand_core.project.suggest import semver_core
-from benchhand_core.project.tombstones import deleted_versions
+from benchhand_core.project.tombstones import names_deleted, read_tombstones
 from benchhand_core.project.version_diff import saved_snapshot
 from benchhand_core.project.versions import (
     SavedVersions,
@@ -303,15 +303,19 @@ def _candidates(saved: SavedVersions) -> list[VersionTag]:
 def _pick(repo: pygit2.Repository, opened: Opened, version: str | None) -> VersionTag | Finding:
     """The tag of ``version``, or of the latest version by semver when it is None, that a save of ``opened``'s
     project wrote, or that names the project and is damaged (:func:`_candidates`), and no tombstone holds. A
-    damaged one is picked too, so its check fails rather than hides."""
-    deleted = deleted_versions(repo, opened.project_id)
+    damaged one is picked too, so its check fails rather than hides. A tombstone hides the tag object it holds, as
+    :func:`~benchhand_core.project.versions.saved_versions` does, never another tag of its version; a version named
+    by exactly what a tombstone deleted, when no live tag names it, is unknown as deleted."""
+    deleted = read_tombstones(repo, opened.project_id)
     if isinstance(deleted, Finding):
         return deleted
     saved = saved_versions(repo, opened.project_id, opened.project_path)
-    tags = [tag for tag in _candidates(saved) if tag.version not in deleted]
+    tags = _candidates(saved)
     if version is None:
         return max(tags, key=_order) if tags else _unknown("this project has no saved version", ".")
     found = [tag for tag in tags if version in (tag.version, tag.name)]
+    if not found and any(names_deleted(version, record) for _, record in deleted):
+        return _unknown(f"{version} is deleted: a tombstone holds its tag", version)
     if len(found) != 1:
         why = "this project saved no version of that name" if not found else "more than one tag names it"
         return _unknown(f"{version}: {why}", version)

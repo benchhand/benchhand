@@ -134,6 +134,7 @@ BUILT_SEED_RESULTS = {
     "release.approve": ("error", ["release.no_project"]),
     "release.compose": ("error", ["release.no_project"]),
     "release.prepare": ("error", ["release.no_project"]),
+    "release.withdraw": ("error", ["release.no_project"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.approve_decision": ("error", ["decision.no_project"]),
     # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
@@ -148,6 +149,7 @@ BUILT_SEED_RESULTS = {
     "sdk.describe": ("ok", []),
     # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they
     # read or write. Their own cases run on a v8 project in packages/benchhand-core/tests/api/test_version_store_tools.py.
+    "version.delete": ("error", ["project.old_layout"]),
     "version.diff": ("error", ["project.old_layout"]),
     "version.list": ("error", ["project.old_layout"]),
     "version.parts": ("error", ["version.not_sealed"]),
@@ -358,16 +360,22 @@ def init_project(lane: Lane, scratch_root: Path, copies: ProjectCopies) -> None:
 
 STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     # The copy is opened with ``init`` first (``init_project``), so each tool answers with its own result.
-    # The example names a version the copy never saved, so the gate has nothing to view, approve or compose.
+    # The example names a version the copy never saved, so the gate has nothing to view, approve, compose or
+    # withdraw.
     "release.approve": ("refused", ["release.version_unknown"]),
     "release.compose": ("refused", ["release.version_unknown"]),
     "release.prepare": ("refused", ["release.version_unknown"]),
+    "release.withdraw": ("error", ["release.version_unknown"]),
     "analysis.topopt": (
         "error",
         ["build.version_unknown"],
     ),  # the example names a build job that was never run
     "project.open": ("ok", []),
     "record.edit": ("refused", ["write.conflict"]),  # the example's start digest isn't the file's
+    "version.delete": (
+        "error",
+        ["delete.version_unknown"],
+    ),  # the copy saved no version of the example's name
     "version.diff": ("error", ["version.unknown"]),  # the example's versions aren't sealed
     "version.list": ("ok", []),
     "version.verify": (

@@ -393,6 +393,21 @@ tools:
       exports/ and creates the release tag, signed through git when it can be,
       whose message holds the approval and the zip sha256 (design-v8.7 §5
       Release, steps 3 and 4; bead bhn-hdcaj.6).'
+  - name: release.withdraw
+    capability: release-packaging
+    access: write
+    input: release/withdraw.schema.json
+    output: release/withdraw.schema.json#/$defs/ReleaseWithdrawPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/release/withdraw.tsp#releaseWithdrawTool
+    note: 'Clears a pending release that the user does not want composed, so its
+      version can be approved again or deleted (design-v8.7 §5 Delete; bead
+      bhn-dvcjf.3).'
   - name: docset.build
     capability: product-docs
     access: write

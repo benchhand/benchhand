@@ -150,3 +150,9 @@ path = "packages/benchhand-core/tests/release/test_mates_with.py"
 disposition = "port"
 bead = "M4.23"
 reason = "new v8 test module: the lamp release manifest lists the interface between its existing part and a product part, a project with no existing part has an empty mates_with, and an added interface is a new entry in the next release and its view (M4.23, bhn-hdcaj.23)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release_delete.py"
+disposition = "port"
+bead = "M5.3"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a delete racing a release approval ends with exactly one of them done, a pending release is delete.pending until release.withdraw or release.compose, and a released version is delete.released (M5.3, bhn-dvcjf.3)"

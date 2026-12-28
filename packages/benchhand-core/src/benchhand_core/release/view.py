@@ -58,7 +58,7 @@ from benchhand_core.project.named_save import CHECKS_FILE
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.read import Refused
 from benchhand_core.project.store import Store
-from benchhand_core.project.tombstones import deleted_versions
+from benchhand_core.project.tombstones import names_deleted, read_tombstones
 from benchhand_core.project.versions import VersionTag, read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
 from benchhand_core.release.checks import ReleaseFacts, Sorted, release_checks, sort_pairs
@@ -130,16 +130,21 @@ def view_digest(view: ReleaseView) -> str:
 
 
 def _tag(repo: pygit2.Repository, opened: Opened, version: str) -> VersionTag:
+    """The live version tag of ``version``. A tag whose object a tombstone holds is hidden (design-v8.7 §5 Delete),
+    so a deleted version with no live tag of its name, by its exact semver or tag name, is
+    ``release.version_deleted``; a tag of that name with
+    another object, made by another clone, is a version of its own."""
     saved = saved_versions(repo, opened.project_id, opened.project_path)
     found = [tag for tag in saved.tags if version in (tag.version, tag.name) and tag.owned]
+    if not found:
+        deleted = read_tombstones(repo, opened.project_id)
+        if isinstance(deleted, Finding):
+            raise _Stop(deleted)
+        if any(names_deleted(version, record) for _, record in deleted):
+            raise _stop(VERSION_DELETED, f"{version} is deleted: a tombstone holds its tag", version)
     if len(found) != 1 or found[0].commit is None:
         why = "this project saved no version of that name" if not found else "more than one tag names it"
         raise _stop(VERSION_UNKNOWN, f"{version}: {why}, so there is nothing to release", version)
-    deleted = deleted_versions(repo, opened.project_id)
-    if isinstance(deleted, Finding):
-        raise _Stop(deleted)
-    if found[0].version in deleted:
-        raise _stop(VERSION_DELETED, f"{found[0].version} is deleted: a tombstone holds its tag", version)
     return found[0]
 
 
