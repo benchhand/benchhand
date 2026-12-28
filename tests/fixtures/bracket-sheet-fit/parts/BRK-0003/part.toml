@@ -1,0 +1,10 @@
+title = "Cylindrical pin 5 x 12"
+supply = "buy"
+material = "steel"
+finish = "Plain"
+designation = "ISO 2338 5 m6 x 12"
+model = "model.py"
+
+[parameters]
+diameter = 5.0
+length = 12.0
