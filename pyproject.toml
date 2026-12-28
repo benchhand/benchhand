@@ -363,11 +363,6 @@ ignore_names = [
   "handle_endtag",
   "do_GET",                        # http.server calls a handler's do_<METHOD> by name (tests serving pinned files, preview/host.py)
   "do_HEAD",                       # the same, for HEAD (benchhand_core/preview/host.py)
-  "do_POST",                       # the same, for the methods the read API answers with its 405 (benchhand_core/preview/host.py)
-  "do_PUT",
-  "do_PATCH",
-  "do_DELETE",
-  "do_OPTIONS",
   "server_version",                # http.server's BaseHTTPRequestHandler reads it for the Server header (preview/host.py)
   "log_message",                   # http.server's logging hook, silenced in the tests
   "daemon_threads",                # socketserver.ThreadingMixIn reads it

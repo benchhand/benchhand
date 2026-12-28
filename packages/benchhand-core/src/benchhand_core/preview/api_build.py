@@ -10,18 +10,22 @@ they are, held to the receipt row of each (:func:`~benchhand_core.kernel.attach.
 gives them as its contract holds them, never counting or judging more than the build does:
 
 - ``checks`` is the build's ``checks.json``. The body holds no counts, and no result is added or dropped.
-- ``bom`` is the ``bom`` of ``report/report.json``, which must be the very rows ``report/bom.csv`` renders from: a
-  build whose two files disagree is ``serve.read_failed``, never a BOM of one of them.
+- ``bom`` is the ``bom`` of ``report/report.json``, read alone and held to the report contract's row, which must be
+  the very rows ``report/bom.csv`` renders from: a build whose two files disagree is ``serve.read_failed``, never a
+  BOM of one of them.
 - ``model`` is ``viewer/product.glb``, as ``model/gltf-binary``.
 - ``requirements`` gives each requirement its ``verified_by`` pairs and the kept build's result for each, and the
   outcome ``requirements_met`` (:mod:`~benchhand_core.release.requirements`) gives it: ``credited`` only for its
   ``pass``, ``not_credited`` for its ``fail``, and ``unknown`` for any other result, for a requirement it doesn't
-  judge, and for a version with no kept build. An outcome is joined to its row by the requirement's id, never by
-  position, and the author's ``status = "met"`` gives no credit. A release waiver isn't read yet, so a waived
-  unknown shows as unknown here, never as credit."""
+  judge, and for a version with no kept build. The result is counted as the release gate counts it, under the
+  version's saved ``flow.toml`` ``[release]`` list: when the list leaves ``requirements_met`` out, a result that
+  doesn't fail is ``unknown`` with ``check.excluded`` and no measured credit, as in the release. An outcome is joined
+  to its row by the requirement's id, never by position, and the author's ``status = "met"`` gives no credit. A
+  release waiver isn't read yet, so a waived unknown shows as unknown here, never as credit."""
 
 from __future__ import annotations
 
+import json
 from http import HTTPStatus
 from typing import Any
 
@@ -29,11 +33,12 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultMilestone
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import ProjectRequirement, RequirementsFile
-from benchhand_contracts.models.release.view_schema import ReleaseResult
-from benchhand_contracts.models.report.report_schema import BuildReport
+from benchhand_contracts.models.release.view_schema import ReleaseCheckId, ReleaseResult
+from benchhand_contracts.models.report.report_schema import ReportBomRow
 from benchhand_contracts.models.serve.bom_schema import ServeBom
 from benchhand_contracts.models.serve.checks_schema import ServeChecks
 from benchhand_contracts.models.serve.requirements_schema import ServeRequirements
+from pydantic import TypeAdapter
 
 from benchhand_core.kernel.attach import AttachedBuild, attached_output
 from benchhand_core.preview.api_record import optional_file
@@ -53,8 +58,9 @@ from benchhand_core.preview.api_saved import (
     find_attached,
 )
 from benchhand_core.project.committed import load_committed
-from benchhand_core.project.load import PART, REQUIREMENTS, REQUIREMENTS_FILE, part_file
+from benchhand_core.project.load import FLOW, FLOW_FILE, PART, REQUIREMENTS, REQUIREMENTS_FILE, part_file
 from benchhand_core.record.finding import error
+from benchhand_core.release.checks import as_listed
 from benchhand_core.release.requirements import by_pair, capped, requirements_met, worst
 from benchhand_core.report import BOM_PATH, JSON_PATH, bom_csv
 
@@ -64,6 +70,7 @@ MODEL_ROLE = "viewer/product.glb"
 MODEL_TYPE = "model/gltf-binary"
 NOT_EVALUATED = "requirement.not_evaluated"
 _DUMP = {"mode": "json", "by_alias": True, "exclude_unset": True}
+_BOM_ROWS: TypeAdapter[list[ReportBomRow]] = TypeAdapter(list[ReportBomRow])
 
 
 def checks(saved: Saved) -> Reply:
@@ -95,13 +102,23 @@ def model(saved: Saved) -> Reply:
 def bom(saved: Saved) -> Reply:
     """``GET /api/bom``: the BOM rows of the kept build's report, which its ``bom.csv`` must render."""
     build = attached(saved)
-    report = BuildReport.model_validate_json(output(saved, build, JSON_PATH))
-    if bom_csv(report) != output(saved, build, BOM_PATH):
+    rows = _bom_rows(saved, output(saved, build, JSON_PATH))
+    if bom_csv(rows) != output(saved, build, BOM_PATH):
         message = f"the report/bom.csv of version {saved.version} isn't the BOM of its report/report.json"
         raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
-    rows = [row.model_dump(**_DUMP) for row in report.bom]
-    body = {"version": saved.version, "build_commit": str(build.commit), "rows": rows}
+    dumped = [row.model_dump(**_DUMP) for row in rows]
+    body = {"version": saved.version, "build_commit": str(build.commit), "rows": dumped}
     return json_reply(ServeBom.model_validate(body))
+
+
+def _bom_rows(saved: Saved, data: bytes) -> list[ReportBomRow]:
+    """The ``bom`` rows of the report ``data``, held to the report contract's row; the rest of the report isn't read,
+    so a report of an older shape, such as one from before ``steps``, still gives its BOM."""
+    document = json.loads(data)
+    if not isinstance(document, dict) or "bom" not in document:
+        message = f"the report/report.json of version {saved.version} holds no bom"
+        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
+    return _BOM_ROWS.validate_python(document["bom"])
 
 
 def requirements(saved: Saved) -> Reply:
@@ -130,7 +147,8 @@ def _results(saved: Saved, build: AttachedBuild | Finding) -> dict[tuple[str, st
 def _judged(
     saved: Saved, file: RequirementsFile, results: dict[tuple[str, str], list[CheckResult]] | None
 ) -> dict[str, ReleaseResult]:
-    """``requirements_met``'s result of each requirement it judges, by the requirement's id."""
+    """``requirements_met``'s result of each requirement it judges, by the requirement's id, as the release gate
+    counts it under the version's ``flow.toml`` ``[release]`` list (:func:`~benchhand_core.release.checks.as_listed`)."""
     if results is None:
         return {}
     parts: dict[str, PartFile] = {}
@@ -138,7 +156,9 @@ def _judged(
         part = load_committed(saved.tree, part_file(pn), PART)
         if part.model is not None:
             parts[pn] = part.model
-    return {each.subject: each for each in requirements_met(file, results, parts)}
+    flow = load_committed(saved.tree, FLOW_FILE, FLOW).model
+    judged = as_listed(flow, ReleaseCheckId.requirements_met, requirements_met(file, results, parts))
+    return {each.subject: each for each in judged}
 
 
 def _row(

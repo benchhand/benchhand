@@ -13,5 +13,6 @@ CODES: Mapping[str, str] = {
     "serve.method_not_allowed": "a request to the read API uses a method other than GET or HEAD, which it never answers, since it only reads",
     "serve.not_built": "a saved version has no whole attached build, so a route that reads a build, its checks, BOM or model, has nothing to answer with",
     "serve.not_found": "a request to the read API names a route, a version, a part or a file that doesn't exist or isn't served",
+    "serve.other_site": "a request to serve gives a Host or Origin header that names another site than this loopback host and port, or gives one twice, so nothing is read",
     "serve.read_failed": "a record of a saved version, or a build file, can't be read or doesn't fit the contract of the route, so the route gives no body of its own",
 }

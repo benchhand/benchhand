@@ -23,7 +23,12 @@ not on the whole request.
   a method other than ``GET`` and ``HEAD`` is its 405. It writes nothing and takes no project lock.
 - Everything else, and a file that doesn't hold or can't be read, is 404 with a line of text that says why. A
   request target that isn't a path, one that doesn't start with ``/`` or that can't be split, is 400. ``HEAD``
-  answers as ``GET`` with no body; any other method is the server's 501.
+  answers as ``GET`` with no body; any other method is the read API's 405 on an ``/api/`` path and the server's 501
+  elsewhere.
+- A request whose ``Host`` or ``Origin`` header names another site than ``127.0.0.1`` or ``localhost`` on the bound
+  port, or gives either header twice, is 400 and reads nothing: ``serve.other_site`` as ``serve/error`` on an
+  ``/api/`` path, a line of text elsewhere. So a page of another site, or one reached through a DNS name that
+  resolves to this host, reads no record.
 
 Each answer carries ``Cache-Control: no-store``, so a browser shows the build as it is now, and
 ``X-Content-Type-Options: nosniff``. A file's type is guessed from its name, but a ``.glb`` is always
@@ -33,7 +38,7 @@ from __future__ import annotations
 
 import html
 import mimetypes
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -43,13 +48,14 @@ from urllib.parse import quote, unquote, urlsplit
 from benchhand_contracts import Finding
 
 from benchhand_core.preview.api import API_PREFIX, answer, method_not_allowed
-from benchhand_core.preview.api_reply import Reply
+from benchhand_core.preview.api_reply import Reply, error_reply
 from benchhand_core.preview.kept import ATTACHED, KeptBuild, KeptBuilds, SavedVersion
 from benchhand_core.project.open import Opened, Refused, inspect_project
 from benchhand_core.record.finding import error
 
 __all__ = [
     "LOOPBACK",
+    "OTHER_SITE",
     "PORT_UNAVAILABLE",
     "REPORT_PAGE",
     "VIEWER_PAGE",
@@ -72,6 +78,9 @@ _TEXT: Final = "text/plain; charset=utf-8"
 _OCTETS: Final = "application/octet-stream"
 _PINNED_TYPES: Final = {".glb": "model/gltf-binary"}
 """The types the host gives by a file's suffix, before the system's guess: a viewer's GLB loads as glTF everywhere."""
+_LOCAL_NAMES: Final = (LOOPBACK, "localhost")
+"""The names of this host a request's ``Host`` and ``Origin`` may give."""
+OTHER_SITE: Final = "serve.other_site"
 
 
 class PreviewHost:
@@ -81,11 +90,17 @@ class PreviewHost:
         self.kept = kept
         handler = type("_BoundHandler", (_Handler,), {"kept": kept})
         self._server = HTTPServer((LOOPBACK, port), handler)
+        handler.port = self.port
+
+    @property
+    def port(self) -> int:
+        """The port bound."""
+        return int(self._server.server_address[1])
 
     @property
     def url(self) -> str:
         """The index's URL, with the port bound."""
-        return f"http://{LOOPBACK}:{self._server.server_address[1]}/"
+        return f"http://{LOOPBACK}:{self.port}/"
 
     def serve(self) -> None:
         """Answer requests until Ctrl-C, a ``KeyboardInterrupt``, then close the socket."""
@@ -122,6 +137,7 @@ def version_url(version: str, role: str) -> str:
 
 class _Handler(BaseHTTPRequestHandler):
     kept: KeptBuilds
+    port: int
     timeout = REQUEST_TIMEOUT_S
     server_version = "benchhand-serve"
 
@@ -131,30 +147,35 @@ class _Handler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802  (http.server's name)
         self._respond(head=True)
 
-    def do_POST(self) -> None:  # noqa: N802  (http.server's name)
-        self._refuse_method()
-
-    def do_PUT(self) -> None:  # noqa: N802  (http.server's name)
-        self._refuse_method()
-
-    def do_PATCH(self) -> None:  # noqa: N802  (http.server's name)
-        self._refuse_method()
-
-    def do_DELETE(self) -> None:  # noqa: N802  (http.server's name)
-        self._refuse_method()
-
-    def do_OPTIONS(self) -> None:  # noqa: N802  (http.server's name)
-        self._refuse_method()
+    def __getattr__(self, name: str) -> Callable[[], None]:
+        """``do_<METHOD>`` of every other method, which http.server looks up by name: the read API's 405, so no
+        method gets the server's own 501 page on an ``/api/`` path."""
+        if name.startswith("do_"):
+            return self._refuse_method
+        raise AttributeError(name)
 
     def _refuse_method(self) -> None:
         """The read API's 405 for a method it doesn't take; any other path is the server's 501 as before."""
-        if urlsplit(self.path).path.startswith(API_PREFIX):
+        refused = self._other_site()
+        if refused is not None:
+            self._send(refused, head=False)
+        elif _is_api(self.path):
             self._send(method_not_allowed(self.command), head=False)
         else:
             self.send_error(HTTPStatus.NOT_IMPLEMENTED, f"Unsupported method ({self.command!r})")
 
     def _respond(self, *, head: bool) -> None:
-        self._send(_answered(self.kept, self.path), head=head)
+        refused = self._other_site()
+        self._send(refused or _answered(self.kept, self.path), head=head)
+
+    def _other_site(self) -> Reply | None:
+        """The 400 for a request whose ``Host`` or ``Origin`` header names another site, else None."""
+        why = _foreign_site(self.headers.get_all("Host"), self.headers.get_all("Origin"), self.port)
+        if why is None:
+            return None
+        if _is_api(self.path):
+            return error_reply(HTTPStatus.BAD_REQUEST, [error(OTHER_SITE, ".", why)])
+        return Reply(HTTPStatus.BAD_REQUEST, f"{why}\n".encode(), _TEXT)
 
     def _send(self, reply: Reply, *, head: bool) -> None:
         self.send_response(reply.status)
@@ -167,6 +188,34 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if not head:
             self.wfile.write(reply.body)
+
+
+def _is_api(target: str) -> bool:
+    try:
+        return target.startswith("/") and urlsplit(target).path.startswith(API_PREFIX)
+    except ValueError:
+        return False
+
+
+def _foreign_site(hosts: Sequence[str] | None, origins: Sequence[str] | None, port: int) -> str | None:
+    """Why a request with these ``Host`` and ``Origin`` headers comes from another site, else None. Each header may
+    be absent; when present it must be given once and name this host, ``127.0.0.1`` or ``localhost`` on ``port``
+    (``http://`` for an origin), so a page of another site, or one reached through a name that resolves here, reads
+    nothing (the prototype gallery's rule, ``reference/skills/cad-viewer/tests/test_gallery.py``)."""
+    names = {f"{name}:{port}" for name in _LOCAL_NAMES}
+    for header, given, allowed in (
+        ("Host", hosts, names),
+        ("Origin", origins, {f"http://{each}" for each in names}),
+    ):
+        if not given:
+            continue
+        if len(given) > 1:
+            return f"the request gives its {header} header {len(given)} times, so it can't be from this host"
+        if given[0].strip().lower() not in allowed:
+            return (
+                f"the request's {header} header names another site, and serve answers only {LOOPBACK}:{port}"
+            )
+    return None
 
 
 def _answered(kept: KeptBuilds, target: str) -> Reply:

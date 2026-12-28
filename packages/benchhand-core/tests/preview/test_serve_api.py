@@ -39,7 +39,7 @@ from benchhand_contracts.models.serve.project_schema import ServeProject
 from benchhand_contracts.models.serve.requirements_schema import ServeRequirements
 from benchhand_contracts.models.serve.versions_schema import ServeVersions
 from benchhand_core.kernel.attach import attach, attached_build, attached_output, build_ref
-from benchhand_core.preview import api_files
+from benchhand_core.preview import api_build, api_files
 from benchhand_core.preview.api_reply import ApiError
 from benchhand_core.preview.api_saved import open_saved
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
@@ -80,10 +80,10 @@ class Lamp:
     project: World
     port: int
 
-    def get(self, path: str, method: str = "GET") -> Answer:
+    def get(self, path: str, method: str = "GET", headers: dict[str, str] | None = None) -> Answer:
         connection = http.client.HTTPConnection(LOOPBACK, self.port, timeout=30)
         try:
-            connection.request(method, path)
+            connection.request(method, path, headers=headers or {})
             response = connection.getresponse()
             headers = {name.lower(): value for name, value in response.getheaders()}
             return Answer(response.status, response.read(), headers.get("content-type", ""), headers)
@@ -152,7 +152,7 @@ ROUTES = [
 
 
 def _every_route() -> list[str]:
-    return [path for path, _, _ in ROUTES] + ["/api/model/0.3.0"]
+    return [path for path, _, _ in ROUTES] + ["/api/model/0.3.0", "/api/files/0.3.0/spec.md"]
 
 
 @pytest.mark.parametrize(("path", "stem", "model"), ROUTES, ids=[stem for _, stem, _ in ROUTES])
@@ -214,6 +214,17 @@ def test_a_method_other_than_get_is_405_and_head_is_get_without_a_body(lamp: Lam
     assert posted.json()["findings"][0]["code"] == "serve.method_not_allowed"
     assert (head.status, head.body, head.kind) == (200, b"", "application/json")
     assert head.headers["content-length"] == str(len(got.body))
+
+
+@pytest.mark.parametrize("method", ["TRACE", "PROPFIND", "CONNECT"])
+def test_a_method_http_server_has_no_handler_for_is_still_serve_error_s_405(method: str, lamp: Lamp) -> None:
+    """A method the read API names no handler for is ``serve/error``'s 405, never the standard library's 501 HTML
+    page (PR #1439 r1, P2)."""
+    refused = lamp.get("/api/project", method=method)
+
+    assert (refused.status, refused.headers["allow"]) == (405, "GET, HEAD")
+    assert violations(f"{SERVE}error.schema.json", refused.json()) == []
+    assert refused.json()["findings"][0]["code"] == "serve.method_not_allowed"
 
 
 def test_the_versions_route_counts_each_kept_build_s_results_and_nothing_more(lamp: Lamp) -> None:
@@ -444,9 +455,21 @@ def test_the_file_route_refuses_traversal_hidden_folders_and_links_the_tree_neve
 
 
 def test_a_request_aimed_at_another_site_is_refused_and_a_tree_file_is_served_exactly(lamp: Lamp) -> None:
-    """A request target that names another site (an absolute URI) is 400 and reads nothing, and a regular file of
-    the version's tree is its exact bytes, as git holds them, not the live folder's."""
+    """Ported from ``reference/skills/cad-viewer/tests/test_gallery.py:330-331``: a valid file request with a foreign
+    ``Origin``, or with a foreign ``Host``, is refused as ``serve/error`` with none of the file's bytes, and so is one
+    whose target names another site (an absolute URI). A regular file of the version's tree is its exact bytes, as
+    git holds them, not the live folder's."""
+    route = "/api/files/0.3.0/spec.md"
+    foreign = [
+        lamp.get(route, headers={"Origin": "http://evil.example"}),
+        lamp.get(route, headers={"Host": f"evil.example:{lamp.port}"}),
+        lamp.get(route, headers={"Origin": f"http://{LOOPBACK}:{lamp.port + 1}"}),
+    ]
     other = lamp.get("http://other.example/api/files/0.3.0/spec.md")
+    page = lamp.get("/", headers={"Host": f"evil.example:{lamp.port}"})
+    same = lamp.get(
+        route, headers={"Origin": f"http://localhost:{lamp.port}", "Host": f"localhost:{lamp.port}"}
+    )
     repo = pygit2.Repository(str(lamp.project.root))
     blob = repo.revparse_single("v0.3.0").peel(pygit2.Tree)["spec.md"]
     assert isinstance(blob, pygit2.Blob)
@@ -454,10 +477,16 @@ def test_a_request_aimed_at_another_site_is_refused_and_a_tree_file_is_served_ex
         (lamp.project.folder / "spec.md").read_text() + "edited later\n"
     )
 
-    served = lamp.get("/api/files/0.3.0/spec.md")
+    served = lamp.get(route)
     listed = {each["path"]: each["size"] for each in lamp.ok("/api/files/0.3.0")["files"]}
 
+    for refused in foreign:
+        assert refused.status == 400 and blob.data not in refused.body
+        assert violations(f"{SERVE}error.schema.json", refused.json()) == []
+        assert refused.json()["findings"][0]["code"] == "serve.other_site"
     assert other.status == 400
+    assert page.status == 400 and b"<table>" not in page.body
+    assert (same.status, same.body) == (200, blob.data)
     assert (served.status, served.body) == (200, blob.data)
     assert served.headers["x-content-type-options"] == "nosniff"
     assert listed["spec.md"] == len(served.body)
@@ -466,28 +495,90 @@ def test_a_request_aimed_at_another_site_is_refused_and_a_tree_file_is_served_ex
 
 
 def test_a_link_or_a_hidden_entry_in_a_version_s_tree_is_neither_listed_nor_served(lamp: Lamp) -> None:
-    """A tree that holds a git link and a hidden folder, as a hand-made commit could, lists neither and serves
-    neither, and a regular file beside them is both listed and served."""
+    """A tree that holds a git link, a hidden folder and a top-level name with a drive letter (``C:notes.md``, which
+    ``ProjectPath`` refuses), as a hand-made commit could, lists none of them and serves none, and the listing still
+    validates against the published schema; a regular file beside them, and a drive-letter name below a folder, are
+    both listed and served."""
     kept = KeptBuilds(lamp.project.open())
     version = open_saved(kept, "0.3.0")
     repo = version.store.repo
     builder = repo.TreeBuilder(version.tree)
     builder.insert("evil.png", repo.create_blob(b"/etc/hosts"), pygit2.GIT_FILEMODE_LINK)
+    builder.insert("C:notes.md", repo.create_blob(b"drive"), pygit2.GIT_FILEMODE_BLOB)
     inner = repo.TreeBuilder()
     inner.insert("x.png", repo.create_blob(b"hidden"), pygit2.GIT_FILEMODE_BLOB)
     builder.insert(".cad", inner.write(), pygit2.GIT_FILEMODE_TREE)
+    below = repo.TreeBuilder()
+    below.insert("C:notes.md", repo.create_blob(b"below"), pygit2.GIT_FILEMODE_BLOB)
+    builder.insert("notes", below.write(), pygit2.GIT_FILEMODE_TREE)
     doctored = dataclasses.replace(version, tree=repo[builder.write()].peel(pygit2.Tree))
 
-    paths = [each["path"] for each in json.loads(api_files.listing(doctored).body)["files"]]
+    document = json.loads(api_files.listing(doctored).body)
+    paths = [each["path"] for each in document["files"]]
     refused = []
-    for name in ("evil.png", ".cad/x.png"):
+    for name in ("evil.png", ".cad/x.png", "C:notes.md"):
         with pytest.raises(ApiError) as caught:
             api_files.file_bytes(doctored, tuple(name.split("/")))
         refused.append(caught.value.status)
 
-    assert "spec.md" in paths and "evil.png" not in paths and ".cad/x.png" not in paths
-    assert refused == [404, 404]
+    assert violations(f"{SERVE}files.schema.json", document) == []
+    assert "spec.md" in paths and "notes/C:notes.md" in paths
+    assert not {"evil.png", ".cad/x.png", "C:notes.md"} & set(paths)
+    assert refused == [404, 404, 404]
     assert api_files.file_bytes(doctored, ("spec.md",)).status == 200
+    assert api_files.file_bytes(doctored, ("notes", "C:notes.md")).body == b"below"
+
+
+def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tree past the entry budget is refused before one entry of the folder that passes it is looked at, and one
+    past the file cap is refused at the first file over it, never after the rest of its folder (PR #1439 r1, P2)."""
+    version = open_saved(KeptBuilds(lamp.project.open()), "0.3.0")
+    visited: list[str] = []
+    visit = api_files._visit  # noqa: SLF001  (the walk's own step, counted)
+
+    def counted(*args: Any) -> None:
+        visited.append(args[2].name)
+        visit(*args)
+
+    monkeypatch.setattr(api_files, "_visit", counted)
+    monkeypatch.setattr(api_files, "_MOST_ENTRIES", len(version.tree) - 1)
+    with pytest.raises(ApiError) as entries:
+        api_files.listing(version)
+    looked_at_entries = len(visited)
+    visited.clear()
+    monkeypatch.setattr(api_files, "_MOST_ENTRIES", 1_000_000)
+    monkeypatch.setattr(api_files, "MOST_FILES", 1)
+    with pytest.raises(ApiError) as files:
+        api_files.listing(version)
+
+    assert (entries.value.status, entries.value.findings[0].code) == (500, "serve.read_failed")
+    assert looked_at_entries == 0
+    assert (files.value.status, files.value.findings[0].code) == (500, "serve.read_failed")
+    assert "1 files" in files.value.findings[0].message
+    assert len(visited) < len(version.tree)
+
+
+def test_the_bom_of_a_report_from_before_steps_is_still_read(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kept build whose ``report/report.json`` holds no ``steps``, as a report of a build before #1424 does, still
+    gives its BOM rows, which its ``report/bom.csv`` renders (PR #1439 r1, P2)."""
+    rows = lamp.ok("/api/bom?version=0.3.0")["rows"]
+    output = api_build.output
+
+    def older(saved: Any, build: Any, role: str) -> bytes:
+        data = output(saved, build, role)
+        if role != "report/report.json":
+            return data
+        document = json.loads(data)
+        del document["steps"]
+        return json.dumps(document).encode()
+
+    monkeypatch.setattr(api_build, "output", older)
+    reply = api_build.bom(open_saved(KeptBuilds(lamp.project.open()), "0.3.0"))
+
+    assert reply.status == 200
+    assert rows and json.loads(reply.body)["rows"] == rows
 
 
 def test_the_flow_route_names_the_current_stage_and_the_conditions_out_of_it(lamp: Lamp) -> None:
