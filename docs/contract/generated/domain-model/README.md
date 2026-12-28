@@ -356,6 +356,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/location`](store/location.md) |
 | [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
+| [`store/okh`](store/okh.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |
 | [`store/part-cache-entry`](store/part-cache-entry.md) |
 | [`store/part-cache-process`](store/part-cache-process.md) |

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/okh.schema.json",
+  "title": "OkhManifest",
+  "description": "Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. name, version and release_date are always known, and every other field is present only when the release manifest or the project's [project] table holds its value. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "okhv",
+    "name",
+    "version",
+    "release_date"
+  ],
+  "properties": {
+    "okhv": {
+      "description": "The OKH specification version the file follows",
+      "const": "2.4"
+    },
+    "name": {
+      "description": "The product's title, else the project's folder name, else project",
+      "$ref": "#/$defs/OkhText"
+    },
+    "version": {
+      "description": "The release's version, as the version manifest names it",
+      "$ref": "manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "release_date": {
+      "description": "The date of the user's approval, YYYY-MM-DD in UTC. It is no OKH field, and a rerun of release.compose on a later day keeps it",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "licensor": {
+      "description": "Who licenses the design: [project] licensor",
+      "$ref": "#/$defs/OkhText"
+    },
+    "organization": {
+      "description": "Who makes the product: [project] maker",
+      "$ref": "#/$defs/OkhText"
+    },
+    "readme": {
+      "description": "The zip entry that introduces the project: index.html, when the release lists it",
+      "$ref": "#/$defs/OkhText"
+    },
+    "bom": {
+      "description": "The zip entry that lists the parts: bom.csv, when the release lists it",
+      "$ref": "#/$defs/OkhText"
+    }
+  },
+  "examples": [
+    {
+      "okhv": "2.4",
+      "name": "Lamp arm",
+      "version": "0.1.0",
+      "release_date": "2026-12-24",
+      "licensor": "Sjors Robroek",
+      "organization": "Example Workshop",
+      "readme": "index.html",
+      "bom": "bom.csv"
+    }
+  ],
+  "$defs": {
+    "OkhText": {
+      "description": "One line of text of at most 400 characters, with no control character, so it is a TOML basic string as it stands",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    }
+  }
+}

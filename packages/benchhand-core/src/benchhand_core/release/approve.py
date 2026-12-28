@@ -17,7 +17,8 @@ recomputed (:func:`~benchhand_core.release.view.prepare`):
   blocks the release.
 
 Then approve writes ``approval.json`` and the ``manifest.json`` it derives from it and the build, both RFC 8785
-bytes, into one commit whose parent is the build commit: B1, then ``<P>/release-pending/<semver>`` is created, or
+bytes, and the ``okh.toml`` that :func:`~benchhand_core.release.okh.okh_bytes` derives from that manifest and the
+version's ``[project]`` table, into one commit whose parent is the build commit: B1, then ``<P>/release-pending/<semver>`` is created, or
 moved by matching update from an earlier pending approval, then B2. The pause point ``release.recorded``, after the
 commit and before the ref, serves the kill test of the release kill table's first row (bead bhn-hdcaj.6). ``manifest.json`` lists each waiver with its
 (check, subject) and reason, and each release result with its reading, ``pass`` or ``waived``, so a waived unknown
@@ -59,8 +60,9 @@ from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import RefMovedError, RefSyncError, create_ref, update_ref
 from benchhand_core.project.store import Store
 from benchhand_core.record.finding import error
+from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
 from benchhand_core.release.pending import pending_ref, release_tag
-from benchhand_core.release.view import Prepared, prepare
+from benchhand_core.release.view import RECORD_UNREADABLE, Prepared, prepare
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -302,7 +304,11 @@ def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approve
     waivers = [waived[key] for key in sorted(waived)]
     stored, manifest = _records(prepared, approval, waivers, _now())
     manifest_bytes = _bytes(manifest)
-    files = {APPROVAL_FILE: _bytes(stored), MANIFEST_FILE: manifest_bytes}
+    try:
+        okh = okh_bytes(manifest, project_settings(prepared.pinned.tree))
+    except ValueError as unreadable:
+        raise _refuse(RECORD_UNREADABLE, f"{view.version}: {unreadable}", view.version) from None
+    files = {APPROVAL_FILE: _bytes(stored), MANIFEST_FILE: manifest_bytes, OKH_FILE: okh}
     commit, written = _commit(store.repo, files, prepared.pinned.build.commit, view.version)
     pause("release.recorded")  # the records are written and no ref names them: the kill table's first row
     name = pending_ref(opened.project_id, view.version)

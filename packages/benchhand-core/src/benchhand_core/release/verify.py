@@ -35,13 +35,15 @@ row, in this order, and its findings:
   with its entries must make a gate view whose digest is the approval's ``view_sha256``, and each check's reading
   and the approval's ``drift_accepted`` must be what those checks give, and its waivers must be one for each
   waivable pair of that view, none of whose pairs fails, as approval requires
-  (:func:`~benchhand_core.release.approve.waivers_refused`). Else ``zip.manifest_mismatch``. The view is held to
+  (:func:`~benchhand_core.release.approve.waivers_refused`). Else ``zip.manifest_mismatch``. Its ``okh.toml`` must be
+  the bytes :func:`~benchhand_core.release.okh.okh_bytes` derives from that manifest and the version's ``[project]``
+  table, else ``zip.okh_mismatch``. The view is held to
   the approval's digest, not judged again from the build. With no zip there, ``zip.absent`` (info) and the check is
   ``not_assessed``; an ``exports/`` that is a link or can't be read is ``zip.exports_unread``. It passes only with
   the release tag bound and the version's manifest and kept build read, else it is ``not_assessed`` with no error.
 - **entries.** Each entry the approval plans must be in the kept build or the version's tree with its sha256 and
-  size (:func:`~benchhand_core.release.compose.payload_bytes`), and the issued zip must hold exactly those entries
-  and ``manifest.json``, each inflating to its sha256 and size. Else ``zip.entry_mismatch``. It passes only with
+  size (:func:`~benchhand_core.release.compose.payload_bytes`), and the issued zip must hold exactly those entries,
+  ``manifest.json`` and ``okh.toml``, each inflating to its sha256 and size. Else ``zip.entry_mismatch``. It passes only with
   both read: with no issued zip to read, or one that isn't its ``zip_sha256``, it is ``not_assessed``. Reading a
   zip inflates; nothing is deflated [K-5].
 - **recompose**, only when asked: the zip is composed again from the kept build, the version's tree and the issued
@@ -112,6 +114,7 @@ from benchhand_core.release.approve import drift_reading, release_reading, waive
 from benchhand_core.release.archive import EXPORTS, write_zip
 from benchhand_core.release.checks import sort_pairs
 from benchhand_core.release.compose import payload_bytes
+from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
 from benchhand_core.release.pending import release_tag
 from benchhand_core.release.tag import held_message
 from benchhand_core.release.view import reuse_unbound, view_digest
@@ -129,6 +132,7 @@ ENCODER_DIFFERS = "zip.encoder_differs"
 ENTRY_MISMATCH = "zip.entry_mismatch"
 EXPORTS_UNREAD = "zip.exports_unread"
 MANIFEST_MISMATCH = "zip.manifest_mismatch"
+OKH_MISMATCH = "zip.okh_mismatch"
 RECOMPOSE_DIFFERS = "zip.recompose_differs"
 
 MANIFEST_FILE = "manifest.json"
@@ -241,6 +245,7 @@ class _Archive:
     mismatched: tuple[str, ...] = ()
     entries_read: bool = False
     manifest_bytes: bytes | None = None
+    okh_bytes: bytes | None = None
     layout: tuple[object, ...] | None = None
 
 
@@ -627,9 +632,10 @@ def _member_matches(archive: zipfile.ZipFile, entry: PayloadEntry) -> bool:
     return read == entry.size and digest.hexdigest() == entry.sha256
 
 
-def _manifest_member(archive: zipfile.ZipFile) -> bytes | None:
+def _member(archive: zipfile.ZipFile, name: str) -> bytes | None:
+    """The bytes of the zip's member ``name``, None when it is absent, unreadable or past the cap."""
     try:
-        info_ = archive.getinfo(MANIFEST_FILE)
+        info_ = archive.getinfo(name)
         if info_.file_size > _MANIFEST_CAP:
             return None
         with archive.open(info_) as member:
@@ -643,19 +649,51 @@ def _read_zip(release: _Release, archive: zipfile.ZipFile, file: IO[bytes]) -> _
     payload = release.payload
     counted = Counter(each.filename for each in archive.infolist())
     names = set(counted)
-    expected = {entry.path for entry in payload} | {MANIFEST_FILE}
+    expected = {entry.path for entry in payload} | {MANIFEST_FILE, OKH_FILE}
     mismatched = {name for name, count in counted.items() if count > 1} | (names ^ expected)
     mismatched |= {
         entry.path for entry in payload if entry.path in names and not _member_matches(archive, entry)
     }
-    data = _manifest_member(archive)
+    data = _member(archive, MANIFEST_FILE)
     why = "it can't be read" if data is None else _underived(release, data)
     found: tuple[Finding, ...] = ()
     if why is not None:
         message = f"the {MANIFEST_FILE} of the issued zip of {release.tag.version} isn't what its approval derives: {why}"
         found = (error(MANIFEST_MISMATCH, release.zip_path, message[:4000], subject=release.tag.version),)
+    okh = _member(archive, OKH_FILE)
+    if why is None and data is not None:
+        found += _okh_findings(release, data, okh)
     kept = data if why is None else None
-    return _Archive(True, found, True, tuple(sorted(mismatched)), True, kept, _layout(file, archive))
+    return _Archive(
+        True,
+        found,
+        True,
+        tuple(sorted(mismatched)),
+        True,
+        kept,
+        okh if not found else None,
+        _layout(file, archive),
+    )
+
+
+def _okh_findings(release: _Release, manifest_data: bytes, okh: bytes | None) -> tuple[Finding, ...]:
+    """``zip.okh_mismatch`` unless the issued ``okh.toml`` bytes ``okh`` are what the issued ``manifest.json`` bytes
+    ``manifest_data``, already derived from the approval, and the version's ``[project]`` table give."""
+    try:
+        derived = okh_bytes(
+            ReleaseManifest.model_validate_json(manifest_data), project_settings(_folder_tree(release))
+        )
+    except (ValueError, KeyError):
+        derived = None
+    if derived is not None and derived == okh:
+        return ()
+    why = (
+        "it can't be read"
+        if okh is None
+        else "it isn't the file its manifest.json and the version's [project] table derive"
+    )
+    message = f"the {OKH_FILE} of the issued zip of {release.tag.version}: {why}"
+    return (error(OKH_MISMATCH, release.zip_path, message[:4000], subject=release.tag.version),)
 
 
 def _layout(file: IO[bytes], archive: zipfile.ZipFile) -> tuple[object, ...] | None:
@@ -810,12 +848,15 @@ def _entries_check(release: _Release, archive: _Archive, report: _Report) -> boo
 
 def _recompose(release: _Release, archive: _Archive) -> tuple[list[Finding], str | None]:
     """The zip composed again, as ``release.compose`` writes it, against the issued one."""
-    manifest_bytes, version = archive.manifest_bytes, release.tag.version
+    manifest_bytes, okh, version = archive.manifest_bytes, archive.okh_bytes, release.tag.version
     tree = _folder_tree(release)
     loaders = [(entry.path, functools.partial(_loaded, release, tree, entry)) for entry in release.payload]
     with tempfile.TemporaryFile() as out:
         try:
-            write_zip(out, [*loaders, (MANIFEST_FILE, lambda: manifest_bytes or b"")])
+            write_zip(
+                out,
+                [*loaders, (MANIFEST_FILE, lambda: manifest_bytes or b""), (OKH_FILE, lambda: okh or b"")],
+            )
         except _Mismatch as mismatch:
             message = f"the entry {mismatch} of {version}'s release changed while it was composed again"
             return [error(ENTRY_MISMATCH, ".", message, subject=str(mismatch)[:400])], None
@@ -850,7 +891,13 @@ def _release_rows(release: _Release, exports: _Exports, recompose: bool, report:
     entries_ok = _entries_check(release, archive, report)
     recomposed = None
     if recompose:
-        ready = whole and entries_ok and archive.manifest_bytes is not None and not archive.mismatched
+        ready = (
+            whole
+            and entries_ok
+            and archive.manifest_bytes is not None
+            and archive.okh_bytes is not None
+            and not archive.mismatched
+        )
         found, recomposed = _recompose(release, archive) if ready else ([], None)
         report.add("recompose", found, assessed=ready)
     zip_ = release.message.zip

@@ -151,7 +151,7 @@ def test_the_recipient_extracts_the_lamp_s_zip_to_a_path_with_spaces_and_finds_e
     lamp: tuple[World, str], tmp_path: Path
 ) -> None:
     """The §10 recipient test, the part a test can do: extracted with no benchhand, MCP or kernel, under a path with
-    spaces, the zip holds exactly the manifest's entries and ``manifest.json``, each with its sha256 and size, the
+    spaces, the zip holds exactly the manifest's entries, ``manifest.json`` and ``okh.toml``, each with its sha256 and size, the
     report, PDF and viewer open as files, and every link of each page names a file of the zip, never the network."""
     project, version = lamp
     stored = approved(project, version)
@@ -166,7 +166,7 @@ def test_the_recipient_extracts_the_lamp_s_zip_to_a_path_with_spaces_and_finds_e
     assert hashlib.sha256(manifest_bytes).hexdigest() == stored.manifest_sha256
     manifest = ReleaseManifest.model_validate_json(manifest_bytes)
     files = {str(path.relative_to(recipient)) for path in recipient.rglob("*") if path.is_file()}
-    assert files == {entry.path for entry in manifest.entries} | {"manifest.json"}
+    assert files == {entry.path for entry in manifest.entries} | {"manifest.json", "okh.toml"}
     for entry in manifest.entries:
         held = (recipient / entry.path).read_bytes()
         assert (hashlib.sha256(held).hexdigest(), len(held)) == (entry.sha256, entry.size), entry.path

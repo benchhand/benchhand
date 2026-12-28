@@ -150,3 +150,9 @@ path = "packages/benchhand-core/tests/release/test_mates_with.py"
 disposition = "port"
 bead = "M4.23"
 reason = "new v8 test module: the lamp release manifest lists the interface between its existing part and a product part, a project with no existing part has an empty mates_with, and an added interface is a new entry in the next release and its view (M4.23, bhn-hdcaj.23)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release_okh.py"
+disposition = "port"
+bead = "M6.6b"
+reason = "new v8 test module: the okh.toml of a waived lamp release validates against the store/okh contract with no HUMAN-OWNED string, a blank maker leaves organization out, its release_date is the approval's date after a later day's compose and the bytes stored with the approval are the zip's, and a pending okh.toml its manifest doesn't derive isn't composed (M6.6b, bhn-bn3w.9.19; the port of test_release.py:672-702)"

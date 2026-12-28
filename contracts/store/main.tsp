@@ -17,6 +17,7 @@ import "./live-job-pin.tsp";
 import "./location.tsp";
 import "./machine-snapshot.tsp";
 import "./manifest.tsp";
+import "./okh.tsp";
 import "./one-path-plan.tsp";
 import "./part-cache-entry.tsp";
 import "./part-cache-process.tsp";
