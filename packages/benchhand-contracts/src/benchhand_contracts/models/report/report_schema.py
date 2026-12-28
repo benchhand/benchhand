@@ -3,14 +3,136 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
-from pydantic import ConfigDict, Field, StringConstraints
-from benchhand_contracts.base import ContractModel
 from enum import Enum
+from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
+from benchhand_contracts.base import ContractModel
+from ..provider import protocol_schema
+from ..record import common_schema
 from ..project import assembly_schema, part_schema, shared_schema
 from ..process import check_result_schema, fdm_schema
-from ..record import common_schema
 from ..solver import analysis_schema
+
+
+class ReportReleaseNeed(Enum):
+    """
+    no waiver needed: pass or not_applicable. waiver required: warn or unknown, which a release waives by its check and subject. no waiver clears it: fail
+    """
+
+    no_waiver_needed = "no waiver needed"
+    waiver_required = "waiver required"
+    no_waiver_clears_it = "no waiver clears it"
+
+
+class ReportSheetFlat(ContractModel):
+    """
+    A verified flat pattern: what flatmat measured and the bend table it was unfolded with, as cut/<PN>.bends.json holds it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    thickness_mm: Annotated[float, Field(gt=0.0)]
+    """
+    The sheet thickness flatmat measured, in mm
+    """
+    flat_size_mm: protocol_schema.CadAppUnfoldFlatSize
+    """
+    The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf
+    """
+    flat_area_mm2: Annotated[float, Field(gt=0.0)]
+    """
+    The flat pattern's area with its holes taken out, in mm²
+    """
+    bends: list[protocol_schema.CadAppUnfoldBend]
+    """
+    The bend table, one row per bend in flatmat's order
+    """
+
+
+class Convention(Enum):
+    """
+    ansi or din for a row, din6935 for DIN 6935
+    """
+
+    ansi = "ansi"
+    din = "din"
+    din6935 = "din6935"
+
+
+class ReportSheetK(ContractModel):
+    """
+    The K a part's bends were developed with, as sheet.k_factor judged it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    k: Annotated[str, Field(min_length=1)]
+    """
+    The K: one figure, a range, or DIN 6935
+    """
+    row: Annotated[str, Field(min_length=1)]
+    """
+    The press brake's bend-table row the K came from, or why no row matched
+    """
+    convention: Convention
+    """
+    ansi or din for a row, din6935 for DIN 6935
+    """
+    source: Annotated[str, Field(min_length=1)]
+    """
+    Where the K came from: the row's source kind, reference and date, or DIN 6935
+    """
+
+
+class OrderItem(RootModel[int]):
+    root: Annotated[int, Field(ge=-2147483648, le=2147483647)]
+
+
+class UncheckedItem(RootModel[int]):
+    root: Annotated[int, Field(ge=-2147483648, le=2147483647)]
+
+
+class ReportSheetOrder(ContractModel):
+    """
+    The bend order flatmat found: a proposal, never a pass, because its model leaves things out (design-v8.7 §6 Bend sequence)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    order: list[OrderItem]
+    """
+    The bends by id, in the order proposed
+    """
+    steps: list[protocol_schema.CadAppUnfoldBendStep]
+    unchecked: list[UncheckedItem]
+    """
+    The bends flatmat set aside, such as hems and joggles, which the order doesn't cover
+    """
+    nodes: Annotated[int, Field(ge=0, le=2147483647)]
+    """
+    The nodes the search took
+    """
+    leaves_out: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    min_length=1,
+                    pattern=r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]",
+                ),
+            ]
+        ],
+        Field(min_length=1),
+    ]
+    """
+    What flatmat's model of the press brake leaves out
+    """
 
 
 class ReportIdentity(ContractModel):
@@ -168,6 +290,19 @@ class ReportFieldImage(ContractModel):
     """
 
 
+class ReportSheetCheck(ContractModel):
+    """
+    One matched sheet result and what a release needs of it (design-v8.7 §§5 Release, 10; O11, C-53). The report says only that a waiver is required: the waiver and its reason are in the release's manifest.json alone, so the report is the same whatever the approval
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    result: check_result_schema.CheckResult
+    release: ReportReleaseNeed
+
+
 class ReportSweep(ContractModel):
     """
     The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
@@ -292,6 +427,37 @@ class ReportStep(ContractModel):
     """
 
 
+class ReportSheetPart(ContractModel):
+    """
+    One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    checks: list[ReportSheetCheck]
+    """
+    Each matched sheet.* result of the part, in the plugin's check order: sheet.unfold, sheet.k_factor, sheet.min_flange, sheet.hole_to_bend, sheet.bend_relief, sheet.bend_sequence, sheet.other_rules
+    """
+    flat: ReportSheetFlat | None = None
+    """
+    The flat pattern of a sheet.unfold pass, as cut/<PN>.dxf and cut/<PN>.bends.json hold it; absent when the unfold isn't a pass
+    """
+    k: ReportSheetK | None = None
+    """
+    The K the bends were developed with; absent when sheet.k_factor judged none, as for a part with no bends or an unfold that isn't a pass
+    """
+    order: ReportSheetOrder | None = None
+    """
+    The bend order flatmat proposes, which is never a pass of sheet.bend_sequence; absent when it proposes none
+    """
+
+
 class ReportAnalysisCase(ContractModel):
     """
     One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
@@ -383,4 +549,8 @@ class BuildReport(ContractModel):
     document: check_result_schema.CheckResult | None = None
     """
     The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts
+    """
+    sheet: list[ReportSheetPart]
+    """
+    The sheet section (design-v8.7 §§6 Sheet metal, 10; M4.16): one entry per made part of the sheet process, in part-number order. It is empty when no made part is sheet
     """

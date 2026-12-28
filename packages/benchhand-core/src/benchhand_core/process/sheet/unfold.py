@@ -51,6 +51,7 @@ __all__ = [
     "hinted_tools",
     "judged",
     "k_choice",
+    "k_source",
     "probe_request",
     "read",
     "request",
@@ -139,6 +140,14 @@ class KChoice:
 
     row: SheetBend | None
     why: str
+
+
+def k_source(choice: KChoice | None) -> tuple[str, str]:
+    """The convention and the source of the K the unfold used."""
+    if choice is None or choice.row is None:
+        return "din6935", "DIN 6935, generic"
+    source = choice.row.source
+    return choice.row.convention.value, f"{source.kind.value}: {source.ref}, {source.date}"
 
 
 def read(measured: PartMeasurements, key: str) -> Unfold | None:

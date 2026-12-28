@@ -70,6 +70,7 @@
             }
           ],
           "infill": [],
+          "sheet": [],
           "steps": [
             {
               "id": "heat_set_base_bushing",
@@ -175,6 +176,7 @@
               }
             ],
             "infill": [],
+            "sheet": [],
             "steps": [
               {
                 "id": "heat_set_base_bushing",
@@ -280,6 +282,7 @@
               }
             ],
             "infill": [],
+            "sheet": [],
             "steps": [
               {
                 "id": "heat_set_base_bushing",
@@ -386,6 +389,7 @@
               }
             ],
             "infill": [],
+            "sheet": [],
             "steps": [
               {
                 "id": "heat_set_base_bushing",
@@ -419,6 +423,208 @@
                 }
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/report/report.schema.json#/$defs/ReportSheetPart",
+      "valid": [
+        {
+          "part": "BRK-0001",
+          "checks": [
+            {
+              "result": {
+                "milestone": "build",
+                "check": "sheet.bend_sequence",
+                "subject": "BRK-0001",
+                "status": "unknown",
+                "reason": "bend.sequence_unproven",
+                "message": "flatmat proposes the bend order 1, 2 (2 nodes); a proposal proves nothing"
+              },
+              "release": "waiver required"
+            }
+          ],
+          "k": {
+            "k": "K 0.42",
+            "row": "the row for dc01, 2 mm, straight-88 and v12: coupon three 90° coupons, 2026-12-20",
+            "convention": "din",
+            "source": "coupon: three 90° coupons, 2026-12-20"
+          },
+          "order": {
+            "order": [
+              1,
+              2
+            ],
+            "steps": [
+              {
+                "bend": 1,
+                "flip": false,
+                "turned": false
+              },
+              {
+                "bend": 2,
+                "flip": false,
+                "turned": false
+              }
+            ],
+            "unchecked": [],
+            "nodes": 2,
+            "leaves_out": [
+              "springback"
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/part",
+          "instance": {
+            "checks": [
+              {
+                "result": {
+                  "milestone": "build",
+                  "check": "sheet.bend_sequence",
+                  "subject": "BRK-0001",
+                  "status": "unknown",
+                  "reason": "bend.sequence_unproven",
+                  "message": "flatmat proposes the bend order 1, 2 (2 nodes); a proposal proves nothing"
+                },
+                "release": "waiver required"
+              }
+            ],
+            "k": {
+              "k": "K 0.42",
+              "row": "the row for dc01, 2 mm, straight-88 and v12: coupon three 90° coupons, 2026-12-20",
+              "convention": "din",
+              "source": "coupon: three 90° coupons, 2026-12-20"
+            },
+            "order": {
+              "order": [
+                1,
+                2
+              ],
+              "steps": [
+                {
+                  "bend": 1,
+                  "flip": false,
+                  "turned": false
+                },
+                {
+                  "bend": 2,
+                  "flip": false,
+                  "turned": false
+                }
+              ],
+              "unchecked": [],
+              "nodes": 2,
+              "leaves_out": [
+                "springback"
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "part": "BRK-0001",
+            "checks": [
+              {
+                "result": {
+                  "milestone": "build",
+                  "check": "sheet.bend_sequence",
+                  "subject": "BRK-0001",
+                  "status": "unknown",
+                  "reason": "bend.sequence_unproven",
+                  "message": "flatmat proposes the bend order 1, 2 (2 nodes); a proposal proves nothing"
+                },
+                "release": "waiver required"
+              }
+            ],
+            "k": {
+              "k": "K 0.42",
+              "row": "the row for dc01, 2 mm, straight-88 and v12: coupon three 90° coupons, 2026-12-20",
+              "convention": "din",
+              "source": "coupon: three 90° coupons, 2026-12-20"
+            },
+            "order": {
+              "order": [
+                1,
+                2
+              ],
+              "steps": [
+                {
+                  "bend": 1,
+                  "flip": false,
+                  "turned": false
+                },
+                {
+                  "bend": 2,
+                  "flip": false,
+                  "turned": false
+                }
+              ],
+              "unchecked": [],
+              "nodes": 2,
+              "leaves_out": [
+                "springback"
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/part",
+          "instance": {
+            "part": 12345,
+            "checks": [
+              {
+                "result": {
+                  "milestone": "build",
+                  "check": "sheet.bend_sequence",
+                  "subject": "BRK-0001",
+                  "status": "unknown",
+                  "reason": "bend.sequence_unproven",
+                  "message": "flatmat proposes the bend order 1, 2 (2 nodes); a proposal proves nothing"
+                },
+                "release": "waiver required"
+              }
+            ],
+            "k": {
+              "k": "K 0.42",
+              "row": "the row for dc01, 2 mm, straight-88 and v12: coupon three 90° coupons, 2026-12-20",
+              "convention": "din",
+              "source": "coupon: three 90° coupons, 2026-12-20"
+            },
+            "order": {
+              "order": [
+                1,
+                2
+              ],
+              "steps": [
+                {
+                  "bend": 1,
+                  "flip": false,
+                  "turned": false
+                },
+                {
+                  "bend": 2,
+                  "flip": false,
+                  "turned": false
+                }
+              ],
+              "unchecked": [],
+              "nodes": 2,
+              "leaves_out": [
+                "springback"
+              ]
+            }
           }
         }
       ]

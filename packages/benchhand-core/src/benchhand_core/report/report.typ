@@ -152,6 +152,60 @@ runs at either end of a range.
   }
 }
 
+== Sheet parts
+
+#let mm(v) = if v == none { "undefined" } else { str(v) }
+
+#if report.sheet.len() == 0 [
+  #block[None: no made part is sheet metal.] <sheet-none>
+] else {
+  for p in report.sheet {
+    heading(level: 3, p.part)
+    if "flat" in p {
+      let f = p.flat
+      let size = str(f.flat_size_mm.x) + " x " + str(f.flat_size_mm.y) + " mm"
+      let files = "cut/" + p.part + ".dxf and cut/" + p.part + ".bends.json"
+      [#block[Flat pattern: #size, #str(f.flat_area_mm2) mm², from #str(f.thickness_mm) mm sheet, as #files hold it.] <sheet-flat>]
+      [#figure(
+        table(
+          columns: 8,
+          [Bend], [Kind], [Direction], [Angle (deg)], [Inner radius (mm)], [K], [Allowance (mm)], [Deduction (mm)],
+          ..f
+            .bends
+            .map(b => (
+              str(b.at("id", default: "")),
+              b.kind,
+              b.direction,
+              str(b.angle),
+              str(b.innerRadius),
+              str(b.kFactor),
+              str(b.bendAllowance),
+              mm(b.bendDeduction),
+            ))
+            .flatten(),
+        ),
+        caption: [The bend table of #p.part, as #("cut/" + p.part + ".bends.json") holds it],
+      ) <sheet-bends>]
+    } else [
+      #block[Flat pattern: none, because sheet.unfold is not a pass.] <sheet-flat>
+    ]
+    if "k" in p [
+      #block[K: #p.k.k, convention #p.k.convention, source #p.k.source. Row: #p.k.row.] <sheet-k>
+    ]
+    if "order" in p {
+      let o = p.order
+      let order = o.order.map(str).join(", ")
+      let unchecked = if o.unchecked.len() == 0 { "none" } else { o.unchecked.map(str).join(", ") }
+      [#block[Proposed bend order: #order (#str(o.nodes) nodes), bends left unchecked: #unchecked. It is a proposal, never a pass: the model flatmat searches with leaves out #o.leaves_out.join(", ").] <sheet-order>]
+    }
+    for c in p.checks {
+      let r = c.result
+      let reason = if "reason" in r { " (" + r.reason + ")" } else { "" }
+      [#block[Check #r.check: #r.status#reason. #r.message Release: #c.release.] <sheet-check>]
+    }
+  }
+}
+
 == Motion sweeps
 
 #if report.sweeps.len() == 0 [
