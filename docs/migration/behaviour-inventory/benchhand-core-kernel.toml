@@ -138,3 +138,9 @@ path = "packages/benchhand-core/tests/release/test_version_verify_release.py"
 disposition = "port"
 bead = "M4.7"
 reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: version.verify of a released lamp, a tampered manifest, machine snapshot and output each caught, a release tag on a foreign build, a zip that isn't its zip_sha256, no deflate on a plain verify, recompose equal and encoder_differs, the untagged older zip, and reused part keys recomputed after eviction and a prune (M4.7, bhn-hdcaj.7)"
+
+[[module]]
+path = "packages/benchhand-core/tests/preview/test_serve_api.py"
+disposition = "port"
+bead = "M6.1"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: the serve read API, one body per route of contracts/serve, read-only, answering while the project lock is held, with requirements following the release check list (M6.1a, bhn-bn3w.9.1)"
