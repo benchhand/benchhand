@@ -12,6 +12,7 @@ from types import MappingProxyType
 from benchhand_core.machines.library import library_dir
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.tools.version_delete import version_delete_body
 from benchhand_core.tools.version_parts import version_parts_body
 from benchhand_core.tools.version_seal import version_seal_body
 from benchhand_core.tools.version_store import (
@@ -55,8 +56,13 @@ _version_restore = built_factory(version_restore_body)
 """``version.restore``, a saved version restored over a write plan (design-v8.7 §5; bead bhn-gp6tx.12)."""
 
 
+_version_delete = built_factory(version_delete_body)
+"""``version.delete``, a saved version deleted, leaving its tombstone (design-v8.7 §5 Delete; bead bhn-dvcjf.3)."""
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
+        "version.delete": _version_delete,
         "version.diff": _version_diff,
         "version.list": _version_list,
         "version.parts": _version_parts,

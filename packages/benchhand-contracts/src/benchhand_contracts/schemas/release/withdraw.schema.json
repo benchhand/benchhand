@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/release/withdraw.schema.json",
+  "title": "benchhand release.withdraw arguments, provisional",
+  "description": "Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it. The payload is ReleaseWithdrawPayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0"
+    }
+  ],
+  "$defs": {
+    "ReleaseWithdrawPayload": {
+      "description": "What release.withdraw returns: the version, the pending ref it deleted and the commit that ref named",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "pending_ref",
+        "pending_commit"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "pending_ref": {
+          "description": "refs/benchhand/<project-id>/release-pending/<semver>",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "pending_commit": {
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        }
+      },
+      "examples": [
+        {
+          "version": "0.1.0",
+          "pending_ref": "refs/benchhand/01JH0000000000000000000001/release-pending/0.1.0",
+          "pending_commit": "4444444444444444444444444444444444444444"
+        }
+      ]
+    }
+  }
+}

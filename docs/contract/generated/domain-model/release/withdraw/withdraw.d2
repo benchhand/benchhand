@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"release_withdraw": {
+  class: document
+  label: "withdraw  «document»"
+  shape: sql_table
+  "version": "string" { constraint: "req" }
+}
+"release_withdraw__ReleaseWithdrawPayload": {
+  class: owned
+  label: "ReleaseWithdrawPayload  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "pending_ref": "string" { constraint: "req" }
+  "pending_commit": "CommitId" { constraint: "req" }
+}
+

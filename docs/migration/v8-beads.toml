@@ -319,6 +319,7 @@ title = "GC ownership (§9)"
 [[bead]]
 id = "M5.3"
 title = "Delete, tombstones and `release.withdraw`"
+ledger = "bhn-dvcjf.3"
 
 [[bead]]
 id = "M5.4"

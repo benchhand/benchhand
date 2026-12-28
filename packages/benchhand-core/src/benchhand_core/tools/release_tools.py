@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The ``release.prepare``, ``release.approve`` and ``release.compose`` tool bodies (design-v8.7 §5 Release, steps 1
-to 4; beads bhn-hdcaj.5 and bhn-hdcaj.6, M4.5 and M4.6).
+"""The ``release.prepare``, ``release.approve``, ``release.compose`` and ``release.withdraw`` tool bodies (design-v8.7
+§5 Release, steps 1 to 4, and Delete; M4.5, M4.6 and M5.3).
 
 ``release.prepare`` returns the gate view and its digest (:func:`~benchhand_core.release.view.prepare`) and writes
 nothing. ``release.approve`` stores the user's approval with the exact ``manifest.json`` bytes
@@ -12,7 +12,8 @@ nothing. ``release.approve`` stores the user's approval with the exact ``manifes
 step, and an unsigned tag is ``ok`` with the warning ``release.unsigned``. Each runs at any flow stage: no release check reads the stage or a
 flow condition (design-v8.7 §5 Flow graph, O3). A refusal of the release, such as ``release.stale``,
 ``release.blocked`` or ``waiver.on_fail``, is ``refused`` with the next step; a record that can't be read, a busy
-lock or a failed sync is ``error``."""
+lock or a failed sync is ``error``. ``release.withdraw`` deletes a pending release
+(:func:`~benchhand_core.release.withdraw.withdraw`); each refusal, such as nothing pending, is ``error``."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
 from benchhand_contracts.models.release.compose_schema import ReleaseComposeArguments
 from benchhand_contracts.models.release.prepare_schema import ReleasePrepareArguments
+from benchhand_contracts.models.release.withdraw_schema import ReleaseWithdrawArguments
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
@@ -32,9 +34,16 @@ from benchhand_core.record.finding import error
 from benchhand_core.release.approve import Approval, Approved, approve
 from benchhand_core.release.compose import EXPORTS_UNUSABLE, SIGN_FAILED, Composed, compose
 from benchhand_core.release.view import RECORD_UNREADABLE, Prepared, prepare
+from benchhand_core.release.withdraw import Withdrawn, withdraw
 from benchhand_core.tools.write_replay import bound_project, stale_binding
 
-__all__ = ["NO_PROJECT", "release_approve_body", "release_compose_body", "release_prepare_body"]
+__all__ = [
+    "NO_PROJECT",
+    "release_approve_body",
+    "release_compose_body",
+    "release_prepare_body",
+    "release_withdraw_body",
+]
 
 NO_PROJECT = "release.no_project"
 _NO_PROJECT = "the call names no open project, so there is no version to release"
@@ -69,7 +78,7 @@ def _failed(findings: Sequence[Finding], tool: str) -> Envelope:
     if any(finding.code == SIGN_FAILED for finding in findings):
         action = EnvelopeNextAction(tool="release.compose", reason=_COMPOSE_AGAIN, needs_user=True)
         return build(ResultParts(status=EnvelopeStatus.error, findings=list(findings), next_actions=[action]))
-    if any(finding.code in _ERRORS for finding in findings):
+    if tool == "release.withdraw" or any(finding.code in _ERRORS for finding in findings):
         return build(ResultParts(status=EnvelopeStatus.error, findings=list(findings)))
     action = EnvelopeNextAction(tool="release.prepare", reason=_PREPARE_AGAIN, needs_user=True)
     reason = {
@@ -175,5 +184,32 @@ def release_compose_body(session: ProjectSession | None = None) -> ToolBody:
         if isinstance(composed, Finding):
             return _failed([composed], "release.compose")
         return _ok(_composed(composed), composed.findings)
+
+    return body
+
+
+def _withdrawn(withdrawn: Withdrawn) -> dict[str, Any]:
+    return {
+        "version": withdrawn.version,
+        "pending_ref": withdrawn.pending_ref,
+        "pending_commit": str(withdrawn.pending_commit),
+    }
+
+
+def release_withdraw_body(session: ProjectSession | None = None) -> ToolBody:
+    """The body of ``release.withdraw``; a session's folder that holds another project or worktree than ``session``
+    bound is ``project.stale_open``."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, ReleaseWithdrawArguments):
+            raise TypeError("release.withdraw runs only on its validated arguments")
+        opened = _opened(call, session)
+        if isinstance(opened, Finding):
+            return _failed([opened], "release.withdraw")
+        withdrawn = withdraw(opened, arguments.version)
+        if isinstance(withdrawn, Finding):
+            return _failed([withdrawn], "release.withdraw")
+        return _ok(_withdrawn(withdrawn))
 
     return body

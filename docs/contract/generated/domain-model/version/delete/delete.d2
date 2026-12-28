@@ -1,0 +1,24 @@
+...@../../classes
+direction: right
+
+"version_delete": {
+  class: document
+  label: "delete  «document»"
+  shape: sql_table
+  "version": "string" { constraint: "req" }
+}
+"version_delete__VersionDeletePayload": {
+  class: owned
+  label: "VersionDeletePayload  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "tombstone": "string" { constraint: "req" }
+  "record": "tombstone" { constraint: "req" }
+}
+"stub__store_tombstone": {
+  class: stub
+  label: "tombstone\n(store/tombstone)"
+  link: "../../store/tombstone/tombstone.svg"
+}
+
+"version_delete__VersionDeletePayload"."record" -> "stub__store_tombstone": "record [1]" { class: association }
