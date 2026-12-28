@@ -27,7 +27,10 @@ and the rest isn't published. Any of these errors fails the build, which then ha
 
 :class:`Documents` gives the sha256 and size of each file this build published, the bytes the measurement must find
 at its role. A build that ends with no receipt leaves the files it published where they are: no unlink can tell its
-own file from an edit another writer made in place since, and with no receipt nothing credits them."""
+own file from an edit another writer made in place since, and with no receipt nothing credits them. Once the late
+recheck withdrew a result the report holds, though, :func:`republish_documents` renders both again from the
+corrected results and puts each file this build published in place of its first bytes (bead bhn-vuawl), so a
+failed build's report shows no pass the build withdrew."""
 
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, GUIDE_ROLE, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.field_image import FieldImage
 from benchhand_core.kernel.scene import Built
-from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job
+from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, replace_in_job
 from benchhand_core.record.finding import error
 from benchhand_core.report import JSON_PATH, BuildOutcome, ReportRefusedError, build_report, render_report
 from benchhand_core.report.build import ReportSource
@@ -60,6 +63,7 @@ __all__ = [
     "DocumentInputs",
     "Documents",
     "publish_documents",
+    "republish_documents",
 ]
 
 REPORT_REFUSED = "build.report_refused"
@@ -118,6 +122,28 @@ def publish_documents(job: Job, inputs: DocumentInputs) -> Documents:
             return Documents(published, written, roles)
         published[role] = (hashlib.sha256(data).hexdigest(), len(data))
     return Documents(published, roles=roles)
+
+
+def republish_documents(
+    job: Job, inputs: DocumentInputs, roles: Sequence[str]
+) -> dict[str, tuple[str, int]] | Finding:
+    """Render the viewer and the report of ``inputs`` again and put each file at one of ``roles`` in place of the one
+    this build published there (bead bhn-vuawl): for a build with no receipt whose results changed since, so no
+    file credits a result the build withdrew. The sha256 and size of each file put, by role, or the refusal of the
+    render or of a file, after which the files before it hold the new bytes and the rest the old."""
+    rendered = _rendered(job, inputs)
+    if isinstance(rendered, Finding):
+        return rendered
+    published: dict[str, tuple[str, int]] = {}
+    for role in roles:
+        data = rendered.get(role)
+        if data is None:
+            continue
+        written = replace_in_job(job, role, data)
+        if isinstance(written, Finding):
+            return written
+        published[role] = (hashlib.sha256(data).hexdigest(), len(data))
+    return published
 
 
 def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:

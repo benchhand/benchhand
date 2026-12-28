@@ -92,7 +92,8 @@ bhn-ni4ib.8).
    cut roles, ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``, do; the recheck before the receipt withdraws every result
    any plugin gave for a part whose STEP, manufacturing STEP or features document it found removed or replaced, and
    every other result judged from a file it found so, through the one map of the files each was judged from
-   (``_judged_from``, bead bhn-802iz). A reused part isn't run, so its process checks read
+   (``_judged_from``, bead bhn-802iz), then renders the report again from what is left (bead bhn-vuawl). A reused
+   part isn't run, so its process checks read
    ``check.not_run``, ``fdm.print_readback`` among them; its print files are its entry's, published from it, and
    count as this build's bytes (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
@@ -253,7 +254,12 @@ from benchhand_core.kernel.assemble_stage import (
     assembled,
     assembling_kernel,
 )
-from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
+from benchhand_core.kernel.build_documents import (
+    DocumentInputs,
+    Documents,
+    publish_documents,
+    republish_documents,
+)
 from benchhand_core.kernel.build_lock import Launches, LockSources, environment_of, publish_lock
 from benchhand_core.kernel.build_stage import (
     FEATURES_ROLE,
@@ -538,6 +544,9 @@ class _Rows:
     documents: Documents = field(default_factory=Documents)
     """The viewer's and the report's files this build published, with their sha256 and size, and the error that
     stopped them or a file of them changed since."""
+    document_inputs: DocumentInputs | None = None
+    """What the viewer and the report were rendered from, once the build rendered them: the late recheck renders them
+    again from its corrected results (:func:`_late_documents`)."""
     records: dict[str, bytes] = field(default_factory=dict)
     """The verified build record of each part built or reused, by part number: the FreeCAD document's measured
     solids, once the record names the part's verified STEP."""
@@ -2455,9 +2464,11 @@ def _late_withdrawn(
     ``changed`` names one (PR #1271 delta review, P0), each result judged from a file it found so unknown with
     ``build.output_changed`` and no ``measured`` (:func:`_judged_from`, bead bhn-802iz), ``outputs_present`` as
     ``checked`` gives it again with each planned role found so counted as missing (PR #1406 delta review, P0), and
-    ``checks.json`` rewritten to match, so neither it nor the build's own checks hold a pass from files the build no
-    longer vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill
-    before the rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
+    ``checks.json`` rewritten to match, then the report the build published (bead bhn-vuawl,
+    :func:`_late_documents`), so none of them holds a pass from files the build no longer vouches for. The build has
+    withheld its receipt by then, so no receipt names the first bytes; a kill before the rewrite leaves them, with
+    no receipt. ``build.path_refused`` when a rewrite can't be made, or the refusal of a report that can't be
+    rendered again."""
     results, present = checked
     lost = _late_lost(built, changed)
     found = results
@@ -2475,7 +2486,10 @@ def _late_withdrawn(
     if isinstance(data, Finding):
         return data
     written = replace_in_job(job, CHECKS_FILE, data)
-    return written if isinstance(written, Finding) else found
+    if isinstance(written, Finding):
+        return written
+    rewritten = _late_documents(built, found)
+    return rewritten if isinstance(rewritten, Finding) else found
 
 
 def _late_present(
@@ -2611,6 +2625,30 @@ def _late_result(result: CheckResult, judged: frozenset[str], lost: Sequence[str
     if pn is not None:
         return uncredited_limit(result.subject, f"{pn}: {why}")
     return _withdrawn(result, f"{why}, so nothing judged from it is credited"[:_MESSAGE_MAX])
+
+
+def _late_documents(built: _Rows, results: Sequence[CheckResult]) -> Finding | None:
+    """Render the report and the viewer this build published again from ``results`` once the late recheck withdrew a
+    result they hold (bead bhn-vuawl), and put each file in place of the one published, but those the recheck or the
+    measurement found another writer's: the build has no receipt, so none credits the first bytes. None when nothing
+    they hold changed, or the refusal of the render or of a file's rewrite."""
+    inputs = built.document_inputs
+    if inputs is None or not built.documents.published:
+        return None
+    final = {(each.check, each.subject): each for each in results}
+    checks = [final.get((each.check, each.subject), each) for each in inputs.checks]
+    if checks == list(inputs.checks):
+        return None
+    stopped = built.documents.error
+    foreign = _lost_roles(built) | ({stopped.path} if stopped is not None else set())
+    roles = [role for role in built.documents.published if role not in foreign]
+    rewritten = republish_documents(built.job, replace(inputs, checks=checks), roles)
+    if isinstance(rewritten, Finding):
+        return rewritten
+    built.document_inputs = replace(inputs, checks=checks)
+    published = {**built.documents.published, **rewritten}
+    built.documents = Documents(published, built.documents.error, built.documents.roles)
+    return None
 
 
 def _kept(built: _Rows) -> frozenset[str]:
@@ -2798,6 +2836,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     inputs = DocumentInputs(
         built.scene, built.scene_glb, checks, source, built.infill, _solves(fea), built.field_images
     )
+    built.document_inputs = inputs
     built.documents = publish_documents(built.job, inputs)
 
 

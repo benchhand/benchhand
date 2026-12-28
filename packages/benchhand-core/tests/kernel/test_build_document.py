@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelName,
 )
+from benchhand_contracts.models.report.report_schema import BuildReport
 from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.kernel import build_job
@@ -45,6 +46,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import host_failure
+from benchhand_core.report import INDEX_PATH, JSON_PATH, PDF_PATH, render_report
 from freecad.test_freecad_document_joints import moved_parent, turned
 from project.save_support import World, saved, world
 
@@ -725,6 +727,28 @@ def test_a_document_still_the_published_bytes_after_checks_json_keeps_the_cad_do
     assert not done.failed
     assert document_check(done)["status"] == "pass"
     assert (done.job.folder / "receipt.json").exists()
+
+
+@pytest.mark.parametrize("change", [_removed, _replaced], ids=["removed", "replaced"])
+def test_a_document_lost_after_checks_json_with_a_receipt_due_leaves_no_pass_of_it_in_the_report(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, change: Callable[[Path], None]
+) -> None:
+    """Bead bhn-vuawl: the FCStd is removed or replaced just after ``checks.json``, with a receipt due. The late
+    recheck withdraws the ``cad.document`` pass, and the report the build published before is rendered again from
+    the corrected results: ``report.json`` reads the document unknown with ``build.output_changed``, and its page
+    and its PDF are that report's render, never the first one's pass."""
+    project, version, _ = lamp
+    _after_checks(monkeypatch, change)
+
+    done = built(project, version, FakeFreeCAD())
+
+    assert not (done.job.folder / "receipt.json").exists()
+    files = {role: (done.job.folder / role).read_bytes() for role in (JSON_PATH, INDEX_PATH, PDF_PATH)}
+    report = BuildReport.model_validate_json(files[JSON_PATH])
+    assert report.document is not None
+    assert (report.document.status.value, report.document.reason) == ("unknown", "build.output_changed")
+    rendered = render_report(report)
+    assert {role: rendered[role] == data for role, data in files.items()} == dict.fromkeys(files, True)
 
 
 def test_a_document_changed_after_it_was_published_fails_the_build_and_stays_as_it_is(
