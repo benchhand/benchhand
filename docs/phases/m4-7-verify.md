@@ -19,7 +19,11 @@ Bead bhn-hdcaj.7. Design-v8.7 §3 (Build identity), §5 (Verify, Reproduce, the 
   - `untagged` lists each regular file of `exports/` named `<project>-<tag>-<sha8>.zip` that no release tag names.
 - **`benchhand verify [--version V] [--recompose true]`**: a v8 read-only command for `version.verify` (`cli/read_commands.py`). Its options come from the contract, as for `versions`.
 - **Contract** `version/verify` 0.3.0: `version` takes a semver beside a sealed label; `recompose` is new; the payload gains `version`, `version_commit`, `checks`, `zip` and `untagged`, and `bundles` is optional. The descriptor sets `v8_layout`. The thirteen new codes are in `codes/verify.py`.
-- **Shared helpers:** `release.view.reuse_unbound`, `release.compose.payload_bytes` and `project.version_diff.saved_snapshot`, each the body of a function its module already had. Since review r1, `reuse_unbound` and `build_evidence.unbound_part` first hold the receipt's part rows to its outputs (`unbound_rows`, the attach check), which a release view now applies too; `release.tag.held_message` holds the tag's message to its schema before its model, which `release.pending` reads too; `approve.release_reading` and `drift_reading` are the approval's own readings, named for verify; and `ElsewhereTag` carries the commit it peels to.
+- **Shared helpers:** `release.view.reuse_unbound`, `release.compose.payload_bytes` and `project.version_diff.saved_snapshot`, each the body of a function its module already had. Since review r1:
+  - `reuse_unbound` and `build_evidence.unbound_part` first hold the receipt's part rows to its outputs (`unbound_rows`, the attach check), which a release view now applies too.
+  - `release.tag.held_message` holds the tag's message to its schema before its model, which `release.pending` reads too.
+  - `approve.release_reading` and `drift_reading` are the approval's own readings, named for verify.
+  - `ElsewhereTag` carries the commit it peels to.
 
 ## Acceptance
 
