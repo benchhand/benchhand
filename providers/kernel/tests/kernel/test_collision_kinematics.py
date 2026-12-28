@@ -194,6 +194,16 @@ def test_at_nominal_plus_30_degrees_the_hinge_plate_s_corner_lies_where_a_rotati
     assert placed["fixed"] == composed["fixed"]
 
 
+def test_at_nominal_plus_30_degrees_pinocchio_puts_the_hinge_plate_s_corner_where_the_viewer_s_slider_does() -> (
+    None
+):
+    """The point the viewer's joint playback puts the corner at for j-001 at 30 deg (design-v8.8 M6.3b;
+    packages/benchhand-core/tests/viewer/test_viewer.py, ``CORNER_AT``): (100 - 2.5 sqrt 3, 87.5, 40) mm."""
+    placed = _kinematics("hinge-sweep").placements({"j-001": 30.0})
+
+    assert math.dist(_apply(placed["moving"], (15.0, 40.0, 0.0)), (95.66987298107781, 87.5, 40.0)) <= 1e-9
+
+
 @dataclass(frozen=True)
 class _Swept:
     """A fixture's j-001 re-authored at ``origin`` and ``axis``, in the parent's frame, with ``nominal``, and moved to
