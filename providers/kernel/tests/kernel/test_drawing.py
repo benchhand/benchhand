@@ -1155,7 +1155,7 @@ def test_a_title_value_that_differs_from_the_request_is_missing(sheet: Sheet) ->
             ),
             (
                 "drawing.unsupported",
-                "coordinate_frame: the sheet draws the principal view with the model's +z up",
+                "coordinate_frame origin at: the sheet places the origin at an intersection of datums or features only",
             ),
         ),
         (

@@ -56,6 +56,7 @@ from benchhand_kernel.drawing.findings import (
     refused,
 )
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit
+from benchhand_kernel.drawing.frame import frame_names, resolve_frame
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import (
@@ -68,7 +69,7 @@ from benchhand_kernel.drawing.layout import (
     place,
 )
 from benchhand_kernel.drawing.marks import AREA_MARGIN, texture_corner, texture_symbol
-from benchhand_kernel.drawing.plan import View, ViewPlan, plan_views
+from benchhand_kernel.drawing.plan import Seen, View, ViewPlan, plan_views
 from benchhand_kernel.drawing.primitives import (
     Circle,
     Polygon,
@@ -78,8 +79,8 @@ from benchhand_kernel.drawing.primitives import (
     line,
     text_at,
 )
-from benchhand_kernel.drawing.resolve import resolve_features
-from benchhand_kernel.drawing.resolved import Feature, dot
+from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features
+from benchhand_kernel.drawing.resolved import Feature, Frame, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
@@ -249,9 +250,12 @@ def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[
         svg_budget(drawn.values())
     principal = drawn[plans[0].id]
     placed = {principal.plan.id: principal}
-    for plan in plans[1:]:
+    for plan in [p for p in plans[1:] if p.beside != "rear"] + [p for p in plans if p.beside == "rear"]:
         view = drawn[plan.id]
-        if plan.beside == "below":
+        if plan.beside == "rear":  # right of every view placed so far
+            right = max(each.box.x1 for each in placed.values())
+            shift = Point(right + VIEW_GAP_MM - view.box.x0, 0)
+        elif plan.beside == "below":
             shift = Point(0, principal.box.y1 + VIEW_GAP_MM - view.box.y0)
         elif plan.beside == "above":
             shift = Point(0, principal.box.y0 - VIEW_GAP_MM - view.box.y1)
@@ -273,6 +277,22 @@ def _extent(views: Iterable[View], primitives: list[Primitive]) -> Box:
     return box
 
 
+@dataclass(frozen=True)
+class _Part:
+    """What every layout of one sheet draws from: the part's shape, its table, resolved features, annotation model
+    and planned views, and the title block's part, tolerance and projection."""
+
+    shape: bd.Shape
+    drawing: ProjectPartDrawing
+    features: dict[str, Feature]
+    annotations: Annotations
+    plans: list[ViewPlan]
+    title: Title
+    tolerance: str
+    projection: str
+    frame: Frame
+
+
 SECTION_GAP_MM = 15.0  # between the drawing so far and a section view, and between section views
 
 
@@ -280,39 +300,30 @@ def _is_section(view: Any) -> bool:
     return _text(view.kind) == "section"
 
 
-def _sections(
-    shape: bd.Shape,
-    drawing: ProjectPartDrawing,
-    features: Mapping[str, Any],
-    placed: Mapping[str, View],
-    scale: float,
-) -> Iterator[SectionView]:
+def _sections(part: _Part, placed: Mapping[str, View], scale: float) -> Iterator[SectionView]:
     """Each section view of the record, drawn at the origin, each yielded as it is drawn, with its letter in the
-    sheet's one sequence of detail and section letters."""
+    sheet's one sequence of detail and section letters, in the drawing's frame."""
+    shape, drawing, features, frame = part.shape, part.drawing, part.features, part.frame
     plans = [view.plan for view in placed.values()]
     lettered = detail.letters(drawing)
     datums = drawing.datum_features or {}
     for record in drawing.views or ():
         if _is_section(record):
-            plane = cutting_plane(record, features, datums, plans)
+            plane = cutting_plane(record, features, datums, plans, frame)
             yield build_section(shape, record, lettered[record.id], plane, scale)
 
 
 def _drawn(
-    shape: bd.Shape,
-    drawing: ProjectPartDrawing,
-    features: dict[str, Feature],
-    local: Mapping[str, View],
-    scale: float,
+    part: _Part, local: Mapping[str, View], scale: float
 ) -> tuple[list[DetailView], list[SectionView]]:
     """The detail views and the section views, drawn after the ``local`` orthographic views, the principal first,
     with the SVG of every view drawn so far, of all three kinds, within one sheet's as each is drawn."""
     details: list[DetailView] = []
-    for view in detail_draw.draw_details(shape, drawing, dict(local), features, _scale):
+    for view in detail_draw.draw_details(part.shape, part.drawing, dict(local), part.features, _scale):
         details.append(view)
         svg_budget([*local.values(), *details])
     sections: list[SectionView] = []
-    for section in _sections(shape, drawing, features, local, scale):
+    for section in _sections(part, local, scale):
         sections.append(section)
         svg_budget([*local.values(), *details, *(s.view for s in sections)])
     return details, sections
@@ -482,21 +493,6 @@ def _laid_out(
 
 
 @dataclass(frozen=True)
-class _Part:
-    """What every layout of one sheet draws from: the part's shape, its table, resolved features, annotation model
-    and planned views, and the title block's part, tolerance and projection."""
-
-    shape: bd.Shape
-    drawing: ProjectPartDrawing
-    features: dict[str, Feature]
-    annotations: Annotations
-    plans: list[ViewPlan]
-    title: Title
-    tolerance: str
-    projection: str
-
-
-@dataclass(frozen=True)
 class _Layout:
     """The views and annotations laid out at one scale, at the origin, and the box round them."""
 
@@ -515,7 +511,7 @@ def _layout(part: _Part, scale_text: str) -> _Layout:
     placed = _placed_views(shape, part.plans, scale)
     targets = leader_targets(annotations)
     detail_draw.rim_budget(drawing, placed, features, targets)  # before the part is probed
-    drawn, sections = _drawn(shape, drawing, features, placed, scale)
+    drawn, sections = _drawn(part, placed, scale)
     _svg_budget(
         [*placed.values(), *drawn, *(section.view for section in sections)]
     )  # before any annotation is placed
@@ -637,21 +633,21 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     stated scale or the one ``auto`` chooses, each size on a feature that one of ``fits`` names followed by its fit,
     before its checks run. ``DrawingRefused`` from the stage that refused it."""
     drawing, defaults, fits = asked.drawing, asked.defaults, asked.fits
-    if drawing.coordinate_frame is not None:
-        raise refused(
-            UNSUPPORTED, "coordinate_frame: the sheet draws the principal view with the model's +z up"
-        )
     _budget(drawing)
     refuse_unhonoured(drawing, defaults, frozenset(fit.feature for fit in fits))
     scale_text, sizes = _sheet_intent(drawing, defaults)
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
-    features = resolve_features(shape, features_entry, named_features(drawing))
+    framed, centred = frame_names(drawing)
+    features = resolve_features(shape, features_entry, named_features(drawing) | framed)
+    centres = resolve_centres(shape, features_entry, centred)
+    frame = resolve_frame(drawing, features, centres)
     annotations = annotations_from_record(drawing, features, fits)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
-    plans = plan_views(ordinary, features, projection)
+    datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
+    plans = plan_views(ordinary, features, projection, Seen(datums, centres, frame))
     tolerance = general_tolerance(drawing, defaults)
-    part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection)
+    part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection, frame)
     if scale_text == AUTO:
         return _auto(part, sizes)
     layout = _layout(part, scale_text)

@@ -8,14 +8,15 @@ A ``section`` view's cutting plane comes from its ``through`` references. With `
 frame axis and passes through the centre of the one reference it names (``record/drawing``): an axis feature's centre
 is the middle of its axis in the material, a plane feature's the centre of the box round its faces. Without it, the
 plane holds the axis of each ``through`` reference; where that leaves the plane free, as a single axis does, it also
-holds the model's x axis. ``normal_axis`` with other than one reference, references that no one plane holds, a
+holds the frame's x axis: the drawing's ``coordinate_frame``, or the model's own when it states none.
+``normal_axis`` with other than one reference, references that no one plane holds, a
 reference that isn't an axis when no ``normal_axis`` is given, an axis along x that leaves the plane free, and a plane
 that shows edge-on in none of the sheet's views are refused with ``drawing.section_undefined``.
 
 The normal's sense is the principal view's, when the plane is parallel to it, so the section reads as that view with
 its near half removed; otherwise the sense whose first nonzero component is positive. Each solid of the part is split
 at the plane and the side behind it is kept, drawn by ``drawing_view`` along the normal from the removed side without
-hidden edges, on one orthonormal basis: the sheet's up is the model's +z (or the principal view's direction for a
+hidden edges, on one orthonormal basis: the sheet's up is the frame's z (or the principal view's direction for a
 horizontal plane) made square to the normal, the basis ``drawing_view`` itself projects on. Its cut faces are the
 material the plane shares between the two sides of one solid: where a face of the kept side in the plane meets a face
 of the removed side in the plane, so a face of the part that already lay in the plane, such as a shoulder, is not cut,
@@ -47,14 +48,31 @@ from benchhand_kernel.drawing.findings import (
 from benchhand_kernel.drawing.geometry import Point
 from benchhand_kernel.drawing.hatch import Face, Loop
 from benchhand_kernel.drawing.plan import View, ViewPlan
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot, neg
+from benchhand_kernel.drawing.resolved import (
+    MODEL_FRAME,
+    AxisFeature,
+    Feature,
+    Frame,
+    Vector,
+    centre,
+    cross,
+    dot,
+    neg,
+)
 from benchhand_kernel.drawing.sectionview import SectionView
 from benchhand_kernel.drawing.views import draw_view, samples
 
 PLANE_MM = 1e-5  # how far a point may lie from the cutting plane: the STEP's own precision
 PARALLEL = 1e-6  # the sine of the angle under which two directions are one
 UP: Vector = (0.0, 0.0, 1.0)
-FRAME_AXES: dict[str, Vector] = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+
+
+def frame_axes(frame: Frame) -> dict[str, Vector]:
+    """The axes a ``normal_axis`` names: the drawing's coordinate frame's, the model's when it states none."""
+    return {"x": frame.x, "y": frame.y, "z": frame.z}
+
+
+FRAME_AXES: dict[str, Vector] = frame_axes(MODEL_FRAME)
 MAX_FACES, MAX_LOOPS, MAX_LOOP_POINTS = 64, 16, 2048  # drawing/sheet's bounds on a section's cut faces
 MAX_POINTS = 20_000  # the points of all a section's loops
 MIN_AREA_MM2 = 1e-6  # a shared face smaller than this is a touch, not a cut
@@ -124,24 +142,15 @@ def _fixed_normal(view: str, axes: Sequence[AxisFeature]) -> Vector | None:
     return normal
 
 
-def _holding_normal(view: str, axes: Sequence[AxisFeature]) -> Vector:
-    """The normal of the plane that holds every axis, and the model's x axis when they leave it free."""
+def _holding_normal(view: str, axes: Sequence[AxisFeature], frame: Frame) -> Vector:
+    """The normal of the plane that holds every axis, and the frame's x axis when they leave it free."""
     held = _fixed_normal(view, axes)
     if held is not None:
         return held
-    along = cross(axes[0].direction, FRAME_AXES["x"])
+    along = cross(axes[0].direction, frame.x)
     if _length(along) < PARALLEL:
         raise _undefined(view, "its axis runs along x, so the plane that holds x and the axis isn't fixed")
     return _unit(along)
-
-
-def centre(feature: Feature) -> Vector:
-    """A reference's centre: the middle of an axis in the material, or the centre of the box round a plane's faces,
-    measured on the faces' geometry, so a circular pocket's floor is cut through its middle, not its rim."""
-    if isinstance(feature, AxisFeature):
-        (a, b) = feature.ends
-        return ((a[0] + b[0]) / 2 + 0.0, (a[1] + b[1]) / 2 + 0.0, (a[2] + b[2]) / 2 + 0.0)
-    return feature.centre
 
 
 def _sensed(normal: Vector, principal: ViewPlan) -> Vector:
@@ -155,24 +164,25 @@ def _sensed(normal: Vector, principal: ViewPlan) -> Vector:
 @dataclass(frozen=True)
 class Cut:
     """Where a section cuts: a point on its plane and the plane's unit normal, its parent view's plan and the
-    principal view's."""
+    principal view's, and the frame whose z axis is the section's up."""
 
     origin: Vector
     normal: Vector
     parent: ViewPlan
     principal: ViewPlan
+    frame: Frame = MODEL_FRAME
 
 
-def _plane(view: Any, references: Sequence[Feature]) -> tuple[Vector, Vector]:
+def _plane(view: Any, references: Sequence[Feature], frame: Frame) -> tuple[Vector, Vector]:
     """A point on the cutting plane and its normal before its sense is chosen."""
     if view.normal_axis is None:
         axes = _axes(view.id, references)
-        return axes[0].point, _holding_normal(view.id, axes)
+        return axes[0].point, _holding_normal(view.id, axes, frame)
     axis = view.normal_axis.value
     if len(references) != 1:
         message = f"a section normal to {axis} passes through the centre of one through reference, not {len(references)}"
         raise _undefined(view.id, message)
-    return centre(references[0]), FRAME_AXES[axis]
+    return centre(references[0]), frame_axes(frame)[axis]
 
 
 def cutting_plane(
@@ -180,12 +190,13 @@ def cutting_plane(
     features: Mapping[str, Feature],
     datums: Mapping[str, Any],
     plans: Sequence[ViewPlan],
+    frame: Frame = MODEL_FRAME,
 ) -> Cut:
     """The view's cutting plane and its parent view. ``plans`` are the sheet's orthographic views, the principal
-    first."""
-    origin, normal = _plane(view, _references(view, features, datums))
+    first; ``frame`` is the drawing's coordinate frame."""
+    origin, normal = _plane(view, _references(view, features, datums), frame)
     normal = _sensed(normal, plans[0])
-    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0])
+    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0], frame)
 
 
 def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
@@ -196,13 +207,17 @@ def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
     raise _undefined(view, "no view of the sheet shows its cutting plane edge-on, so it has no parent view")
 
 
-def section_plan(view_id: str, normal: Vector, principal: ViewPlan) -> ViewPlan:
-    """Where the section looks from: along the normal, with the model's +z up, made square to the normal, unless the
-    plane is horizontal, when it is drawn as the view from above or below the principal is. ``up`` and ``right`` are
-    unit and square to each other and to the normal, as ``drawing_view`` projects."""
-    up = UP
-    if abs(dot(normal, UP)) > 1 - PARALLEL:
-        up = neg(principal.direction) if dot(normal, UP) > 0 else principal.direction
+def section_plan(view_id: str, normal: Vector, principal: ViewPlan, up: Vector = UP) -> ViewPlan:
+    """Where the section looks from: along the normal, with ``up`` (the frame's z axis) made square to the normal,
+    unless the plane is square to it, when it is drawn as the view from above or below the principal is. A plane
+    square to the principal view itself is drawn with the principal's up, so it doesn't roll with how far the
+    principal leans off the normal. ``up`` and ``right`` are unit and square to each other and to the normal, as
+    ``drawing_view`` projects."""
+    frame_up = up
+    if abs(dot(normal, principal.direction)) > 1 - PARALLEL:
+        up = principal.up
+    elif abs(dot(normal, frame_up)) > 1 - PARALLEL:
+        up = neg(principal.direction) if dot(normal, frame_up) > 0 else principal.direction
     up = _unit(_sub(up, _scaled(normal, dot(up, normal))))
     return ViewPlan(view_id, normal, up, _unit(cross(neg(normal), up)), "section")
 
@@ -385,6 +400,8 @@ def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: fl
     plane = bd.Plane(origin=cut.origin, z_dir=cut.normal)
     kept, cut_faces = split(shape, plane, record.id, cut.normal)
     refuse_over_bounds(record.id, point_counts(record.id, cut_faces, scale))
-    view = draw_view(kept, section_plan(record.id, cut.normal, cut.principal), scale, hidden_edges=False)
+    view = draw_view(
+        kept, section_plan(record.id, cut.normal, cut.principal, cut.frame.z), scale, hidden_edges=False
+    )
     faces = tuple(_face(f, view) for f in cut_faces)
     return SectionView(record.id, letter, cut.parent.id, cut.origin, cut.normal, view, faces)

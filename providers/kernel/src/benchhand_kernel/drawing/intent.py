@@ -15,8 +15,9 @@ is ever dropped and drawn as a plain dimension.
   measures is refused by its ``size``. ``size = "interface"`` on a feature no fit names, a thread, a profile, a
   location scheme, an axial location, a tolerance policy, a texture or edges of its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
-- a view's selectors beyond ``normal_to`` (a section view's ``through`` and ``normal_axis`` are its own), and a view
-  on another sheet than the first. A detail view takes its ``feature`` and ``scale`` only, and a dimension's
+- a view's selectors beyond ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite`` (M4.15b), more than
+  one of those three on one view, and a ``toward`` without an ``along_axis`` (a section view's ``through`` and
+  ``normal_axis`` are its own, and it takes none of the others), and a view on another sheet than the first. A detail view takes its ``feature`` and ``scale`` only, and a dimension's
   presentation ``detail`` draws it in the detail view of its feature;
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation;
 - a datum on anything but a plane, a note's reference, a multi-sheet drawing, and standards other than ISO ones.
@@ -54,6 +55,8 @@ VIEW_SELECTORS = (
     "feature",
 )  # a detail view's feature is honoured, and the rest are refused for it by detail.view_messages
 SECTION_SELECTORS = ("through", "normal_axis")
+DIRECTION_SELECTORS = ("normal_to", "along_axis", "opposite")
+"""What gives an orthographic view its direction; it names one (``plan``), and ``toward`` goes with ``along_axis``."""
 """What a section view names beside its id: the references its plane holds and the axis it may be normal to."""
 STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
 
@@ -101,13 +104,28 @@ def _size_messages(name: str, intent: Any, sized: bool, fitted: bool) -> Iterato
 
 def _selectors(view: Any) -> Iterator[str]:
     """The selectors a view names that the sheet doesn't draw: a section view's ``through`` and ``normal_axis`` are
-    its own, and its plane comes from them, not from a ``normal_to``."""
-    section = _value(view.kind) == "section"
+    its own, and its plane comes from them, not from a ``normal_to``; an orthographic view's direction comes from one
+    of ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite``."""
+    if _value(view.kind) == "section":
+        for field in VIEW_SELECTORS:
+            if getattr(view, field) is not None and field not in SECTION_SELECTORS:
+                yield f"view {view.id}: {field}: the sheet draws views normal_to a plane only"
+        if view.normal_to is not None:
+            yield f"view {view.id}: normal_to: a section view's plane comes from its through references"
+        return
+    yield from _direction_messages(view)
+
+
+def _direction_messages(view: Any) -> Iterator[str]:
+    """What an orthographic view names beyond one direction selector, and a ``toward`` with no axis."""
+    along = view.along_axis is not None
     for field in VIEW_SELECTORS:
-        if getattr(view, field) is not None and not (section and field in SECTION_SELECTORS):
+        own = field in {"along_axis", "opposite"} or (field == "toward" and along)
+        if getattr(view, field) is not None and not own:
             yield f"view {view.id}: {field}: the sheet draws views normal_to a plane only"
-    if section and view.normal_to is not None:
-        yield f"view {view.id}: normal_to: a section view's plane comes from its through references"
+    named = [field for field in DIRECTION_SELECTORS if getattr(view, field) is not None]
+    if len(named) > 1:
+        yield f"view {view.id}: {' and '.join(named)}: a view is seen along one direction"
 
 
 def _views(drawing: ProjectPartDrawing) -> Iterator[str]:

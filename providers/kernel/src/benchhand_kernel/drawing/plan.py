@@ -5,22 +5,37 @@
 """The plan of a sheet's views and a placed view, both kernel-free (design-v8.7 §10 Part sheets; ported from
 ``research/drawing-layer/drawing_layer/views.py``).
 
-Each record view is orthographic and ``normal_to`` a plane feature, and the viewpoint is on that plane's outward
-normal. The first view is the principal view, with the model's +z up; every other view must be a principal
-projection of it, placed where the projection method puts it: first angle draws the view from above below the
-principal and the view from the right on its left. A detail view, a view along another reference, a
-``coordinate_frame`` and a principal view along z are refused with ``drawing.unsupported``. A section view isn't
+Each record view is orthographic. It looks along the outward normal of the plane it is ``normal_to``, along the axis
+it names in ``along_axis`` from the side of the feature it is ``toward``, or from the side ``opposite`` an earlier
+view. The first view is the principal view. In the model's frame its up is the model's +z, and a principal view
+along z is refused. In a stated ``coordinate_frame`` its up is the frame's z, or the frame's y when it looks along z,
+and a principal view along no axis of the frame is refused. Every other view must be a principal projection of it,
+placed where the projection method puts it: first angle draws the view from above below the principal and the view
+from the right on its left, and the view from the rear on the right of them all, in either method. A detail view,
+a view along another reference, an ``along_axis`` with no ``toward``, and an ``opposite`` that names no earlier
+view are refused with ``drawing.unsupported``. A section view isn't
 planned here: ``compose`` takes it out before this plan, and ``section`` draws it."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
-from benchhand_kernel.drawing.resolved import Feature, PlaneFeature, Vector, cross, dot, neg
+from benchhand_kernel.drawing.resolved import (
+    MODEL_FRAME,
+    AxisFeature,
+    Feature,
+    Frame,
+    PlaneFeature,
+    Vector,
+    centre,
+    cross,
+    dot,
+    neg,
+)
 
 VISIBLE_MM, HIDDEN_MM = 0.5, 0.25  # ISO 128-20 line widths of the 0.5 group: wide and narrow
 UP: Vector = (0.0, 0.0, 1.0)
@@ -38,29 +53,87 @@ class ViewPlan:
     direction: Vector  # from the part toward the viewer
     up: Vector
     right: Vector
-    beside: str  # principal, above, below, left or right of the principal view
+    beside: str  # principal, above, below, left or right of the principal view, or rear: right of them all
 
 
 def _kind(view: Any) -> str:
     return str(getattr(view.kind, "value", view.kind))
 
 
-def plan_views(views: Sequence[Any], features: dict[str, Feature], projection: str) -> list[ViewPlan]:
-    """The record's views, the principal one first."""
+@dataclass(frozen=True)
+class Seen:
+    """What a view's direction is read from beside the features: the datums' features by label, the centre of each
+    feature a view is ``toward``, and the drawing's frame."""
+
+    datums: Mapping[str, str] = field(default_factory=dict)
+    centres: Mapping[str, Vector] = field(default_factory=dict)
+    frame: Frame = MODEL_FRAME
+
+    def feature(self, name: str) -> str:
+        return self.datums.get(name, name)
+
+
+def _along(view: Any, features: Mapping[str, Feature], seen: Seen) -> Vector:
+    """The direction of a view ``along_axis``: the axis, sensed toward the feature the view is ``toward``."""
+    axis = features.get(seen.feature(view.along_axis))
+    if not isinstance(axis, AxisFeature):
+        raise refused(UNSUPPORTED, f"view {view.id}: along_axis {view.along_axis} is not an axis feature")
+    if view.toward is None:
+        raise refused(UNSUPPORTED, f"view {view.id}: along_axis needs toward, the side the view is seen from")
+    target = seen.centres[seen.feature(view.toward)]
+    offset = dot(axis.direction, tuple(t - c for t, c in zip(target, centre(axis), strict=True)))
+    if abs(offset) < 1e-6:
+        raise refused(
+            UNSUPPORTED, f"view {view.id}: toward {view.toward} lies square to its axis, so it gives no side"
+        )
+    return axis.direction if offset > 0 else neg(axis.direction)
+
+
+def _direction(
+    view: Any, features: Mapping[str, Feature], seen: Seen, planned: Mapping[str, ViewPlan]
+) -> Vector:
+    """From the part toward the viewer, as the view's one selector states it."""
+    if view.opposite is not None:
+        earlier = planned.get(view.opposite)
+        if earlier is None:
+            raise refused(UNSUPPORTED, f"view {view.id}: opposite {view.opposite} names no earlier view")
+        return neg(earlier.direction)
+    if view.along_axis is not None:
+        return _along(view, features, seen)
+    feature = features.get(view.normal_to) if isinstance(view.normal_to, str) else None
+    if not isinstance(feature, PlaneFeature):
+        raise refused(UNSUPPORTED, f"view {view.id}: normal_to {view.normal_to} is not a plane feature")
+    return feature.normal
+
+
+def _principal(view_id: str, direction: Vector, frame: Frame) -> ViewPlan:
+    if not frame.stated:
+        if abs(dot(direction, UP)) > 1e-9:
+            raise refused(UNSUPPORTED, f"view {view_id}: a principal view along z has no +z up")
+        return ViewPlan(view_id, direction, UP, cross(neg(direction), UP), "principal")
+    if _same(direction, frame.z) or _same(direction, neg(frame.z)):
+        up = frame.y
+    elif any(_same(direction, axis) or _same(direction, neg(axis)) for axis in (frame.x, frame.y)):
+        up = frame.z
+    else:
+        raise refused(
+            UNSUPPORTED, f"view {view_id}: the principal view looks along no axis of the coordinate_frame"
+        )
+    return ViewPlan(view_id, direction, up, cross(neg(direction), up), "principal")
+
+
+def plan_views(
+    views: Sequence[Any], features: Mapping[str, Feature], projection: str, seen: Seen | None = None
+) -> list[ViewPlan]:
+    """The record's views, the principal one first, in ``seen.frame``, the model's when none is given."""
+    seen = seen if seen is not None else Seen()
     plans: list[ViewPlan] = []
     for view in views:
-        if _kind(view) != "orthographic" or not isinstance(view.normal_to, str):
-            raise refused(
-                UNSUPPORTED, f"view {view.id}: the sheet draws orthographic views normal_to a plane only"
-            )
-        feature = features.get(view.normal_to)
-        if not isinstance(feature, PlaneFeature):
-            raise refused(UNSUPPORTED, f"view {view.id}: normal_to {view.normal_to} is not a plane feature")
-        direction = feature.normal
+        if _kind(view) != "orthographic":
+            raise refused(UNSUPPORTED, f"view {view.id}: the sheet draws orthographic views only here")
+        direction = _direction(view, features, seen, {plan.id: plan for plan in plans})
         if not plans:
-            if abs(dot(direction, UP)) > 1e-9:
-                raise refused(UNSUPPORTED, f"view {view.id}: a principal view along z has no +z up")
-            plans.append(ViewPlan(view.id, direction, UP, cross(neg(direction), UP), "principal"))
+            plans.append(_principal(view.id, direction, seen.frame))
             continue
         plans.append(_projected(view.id, direction, plans[0], projection))
     if not plans:
@@ -69,12 +142,13 @@ def plan_views(views: Sequence[Any], features: dict[str, Feature], projection: s
 
 
 def _projected(view_id: str, direction: Vector, principal: ViewPlan, projection: str) -> ViewPlan:
-    flip = {"above": "below", "below": "above", "left": "right", "right": "left"}
+    flip = {"above": "below", "below": "above", "left": "right", "right": "left", "rear": "rear"}
     placements = [
         (principal.up, neg(principal.direction), "below"),  # seen from above
         (neg(principal.up), principal.direction, "above"),  # seen from below
         (principal.right, principal.up, "left"),  # seen from the right
         (neg(principal.right), principal.up, "right"),  # seen from the left
+        (neg(principal.direction), principal.up, "rear"),  # seen from the rear
     ]
     for seen_from, up, first_angle in placements:
         if _same(direction, seen_from):
