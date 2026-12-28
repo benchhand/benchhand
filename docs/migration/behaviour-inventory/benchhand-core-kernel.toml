@@ -98,6 +98,12 @@ bead = "M4.12"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: the part sheets a build plans, draws and paints as drawings/<PN>.pdf, and the drawing.sheet result of each (M4.12, bhn-hdcaj.12)"
 
 [[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_sheet_fits.py"
+disposition = "port"
+bead = "M4.15"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_build_sheets.py, kernel/test_build_lock.py and api/kernel_support.py: the fits a build sends with each sheet, the open texture's drawing.sheet result, drawing.limit_source per drawn stated limit, and their waivers at release.prepare (M4.15, bhn-hdcaj.15)"
+
+[[module]]
 path = "packages/benchhand-core/tests/kernel/test_drift.py"
 disposition = "port"
 bead = "M4.4"
