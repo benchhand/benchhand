@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
@@ -72,6 +73,21 @@ def sandbox_item(monkeypatch: pytest.MonkeyPatch) -> tuple[str, ...]:
     monkeypatch.setitem(gate.REQUIRED_PASSES, "doctor-sandbox", SANDBOX_REQUIRED)
     monkeypatch.setitem(gate.UNSET_ENV, SANDBOX_ARGV, ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"))
     return SANDBOX_ARGV
+
+
+@pytest.fixture(autouse=True)
+def run_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The gate's run folders go under the test's own directory, as they go under TMPDIR in a real run."""
+    folder = tmp_path / "tmp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def logged(item: Result) -> Path:
+    """The log a command item's row names: the text after `log ` at the end of the evidence."""
+    assert "; log " in item.evidence, item
+    return Path(item.evidence.rsplit("; log ", 1)[1])
 
 
 class Runner:
@@ -144,6 +160,70 @@ def test_a_missing_trusted_command_fails() -> None:
     assert result.status == FAIL and "missing: acceptance-rc1" in result.evidence
 
 
+# --- the log of each command ---
+
+TRACEBACK = "\n".join(
+    ["Traceback (most recent call last):", *[f"  frame {n}" for n in range(40)], "AssertionError: rc.6 flow"]
+)
+
+
+def test_a_failed_command_keeps_its_whole_output_in_a_log_its_row_names() -> None:
+    """bhn-78435's rc6 failure left a row of three tail lines; the traceback above them is in the log."""
+    runner = Runner({tuple(TRUSTED): (1, TRACEBACK)})
+    results = run_gate(config(), runner, commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert item.status == FAIL
+    log = logged(item)
+    assert log.name == "acceptance-rc1.log"
+    text = log.read_text(encoding="utf-8")
+    assert text == f"$ {' '.join(TRUSTED)}\nexit 1\n--- stdout ---\n{TRACEBACK}\n--- stderr ---\nbd: boom\n"
+    assert "frame 0" not in item.evidence
+
+
+def test_a_passing_command_names_its_log_too() -> None:
+    results = run_gate(config(), Runner(), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert item.status == PASS
+    assert f"{SHOWN}{PASSED}" in logged(item).read_text(encoding="utf-8")
+
+
+def test_an_incomplete_command_names_its_log() -> None:
+    results = run_gate(config(), Runner({tuple(TRUSTED): (0, "6 skipped in 0.40s")}), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert item.status == INCOMPLETE
+    assert "6 skipped in 0.40s" in logged(item).read_text(encoding="utf-8")
+
+
+def test_every_command_of_a_run_logs_to_one_new_run_folder(run_folders: Path) -> None:
+    results = run_gate(config(), Runner(), commands_only=True)
+    logs = [logged(by_id(results)[command_id]) for command_id in gate.TRUSTED_COMMANDS]
+    assert sorted(log.name for log in logs) == sorted(
+        f"{command_id}.log" for command_id in gate.TRUSTED_COMMANDS
+    )
+    assert {log.parent for log in logs} == set(run_folders.iterdir())
+    second = run_gate(config(), Runner(), commands_only=True)
+    assert logged(by_id(second)["acceptance-rc1"]).parent != logs[0].parent
+
+
+def test_an_owner_scenario_logs_like_a_command() -> None:
+    cfg = config(candidate=[{**config()["candidate"][0], "owner_scenario": "gate-m1"}])
+    runner = Runner({tuple(gate.TRUSTED_SCENARIOS["gate-m1"]): (1, "BENCHHAND_GATE_TEST is not set")})
+    results = run_gate(cfg, runner, tag="rc/v0.3.0-rc.1", evidence=ROOT / "missing.toml")
+    item = by_id(results)["gate-m1"]
+    assert item.status == FAIL
+    assert "BENCHHAND_GATE_TEST is not set" in logged(item).read_text(encoding="utf-8")
+
+
+def test_a_log_that_cannot_be_written_is_named_and_the_status_stands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gate, "new_run_folder", lambda: ROOT / "no" / "such" / "folder")
+    results = run_gate(config(), Runner({tuple(TRUSTED): (1, "boom")}), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert (item.status, "; log not written: " in item.evidence) == (FAIL, True)
+    assert exit_code(results) == 1
+
+
 # --- exit codes ---
 
 
@@ -177,7 +257,7 @@ def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
     results = run_gate(config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, named)}), commands_only=True)
     item = by_id(results)["acceptance-rc1"]
     assert (item.status, exit_code(results)) == (INCOMPLETE, 2)
-    assert item.evidence.endswith("exit 77: unknown, doctor.sandbox.untraced: strace is not on PATH"), item
+    assert "exit 77: unknown, doctor.sandbox.untraced: strace is not on PATH; log " in item.evidence, item
     for output in (f"{gate.UNKNOWN_MARK}doctor.sandbox.made_up: x", "no reason"):
         results = run_gate(
             config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, output)}), commands_only=True
@@ -321,6 +401,7 @@ def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
     item = gate.check_command(
         _sandbox_module(env, ran),
         {"id": "doctor-sandbox", "run": list(sandbox_item)},
+        tmp_path,
     )
     assert ran == [sandbox_item]
     code = "doctor.sandbox.untraced" if sys.platform == "darwin" else "doctor.sandbox.unavailable"
@@ -329,7 +410,7 @@ def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
 def test_an_inherited_selection_of_another_case_leaves_the_doctor_sandbox_item_incomplete(
-    sandbox_item: tuple[str, ...],
+    sandbox_item: tuple[str, ...], tmp_path: Path
 ) -> None:
     """The real doctor-sandbox module, its pinned argv with an inherited ``PYTEST_ADDOPTS='-k
     test_a_runner_without'``: pytest runs only the observer's own case, which passes without a wheel or doctor. The
@@ -341,6 +422,7 @@ def test_an_inherited_selection_of_another_case_leaves_the_doctor_sandbox_item_i
     item = gate.check_command(
         _sandbox_module(env, ran),
         {"id": "doctor-sandbox", "run": list(sandbox_item)},
+        tmp_path,
     )
     assert item.status == INCOMPLETE, item
     observed = f"exit 0: unknown, {gate.REQUIRED_NOT_PASSED}: not shown passed: " in item.evidence
