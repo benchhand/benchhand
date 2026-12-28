@@ -78,19 +78,25 @@ def _sized(drawing: ProjectPartDrawing) -> set[str]:
 def _features(drawing: ProjectPartDrawing, fitted: Collection[str]) -> Iterator[str]:
     sized = _sized(drawing)
     for name, intent in (drawing.features or {}).items():
-        size = _value(intent.size) if intent.size is not None else None
-        if size == "interface" and name not in fitted:
-            yield (
-                f"feature {name}: size interface: no fit interface states an ISO 286 class or limits for it, so "
-                "the sheet has no fit to draw"
-            )
-        elif size is not None and name not in sized:
-            yield f"feature {name}: size {size}: no [drawing] dimension gives its size, so the sheet can't paint it"
+        yield from _size_messages(name, intent, name in sized, name in fitted)
         if intent.presentation is not None and _value(intent.presentation) != "auto":
             yield f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto only"
         for field in FEATURE_FIELDS:
             if getattr(intent, field) is not None:
                 yield f"feature {name}: {field}: the sheet draws no feature {field} yet"
+
+
+def _size_messages(name: str, intent: Any, sized: bool, fitted: bool) -> Iterator[str]:
+    """Why the sheet can't paint the feature's stated ``size``: an interface size with no fit, or a size no
+    dimension of the table gives."""
+    size = _value(intent.size) if intent.size is not None else None
+    if size == "interface" and not fitted:
+        yield (
+            f"feature {name}: size interface: no fit interface states an ISO 286 class or limits for it, so "
+            "the sheet has no fit to draw"
+        )
+    elif size is not None and not sized:
+        yield f"feature {name}: size {size}: no [drawing] dimension gives its size, so the sheet can't paint it"
 
 
 def _selectors(view: Any) -> Iterator[str]:

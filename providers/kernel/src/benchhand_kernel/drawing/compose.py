@@ -579,25 +579,36 @@ def _auto(part: _Part, sizes: list[str]) -> Sheet:
     next size's; ``drawing.sheet_too_small`` when none does. A scale at which an annotation can't be placed
     (``drawing.layout_unplaced``) is one the layout doesn't fit at, and the refusal names the first such."""
     layouts: dict[str, _Layout | None] = {}
-    unplaced: tuple[str, str] | None = None
+    unplaced: list[tuple[str, str]] = []
     for size in sizes:
-        for text in AUTO_SCALES:
-            if not _may_fit(part, size, _scale(text)):
-                continue
-            if text not in layouts:
-                layouts[text], why = _placed_layout(part, text)
-                unplaced = unplaced or why
-            layout = layouts[text]
-            sheet = _on_sheet(part, layout, size) if layout is not None else None
-            if sheet is not None:
-                return sheet
+        sheet = _auto_on(part, size, layouts, unplaced)
+        if sheet is not None:
+            return sheet
     message = (
         f"no sheet of {', '.join(sizes)} holds the views and annotations at any scale from "
         f"{AUTO_SCALES[0]} to {AUTO_SCALES[-1]}"
     )
-    if unplaced is not None:
-        message += f"; at {unplaced[0]}, {unplaced[1]}"
+    if unplaced:
+        message += f"; at {unplaced[0][0]}, {unplaced[0][1]}"
     raise refused(SHEET_TOO_SMALL, message)
+
+
+def _auto_on(
+    part: _Part, size: str, layouts: dict[str, _Layout | None], unplaced: list[tuple[str, str]]
+) -> Sheet | None:
+    """The sheet of ``size`` at the largest scale it holds, or None; each layout drawn is kept in ``layouts``, and
+    each scale at which an annotation can't be placed is added to ``unplaced``."""
+    for text in AUTO_SCALES:
+        if not _may_fit(part, size, _scale(text)):
+            continue
+        if text not in layouts:
+            layouts[text], why = _placed_layout(part, text)
+            unplaced.extend([why] if why is not None else [])
+        layout = layouts[text]
+        sheet = _on_sheet(part, layout, size) if layout is not None else None
+        if sheet is not None:
+            return sheet
+    return None
 
 
 def _placed_layout(part: _Part, scale_text: str) -> tuple[_Layout | None, tuple[str, str] | None]:
