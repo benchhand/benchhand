@@ -16,7 +16,9 @@ verified it:
   or its part has no verified features document, or one the contract refuses;
 - ``pass`` only when every named feature is found.
 
-A record that names no feature has nothing to find: the registry declares the check inapplicable to it
+A record whose interfaces file is refused names features no one can list, so the check is ``unknown`` with
+``features.unread`` and the file's findings (:func:`interfaces_refused`), never ``not_applicable``. A record that names
+no feature has nothing to find: the registry declares the check inapplicable to it
 (:data:`NONE_NAMED`), so it is ``not_applicable`` there and never a pass. The other checks that read features, the
 load cases', the protected features' and the drawing's, judge their own ids and are not read here."""
 
@@ -26,6 +28,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
     CheckResultMilestone,
@@ -43,6 +46,7 @@ __all__ = [
     "NONE_NAMED",
     "Named",
     "features_result",
+    "interfaces_refused",
     "named_features",
 ]
 
@@ -126,6 +130,17 @@ def features_result(named: Sequence[Named], documents: Documents) -> CheckResult
         return _result(CheckResultStatus.unknown, FEATURES_UNREAD, message, report)
     message = f"each of the {len(rows)} feature(s) the interfaces name is in its part's features.json"
     return _result(CheckResultStatus.pass_, None, message, report)
+
+
+def interfaces_refused(findings: Sequence[Finding]) -> CheckResult:
+    """The one ``features_present`` result of a project whose interfaces file is refused: ``unknown``, with the
+    file's ``findings``, as the features its ends name can't be listed."""
+    shown = "; ".join(f"{each.code}: {each.message}" for each in findings[:3]) or "it has no model"
+    message = f"the interfaces file is refused ({shown}), so no feature it names can be looked up"
+    report = {
+        "interfaces": [{"code": each.code, "path": each.path, "message": each.message} for each in findings]
+    }
+    return _result(CheckResultStatus.unknown, FEATURES_UNREAD, message, report)
 
 
 def _result(status: CheckResultStatus, code: str | None, message: str, report: dict[str, Any]) -> CheckResult:

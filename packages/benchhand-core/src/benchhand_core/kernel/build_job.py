@@ -163,7 +163,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -528,6 +528,9 @@ class _Rows:
     """The ``readback``, ``mass_target``, ``features_present`` and ``no_interference`` results, each with the parts it
     was judged from: credited at the final measurement only while each is still the verified part
     (:func:`_credited_core`)."""
+    late_changed: frozenset[str] = frozenset()
+    """The subject of each output the recheck before the receipt found removed or replaced since the final
+    measurement: the parts whose core results that recheck withdraws (:func:`_late_withdrawn`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -1646,13 +1649,15 @@ def _judged(
     evidence = Evidence(
         record.parts,
         record.assembly,
-        interfaces,
+        record.interfaces,
         flow,
         {pn for pn, row in built.rows.items() if row["state"] in DONE},
         built.records,
         {pn: sha256 for pn, (_, sha256) in built.steps.items()},
+        {pn: files.glb_sha256 for pn, files in built.geometry.items()},
         _densities(record, _materials_of(built.pinned), sorted(record.parts)),
         {pn: held[pn][1] for pn in held},
+        built.pinned.interfaces.findings,
     )
     built.judged = [*judge_parts(evidence, expected), *judge_features(evidence, expected), *interfered]
     return expected
@@ -2154,22 +2159,38 @@ def _late_withdrawn(
     job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
 ) -> tuple[CheckResult, ...] | Finding:
     """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
-    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and ``checks.json``
-    rewritten to match, so neither it nor the build's own checks hold a motion pass from a scene the build no longer
-    vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill before the
-    rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
-    if changed is None or not built.motion:
+    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and each core result
+    judged from a part whose output changed (PR #1440 review r1, P0) the same, and ``checks.json`` rewritten to
+    match, so neither it nor the build's own checks hold a pass from files the build no longer vouches for. The
+    build has withheld its receipt by then, so no receipt names the first bytes; a kill before the rewrite leaves
+    them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
+    if changed is None:
         return results
-    why = (
-        f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
-        "over is credited"
+    core = {
+        (each.result.check, each.result.subject) for each in built.judged if each.parts & built.late_changed
+    }
+    if not built.motion and not core:
+        return results
+    held = f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran over"
+    judged = (
+        f"{changed.path} was removed or replaced after the build measured it, so nothing judged from its part"
     )
-    found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
+    found = tuple(_late_result(each, core, (held, judged)) for each in results)
     data = _checks_bytes(job, found, built.declared)
     if isinstance(data, Finding):
         return data
     written = replace_in_job(job, CHECKS_FILE, data)
     return written if isinstance(written, Finding) else found
+
+
+def _late_result(result: CheckResult, core: Collection[tuple[str, str]], why: tuple[str, str]) -> CheckResult:
+    """``result`` withdrawn by the recheck before the receipt when it is a ``motion.hold`` result or one of the
+    ``core`` results judged from a changed part, else as it is."""
+    if result.check == motion.CHECK:
+        return _withdrawn(result, f"{why[0]} is credited")
+    if (result.check, result.subject) in core:
+        return _withdrawn(result, f"{why[1]} is credited")
+    return result
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
@@ -2566,6 +2587,7 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
+        built.late_changed = frozenset(each.output.subject for each in outputs if each.output.role in changed)
         first = next((role for role in changed if role in built.assembled), changed[0])
         message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
         return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)
@@ -2604,9 +2626,13 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
 
 
 def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
+    """The record the build plans from, its flow and its interfaces. A refused interfaces file is None in the record,
+    so ``features_present`` is expected and never declared inapplicable, and no interface in what the joint and
+    interference requests read."""
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
-    interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
-    return Record(parts, loaded.assembly.model, interfaces), loaded.flow.model, interfaces
+    model = loaded.interfaces.model
+    record = Record(parts, loaded.assembly.model, model.root if model is not None else None)
+    return record, loaded.flow.model, model.root if model is not None else {}
 
 
 def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] | Finding:

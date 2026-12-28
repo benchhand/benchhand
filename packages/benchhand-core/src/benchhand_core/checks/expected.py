@@ -88,8 +88,9 @@ Parts = Mapping[str, PartFile]
 @dataclass(frozen=True)
 class Record:
     """The loaded record a build plans from: its ``parts`` by part number, its merged ``assembly``, None when the
-    project has no assembly file, and its ``interfaces`` by id, None when the caller gives none. An expected set made
-    with none can't tell that the record names no feature, so it keeps ``features_present`` applicable."""
+    project has no assembly file, and its ``interfaces`` by id, None when the caller gives none or the record's
+    interfaces file is refused. An expected set made with none can't tell that the record names no feature, so it
+    keeps ``features_present`` applicable and expects it."""
 
     parts: Parts
     assembly: AssemblyFile | None
@@ -300,6 +301,14 @@ def _features_inapplicable(record: Record, subject: str) -> str | None:
     )
 
 
+def _names_features(record: Record) -> bool:
+    """Whether ``features_present`` is applicable whatever the lists say: an interface end names a feature, or the
+    record's interfaces can't be read (None), so no one can tell that none does."""
+    if record.interfaces is None:
+        return True
+    return bool(features.named_features(record.interfaces, record.assembly, record.parts))
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
@@ -321,7 +330,7 @@ _RELEASE = CheckResultMilestone.release
 # The checks of design-v8.7 §§2, 5, 6, 10 and 22 that no bead has built yet. Each stands for all its subjects, on
 # PROJECT, until its bead expands it per subject and takes it out of this table.
 DEFERRED: tuple[Deferred, ...] = (
-    Deferred("features_present", inapplicable=_features_inapplicable),
+    Deferred("features_present", applies=_names_features, inapplicable=_features_inapplicable),
     Deferred("no_interference", applies=_placed_solids, subjects=_interference_subjects),
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount", subjects=_mount_subjects),

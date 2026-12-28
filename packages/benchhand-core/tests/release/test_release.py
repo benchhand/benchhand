@@ -165,6 +165,27 @@ def test_a_stale_digest_is_refused_and_writes_nothing(lamp: tuple[World, str]) -
     assert _refs(project) == {}
 
 
+def _no_features_present(folder: Path) -> None:
+    flow = folder / "flow.toml"
+    text = flow.read_text()
+    assert '  "features_present",\n' in text
+    flow.write_text(text.replace('  "features_present",\n', "", 1))
+
+
+def test_a_build_list_that_leaves_features_present_out_needs_its_waiver_to_release(tmp_path: Path) -> None:
+    """Review r1 of PR #1440: the lamp's interface ends name features, so leaving ``features_present`` out of
+    ``[build].checks`` records it ``unknown`` with ``check.excluded``, and the release needs a waiver for it."""
+    project, version = _built(tmp_path, _no_features_present)
+    prepared = _prepared(project, version)
+    waivable = {(pair.check, pair.subject): pair for pair in prepared.view.waivable}
+
+    assert waivable[("features_present", "project")].reasons == ["check.excluded"]
+    left_out = [each for each in _waivers(prepared) if each.check != "features_present"]
+    found = approve(project.open(), _approval(prepared, waivers=left_out))
+    assert _code(found) == "release.blocked"
+    assert isinstance(found, Finding) and "(features_present, project)" in found.message
+
+
 def test_a_waivable_pair_no_waiver_names_blocks_the_release(lamp: tuple[World, str]) -> None:
     project, version = lamp
     prepared = _prepared(project, version)

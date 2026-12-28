@@ -13,7 +13,7 @@ value as a lower limit gets ``requirement.bound_one_sided`` (the ``references`` 
 from __future__ import annotations
 
 import math
-from typing import TypeGuard
+from fractions import Fraction
 
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
@@ -24,7 +24,7 @@ from benchhand_contracts.models.process.check_result_schema import (
 )
 from benchhand_contracts.models.project.part_schema import PartFile
 
-__all__ = ["LIMIT_MISSING", "MEASUREMENT_MISSING", "mass_is_upper_bound", "mass_target"]
+__all__ = ["LIMIT_MISSING", "MEASUREMENT_MISSING", "mass_is_upper_bound", "mass_target", "within_tolerance"]
 
 MASS_TARGET = "mass_target"
 LIMIT_MISSING = "limit.missing"
@@ -60,26 +60,44 @@ def _result(
     )
 
 
-def _usable(value: float | None) -> TypeGuard[float]:
-    return value is not None and math.isfinite(value) and value >= 0
+def _exact(value: float | Fraction | None) -> Fraction | None:
+    """``value`` as an exact fraction, None when it isn't a finite number of at least zero."""
+    if value is None or (isinstance(value, float) and not math.isfinite(value)) or value < 0:
+        return None
+    return Fraction(value)
 
 
-def mass_target(pn: str, part: PartFile, mass_g: float | None, tolerance_pct: float | None) -> CheckResult:
-    """The ``mass_target`` result of ``part``: ``mass_g`` is the nominal solid mass the kernel measured, None when it
-    has none (a part with no density), and ``tolerance_pct`` the flow's ``[args.mass_target]`` figure, None when the
-    flow gives none. A part with no ``mass_target_g`` has no pair, so none is judged here. A usable mass is kept in
-    ``measured`` whatever the status, so a requirement with its own limit can still judge it."""
+def within_tolerance(mass_g: Fraction, target_g: float, tolerance_pct: Fraction) -> bool:
+    """Whether ``mass_g`` lies in ``target_g`` plus or minus ``tolerance_pct`` %, bounds included. The nominal mass and
+    both bounds are exact fractions, as the release gate compares them, so no rounded intermediate moves a mass across
+    a bound."""
+    target = Fraction(target_g)
+    margin = target * tolerance_pct / 100
+    return target - margin <= mass_g <= target + margin
+
+
+def mass_target(
+    pn: str, part: PartFile, mass_g: float | Fraction | None, tolerance_pct: float | None
+) -> CheckResult:
+    """The ``mass_target`` result of ``part``: ``mass_g`` is the nominal solid mass the kernel measured, exact when the
+    caller holds it as a fraction, None when it has none (a part with no density), and ``tolerance_pct`` the flow's
+    ``[args.mass_target]`` figure, None when the flow gives none. A part with no ``mass_target_g`` has no pair, so none
+    is judged here. A usable mass is kept in ``measured`` whatever the status, so a requirement with its own limit can
+    still judge it."""
     target = part.mass_target_g
     if target is None:
         raise ValueError(f"{pn} has no mass_target_g, so mass_target has no pair for it")
-    if not _usable(mass_g):
+    exact = _exact(mass_g)
+    if exact is None:
         return _result(pn, CheckResultStatus.unknown, f"{pn} has no measured mass", MEASUREMENT_MISSING)
+    shown_g = float(exact)
     caveat = " (an upper bound: infill is below 100 %)" if mass_is_upper_bound(part) else ""
-    shown = f"{mass_g:g} g nominal solid mass{caveat}, target {target:g} g"
-    if not _usable(tolerance_pct):
+    shown = f"{shown_g:g} g nominal solid mass{caveat}, target {target:g} g"
+    tolerance = _exact(tolerance_pct)
+    if tolerance is None:
         message = f"{shown}, and the flow gives no tolerance_pct to judge it by"
-        return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, mass_g)
-    within = abs(mass_g - target) <= target * tolerance_pct / 100
+        return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, shown_g)
+    within = within_tolerance(exact, target, tolerance)
     status = CheckResultStatus.pass_ if within else CheckResultStatus.fail
     word = "within" if within else "outside"
-    return _result(pn, status, f"{shown}, {word} {tolerance_pct:g} %", mass_g=mass_g)
+    return _result(pn, status, f"{shown}, {word} {float(tolerance):g} %", mass_g=shown_g)

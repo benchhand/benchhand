@@ -375,16 +375,21 @@ def not_run(subjects: Sequence[str], why: str) -> list[CheckResult]:
     """One ``unknown`` result with ``interference.not_run`` for each of ``subjects``: the build couldn't ask the
     kernel, or its reply gave nothing to judge, as ``why`` says."""
     return [
-        CheckResult(
-            milestone=CheckResultMilestone.build,
-            check=CHECK,
-            subject=subject,
-            status=CheckResultStatus.unknown,
-            reason=NOT_RUN,
-            message=f"{subject} has no interference measurement, so it isn't judged: {why}.",
-        )
+        _unknown(subject, NOT_RUN, f"{subject} has no interference measurement, so it isn't judged: {why}.")
         for subject in subjects
     ]
+
+
+def _unknown(subject: str, code: str, message: str) -> CheckResult:
+    """The ``unknown`` build result of ``subject``'s ``no_interference``, with the finding ``code`` that says why."""
+    return CheckResult(
+        milestone=CheckResultMilestone.build,
+        check=CHECK,
+        subject=subject,
+        status=CheckResultStatus.unknown,
+        reason=code,
+        message=message,
+    )
 
 
 def interference_results(

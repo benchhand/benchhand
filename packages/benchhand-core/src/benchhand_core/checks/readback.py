@@ -55,9 +55,10 @@ def _result(pn: str, status: CheckResultStatus, code: str | None, message: str) 
     )
 
 
-def readback_result(pn: str, record: PartBuildRecord | str) -> CheckResult:
+def readback_result(pn: str, record: PartBuildRecord | str, glb_unbound: str | None = None) -> CheckResult:
     """The ``readback`` result of the part ``pn``, judged from its build ``record``, or from ``record`` as the reason
-    there is none that can be read as the build's own."""
+    there is none that can be read as the build's own. ``glb_unbound`` is why the GLB the record's agreement is of
+    isn't the one the build verified, so that agreement credits nothing; None when it is."""
     if isinstance(record, str):
         message = f"the build record of {pn} can't be read as this build's own, so its read-back isn't judged: {record}"
         return _result(pn, CheckResultStatus.unknown, RECORD_UNREAD, message)
@@ -74,6 +75,9 @@ def readback_result(pn: str, record: PartBuildRecord | str) -> CheckResult:
         return _result(pn, CheckResultStatus.fail, SOLIDS_MISMATCH, message)
     if read.agreement is not Agreement.agree:
         message = f"the STEP file of {pn} reads back valid, but the agreement of its GLB with it abstained"
+        return _result(pn, CheckResultStatus.unknown, AGREEMENT_UNKNOWN, message)
+    if glb_unbound is not None:
+        message = f"the STEP file of {pn} reads back valid, but its record's GLB agreement credits nothing: {glb_unbound}"
         return _result(pn, CheckResultStatus.unknown, AGREEMENT_UNKNOWN, message)
     message = (
         f"the STEP file of {pn} reads back valid with the {record.metrics.solids} solid(s) its request expects, "

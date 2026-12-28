@@ -99,3 +99,11 @@ CODES: Mapping[str, str] = {
     "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
     "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
 }
+
+UNEMITTED: frozenset[str] = frozenset(
+    {
+        # The reason the check registry declares features_present inapplicable (checks/expected.py): matching writes
+        # it from the expected pair, as no check emits a result for a pair it doesn't run.
+        "features.none_named",
+    }
+)

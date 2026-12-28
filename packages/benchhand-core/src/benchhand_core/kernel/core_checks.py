@@ -12,17 +12,21 @@
   (:func:`~benchhand_core.checks.features.features_result`).
 
 A record counts only as this build's own: its bytes parse under ``record/part-build``, name the part, and list the
-one STEP the build verified for it, by sha256, so a record of another build's STEP is no evidence here. A part reused
+one STEP the build verified for it, by sha256, so a record of another build's STEP is no evidence here. Its GLB
+agreement credits ``readback`` only while it lists the one GLB the build verified (:func:`glb_unbound`). A part reused
 from the part cache is judged from its entry's record, which the build bound the same way. Each result is kept with
 the parts it was judged from, so the build can withdraw it when one of them isn't the verified one at the final
 measurement (:class:`Judged`). Nothing here reads a file or asks a provider."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+import math
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Final
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.flow_schema import FlowFile
@@ -34,7 +38,7 @@ from pydantic import ValidationError
 
 from benchhand_core.checks import features, mass, readback
 from benchhand_core.checks.expected import ExpectedSet, made_parts
-from benchhand_core.kernel.keys import primary_step_path
+from benchhand_core.kernel.keys import primary_glb_path, primary_step_path
 from benchhand_core.kernel.staging import KernelStagingError, parsed_part_record
 from benchhand_core.providers.artifacts import VerifiedArtifact
 
@@ -43,12 +47,13 @@ __all__ = [
     "Judged",
     "bound_record",
     "feature_documents",
+    "glb_unbound",
     "judge_features",
     "judge_parts",
     "mass_tolerance",
 ]
 
-_GRAMS_PER_MM3_AT_1_G_CM3: Final = 1e-3
+_MM3_PER_CM3: Final = 1000
 """A volume in mm³ times a density in g/cm³ is a mass in g once divided by 1,000 (1 cm³ is 1,000 mm³)."""
 
 
@@ -65,17 +70,20 @@ class Judged:
 class Evidence:
     """What the checks are judged from: the record's ``parts``, ``assembly``, ``interfaces`` and ``flow``, the part
     numbers whose rows ``done`` built or reused, each part's verified build ``records`` and the sha256 of its
-    verified ``steps``, each part's ``densities`` in g/cm³ and its ``features`` document."""
+    verified ``steps`` and ``glbs``, each part's ``densities`` in g/cm³ and its ``features`` document. ``interfaces`` is None when
+    the record's interfaces file is refused, with the refusal's ``refused`` findings."""
 
     parts: Mapping[str, PartFile]
     assembly: AssemblyFile | None
-    interfaces: Mapping[str, ProjectInterface]
+    interfaces: Mapping[str, ProjectInterface] | None
     flow: FlowFile | None
     done: Collection[str]
     records: Mapping[str, bytes]
     steps: Mapping[str, str]
+    glbs: Mapping[str, str]
     densities: Mapping[str, float]
     features: Mapping[str, VerifiedArtifact | None]
+    refused: Sequence[Finding] = ()
 
 
 def bound_record(pn: str, raw: bytes | None, step_sha256: str | None) -> PartBuildRecord | str:
@@ -96,6 +104,16 @@ def bound_record(pn: str, raw: bytes | None, step_sha256: str | None) -> PartBui
     return record
 
 
+def glb_unbound(pn: str, record: PartBuildRecord, glb_sha256: str | None) -> str | None:
+    """Why the GLB ``record`` lists isn't the one the build verified for ``pn``, by sha256, else None: its read-back
+    agreement is of that GLB, so it credits only the verified one."""
+    path = primary_glb_path(pn)
+    listed = [each for each in record.outputs if each.path == path]
+    if len(listed) != 1 or glb_sha256 is None or listed[0].sha256 != glb_sha256:
+        return f"it doesn't list the one GLB this build verified at {path}"
+    return None
+
+
 def mass_tolerance(flow: FlowFile | None) -> float | None:
     """The flow's ``[args.mass_target] tolerance_pct``, None when it gives no number."""
     table = (flow.args or {}).get("mass_target") if flow is not None else None
@@ -103,11 +121,15 @@ def mass_tolerance(flow: FlowFile | None) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
-def _mass_g(record: PartBuildRecord | str, density: float | None) -> float | None:
-    """The nominal solid mass in g: the record's volume times the part's density, None when either is missing."""
+def _mass_g(record: PartBuildRecord | str, density: float | None) -> Fraction | None:
+    """The nominal solid mass in g, exactly: the record's volume times the part's density, None when either is missing
+    or isn't a finite number."""
     if isinstance(record, str) or density is None:
         return None
-    return record.metrics.volume_mm3 * density * _GRAMS_PER_MM3_AT_1_G_CM3
+    volume = record.metrics.volume_mm3
+    if not (math.isfinite(volume) and math.isfinite(density)):
+        return None
+    return Fraction(volume) * Fraction(density) / _MM3_PER_CM3
 
 
 def judge_parts(evidence: Evidence, expected: ExpectedSet) -> list[Judged]:
@@ -121,7 +143,8 @@ def judge_parts(evidence: Evidence, expected: ExpectedSet) -> list[Judged]:
             continue
         record = bound_record(pn, evidence.records.get(pn), evidence.steps.get(pn))
         if (readback.CHECK, pn) in dispatched:
-            found.append(Judged(readback.readback_result(pn, record), frozenset({pn})))
+            glb = None if isinstance(record, str) else glb_unbound(pn, record, evidence.glbs.get(pn))
+            found.append(Judged(readback.readback_result(pn, record, glb), frozenset({pn})))
         if (mass.MASS_TARGET, pn) in dispatched:
             measured = _mass_g(record, evidence.densities.get(pn))
             found.append(Judged(mass.mass_target(pn, part, measured, tolerance), frozenset({pn})))
@@ -150,9 +173,12 @@ def feature_documents(
 
 def judge_features(evidence: Evidence, expected: ExpectedSet) -> list[Judged]:
     """The one ``features_present`` result, when the build dispatches the pair: each feature an interface end names,
-    looked up in the document of the part its end resolves to."""
+    looked up in the document of the part its end resolves to. A refused interfaces file gives ``unknown`` with its
+    findings."""
     if (features.CHECK, "project") not in {pair.key for pair in expected.to_dispatch}:
         return []
+    if evidence.interfaces is None:
+        return [Judged(features.interfaces_refused(evidence.refused), frozenset())]
     named = features.named_features(evidence.interfaces, evidence.assembly, evidence.parts)
     pns = {each.pn for each in named if each.pn is not None}
     documents = feature_documents(pns, evidence.features)

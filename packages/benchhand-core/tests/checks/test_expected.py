@@ -59,6 +59,8 @@ APPLICABLE = [
     # parts (§2).
     *SWEEP,
     *INTERFERENCE,
+    # features_present, as the lamp's interface ends name features (§2 Features).
+    ("features_present", "project"),
     # Deferred checks the design declares applicable to every build (§§2, 22).
     ("cad.document", "project"),
     ("save_checks", "project"),

@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 from _builds import SUITE
+from benchhand_core.kernel.interference_stage import interference_of
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import inspection, measure, step, sweep
@@ -535,6 +536,68 @@ def test_an_interference_of_half_a_block_gives_its_volume(world: World) -> None:
         }
     )
     assert values["pairs"][0]["overlap_mm3"] == pytest.approx(500.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["implicit pairs", "a listed pair"])
+def test_an_interference_with_an_operand_that_holds_no_solid_is_refused_not_cleared(
+    world: World, named: bool
+) -> None:
+    """Review r1 of PR #1440: a shell has no material to clear, so the zero-overlap row its disjoint box gave read as
+    clearance. The operand is refused before the bounding-box shortcut, so no row is returned for any pair."""
+    shell = world.part("TST-0001", BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10.0, 10.0, 10.0).Shell())
+    solid = world.part("TST-0002", box((0, 0, 0), (10, 10, 10)))
+    request: dict[str, Any] = {
+        "operation": "interference",
+        "geometry": [shell, solid],
+        "occurrences": [
+            {"occurrence": "shell", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "solid", "pn": "TST-0002", "placement": at(40, 0, 0)},
+        ],
+    }
+    if named:
+        request["pairs"] = [{"a": "shell", "b": "solid"}]
+
+    assert _refused(world.inspect(request), "interference") == {
+        "code": "kernel.input_unreadable",
+        "message": "the STEP of TST-0001 holds no solid, so shell has no material to clear or overlap",
+    }
+
+
+def test_an_operand_with_no_solid_through_the_real_host_gives_the_build_no_row_to_credit(
+    world: World,
+) -> None:
+    """Review r1 of PR #1440, through the real host and the build's reading of the reply
+    (``benchhand_core.kernel.interference_stage.interference_of``): the refusal leaves no output, so the build reads
+    every pair ``interference.not_run``, never a pass."""
+    shell = world.part("TST-0001", BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10.0, 10.0, 10.0).Shell())
+    solid = world.part("TST-0002", box((0, 0, 0), (10, 10, 10)))
+    request = {
+        "operation": "interference",
+        "geometry": [shell, solid],
+        "occurrences": [
+            {"occurrence": "shell", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "solid", "pn": "TST-0002", "placement": at(40, 0, 0)},
+        ],
+        "pairs": [{"a": "shell", "b": "solid"}],
+    }
+    out = world.out_path("interference").parent
+    world.runs += 1
+    manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+    connection = start_provider(
+        manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.project
+    )
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
+        outcome = call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
+    finally:
+        connection.close()
+
+    reply = interference_of(f"kernel-{SUITE}", outcome)
+
+    assert reply.output is None
+    assert reply.finding is not None
+    assert reply.finding.code == "kernel.input_unreadable"
 
 
 def at(x: float, y: float, z: float) -> list[float]:

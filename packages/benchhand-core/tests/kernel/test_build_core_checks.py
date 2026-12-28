@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, KernelName
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.interference_stage import KernelInterference
 from benchhand_core.project.ulid import new_ulid
@@ -162,6 +163,34 @@ def test_mass_target_judges_the_measured_volume_times_the_density_against_the_ta
     assert found["LMP-0004"]["measured"]["value"] == pytest.approx(127.0)
 
 
+@pytest.fixture(scope="module")
+def unit_density(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """The lamp with PETG at 1 g/cm³, LMP-0004's target at 10 g and the flow's tolerance at 90 %, so its band is 1 g
+    to 19 g and a volume of 1,000 mm³ is its lower bound."""
+    found = world(tmp_path_factory.mktemp("unit"), lamp=True)
+    _edit(found.folder / "materials.toml", "density_g_cm3 = 1.27", "density_g_cm3 = 1")
+    _edit(found.folder / "parts/LMP-0004/part.toml", "mass_target_g = 62", "mass_target_g = 10")
+    _edit(found.folder / "flow.toml", "tolerance_pct = 10", "tolerance_pct = 90")
+    return found, saved(found.save("the lamp at 1 g/cm³")).version
+
+
+@pytest.mark.parametrize(
+    ("volume_mm3", "status"),
+    [(999.9999999999999, "fail"), (1000.0, "pass")],
+    ids=["a hair below the lower bound", "on the lower bound"],
+)
+def test_mass_target_compares_the_mass_with_both_bounds_exactly_and_includes_them(
+    unit_density: tuple[World, str], volume_mm3: float, status: str
+) -> None:
+    """Review r1 of PR #1440: ``0.9999999999999999 - 10`` rounds to ``-9.0`` in binary floating point, so a rounded
+    comparison passed a mass below the 1 g lower bound."""
+    done = _build(
+        *unit_density, MeasuringKernel(records={"LMP-0004": _record("LMP-0004", volume_mm3=volume_mm3)})
+    )
+
+    assert _outcome(_results(done, "mass_target")["LMP-0004"]) == (status, None)
+
+
 def test_a_part_whose_record_can_t_be_read_has_no_mass_to_judge(lamp: tuple[World, str]) -> None:
     done = _build(*lamp, MeasuringKernel(records={"LMP-0001": record_of("LMP-0001", step="e" * 64)}))
 
@@ -221,6 +250,35 @@ def test_a_missing_feature_is_not_turned_into_an_unknown_by_a_part_with_no_reada
     done = _build(*lamp, MeasuringKernel(features=features))
 
     assert _outcome(_results(done, "features_present")["project"]) == ("fail", "features.missing")
+
+
+def test_a_build_list_that_leaves_features_present_out_still_expects_it_as_excluded(tmp_path: Path) -> None:
+    """Review r1 of PR #1440: the lamp's interface ends name features, so the pair is applicable whatever the list
+    says. Before, it had no applicability predicate, and leaving it out of ``[build].checks`` dropped the pair."""
+    project = world(tmp_path, lamp=True)
+    _edit(project.folder / "flow.toml", '  "features_present",\n', "")
+    version = saved(project.save("no features_present")).version
+
+    done = _build(project, version, MeasuringKernel(features=_features(**ALL_FEATURES)))
+
+    assert _outcome(_results(done, "features_present")["project"]) == ("unknown", "check.excluded")
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    assert {"check": "features_present", "subject": "project"} in receipt["expected"]
+
+
+def test_a_refused_interfaces_file_leaves_features_present_unknown_with_its_findings(tmp_path: Path) -> None:
+    """Review r1 of PR #1440: a refused file was read as one that names no feature, so the pair was declared
+    ``not_applicable``, which release reads as settled."""
+    project = world(tmp_path, lamp=True)
+    _edit(project.folder / "interfaces.toml", 'kind = "fit"', 'kind = "glued-ish"')
+    version = saved(project.save("a refused interfaces file")).version
+
+    done = _build(project, version, MeasuringKernel(features=_features(**ALL_FEATURES)))
+
+    found = _results(done, "features_present")["project"]
+    assert _outcome(found) == ("unknown", "features.unread")
+    assert "interfaces file is refused" in found["message"]
+    assert found["report"]["interfaces"], "the file's findings are kept"
 
 
 # no_interference
@@ -355,6 +413,44 @@ def test_a_part_whose_published_step_changes_after_it_was_judged_is_withdrawn_fr
     assert _outcome(_results(done, "readback")["LMP-0001"]) == ("pass", None)
     assert _outcome(_results(done, "features_present")["project"]) == changed
     assert {_outcome(each) for each in _results(done, "no_interference").values()} == {changed}
+
+
+def test_a_step_removed_after_checks_json_is_published_withdraws_every_core_pass_judged_from_its_part(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r1 of PR #1440: the recheck before the receipt finds LMP-0004's published STEP removed and withholds
+    the receipt, but ``checks.json`` and the build's own checks kept the core passes judged from it. The seam is
+    ``test_build_motion``'s."""
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (job.folder / "step" / "LMP-0004.step").unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+    done = _build(*lamp, MeasuringKernel(features=_features(**ALL_FEATURES)))
+
+    assert [finding.code for finding in done.errors] == ["build.output_changed"]
+    assert not (done.job.folder / "receipt.json").exists()
+    changed = ("unknown", "build.output_changed")
+    written = {
+        (each["check"], each["subject"]): _outcome(each)
+        for each in json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    }
+    returned = {(each.check, each.subject): (each.status.value, each.reason) for each in done.checks}
+    dependent = [
+        ("readback", "LMP-0004"),
+        ("mass_target", "LMP-0004"),
+        ("features_present", "project"),
+        *(("no_interference", pair) for pair in LAMP_PAIRS),
+    ]
+    for surface in (written, returned):
+        assert {key: surface[key] for key in dependent} == dict.fromkeys(dependent, changed)
+        assert surface[("readback", "LMP-0001")] == ("pass", None), "a part whose files stand keeps its pass"
+    assert [each.name for each in done.job.folder.iterdir() if each.name.endswith(".tmp")] == []
 
 
 # a part reused from the part cache
