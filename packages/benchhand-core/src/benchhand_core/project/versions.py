@@ -39,7 +39,9 @@ past its cap or that isn't what a save writes is read as damaged, never as the s
 lightweight facts of each tag are kept: each manifest is judged and dropped, and only the baseline of the version a
 save follows is read whole. The entity documents of one version are capped in number and in bytes, and the save
 writes none past either cap (:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which
-checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`.
+checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`;
+both readers here skip an own tag whose tag object a tombstone holds (:func:`tombstoned`), so a deleted version is
+hidden even when a fetch brings its tag object back, and a tag of the same name with another object stays visible.
 The ``<P>/retired/`` tag objects and the remote tags of the last fetch (M6) aren't written by anything yet; their
 producers must add their reads to the taken-name check before they are enabled."""
 
@@ -59,7 +61,7 @@ from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
-from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP
+from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP, tombstone_ref
 from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
 
 __all__ = [
@@ -81,6 +83,7 @@ __all__ = [
     "read_manifest",
     "saved_versions",
     "semver_core",
+    "tombstoned",
     "tree_prefix",
 ]
 
@@ -171,6 +174,8 @@ def project_versions(
     foreign: list[VersionTag] = []
     for name in _tag_names(repo, prefix):
         tag = _read_tag(repo, name, prefix, project_id, project_path)
+        if tag.owned and tombstoned(repo, project_id, tag.target):
+            continue
         (own if tag.owned or tag.damaged else foreign).append(tag)
     return ProjectVersions(tuple(own), tuple(foreign))
 
@@ -227,7 +232,7 @@ def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) 
         target = ref.resolve().target
         assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
         message = None if "/" in name else _tag_message(repo, target)
-        if message is None or message.project_id != project_id:
+        if message is None or message.project_id != project_id or tombstoned(repo, project_id, target):
             continue
         tag = _saved_tag(repo, name, target, message, project_path)
         if isinstance(tag, VersionTag):
@@ -271,6 +276,12 @@ def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str 
             if name != tag and name not in own:
                 return name
     return None
+
+
+def tombstoned(repo: pygit2.Repository, project_id: str, target: pygit2.Oid) -> bool:
+    """Whether a tombstone of the project ``project_id`` holds the tag object ``target``: a deleted version, which
+    every reader hides, even when a fetch brought the same object back (design-v8.7 §5 Delete)."""
+    return repo.references.get(tombstone_ref(project_id, target)) is not None
 
 
 def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:

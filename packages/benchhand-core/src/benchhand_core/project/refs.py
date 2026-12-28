@@ -69,6 +69,8 @@ __all__ = [
     "sync_deleted",
     "sync_objects",
     "sync_ref",
+    "tombstone_ref",
+    "tombstone_refs",
     "update_ref",
     "write_release_tag",
     "write_tag",
@@ -143,6 +145,16 @@ class WorktreeState:
 def worktree_states(project_id: str) -> str:
     """The folder of refs that holds every worktree's state of the project ``project_id``: ``<P>/wt/``."""
     return f"{REF_ROOT}{project_id}/wt/"
+
+
+def tombstone_refs(project_id: str) -> str:
+    """``<P>/deleted/``: the folder of refs that holds the project's tombstones (design-v8.7 §3)."""
+    return f"{REF_ROOT}{project_id}/deleted/"
+
+
+def tombstone_ref(project_id: str, tag_object: pygit2.Oid | str) -> str:
+    """``<P>/deleted/<tag-object-oid>``: the tombstone of the version whose tag named ``tag_object``."""
+    return f"{tombstone_refs(project_id)}{tag_object}"
 
 
 class RefMovedError(Exception):

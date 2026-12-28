@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of the release: the gate view, ``requirements_met``, waivers, the stored approval, the zip and
-the release tag (design-v8.7 §§2, 5 Release, 10, 12; beads bhn-hdcaj.5 and bhn-hdcaj.6, M4.5 and M4.6)."""
+"""The finding codes of the release: the gate view, ``requirements_met``, waivers, the stored approval, the zip,
+the release tag and the withdrawal (design-v8.7 §§2, 5 Release and Delete, 10, 12; M4.5, M4.6 and M5.3)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ CODES: Mapping[str, str] = {
     "release.no_project": "a release tool call names no open project, so there is no version to prepare or approve",
     "release.not_approved": "the version has no stored approval (no pending release ref), so there is nothing to compose and exports/ gains no file",
     "release.not_built": "the version has no whole kept build, so there is nothing to release",
+    "release.not_pending": "the version has no pending release ref, so there is nothing to withdraw",
     "release.record_unreadable": "the version's manifest, save checks, requirements or source, or its build's receipt or checks, can't be read, so no gate view is formed",
     "release.released": "the version's release tag exists, so it isn't approved again",
     "release.sign_failed": "git couldn't sign the release tag, or couldn't say whether a signing key is set, and no release tag is there, so the approval stays pending for a rerun of release.compose",
