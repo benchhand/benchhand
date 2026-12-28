@@ -389,8 +389,14 @@ class _Scene:
     def shape(self, name: str) -> Any:
         if name not in self._shapes:
             leaf = self.leaves[name]
+            part = self.parts.shape(leaf.pn)
+            if measure.count_solids(part) == 0:
+                raise Refusal(
+                    "kernel.input_unreadable",
+                    f"the STEP of {leaf.pn} holds no solid, so {name} has no material to clear or overlap",
+                )
             try:
-                self._shapes[name] = measure.placed(self.parts.shape(leaf.pn), leaf.placement)
+                self._shapes[name] = measure.placed(part, leaf.placement)
             except ValueError as failure:
                 raise Refusal(QUERY_INVALID, f"the placement of {name}: {failure}") from None
             self._boxes[name] = measure.box(self._shapes[name])

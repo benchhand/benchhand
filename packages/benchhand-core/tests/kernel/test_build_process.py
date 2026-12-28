@@ -409,6 +409,35 @@ def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_file
     }
 
 
+def _other_glb(pn: str, record: dict[str, Any]) -> None:
+    if pn == MADE[1]:
+        record["outputs"] = [
+            {**each, "sha256": "f" * 64} if each["path"].endswith(".glb") else each
+            for each in record["outputs"]
+        ]
+
+
+def test_a_record_whose_glb_isn_t_the_verified_one_credits_no_core_readback_and_leaves_the_print_readback(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """Review r1 of PR #1440: a fresh part's record names the verified STEP and says ``agreement=agree``, but of
+    another GLB than the one the build verified, so core ``readback`` credits nothing. ``fdm.print_readback`` judges
+    the 3MF/STL pair, so it reads as it does with the true record."""
+    project, version, _ = lamp
+    baseline = _built(project, version, ProcessFake())
+
+    done = _built(project, version, ProcessFake(tamper=_other_glb))
+
+    checks = _json(done.job.folder / "checks.json")["checks"]
+    core = {each["subject"]: each for each in checks if each["check"] == "readback"}
+    assert (core[MADE[1]]["status"], core[MADE[1]].get("reason")) == ("unknown", "readback.agreement_unknown")
+    assert "GLB" in core[MADE[1]]["message"]
+    assert (core[MADE[0]]["status"], core[MADE[0]].get("reason")) == ("pass", None)
+    printed = {key: found for key, found in _fdm(done).items() if key[0] == "fdm.print_readback"}
+    assert printed == {("fdm.print_readback", pn): ("pass", None) for pn in MADE}
+    assert printed == {key: found for key, found in _fdm(baseline).items() if key[0] == "fdm.print_readback"}
+
+
 @pytest.mark.parametrize(
     ("row", "inward", "found", "withheld"),
     [

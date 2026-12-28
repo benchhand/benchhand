@@ -39,12 +39,19 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildAssembleInput,
     KernelBuildAssembleOutput,
     KernelDrawSheetInput,
+    KernelInterferenceInput,
     KernelJointSweepInput,
     KernelMountDistanceInput,
     KernelName,
 )
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID, HostPartsKernel, PartsKernel, provider_of
+from benchhand_core.kernel.interference_stage import (
+    INTERFERENCE_HOOK,
+    InterferenceKernel,
+    KernelInterference,
+    interference_of,
+)
 from benchhand_core.kernel.mount_stage import MOUNT_HOOK, KernelMount, MountKernel, mount_of
 from benchhand_core.kernel.sheet_stage import SHEET_KERNEL, KernelSheet, sheet_of
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
@@ -110,9 +117,9 @@ class KernelAssembly:
     finding: Finding | None = None
 
 
-class BuildKernel(PartsKernel, SweepKernel, MountKernel, Protocol):
+class BuildKernel(PartsKernel, SweepKernel, MountKernel, InterferenceKernel, Protocol):
     """The way a build job reaches the kernel providers: ``kernel/build`` for both of its stages, and
-    ``kernel/inspect`` for its joint sweep and its mount distances."""
+    ``kernel/inspect`` for its joint sweep, its mount distances and its interference."""
 
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
@@ -154,6 +161,13 @@ class HostKernel(HostPartsKernel):
         name = provider_of(SHEET_KERNEL)
         asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
         return sheet_of(name, self.request(name, out_dir, asked, SWEEP_HOOK))
+
+    def interference(
+        self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput
+    ) -> KernelInterference:
+        name = provider_of(kernel)
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return interference_of(name, self.request(name, out_dir, asked, INTERFERENCE_HOOK))
 
 
 def assembly_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelAssembly:

@@ -67,6 +67,11 @@ def primary_step_path(pn: str) -> str:
     return f"parts/{pn}.step"
 
 
+def primary_glb_path(pn: str) -> str:
+    """The path, relative to ``build/``, a part's record gives its GLB (``glb`` in the protocol's ``outputs``)."""
+    return f"parts/{pn}.glb"
+
+
 class EnvironmentKeys(Protocol):
     """Spec 010's preflight accessor, as ``ProviderHost`` serves it: a provider's environment key and the pinned
     distributions it covers, from its manifest and lock, before the environment is built or the provider starts."""

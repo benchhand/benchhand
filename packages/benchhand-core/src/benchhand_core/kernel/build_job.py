@@ -117,8 +117,12 @@ bhn-ni4ib.8).
    and features document must still be its kernel's verified bytes there, else the part fails with
    ``build.output_changed``, and each
    file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
-   counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
-   ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
+   counts as missing for ``outputs_present``. ``readback``, ``mass_target`` and ``features_present`` are judged from the
+   build's verified records and features documents (:mod:`~benchhand_core.kernel.core_checks`), and
+   ``no_interference`` of each scene pair from one ``interference`` request over the assembly's scene
+   (:mod:`~benchhand_core.kernel.interference_stage`); each is withdrawn, ``unknown`` with ``build.output_changed``,
+   when a part it was judged from isn't its verified bytes at the final measurement. A check this build doesn't run
+   yet, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
    The plan is made once from the record, before any stage is sent. A build whose assembly is credited, its files
    still their verified bytes, publishes its viewer page and its report first
    (:mod:`~benchhand_core.kernel.build_documents`), rendered from the record the build read before any part ran, so
@@ -159,7 +163,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -176,6 +180,7 @@ from benchhand_contracts.models.project.part_schema import PartDeclaredMass, Par
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
+    KernelInterferenceInput,
     KernelJointSweepInput,
     KernelMountDistanceInput,
     KernelName,
@@ -186,7 +191,8 @@ from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import BaseModel, ValidationError
 
-from benchhand_core.checks import motion
+from benchhand_core.checks import features, motion
+from benchhand_core.checks import interference as interfering
 from benchhand_core.checks import mount as mounting
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
@@ -239,6 +245,7 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
+from benchhand_core.kernel.core_checks import Evidence, Judged, judge_features, judge_parts
 from benchhand_core.kernel.document_stage import (
     DOCUMENT_OUT,
     DOCUMENT_PROVIDER,
@@ -262,6 +269,7 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.field_image import FieldImage, caption_of, image_role, is_image_role
+from benchhand_core.kernel.interference_stage import INTERFERENCE_OUT, InterferenceKernel
 from benchhand_core.kernel.keys import EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
@@ -434,6 +442,9 @@ class _Rows:
     steps: dict[str, tuple[str, str]] = field(default_factory=dict)
     features: dict[str, tuple[str, str]] = field(default_factory=dict)
     """The role and verified sha256 of each built part's features document, where its kernel wrote it."""
+    glbs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The role and verified sha256 of each built part's GLB, where its kernel wrote it: its ``readback`` credits
+    the GLB agreement of this file, so it is measured with the plan and listed in the receipt."""
     findings: list[Finding] = field(default_factory=list)
     errors: dict[str, Finding] = field(default_factory=dict)
     geometry: dict[str, PartFiles] = field(default_factory=dict)
@@ -532,8 +543,14 @@ class _Rows:
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
     sheets: SheetRun = field(default_factory=SheetRun)
     """The part sheets the build planned, drew and published (:mod:`~benchhand_core.kernel.sheet_stage`)."""
-    late_changed: tuple[str, ...] = ()
-    """Each measured role the recheck after ``checks.json`` found removed or replaced since the measurement."""
+    judged: list[Judged] = field(default_factory=list)
+    """The ``readback``, ``mass_target``, ``features_present`` and ``no_interference`` results, each with the parts it
+    was judged from: credited at the final measurement only while each is still the verified part
+    (:func:`_credited_core`)."""
+    late_changed: tuple[PlannedOutput, ...] = ()
+    """Each measured output the recheck after ``checks.json`` found removed or replaced since the measurement: its
+    roles withdraw the sheets and ``outputs_present`` credited from them, and its parts the core results judged from
+    them (:func:`_late_withdrawn`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -714,6 +731,7 @@ def build_version(
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
+    expected = _judged(kernel, built, call, (record, flow, interfaces), expected)
     if solver is not None:
         _analyse(solver, built, record, call)
     _hinted(call, built, record)
@@ -1531,7 +1549,7 @@ def _ask_stage(
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
-            _record_geometry(pn, (name, out_dir, outcome), built)
+            _record_geometry(pn, (name, out_dir, outcome), reply.provider, built)
             _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
@@ -1546,15 +1564,21 @@ def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:
         built.fail(pn, failure.code, failure.message)
 
 
-def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
+def _record_geometry(
+    pn: str, staged: tuple[KernelName, Path, StageOutcome], provider: str, built: _Rows
+) -> None:
     """Keep the STEP and GLB of ``pn``, built, where its kernel wrote them, with their verified sha256, for the
     ``assemble`` stage, and its manufacturing STEP, when it has one, for its process plugin. A part with no verified
-    GLB has no geometry, so an assembly that names it isn't sent."""
+    GLB has no geometry, so an assembly that names it isn't sent. The GLB is the part's evidence too, since its
+    ``readback`` credits that file's agreement: it is measured with the plan and listed in the receipt."""
     name, out_dir, outcome = staged
     step, glb = outcome.steps[pn], outcome.glbs.get(pn)
     if glb is None or built.rows.get(pn, {}).get("state") != "built":
         return
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256)
+    role = f"{KERNEL_OUT}/{name.value}/{glb.name}"
+    built.producers[role] = provider
+    built.glbs.setdefault(pn, (role, glb.sha256))
     built.kernels.add(name)
     manufactured = outcome.files.get(pn, {}).get(MANUFACTURE_ROLE)
     if manufactured is not None:
@@ -1702,6 +1726,108 @@ def _swept(
         expected = ran
         results.extend(_mounts(kernel, built, call, joints))
     return expected, results
+
+
+def _judged(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
+    expected: ExpectedSet,
+) -> ExpectedSet:
+    """The expected set of a build that judged ``readback``, ``mass_target``, ``features_present`` and
+    ``no_interference``, with their results in ``built.judged`` until the final measurement credits them: each is
+    judged from evidence the build already holds, but for the interference of each scene pair, which the kernel
+    measures in one request."""
+    record, flow, interfaces = recorded
+    expected, interfered = _interfered(kernel, built, call, interfaces, expected.built(features.CHECK))
+    held = built.analysis
+    evidence = Evidence(
+        record.parts,
+        record.assembly,
+        record.interfaces,
+        flow,
+        {pn for pn, row in built.rows.items() if row["state"] in DONE},
+        built.records,
+        {pn: sha256 for pn, (_, sha256) in built.steps.items()},
+        {pn: files.glb_sha256 for pn, files in built.geometry.items()},
+        _densities(record, _materials_of(built.pinned), sorted(record.parts)),
+        {pn: held[pn][1] for pn in held},
+        built.pinned.interfaces.findings,
+    )
+    built.judged = [*judge_parts(evidence, expected), *judge_features(evidence, expected), *interfered]
+    return expected
+
+
+def _interfered(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    interfaces: Mapping[str, ProjectInterface],
+    expected: ExpectedSet,
+) -> tuple[ExpectedSet, list[Judged]]:
+    """The set of a build that ran ``no_interference``, and a result for each of its subjects, each judged from the
+    scene's parts: none, with the set as it is, when the build dispatches no pair of it."""
+    ran = expected.built(interfering.CHECK)
+    subjects = [pair.subject for pair in ran.to_dispatch if pair.check == interfering.CHECK]
+    if not subjects:
+        return expected, []
+    results = _interference(kernel, built, call, subjects, interfaces)
+    scene = frozenset(each.pn for each in built.scene.instances) if built.scene is not None else frozenset()
+    return ran, [Judged(each, scene) for each in results]
+
+
+def _interference(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    subjects: Sequence[str],
+    interfaces: Mapping[str, ProjectInterface],
+) -> list[CheckResult]:
+    """Send the one ``interference`` request over the scene the assembly was built from, and judge each pair of it
+    (:func:`~benchhand_core.checks.interference.interference_results`); each subject is ``interference.not_run`` when
+    there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
+    reply."""
+    request = _interference_request(built, call)
+    if isinstance(request, str):
+        return interfering.not_run(subjects, request)
+    asked, body = request
+    folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
+    if isinstance(folder, Finding):
+        return interfering.not_run(subjects, folder.message)
+    reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
+    if reply.output is None:
+        why = f"{reply.provider} gave no interference" + (
+            f": {reply.finding.message}" if reply.finding else ""
+        )
+        return interfering.not_run(subjects, why)
+    instances = (
+        built.scene.instances if built.scene is not None else ()
+    )  # the request was made from the scene
+    return interfering.interference_results(asked, reply.output.values.pairs, instances, interfaces)
+
+
+def _interference_request(
+    built: _Rows, call: BuildCall
+) -> tuple[list[tuple[str, str]], KernelInterferenceInput] | str:
+    """The pairs the scene holds and the interference request that names them, or why there is none."""
+    if built.assembly != "built" or built.scene is None:
+        return "the build has no assembly built from every part, so it has no scene to check"
+    if call.cancelled():
+        return "the build was cancelled before its interference was measured"
+    geometry = _geometry(built, built.scene)
+    if isinstance(geometry, str):
+        return geometry
+    pairs = interfering.scene_pairs(built.scene.instances)
+    if not pairs:
+        return "the scene has no pair, or more pairs than one request holds"
+    try:
+        asked = interfering.interference_input(built.scene.instances, geometry, pairs)
+        return pairs, KernelInterferenceInput.model_validate(asked)
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
 
 
 def _to_run(ran: ExpectedSet, check: str) -> bool:
@@ -2080,7 +2206,13 @@ def _finish(
         expected = expected.built(SHEET_CHECK)
     _documents(call, built, expected, swept)
     _lock(built)
-    extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
+    extra = (
+        *_scene_steps(built),
+        *_features(built),
+        *_fresh_glbs(built),
+        *_reused_files(built),
+        *_assembly_scene(built),
+    )
     taken = _measured(job, (*plan, *extra))
     if isinstance(taken, Finding):
         return taken
@@ -2104,6 +2236,7 @@ def _finish(
             present,
             *swept,
             *_credited_process(built, measured),
+            *_credited_core(built),
             *_credited_fea(built, record),
             *_credited_motion(built),
             *drifted.results,
@@ -2175,15 +2308,16 @@ def _late_withdrawn(
     changed: Finding | None,
 ) -> tuple[CheckResult, ...] | Finding:
     """The ``checked`` results, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271
-    delta review, P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, each
-    sheet's pass whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown
-    with that code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
-    missing (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own
-    checks hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
+    delta review, P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and
+    each core result judged from a part whose output changed (PR #1440 review r1, P0) the same; each sheet's pass
+    whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown with that
+    code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as missing
+    (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own checks
+    hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
     receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
     when the rewrite can't be made."""
     results, present = checked
-    found = _late_sheets(built, _late_motion(built, results, changed))
+    found = _late_sheets(built, _late_judged(built, results, changed))
     if present is not None:
         key = (present.check, present.subject)
         found = tuple(present if (each.check, each.subject) == key else each for each in found)
@@ -2201,7 +2335,7 @@ def _late_present(
 ) -> CheckResult | None:
     """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced
     counted as missing, as ``expected`` settles it, or None when it found none of them."""
-    changed = frozenset(built.late_changed)
+    changed = _lost_roles(built)
     taken = measured[: len(plan)]
     if not changed.intersection(each.output.role for each in taken):
         return None
@@ -2213,21 +2347,27 @@ def _late_present(
     )
 
 
-def _late_motion(
+def _late_judged(
     built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
 ) -> tuple[CheckResult, ...]:
-    if changed is None or not built.motion:
+    """``results`` with each ``motion.hold`` result and each core result judged from a part the recheck found changed
+    withdrawn, when it found an output ``changed``."""
+    if changed is None:
         return results
-    why = (
-        f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
-        "over is credited"
+    parts = _late_parts(built)
+    core = {(each.result.check, each.result.subject) for each in built.judged if each.parts & parts}
+    if not built.motion and not core:
+        return results
+    held = f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran over"
+    judged = (
+        f"{changed.path} was removed or replaced after the build measured it, so nothing judged from its part"
     )
-    return tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
+    return tuple(_late_result(each, core, (held, judged)) for each in results)
 
 
 def _late_sheets(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
     """``results`` with each sheet's pass whose evidence the late recheck found removed or replaced withdrawn."""
-    changed = frozenset(built.late_changed)
+    changed = _lost_roles(built)
     if not changed:
         return results
     evidence = _sheet_evidence(built)
@@ -2260,15 +2400,31 @@ def _kept(built: _Rows) -> frozenset[str]:
     return frozenset(pn for pn, row in built.rows.items() if row.get("state") in DONE)
 
 
-def _late_roles(job: Job, measured: Sequence[Measured]) -> tuple[str, ...]:
-    """Each ``measured`` role removed or replaced since, every one when the job's folder can't be opened again."""
-    root = open_job_folder(job)
-    if isinstance(root, Finding):
-        return tuple(each.output.role for each in measured)
-    try:
-        return tuple(changed_since(measured, root))
-    finally:
-        os.close(root)
+def _lost_roles(built: _Rows) -> frozenset[str]:
+    """The role of each output the late recheck found removed or replaced."""
+    return frozenset(each.role for each in built.late_changed)
+
+
+def _late_parts(built: _Rows) -> frozenset[str]:
+    """The parts that own an output the late recheck found removed or replaced."""
+    return frozenset(each.subject for each in _late_owned(built))
+
+
+def _late_owned(built: _Rows) -> list[PlannedOutput]:
+    """Each output the late recheck found removed or replaced that a part owns, but for a sheet's PDF, which is
+    drawn from its part and no evidence of it."""
+    sheets = built.sheets.roles
+    return [each for each in built.late_changed if each.subject in built.rows and each.role not in sheets]
+
+
+def _late_result(result: CheckResult, core: Collection[tuple[str, str]], why: tuple[str, str]) -> CheckResult:
+    """``result`` withdrawn by the recheck before the receipt when it is a ``motion.hold`` result or one of the
+    ``core`` results judged from a changed part, else as it is."""
+    if result.check == motion.CHECK:
+        return _withdrawn(result, f"{why[0]} is credited")
+    if (result.check, result.subject) in core:
+        return _withdrawn(result, f"{why[1]} is credited")
+    return result
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
@@ -2328,6 +2484,14 @@ def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) 
     return [held(each, present) for each in kept]
 
 
+def _credited_core(built: _Rows) -> list[CheckResult]:
+    """The core checks' results, but those judged from a part the final measurement failed, such as one whose STEP
+    isn't the verified bytes any more (``build.output_changed``): each is unknown with that code and no ``measured``."""
+    done = {pn for pn, row in built.rows.items() if row.get("state") in DONE}
+    why = "an output of a part it was judged from isn't the verified file any more, so nothing is credited"
+    return [each.result if each.parts <= done else _withdrawn(each.result, why) for each in built.judged]
+
+
 def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
     """The FEA results of each part, but those of a part the final measurement failed, such as one whose STEP isn't
     the verified bytes any more (``build.output_changed``): both checks of each of its cases are unknown with that
@@ -2367,9 +2531,9 @@ def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
 def _settled(
     call: BuildCall, built: _Rows, measured: tuple[ExpectedSet, Sequence[Measured], bytes]
 ) -> Finding | None:
-    """The receipt of a whole build, or the recheck of the assembly's files of a build that gets none: the error
-    that stopped the receipt, or None. A file of the assembly changed since it was measured withdraws the
-    assembly's credit instead."""
+    """The receipt of a whole build, or the recheck of the assembly's files and the parts' files of a build that gets
+    none: the error that stopped the receipt or names a part's file changed since it was measured, or None. A file
+    of the assembly changed since it was measured withdraws the assembly's credit instead."""
     whole = (
         built.assembly_error is None
         and built.documents.error is None
@@ -2377,13 +2541,11 @@ def _settled(
         and all(row["state"] in DONE for row in built.rows.values())
     )
     if not whole:
-        if built.sheets.published:  # no receipt is due, so no recheck ran: a sheet's credit needs its own
-            built.late_changed = _late_roles(built.job, measured[1])
         if (
             built.assembly_error is None
         ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
             built.assembly_error = _assembly_rechecked(built.job, measured[1], built)
-        return None
+        return _late_rechecked(built.job, measured[1], built)
     stopped = _receipt(call, built.job, measured, built)
     if isinstance(stopped, Finding) and stopped.code == OUTPUT_CHANGED and stopped.path in built.assembled:
         built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
@@ -2407,7 +2569,8 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
         return
     fea = _made_fea(built)
     checks = match(
-        expected, [*swept, *_credited_process(built), *fea, *built.sheets.results.values()]
+        expected,
+        [*swept, *_credited_process(built), *_credited_core(built), *fea, *built.sheets.results.values()],
     ).results
     source = _report_source(built)
     inputs = DocumentInputs(
@@ -2560,11 +2723,18 @@ def _features(built: _Rows) -> tuple[PlannedOutput, ...]:
     return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.features.items()))
 
 
+def _fresh_glbs(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The GLB of each built part, in its kernel's folder, measured with the plan: the part's ``readback`` credits
+    its agreement, so losing it before the receipt withdraws that credit (PR #1440 delta review, P0). A reused
+    part's GLB is one of its entry's files (:func:`_reused_files`)."""
+    return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.glbs.items()))
+
+
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
-    """Fail each built part whose STEP or features document the measurement found missing or other than its
+    """Fail each built part whose STEP, features document or GLB the measurement found missing or other than its
     kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
-    for files, what in ((built.steps, "STEP"), (built.features, "features document")):
+    for files, what in ((built.steps, "STEP"), (built.features, "features document"), (built.glbs, "GLB")):
         for pn, (role, sha256) in sorted(files.items()):
             if built.rows.get(pn, {}).get("state") not in DONE:
                 continue
@@ -2591,13 +2761,16 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
 
 
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
-    """The measurement with each built part's STEP and features document and each file of the assembly that isn't
-    its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
+    """The measurement with each built part's STEP, features document and GLB and each file of the assembly that
+    isn't its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
     each document role, the FreeCAD document's among them, counted as missing unless its document is credited and
     it holds the very bytes this build published. So is each process plugin's role and ``print/hints.json``: only
     the bytes this build's run published there count, never a file that was there first, one a refused write left,
     one replaced since, or one at the role of a part that wasn't run."""
-    verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
+    verified = {
+        role: sha256
+        for role, sha256 in (*built.steps.values(), *built.features.values(), *built.glbs.values())
+    }
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
     documents: set[str] = {*DOCUMENT_ROLES, GUIDE_ROLE, ENV_LOCK_ROLE}
@@ -2663,7 +2836,7 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
-        built.late_changed = tuple(changed)
+        built.late_changed = tuple(each.output for each in outputs if each.output.role in changed)
         first = next((role for role in changed if role in built.assembled), changed[0])
         message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
         return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)
@@ -2683,16 +2856,9 @@ def _receipt(
 def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
     """``build.output_changed`` when a file of the ``assemble`` stage is no longer the file measured, removed or
     replaced since, or the job's folder can't be opened again; None when each is, or when there is none."""
-    files = [each for each in measured if each.output.role in built.assembled]
-    if not files:
-        return None
-    root = open_job_folder(job)
-    if isinstance(root, Finding):
-        return root
-    try:
-        changed = changed_since(files, root)
-    finally:
-        os.close(root)
+    changed = _changed_late(job, [each for each in measured if each.output.role in built.assembled])
+    if isinstance(changed, Finding):
+        return changed
     if not changed:
         return None
     message = (
@@ -2701,10 +2867,49 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
     return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
 
 
+def _late_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
+    """The recheck of a build that gets no receipt, of every measured file when it published a sheet, whose credit
+    needs its own (PR #1406 review r1, P0), else of each a part owns (PR #1440 delta review, P0). Each file no
+    longer the one measured goes in ``built.late_changed``, so the sheets, ``outputs_present`` and core results
+    credited from it are withdrawn. ``build.output_changed`` names the first a part owns, so nothing judged from
+    its part is credited; the refusal of the job's folder is returned; else None."""
+    files = [each for each in measured if built.sheets.published or each.output.subject in built.rows]
+    changed = _changed_late(job, files)
+    if isinstance(changed, Finding):
+        return changed
+    built.late_changed = tuple(each.output for each in files if each.output.role in changed)
+    owned = [each.role for each in _late_owned(built)]
+    if not owned:
+        return None
+    message = (
+        f"{owned[0]} was removed or replaced after the build measured it, so nothing judged from its part is "
+        "credited"
+    )
+    return error(OUTPUT_CHANGED, owned[0], message[:_MESSAGE_MAX], subject=PROJECT)
+
+
+def _changed_late(job: Job, files: Sequence[Measured]) -> list[str] | Finding:
+    """The role of each of ``files`` no longer the file measured, removed or replaced since, below the job's folder
+    opened again, or its refusal. None of them is read again."""
+    if not files:
+        return []
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return root
+    try:
+        return changed_since(files, root)
+    finally:
+        os.close(root)
+
+
 def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
+    """The record the build plans from, its flow and its interfaces. A refused interfaces file is None in the record,
+    so ``features_present`` is expected and never declared inapplicable, and no interface in what the joint and
+    interference requests read."""
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
-    interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
-    return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
+    model = loaded.interfaces.model
+    record = Record(parts, loaded.assembly.model, model.root if model is not None else None)
+    return record, loaded.flow.model, model.root if model is not None else {}
 
 
 def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] | Finding:
