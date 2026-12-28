@@ -62,6 +62,10 @@ need from O24. The `lamp-fdm-sheets` fixture isn't built: the reference's drawin
     `drawing.no_stated_limit`.
   - A sheet whose credit the measurement or the late recheck withdraws withdraws its limits' credit too
     (`build.output_changed`). This now holds for a published `drawing.texture_open` sheet as well as a passed one.
+- **The reply.** The returned sheet must paint each fit it was sent after a size of its feature: the class, or
+  "unconfirmed" for unconfirmed limits, or some text after the size. Else the reply is `kernel.reply_invalid` and
+  the sheet fails, so a provider that drew no fit is never credited with one. M4.12's designation case now has its
+  stand-in kernel paint the class.
 - **Fixture.** `bracket-sheet/flow.toml` lists `drawing.limit_source` in `[build]`.
 - **Codes.** `drawing.texture_open` and `drawing.limit_unconfirmed` are the core's. `drawing.fit_mismatch` and
   `drawing.no_stated_limit` are new and unemitted by the core.
@@ -72,7 +76,7 @@ Kernel cases are in `providers/kernel/tests/kernel/test_drawing.py` (K). They ar
 over the protocol, or composed in process on the same STEP. Core cases are in
 `packages/benchhand-core/tests/kernel/test_build_sheet_fits.py` (C).
 
-Fail on old: all ten C cases fail on origin/main 616728818, run in a scratch worktree with the new module and
+Fail on old: all twelve C cases fail on origin/main 616728818, run in a scratch worktree with the new module and
 `bracket-sheet/flow.toml`. The K module doesn't import on main, since `compose.Asked` doesn't exist there. Main's own
 K cases assert that `scale = "auto"`, an `open` texture and `size = "interface"` are refused, and its schema refuses
 `fits`, so each new K case fails on main too. The C module passed three runs in random order.
@@ -88,6 +92,7 @@ K cases assert that `scale = "auto"`, an `open` texture and `size = "interface"`
 | Unconfirmed limit: "unconfirmed" on the sheet, `drawing.limit_source` `unknown` with `drawing.limit_unconfirmed` | K `test_a_size_on_a_fitted_feature_is_followed_by_its_fit[unconfirmed]`; C `test_stated_limits_are_sent_with_their_source_and_each_gets_its_limit_source_result` (3 cases), `test_a_refused_sheet_leaves_its_limits_not_run` |
 | `release.prepare` lists `drawing.texture_open` and `drawing.limit_unconfirmed` apart, and the waived release ships both sheets | C `test_release_prepare_lists_the_open_texture_and_the_unconfirmed_limit_apart_and_the_waived_release_ships_both_sheets` (the approved payload, since the zip is M4.6's) |
 | Ends swapped: the H7 stays on the hole | C `test_swapping_the_ends_keeps_the_h7_on_the_hole` |
+| A sheet that doesn't paint the fit it was sent is never credited | C `test_a_sheet_that_doesn_t_paint_the_fit_it_was_sent_is_never_credited` (2 cases) |
 | A fit the sheet can't draw as stated refuses it; a dropped fit is caught | K `test_a_fit_the_sheet_can_t_draw_as_stated_refuses_it` (4 cases), `test_a_sheet_that_drops_a_fit_from_its_painted_value_is_refused`, `test_a_feature_of_interface_size_is_drawn_with_its_fit`; C `test_a_designation_that_states_only_the_shaft_s_class_holds_back_the_hole_s_sheet` |
 | An attached `lamp-fdm-sheets` build holds `drawings/LMP-0001.pdf` and `drawings/LMP-0004.pdf` with `section_profile` and `section_mid` | **not done** (Known gaps) |
 
