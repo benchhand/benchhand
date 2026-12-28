@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.24.0",
+  "x-version": "2.25.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -4596,6 +4596,14 @@
         },
         "title_block": {
           "$ref": "#/$defs/KernelSheetTitle"
+        },
+        "fits": {
+          "description": "The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one",
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/KernelSheetFit"
+          }
         }
       },
       "required": [
@@ -4676,6 +4684,68 @@
             "finish": "As printed; deburred",
             "revision": "v0.1.0",
             "date": "2026-12-23"
+          }
+        }
+      ]
+    },
+    "KernelSheetFit": {
+      "description": "One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known",
+      "type": "object",
+      "properties": {
+        "feature": {
+          "$ref": "../record/common.schema.json#/$defs/semantic_id"
+        },
+        "interface": {
+          "description": "The fit interface, IF and three digits",
+          "type": "string",
+          "pattern": "^IF-[0-9]{3}$"
+        },
+        "class": {
+          "description": "The ISO 286 tolerance class of this side: the hole's in capitals, the shaft's in lower case",
+          "type": "string",
+          "pattern": "^(?:[A-Z]{1,2}|[a-z]{1,2})[0-9]{1,2}$"
+        },
+        "size_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "lower_mm": {
+          "type": "number"
+        },
+        "upper_mm": {
+          "type": "number"
+        },
+        "unconfirmed": {
+          "description": "True when the limits' source isn't known: the sheet draws \"unconfirmed\" beside them",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "feature",
+        "interface"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "class"
+          ],
+          "not": {
+            "required": [
+              "size_mm"
+            ]
+          }
+        },
+        {
+          "required": [
+            "size_mm",
+            "lower_mm",
+            "upper_mm"
+          ],
+          "not": {
+            "required": [
+              "class"
+            ]
           }
         }
       ]

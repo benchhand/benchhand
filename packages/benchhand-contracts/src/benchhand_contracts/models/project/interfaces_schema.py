@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum
 from benchhand_contracts.base import ContractModel
@@ -18,18 +18,27 @@ class ProjectFitEnd(Enum):
     b = "b"
 
 
-class ProjectFitSide(ContractModel):
+class ProjectUnknownLimitSource(ContractModel):
     """
-    One side's size and limit deviations, in millimetres
+    Limits whose source isn't known, with the reason, such as values derived from another part's datasheet
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    size_mm: float
-    lower_mm: float
-    upper_mm: float
+    status: Literal["unknown"]
+    reason: Annotated[
+        str,
+        Field(
+            max_length=1000,
+            min_length=1,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \\s differently
+    """
 
 
 class ProjectInterfaceKind(Enum):
@@ -40,19 +49,6 @@ class ProjectInterfaceKind(Enum):
     fit = "fit"
     fastened = "fastened"
     contact = "contact"
-
-
-class ProjectFitLimits(ContractModel):
-    """
-    The limits of each side of a fit
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    a: ProjectFitSide | None = None
-    b: ProjectFitSide | None = None
 
 
 class ProjectRegion(ContractModel):
@@ -74,21 +70,33 @@ class ProjectRegion(ContractModel):
     """
 
 
-class ProjectFit(ContractModel):
+class ProjectFitSide(ContractModel):
     """
-    A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)
+    One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10)
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    hole: ProjectFitEnd
+    size_mm: float
+    lower_mm: float
+    upper_mm: float
+    source: (
+        ProjectUnknownLimitSource
+        | Annotated[
+            str,
+            StringConstraints(
+                min_length=1,
+                max_length=1000,
+                pattern=r"[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]",
+            ),
+        ]
+        | None
+    ) = None
     """
-    The end that is the hole: a or b
+    Where the limits come from. Omitted, the source is unknown, and a sheet draws the limits as unconfirmed
     """
-    designation: Annotated[str | None, Field(min_length=1)] = None
-    limits: ProjectFitLimits | None = None
 
 
 class ProjectInterfaceEnd(ContractModel):
@@ -109,6 +117,36 @@ class ProjectInterfaceEnd(ContractModel):
     A feature the part's drawing_features emits
     """
     region: ProjectRegion | None = None
+
+
+class ProjectFitLimits(ContractModel):
+    """
+    The limits of each side of a fit
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: ProjectFitSide | None = None
+    b: ProjectFitSide | None = None
+
+
+class ProjectFit(ContractModel):
+    """
+    A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    hole: ProjectFitEnd
+    """
+    The end that is the hole: a or b
+    """
+    designation: Annotated[str | None, Field(min_length=1)] = None
+    limits: ProjectFitLimits | None = None
 
 
 class ProjectInterface(ContractModel):

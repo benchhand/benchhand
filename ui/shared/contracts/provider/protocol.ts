@@ -306,6 +306,30 @@ export type View = {
  */
 export type EdgeLimits = [number, number];
 /**
+ * One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known
+ */
+export type KernelSheetFit = {
+  feature: string;
+  /**
+   * The fit interface, IF and three digits
+   */
+  interface: string;
+  /**
+   * The ISO 286 tolerance class of this side: the hole's in capitals, the shaft's in lower case
+   */
+  class?: string;
+  size_mm?: number;
+  lower_mm?: number;
+  upper_mm?: number;
+  /**
+   * True when the limits' source isn't known: the sheet draws "unconfirmed" beside them
+   */
+  unconfirmed?: boolean;
+} & KernelSheetFit1;
+export type KernelSheetFit1 = {
+  [k: string]: unknown;
+};
+/**
  * The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid
  */
 export type KernelReachEnvelope = KernelPartRef | KernelReachEnvelopeFile;
@@ -1805,6 +1829,12 @@ export interface KernelDrawSheetInput {
   drawing: ProjectPartDrawing;
   defaults: ProjectProductDrawing;
   title_block: KernelSheetTitle;
+  /**
+   * The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one
+   *
+   * @maxItems 1000
+   */
+  fits?: KernelSheetFit[];
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)

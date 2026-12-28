@@ -1129,6 +1129,62 @@ class KernelStepFace(ContractModel):
     face: Annotated[int, Field(ge=0)]
 
 
+class KernelSheetFit1(ContractModel):
+    """
+    One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    interface: Annotated[str, Field(pattern="^IF-[0-9]{3}$")]
+    """
+    The fit interface, IF and three digits
+    """
+    class_: Annotated[str, Field(alias="class", pattern="^(?:[A-Z]{1,2}|[a-z]{1,2})[0-9]{1,2}$")]
+    """
+    The ISO 286 tolerance class of this side: the hole's in capitals, the shaft's in lower case
+    """
+    size_mm: Annotated[float | None, Field(gt=0.0)] = None
+    lower_mm: float | None = None
+    upper_mm: float | None = None
+    unconfirmed: bool | None = None
+    """
+    True when the limits' source isn't known: the sheet draws "unconfirmed" beside them
+    """
+
+
+class KernelSheetFit2(ContractModel):
+    """
+    One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    interface: Annotated[str, Field(pattern="^IF-[0-9]{3}$")]
+    """
+    The fit interface, IF and three digits
+    """
+    class_: Annotated[str | None, Field(alias="class", pattern="^(?:[A-Z]{1,2}|[a-z]{1,2})[0-9]{1,2}$")] = (
+        None
+    )
+    """
+    The ISO 286 tolerance class of this side: the hole's in capitals, the shaft's in lower case
+    """
+    size_mm: Annotated[float, Field(gt=0.0)]
+    lower_mm: float
+    upper_mm: float
+    unconfirmed: bool | None = None
+    """
+    True when the limits' source isn't known: the sheet draws "unconfirmed" beside them
+    """
+
+
 class KernelSheetTitle(ContractModel):
     """
     The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
@@ -4750,6 +4806,10 @@ class KernelDrawSheetInput(ContractModel):
     benchhand.toml's [drawing] defaults
     """
     title_block: KernelSheetTitle
+    fits: Annotated[list[KernelSheetFit1 | KernelSheetFit2] | None, Field(max_length=1000)] = None
+    """
+    The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one
+    """
 
 
 class KernelSupportMap(ContractModel):

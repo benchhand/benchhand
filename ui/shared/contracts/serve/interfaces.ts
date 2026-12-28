@@ -96,10 +96,24 @@ export interface ProjectFitLimits {
   b?: ProjectFitSide;
 }
 /**
- * One side's size and limit deviations, in millimetres
+ * One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10)
  */
 export interface ProjectFitSide {
   size_mm: number;
   lower_mm: number;
   upper_mm: number;
+  /**
+   * Where the limits come from. Omitted, the source is unknown, and a sheet draws the limits as unconfirmed
+   */
+  source?: string | ProjectUnknownLimitSource;
+}
+/**
+ * Limits whose source isn't known, with the reason, such as values derived from another part's datasheet
+ */
+export interface ProjectUnknownLimitSource {
+  status: "unknown";
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  reason: string;
 }

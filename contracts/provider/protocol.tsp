@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.25.0",
+      note: """
+        `provider/protocol.schema.json` 2.25.0 gives `KernelDrawSheetInput` the optional `fits`, at most 1,000 `KernelSheetFit` entries (design-v8.7 §10 Part sheets, C-10, C-20; M4.15, bead `bhn-hdcaj.15`). Each names a `feature` of the part and its fit `interface`, with either the ISO 286 tolerance `class` of this part's side, such as `H7` on the hole's part, or that side's stated `size_mm`, `lower_mm` and `upper_mm`, and `unconfirmed` when their source isn't known. kernel-build123d follows a size dimension on such a feature with its fit, as `⌀6 H7` or `⌀7.77 ±0.04`, with "unconfirmed" beside limits whose source isn't known, and draws a feature whose intent is `size = "interface"` only with a fit. The same release draws `scale = "auto"` and an `open` surface texture, whose request shape is unchanged.
+        Migration note: none: a request that 2.24.0 accepted still validates and draws the same sheet, unless its table asks for `scale = "auto"` or an `open` texture, which 2.24.0's provider refused.
+        """,
+    },
+    #{
       version: "2.24.0",
       note: """
         `provider/protocol.schema.json` 2.24.0 gives `KernelPartRequest` the optional `modelFormat` (bead `bhn-jathi`): `script`, a `model.py` whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes as AP242 under the request's product name, reads back, measures and depicts as it does a built one. An imported part runs no hook: a `manufacture` fails it with `kernel.manufacture_refused`, and its features document holds no feature. The core sends `step` for a part whose `part.toml` names a `step`, by the path it declares, never a link's target, its file among the request's `sources`, so the provider reads only the saved version's bytes; a `step` request without `sources` fails with `kernel.source_changed`. The wire protocol stays 1, so the feature `step-import` (protocol section 3) tells the peers apart: a kernel provider lists it when it builds a `step` part from its STEP file, and the host sends a provider that doesn't no such part, but fails that part with `kernel.provider_outdated`. A kernel provider also refuses, with `kernel.destination_refused` and before it reads or writes a byte, a part whose output lies outside `outDir`, already holds a file or is a file the part reads, so a failed part removes only files it made.
@@ -287,7 +294,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.24.0")
+@extension("x-version", "2.25.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
