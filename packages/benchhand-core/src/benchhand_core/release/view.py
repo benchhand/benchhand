@@ -39,7 +39,7 @@ from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
 
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
-from benchhand_core.kernel.build_evidence import unbound_part
+from benchhand_core.kernel.build_evidence import unbound_part, unbound_rows
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.committed import committed_assembly, load_committed, read_blob
@@ -232,7 +232,11 @@ def reuse_unbound(
     """Why a part row of the kept build's ``receipt`` that has a key doesn't bind to the version ``tag`` names,
     its source staged from git into a temporary folder outside the project, as a job stages it, or None when every
     one does. No part-cache entry and no provider is read, so the key recomputes after eviction, after a prune and
-    with no provider installed [O19, C-08]; ``version.verify`` reads it too (M4.7)."""
+    with no provider installed [O19, C-08]; ``version.verify`` reads it too (M4.7). The rows are held to the
+    receipt's outputs before any key is, so a receipt whose rows were dropped doesn't read as one with no key."""
+    rows = unbound_rows(receipt)
+    if rows is not None:
+        return rows
     if not any("key" in row for row in receipt["parts"]):
         return None
     if tag.commit is None:

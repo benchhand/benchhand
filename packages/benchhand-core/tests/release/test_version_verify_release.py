@@ -14,8 +14,11 @@ chain, the call ``benchhand verify`` makes. On main, ``benchhand_core.release.ve
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import shutil
+import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -27,8 +30,10 @@ from benchhand_core.kernel.attach import build_ref
 from benchhand_core.kernel.part_cache import PartCache, evict
 from benchhand_core.middleware import CallContext, Envelope, OneShotSession, Surface, build_chain
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.release import archive as archiving
+from benchhand_core.release.tag import tag_message as release_message
 from benchhand_core.release.verify import ReleaseZip, Verified, verify_version
 from git_support import git
 from kernel.test_attach import _attached, _build
@@ -174,6 +179,24 @@ def test_with_no_version_named_the_latest_saved_version_is_verified(lamp: tuple[
     assert _verified(project).version == version
 
 
+def test_a_latest_version_whose_manifest_is_damaged_is_verified_and_fails_and_never_falls_back_to_an_older_one(
+    lamp: tuple[World, str],
+) -> None:
+    """A second version saved, then its tag pointed at a copy of its commit whose manifest.json isn't JSON, its tag
+    message kept: the default verify picks it, not the older released version, and so does naming it."""
+    project, older = lamp
+    (project.folder / "spec.md").write_text("# Lamp\n\nA second version.\n")
+    newest = saved(project.save("the second")).version
+    _retag_version(project, newest, f"{_VERSION_DIR}/manifest.json", lambda _data: b"{ not json")
+
+    for named in (None, newest):
+        found = _verified(project, named)
+
+        assert found.version == newest != older
+        assert _rows(found) == {"manifest": "fail", "machines": "not_assessed"}
+        assert ("verify.manifest_damaged", "error") in _codes(found)
+
+
 def test_a_tampered_manifest_is_caught(lamp: tuple[World, str]) -> None:
     project, version = lamp
     _retag_version(project, version, f"{_VERSION_DIR}/manifest.json", _source_digest_zeroed)
@@ -182,6 +205,28 @@ def test_a_tampered_manifest_is_caught(lamp: tuple[World, str]) -> None:
 
     assert _rows(found)["manifest"] == "fail"
     assert ("verify.manifest_damaged", "error") in _codes(found)
+
+
+def _part_source_changed(data: bytes) -> bytes:
+    document = json.loads(data)
+    first = sorted(document["parts"])[0]
+    document["parts"][first]["source_sha256"] = "e" * 64
+    return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+
+
+def test_a_manifest_whose_part_source_sha256_isn_t_what_its_source_derives_is_caught(tmp_path: Path) -> None:
+    """An unbuilt saved lamp whose manifest has one part's ``source_sha256`` changed to another valid digest, every
+    file it lists left the bytes it records: the part hash derived again from the tree differs."""
+    project = world(tmp_path, lamp=True, subfolder=FOLDER)
+    version = saved(project.save("the lamp")).version
+    assert _rows(_verified(project, version)) == {"manifest": "pass", "machines": "pass"}
+    _retag_version(project, version, f"{_VERSION_DIR}/manifest.json", _part_source_changed)
+
+    found = _verified(project, version)
+
+    assert _rows(found)["manifest"] == "fail"
+    assert ("verify.manifest_damaged", "error") in _codes(found)
+    assert "parts" in found.findings[0].message
 
 
 def test_a_tampered_machine_snapshot_is_caught(lamp: tuple[World, str]) -> None:
@@ -239,6 +284,153 @@ def test_an_issued_zip_that_isn_t_its_tag_s_zip_sha256_is_caught(lamp: tuple[Wor
 
     assert _rows(found)["zip"] == "fail"
     assert ("zip.changed", "error") in _codes(found)
+    assert _rows(found)["entries"] == "not_assessed"
+
+
+def test_with_the_issued_zip_gone_entries_is_not_assessed(lamp: tuple[World, str]) -> None:
+    """``entries`` checks the kept build and the version tree and the issued zip: with the zip gone from this
+    clone, only one of its two inputs is read, so it doesn't pass."""
+    project, version = lamp
+    (name,) = exports(project)
+    (project.folder / "exports" / name).unlink()
+
+    found = _verified(project, version)
+
+    assert (_rows(found)["zip"], _rows(found)["entries"]) == ("not_assessed", "not_assessed")
+    assert ("zip.absent", "info") in _codes(found)
+
+
+def _reissue(project: World, version: str, edit: Callable[[bytes], bytes]) -> None:
+    """The issued zip replaced by ``edit`` of its bytes, and the release tag's zip reference pointed at that
+    archive, its approval, target and tagger kept, as a hand-made release would."""
+    repo = repo_of(project)
+    ref = repo.references[_release_ref(version)]
+    tag = repo[ref.target]
+    assert isinstance(tag, pygit2.Tag)
+    message = json.loads(tag.message.split("\n", 1)[0])
+    name = message["zip"]["name"]
+    path = project.folder / "exports" / name
+    data = edit(path.read_bytes())
+    path.write_bytes(data)
+    text = release_message(message["approval"], name, hashlib.sha256(data).hexdigest()).decode()
+    ref.delete()
+    repo.create_tag(f"release/v{version}", tag.target, pygit2.enums.ObjectType.COMMIT, tag.tagger, text)
+
+
+def _manifest_edited(edit: Callable[[dict[str, Any]], None]) -> Callable[[bytes], bytes]:
+    """The zip composed again as compose writes it, its ``manifest.json`` the RFC 8785 bytes of ``edit`` of it."""
+
+    def edited(data: bytes) -> bytes:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        document = json.loads(members["manifest.json"])
+        edit(document)
+        members["manifest.json"] = canonical_json(document)
+        out = io.BytesIO()
+        archiving.write_zip(out, [(name, lambda held=held: held) for name, held in members.items()])
+        return out.getvalue()
+
+    return edited
+
+
+def _flipped_reading(document: dict[str, Any]) -> None:
+    first = document["release_checks"][0]
+    first["reading"] = "waived" if first["reading"] == "pass" else "pass"
+
+
+_VIEW_EDITS: dict[str, Callable[[dict[str, Any]], None]] = {
+    "missing": lambda document: document["missing"].append("nothing/here.txt"),
+    "mates_with": lambda document: document["mates_with"].append(
+        {"interface": "IF-999", "existing": "ZZZ-0001", "part": "ZZZ-0002", "kind": "fit"}
+    ),
+    "release_checks": lambda document: document["release_checks"][0].update(message="another message"),
+    "reading": _flipped_reading,
+}
+
+
+@pytest.mark.parametrize("field", sorted(_VIEW_EDITS))
+def test_an_issued_manifest_whose_gate_view_isn_t_the_approved_one_is_zip_manifest_mismatch(
+    lamp: tuple[World, str], field: str
+) -> None:
+    """Only ``missing``, ``mates_with``, a release check or a check's reading changed in the issued manifest, the
+    tag's zip reference pointed at that archive, the approval and its ``view_sha256`` kept: the view the manifest
+    carries isn't the approved one, or a reading isn't what its check gives."""
+    project, version = lamp
+    _reissue(project, version, _manifest_edited(_VIEW_EDITS[field]))
+
+    found = _verified(project, version)
+
+    assert _rows(found)["zip"] == "fail"
+    assert ("zip.manifest_mismatch", "error") in _codes(found)
+
+
+def test_the_issued_manifest_composed_again_unchanged_still_passes(lamp: tuple[World, str]) -> None:
+    """The positive control of the gate-view cases: the same reissue with nothing edited passes every check."""
+    project, version = lamp
+    _reissue(project, version, _manifest_edited(lambda _document: None))
+
+    assert _rows(_verified(project, version)) == _ALL_PASS
+
+
+def test_a_release_tag_whose_message_breaks_its_schema_is_release_tag_damaged(
+    lamp: tuple[World, str],
+) -> None:
+    """One payload size quoted in the tag's JSON, the zip and the target left as they are: the model would read
+    the quoted size as the number, but the message isn't one compose writes."""
+    project, version = lamp
+    repo = repo_of(project)
+    ref = repo.references[_release_ref(version)]
+    tag = repo[ref.target]
+    assert isinstance(tag, pygit2.Tag)
+    message = json.loads(tag.message.split("\n", 1)[0])
+    entry = message["approval"]["payload"][0]
+    entry["size"] = str(entry["size"])
+    ref.delete()
+    repo.create_tag(
+        f"release/v{version}",
+        tag.target,
+        pygit2.enums.ObjectType.COMMIT,
+        tag.tagger,
+        json.dumps(message, sort_keys=True, separators=(",", ":")) + "\n",
+    )
+
+    found = _verified(project, version)
+
+    assert _rows(found)["release_tag"] == "fail"
+    assert ("release.tag_damaged", "error") in _codes(found)
+
+
+def _commented(data: bytes) -> bytes:
+    out = io.BytesIO(data)
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.comment = b"edited"
+    return out.getvalue()
+
+
+def _mode_changed(data: bytes) -> bytes:
+    """The first member's mode in the central directory 0600 instead of 0644; its local header and data kept."""
+    at = data.index(b"PK\x01\x02") + 38
+    mode = (0o100600 << 16).to_bytes(4, "little")
+    return data[:at] + mode + data[at + 4 :]
+
+
+@pytest.mark.parametrize("edit", [_commented, _mode_changed], ids=["comment", "mode"])
+def test_recompose_of_a_zip_whose_metadata_differs_is_not_encoder_differs(
+    lamp: tuple[World, str], edit: Callable[[bytes], bytes]
+) -> None:
+    """Only the archive's comment, or a member's mode, changed, and the tag's zip reference pointed at it: every
+    entry and the manifest still match, and the bytes that differ aren't deflate output, so the recomposition
+    fails rather than warns."""
+    project, version = lamp
+    _reissue(project, version, edit)
+
+    payload = _payload(_chain_verify(project, {"version": version, "recompose": True}))
+
+    assert "recomposed" not in payload["zip"]
+    assert {row["check"]: row["verdict"] for row in payload["checks"]} == {**_ALL_PASS, "recompose": "fail"}
+    assert [(each["code"], each["severity"]) for each in payload["findings"]] == [
+        ("zip.recompose_differs", "error")
+    ]
 
 
 def test_a_plain_verify_re_deflates_nothing(lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,12 +531,9 @@ def test_a_receipt_part_row_whose_key_doesn_t_recompute_is_build_reuse_unbound(
     assert ("build.reuse_unbound", "error") in _codes(found)
 
 
-def test_with_every_entry_evicted_and_objects_pruned_verify_recomputes_each_reused_part_s_key(
-    tmp_path: Path,
-) -> None:
-    """[C-08] The second build reuses every part from the first's part-cache entries and is attached. Every entry is
-    evicted, every job directory removed and ``git gc --prune=now`` run. Verify recomputes each key from the
-    version's tree and the receipt row's key document: it reads no part-cache entry and starts no provider."""
+def _all_reused(tmp_path: Path) -> tuple[World, str, int]:
+    """The lamp built twice, its second build reusing every part from the first's part-cache entries and attached,
+    then every entry evicted, every job directory removed and ``git gc --prune=now`` run; with the count evicted."""
     project = world(tmp_path, lamp=True, subfolder=FOLDER)
     version = saved(project.save("the lamp")).version
     _build(project, version)
@@ -356,15 +545,45 @@ def test_with_every_entry_evicted_and_objects_pruned_verify_recomputes_each_reus
     evicted = evict(PartCache.of(store, project.open().project_id), keep=0)
     shutil.rmtree(project.folder / ".benchhand" / "tmp")
     git(project.root, "gc", "-q", "--prune=now")
+    return project, version, evicted.count
+
+
+def test_with_every_entry_evicted_and_objects_pruned_verify_recomputes_each_reused_part_s_key(
+    tmp_path: Path,
+) -> None:
+    """[C-08] The second build reuses every part from the first's part-cache entries and is attached. Every entry is
+    evicted, every job directory removed and ``git gc --prune=now`` run. Verify recomputes each key from the
+    version's tree and the receipt row's key document: it reads no part-cache entry and starts no provider."""
+    project, version, evicted = _all_reused(tmp_path)
 
     found = _verified(project, version)
 
-    assert evicted.count > 0
+    assert evicted > 0
     assert {"build": "pass", "reuse": "pass"}.items() <= _rows(found).items()
     assert found.findings == ()
     receipt = json.loads(_blob(repo_of(project), _build_tree(project, version), "receipt.json"))
     assert {row["source"] for row in receipt["parts"]} == {"reused"}
     assert all(len(row["key"]) == 64 for row in receipt["parts"])
+
+
+def test_a_receipt_with_its_part_rows_dropped_and_its_outputs_naming_entries_is_build_reuse_unbound(
+    tmp_path: Path,
+) -> None:
+    """The all-reused, evicted build with its receipt's ``parts`` emptied, its outputs and checks left as they are:
+    the outputs still name part-cache entries no row owns, so the missing reuse evidence fails ``reuse``."""
+    project, version, _ = _all_reused(tmp_path)
+
+    def dropped(repo: pygit2.Repository, tree: pygit2.Tree) -> pygit2.Oid:
+        receipt = json.loads(_blob(repo, tree, "receipt.json"))
+        receipt["parts"] = []
+        return _with_blob(repo, tree, "receipt.json", json.dumps(receipt).encode())
+
+    _rebuild(project, version, dropped)
+
+    found = _verified(project, version)
+
+    assert _rows(found)["reuse"] == "fail"
+    assert ("build.reuse_unbound", "error") in _codes(found)
 
 
 def _build_tree(project: World, version: str) -> pygit2.Tree:

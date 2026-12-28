@@ -1049,6 +1049,18 @@ cli:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
     note: On a v8 project only; outside a project it refuses with cli.project_required (bead bhn-i04ke).
+  - name: verify
+    capability: version-snapshots
+    status: planned
+    phase: 3
+    mcp:
+      - version.verify
+    access: read
+    role: read-only-adapter
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
+    note: On a v8 project only; it verifies a saved version, its kept build and its release (bead bhn-hdcaj.7, M4.7).
   - name: parts list
     capability: version-snapshots
     status: proposed

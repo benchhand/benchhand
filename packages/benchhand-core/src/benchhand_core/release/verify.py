@@ -12,31 +12,40 @@ row, in this order, and its findings:
 - **manifest.** The version tag must name a version a save of this project wrote, with a manifest that reads as
   one (:func:`~benchhand_core.project.versions.read_manifest`). Its entity documents must give its
   ``entities_sha256``, and every ``source`` file and ``[build.inputs]`` file it lists must be a blob of its tree
-  with that sha256. Else ``verify.manifest_damaged``.
+  with that sha256. Its source, derived again as a save derives it, must give its ``inputs``, each part's
+  ``source_sha256`` and its ``entities_sha256``. Else ``verify.manifest_damaged``. A tag whose message names this
+  project and whose commit holds no manifest of it is a damaged version, picked as any other: by its name, or as
+  the latest when its version is, so a damaged latest version fails and is never passed over for an older one.
 - **machines.** Each snapshot the manifest's ``machines`` names must be in the tree with that sha256, a
   ``store/machine-snapshot`` of its process, and the tree must hold no other. Else ``verify.snapshot_damaged``.
 - **build**, when ``<P>/builds/<V>`` exists: the build must be whole, its parent, receipt and every output's bytes
   held to its receipt (:func:`~benchhand_core.kernel.attach.attached_build`), else ``build.wrong_version``.
-- **reuse**, with a whole build: every receipt part row with a key must recompute from the version's tree and the
-  row's key document (:func:`~benchhand_core.release.view.reuse_unbound`), else ``build.reuse_unbound``. No
+- **reuse**, with a whole build: the receipt's part rows must bind to its outputs, so no output names a part-cache
+  entry that no reused row owns, and every receipt part row with a key must recompute from the version's tree and
+  the row's key document (:func:`~benchhand_core.release.view.reuse_unbound`), else ``build.reuse_unbound``. No
   part-cache entry and no provider is read [C-08].
 - **release_tag**, when ``refs/tags/release/<tag>`` exists: a tag object whose message ``release.compose`` writes,
-  else ``release.tag_damaged``; that targets the whole kept build and holds an approval of this version commit and
-  that build, else ``release.wrong_build``.
+  held to its published schema before its model reads it, else ``release.tag_damaged``; that targets the whole
+  kept build and holds an approval of this version commit and that build, else ``release.wrong_build``.
 - **zip.** The zip the tag names, a regular file of ``exports/``, must hash to the tag's ``zip_sha256``, else
   ``zip.changed``. Its ``manifest.json`` must be RFC 8785 bytes of a ``store/release-manifest`` whose version, commits,
   view digest, entries, approval and waivers are the tag's approval's, whose ``manifest`` and ``machines`` are the
-  version's and whose ``receipt_sha256`` is the kept build's, else ``zip.manifest_mismatch``. With no zip there,
-  ``zip.absent`` (info) and the check is ``not_assessed``; an ``exports/`` that is a link or can't be read is
-  ``zip.exports_unread``.
+  version's and whose ``receipt_sha256`` is the kept build's. Its ``release_checks``, ``mates_with`` and ``missing``
+  with its entries must make a gate view whose digest is the approval's ``view_sha256``, and each check's reading
+  and the approval's ``drift_accepted`` must be what those checks give. Else ``zip.manifest_mismatch``. The view
+  is held to the approval's digest, not judged again from the build. With no zip there, ``zip.absent`` (info) and
+  the check is ``not_assessed``; an ``exports/`` that is a link or can't be read is ``zip.exports_unread``.
 - **entries.** Each entry the approval plans must be in the kept build or the version's tree with its sha256 and
-  size (:func:`~benchhand_core.release.compose.payload_bytes`), and, when the issued zip is here, the zip must hold
-  exactly those entries and ``manifest.json``, each inflating to its sha256 and size. Else ``zip.entry_mismatch``.
-  Reading a zip inflates; nothing is deflated [K-5].
+  size (:func:`~benchhand_core.release.compose.payload_bytes`), and the issued zip must hold exactly those entries
+  and ``manifest.json``, each inflating to its sha256 and size. Else ``zip.entry_mismatch``. It passes only with
+  both read: with no issued zip to read, or one that isn't its ``zip_sha256``, it is ``not_assessed``. Reading a
+  zip inflates; nothing is deflated [K-5].
 - **recompose**, only when asked: the zip is composed again from the kept build, the version's tree and the issued
   zip's ``manifest.json``, as ``release.compose`` writes it (:func:`~benchhand_core.release.archive.write_zip`). The
-  same bytes are ``equal``; other bytes, every entry checked equal as it is written, are ``encoder_differs``, the
-  warning ``zip.encoder_differs``. It needs the issued zip and its checks passed, else it is ``not_assessed``.
+  same bytes are ``equal``. Other bytes, every entry checked equal as it is written, are ``encoder_differs``, the
+  warning ``zip.encoder_differs``, only when every member header field but its compressed size, offset and deflate
+  option bits, the members' order, the archive's comment and the bytes between members are the issued zip's; else
+  ``zip.recompose_differs``. It needs the issued zip and its checks passed, else it is ``not_assessed``.
 
 ``untagged`` lists each regular file of ``exports/`` named as this project's zips are that no release tag's message
 names, such as the zip of an older approval (§5 Release)."""
@@ -45,12 +54,15 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import os
 import re
 import stat
+import struct
 import tempfile
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,11 +71,13 @@ from typing import IO, Any
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.release.view_schema import PayloadEntry
+from benchhand_contracts.models.release.view_schema import PayloadEntry, ReleaseResult, ReleaseView
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_contracts.models.store.release_tag_schema import ReleaseTagMessage
+from benchhand_contracts.validation import violations
 from pydantic import ValidationError
+from pygit2.enums import FileMode
 
 from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
 from benchhand_core.freecad.document_input import project_name
@@ -71,12 +85,16 @@ from benchhand_core.kernel.attach import AttachedBuild, attached_build, build_re
 from benchhand_core.kernel.build_evidence import REUSE_UNBOUND
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.capture import PROJECT_FILES_CAP
+from benchhand_core.project.entities import Unrepresentable, is_project_file
+from benchhand_core.project.manifest import derive_version
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.store import Store
 from benchhand_core.project.suggest import semver_core
 from benchhand_core.project.tombstones import deleted_versions
 from benchhand_core.project.version_diff import saved_snapshot
 from benchhand_core.project.versions import (
+    SavedVersions,
     VersionTag,
     baseline_of,
     object_header,
@@ -85,11 +103,13 @@ from benchhand_core.project.versions import (
     tree_prefix,
 )
 from benchhand_core.record.finding import error, info, warning
+from benchhand_core.release.approve import drift_reading, release_reading
 from benchhand_core.release.archive import EXPORTS, write_zip
+from benchhand_core.release.checks import sort_pairs
 from benchhand_core.release.compose import payload_bytes
 from benchhand_core.release.pending import release_tag
 from benchhand_core.release.tag import held_message
-from benchhand_core.release.view import reuse_unbound
+from benchhand_core.release.view import reuse_unbound, view_digest
 
 __all__ = ["Check", "ReleaseZip", "Verified", "verify_version"]
 
@@ -104,8 +124,10 @@ ENCODER_DIFFERS = "zip.encoder_differs"
 ENTRY_MISMATCH = "zip.entry_mismatch"
 EXPORTS_UNREAD = "zip.exports_unread"
 MANIFEST_MISMATCH = "zip.manifest_mismatch"
+RECOMPOSE_DIFFERS = "zip.recompose_differs"
 
 MANIFEST_FILE = "manifest.json"
+_RELEASE_MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/release-manifest.schema.json"
 _RECEIPT = "receipt.json"
 _RELEASES = "refs/tags/release/"
 _MANIFEST_CAP = 64 * 1024 * 1024
@@ -116,6 +138,12 @@ _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _BLOB = pygit2.enums.ObjectType.BLOB
 _UNNAMED = "project"
+_LOCAL = struct.Struct("<4s2B4HL2L2H")
+"""A zip member's local header, as ``zipfile`` reads it, its name and extra field after it."""
+_DEFLATE_OPTIONS = 0x06
+"""The bits of a member's flags that its deflate encoder sets from its level."""
+_GAP_CAP = 1 << 20
+"""The most bytes read of a header or a stretch between a zip's members when its layout is compared."""
 
 
 @dataclass(frozen=True)
@@ -205,6 +233,7 @@ class _Archive:
     mismatched: tuple[str, ...] = ()
     entries_read: bool = False
     manifest_bytes: bytes | None = None
+    layout: tuple[object, ...] | None = None
 
 
 class _Mismatch(Exception):
@@ -214,23 +243,51 @@ class _Mismatch(Exception):
 # --- the version ---------------------------------------------------------------------------------------------------
 
 
-def _order(tag: VersionTag) -> tuple[tuple[int, int, int], int, str]:
-    """Semver precedence for the versions a save writes: by core, a pre-release below its release."""
-    return semver_core(tag.version) or (-1, -1, -1), 0 if "-" in tag.version else 1, tag.version
+def _order(tag: VersionTag) -> tuple[tuple[int, int, int], int, str, bool]:
+    """Semver precedence for the versions a save writes: by core, a pre-release below its release, and a damaged
+    tag above a whole one of the same version, so it is never passed over."""
+    return semver_core(tag.version) or (-1, -1, -1), 0 if "-" in tag.version else 1, tag.version, tag.damaged
 
 
 def _unknown(why: str, subject: str) -> Finding:
     return error(VERSION_UNKNOWN, ".", f"{why}, so there is nothing to verify", subject=subject)
 
 
+def _version_of(name: str, prefixes: frozenset[str]) -> str | None:
+    """The version the tag name ``name`` ends in: after one of this project's tag prefixes, else its longest
+    semver suffix; None when it ends in none."""
+    for prefix in prefixes:
+        if name.startswith(prefix) and semver_core(name[len(prefix) :]) is not None:
+            return name[len(prefix) :]
+    return next((name[cut:] for cut in range(len(name)) if semver_core(name[cut:]) is not None), None)
+
+
+def _candidates(saved: SavedVersions) -> list[VersionTag]:
+    """This project's saved versions, and, as damaged ones, each tag whose message names the project and whose
+    commit holds no manifest of it in the folder read (:class:`~benchhand_core.project.versions.ElsewhereTag`),
+    named for the version its name ends in. A damaged tag is a candidate, so a latest version whose manifest is
+    damaged or gone is verified and fails, never passed over for an older one."""
+    tags = [tag for tag in saved.tags if tag.commit is not None]
+    for each in saved.elsewhere:
+        version = _version_of(each.name, saved.prefixes)
+        if version is not None:
+            tags.append(
+                VersionTag(
+                    each.name, version, each.target, each.commit, None, False, True, each.folder, each.other
+                )
+            )
+    return tags
+
+
 def _pick(repo: pygit2.Repository, opened: Opened, version: str | None) -> VersionTag | Finding:
     """The tag of ``version``, or of the latest version by semver when it is None, that a save of ``opened``'s
-    project wrote and no tombstone holds. A damaged one is picked too, so its check fails rather than hides."""
+    project wrote, or that names the project and is damaged (:func:`_candidates`), and no tombstone holds. A
+    damaged one is picked too, so its check fails rather than hides."""
     deleted = deleted_versions(repo, opened.project_id)
     if isinstance(deleted, Finding):
         return deleted
     saved = saved_versions(repo, opened.project_id, opened.project_path)
-    tags = [tag for tag in saved.tags if tag.commit is not None and tag.version not in deleted]
+    tags = [tag for tag in _candidates(saved) if tag.version not in deleted]
     if version is None:
         return max(tags, key=_order) if tags else _unknown("this project has no saved version", ".")
     found = [tag for tag in tags if version in (tag.version, tag.name)]
@@ -241,7 +298,7 @@ def _pick(repo: pygit2.Repository, opened: Opened, version: str | None) -> Versi
 
 
 def _commit(tag: VersionTag) -> pygit2.Oid:
-    if tag.commit is None:  # _pick picks only a tag that names a commit
+    if tag.commit is None:  # verify_version goes on only with a tag that names a commit
         raise ValueError(f"{tag.name} names no commit")
     return tag.commit
 
@@ -273,7 +330,13 @@ def _damaged(tag: VersionTag, why: str, path: str = ".") -> Finding:
 def _manifest(repo: pygit2.Repository, tag: VersionTag) -> tuple[VersionManifest | None, list[Finding]]:
     manifest = read_manifest(repo, _commit(tag), tag.folder) if tag.owned else None
     if manifest is None:
-        return None, [_damaged(tag, "its manifest isn't one a save of this project writes")]
+        why = (
+            "its tag names this project and its commit holds no manifest of this project's version in the folder "
+            f"{tag.folder}"
+            if tag.damaged
+            else "its manifest isn't one a save of this project writes"
+        )
+        return None, [_damaged(tag, why)]
     if baseline_of(repo, tag) is None:
         return manifest, [
             _damaged(tag, "its entity documents aren't the ones its manifest's entities_sha256 names")
@@ -282,7 +345,56 @@ def _manifest(repo: pygit2.Repository, tag: VersionTag) -> tuple[VersionManifest
     if changed:
         why = f"these files aren't the bytes its manifest records: {', '.join(changed[:_LISTED])}"
         return manifest, [_damaged(tag, why, changed[0])]
+    underived = _underived_hashes(repo, tag, manifest)
+    if underived is not None:
+        return manifest, [_damaged(tag, underived)]
     return manifest, []
+
+
+class _TreeSource(Mapping[str, bytes]):
+    """The version's source files its manifest lists, by project-relative path, each read from its blob at each
+    access, as a save reads its capture; ``links`` names those the tree holds as links."""
+
+    def __init__(self, repo: pygit2.Repository, tree: pygit2.Tree, prefix: str, paths: Iterable[str]) -> None:
+        self.repo = repo
+        entries = {path: tree[prefix + path] for path in paths}
+        self.blobs = {path: entry.id for path, entry in entries.items()}
+        self.links = frozenset(path for path, entry in entries.items() if entry.filemode == FileMode.LINK)
+
+    def __getitem__(self, path: str) -> bytes:
+        return self.repo[self.blobs[path]].peel(pygit2.Blob).data
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.blobs)
+
+    def __len__(self) -> int:
+        return len(self.blobs)
+
+
+def _underived_hashes(repo: pygit2.Repository, tag: VersionTag, manifest: VersionManifest) -> str | None:
+    """Why the hashes ``manifest`` derives from its source, its ``inputs``, each part's ``source_sha256`` and its
+    ``entities_sha256``, aren't what the version tree's source derives again as a save derives it, or None. Its
+    listed files are already the bytes it records. Each part's ``rev`` follows the previous version, not the source,
+    so it isn't derived again."""
+    source = _TreeSource(repo, repo[_commit(tag)].peel(pygit2.Tree), tree_prefix(tag.folder), manifest.source)
+    total = sum(object_header(repo, oid)[1] for path, oid in source.blobs.items() if is_project_file(path))
+    if total > PROJECT_FILES_CAP:
+        return f"its project files are {total} bytes, past the {PROJECT_FILES_CAP} a save derives, so its hashes can't be derived again"
+    derived = derive_version(source, source.links)
+    if isinstance(derived, Unrepresentable):
+        return f"its source doesn't derive as a save derives it: {derived.findings[0].message}"
+    recorded: dict[str, Any] = {
+        "inputs": {name: _dumped(each) for name, each in manifest.inputs.items()},
+        "parts": {pn: each.source_sha256 for pn, each in manifest.parts.items()},
+        "entities_sha256": manifest.entities_sha256,
+    }
+    again: dict[str, Any] = {
+        "inputs": {name: _dumped(each) for name, each in derived.inputs.items()},
+        "parts": dict(derived.part_sources),
+        "entities_sha256": derived.entities_sha256,
+    }
+    differ = [key for key in recorded if recorded[key] != again[key]]
+    return f"its {', '.join(differ)} aren't what its source derives" if differ else None
 
 
 def _snapshot_names(repo: pygit2.Repository, tag: VersionTag) -> list[str]:
@@ -405,11 +517,18 @@ def _receipt_sha256(release: _Release) -> str | None:
 def _underived(release: _Release, data: bytes) -> str | None:
     """Why the issued ``manifest.json`` bytes ``data`` aren't what the tag's approval, the version's manifest and its
     kept build derive, or None. Its release checks, ``mates_with`` and ``missing`` come from the gate view, which
-    no record keeps, so they aren't derived."""
+    no record keeps: the view is put together again from them and the manifest's entries, and must give the
+    approval's ``view_sha256``, and each release check's reading and the approval's ``drift_accepted`` must be what
+    the approval derives from those checks. The view isn't judged again from the build."""
     try:
-        issued = _dumped(ReleaseManifest.model_validate_json(data))
-    except ValidationError:
+        loaded = json.loads(data)
+        problems = violations(_RELEASE_MANIFEST_SCHEMA, loaded)
+        model = None if problems else ReleaseManifest.model_validate(loaded)
+    except (ValueError, ValidationError):
+        model = None
+    if model is None:
         return "it isn't a release manifest"
+    issued = _dumped(model)
     if canonical_json(issued) != data:
         return "it isn't the RFC 8785 bytes of its document"
     approval = _dumped(release.message.approval)
@@ -427,7 +546,39 @@ def _underived(release: _Release, data: bytes) -> str | None:
     if receipt is not None:
         expected["receipt_sha256"] = receipt
     differ = sorted(key for key, value in expected.items() if issued.get(key) != value)
+    differ += _unviewed(release, model)
     return f"its {', '.join(differ)} differ" if differ else None
+
+
+def _unviewed(release: _Release, issued: ReleaseManifest) -> list[str]:
+    """What of the gate view the issued manifest carries isn't the approved view: its release checks, ``mates_with``
+    and ``missing`` as one view of its entries that doesn't give the approval's ``view_sha256``, a reading that isn't
+    the one its check's status gives, or a ``drift_accepted`` that isn't the one its checks give."""
+    results = [
+        ReleaseResult.model_validate(each.model_dump(exclude={"reading"})) for each in issued.release_checks
+    ]
+    pairs = sort_pairs(results)
+    view = ReleaseView(
+        version=issued.version,
+        version_commit=issued.version_commit,
+        build_commit=issued.build_commit,
+        checks=results,
+        waivable=pairs.waivable,
+        failed=pairs.failed,
+        payload=issued.entries,
+        missing=issued.missing,
+        mates_with=issued.mates_with,
+    )
+    approval = release.message.approval
+    differ = []
+    if view_digest(view) != approval.view_sha256:
+        differ.append("release_checks, mates_with or missing (their view isn't the approval's view_sha256)")
+    readings = zip(issued.release_checks, results, strict=True)
+    if any(each.reading != release_reading(result) for each, result in readings):
+        differ.append("release_checks readings")
+    if drift_reading(results) != approval.drift_accepted:
+        differ.append("drift readings")
+    return differ
 
 
 def _sha256(file: IO[bytes]) -> str:
@@ -465,11 +616,12 @@ def _manifest_member(archive: zipfile.ZipFile) -> bytes | None:
     return data if len(data) <= _MANIFEST_CAP else None
 
 
-def _read_zip(release: _Release, archive: zipfile.ZipFile) -> _Archive:
+def _read_zip(release: _Release, archive: zipfile.ZipFile, file: IO[bytes]) -> _Archive:
     payload = release.payload
-    names = [each.filename for each in archive.infolist()]
+    counted = Counter(each.filename for each in archive.infolist())
+    names = set(counted)
     expected = {entry.path for entry in payload} | {MANIFEST_FILE}
-    mismatched = {name for name in names if names.count(name) > 1} | (set(names) ^ expected)
+    mismatched = {name for name, count in counted.items() if count > 1} | (names ^ expected)
     mismatched |= {
         entry.path for entry in payload if entry.path in names and not _member_matches(archive, entry)
     }
@@ -479,7 +631,65 @@ def _read_zip(release: _Release, archive: zipfile.ZipFile) -> _Archive:
     if why is not None:
         message = f"the {MANIFEST_FILE} of the issued zip of {release.tag.version} isn't what its approval derives: {why}"
         found = (error(MANIFEST_MISMATCH, release.zip_path, message[:4000], subject=release.tag.version),)
-    return _Archive(True, found, True, tuple(sorted(mismatched)), True, data if why is None else None)
+    kept = data if why is None else None
+    return _Archive(True, found, True, tuple(sorted(mismatched)), True, kept, _layout(file, archive))
+
+
+def _layout(file: IO[bytes], archive: zipfile.ZipFile) -> tuple[object, ...] | None:
+    """Everything of the zip ``file`` but its deflate streams and what they set: each member's central and local
+    header fields in order, but its compressed size, its offset and the deflate option bits of its flags; the
+    bytes before, between and after its members' data; and the archive's comment. None when a header can't be
+    read or a stretch between members is past :data:`_GAP_CAP`. A zip64 extra field, which carries the sizes, is
+    compared whole."""
+    infos = archive.infolist()
+    rows: list[object] = [archive.comment, len(infos)]
+    starts = [*sorted(each.header_offset for each in infos), archive.start_dir]
+    read = _read_at(file, 0, starts[0])
+    if read is None:
+        return None
+    rows.append(read)
+    following = dict(zip(starts, starts[1:], strict=False))
+    for each in infos:
+        header = _read_at(file, each.header_offset, _LOCAL.size)
+        if header is None or len(header) != _LOCAL.size:
+            return None
+        local = list(_LOCAL.unpack(header))
+        named = _read_at(file, each.header_offset + _LOCAL.size, local[10] + local[11])
+        end = each.header_offset + _LOCAL.size + local[10] + local[11] + each.compress_size
+        gap = _read_at(file, end, following.get(each.header_offset, end) - end)
+        if named is None or gap is None:
+            return None
+        local[3] &= ~_DEFLATE_OPTIONS
+        del local[8]  # the compressed size
+        rows.append((_central(each), tuple(local), named, gap))
+    return tuple(rows)
+
+
+def _central(each: zipfile.ZipInfo) -> tuple[object, ...]:
+    return (
+        each.filename,
+        each.date_time,
+        each.compress_type,
+        each.comment,
+        each.extra,
+        each.create_system,
+        each.create_version,
+        each.extract_version,
+        each.reserved,
+        each.flag_bits & ~_DEFLATE_OPTIONS,
+        each.volume,
+        each.internal_attr,
+        each.external_attr,
+        each.CRC,
+        each.file_size,
+    )
+
+
+def _read_at(file: IO[bytes], offset: int, size: int) -> bytes | None:
+    if offset < 0 or size < 0 or size > _GAP_CAP:
+        return None
+    file.seek(offset)
+    return file.read(size)
 
 
 def _open_regular(folder: int, name: str) -> int | None:
@@ -508,7 +718,7 @@ def _archive(release: _Release, exports: _Exports) -> _Archive:
         file.seek(0)
         try:
             with zipfile.ZipFile(file) as archive:
-                return _read_zip(release, archive)
+                return _read_zip(release, archive, file)
         except (zipfile.BadZipFile, OSError):
             message = f"{release.zip_path} hashes to its zip_sha256 and can't be read as a zip"
             return _Archive(
@@ -553,7 +763,7 @@ def _entries_check(release: _Release, archive: _Archive, report: _Report) -> boo
             f"in the issued zip or the kept build: {', '.join(mismatched[:_LISTED])}"
         )
         found.append(error(ENTRY_MISMATCH, ".", message[:4000], subject=mismatched[0][:400]))
-    report.add("entries", found, assessed=built or archive.entries_read)
+    report.add("entries", found, assessed=built and archive.entries_read)
     return built and not mismatched
 
 
@@ -570,8 +780,20 @@ def _recompose(release: _Release, archive: _Archive) -> tuple[list[Finding], str
             return [error(ENTRY_MISMATCH, ".", message, subject=str(mismatch)[:400])], None
         out.seek(0)
         digest = _sha256(out)
-    if digest == release.message.zip.sha256:
-        return [], "equal"
+        if digest == release.message.zip.sha256:
+            return [], "equal"
+        try:
+            with zipfile.ZipFile(out) as again:
+                layout = _layout(out, again)
+        except (zipfile.BadZipFile, OSError):
+            layout = None
+    if layout is None or layout != archive.layout:
+        message = (
+            f"the zip of {version} composed again holds every entry its manifest lists, and differs from "
+            f"{release.zip_path} in more than its deflate bytes: a member's header, its order, the archive's "
+            "comment or bytes between its members"
+        )
+        return [error(RECOMPOSE_DIFFERS, release.zip_path, message, subject=version)], None
     message = (
         f"the zip of {version} composed again holds every entry its manifest lists, and its deflate bytes differ "
         f"from {release.zip_path}'s"
@@ -679,6 +901,8 @@ def verify_version(opened: Opened, version: str | None, *, recompose: bool = Fal
     tag = _pick(store.repo, opened, version)
     if isinstance(tag, Finding):
         return tag
+    if tag.commit is None:
+        return _damaged(tag, "its tag names this project and no commit")
     report = _Report()
     manifest = _version_checks(store.repo, tag, report)
     build = _build_checks(store, opened, tag, manifest, report)

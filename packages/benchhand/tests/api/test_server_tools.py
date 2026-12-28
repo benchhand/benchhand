@@ -324,6 +324,24 @@ CASES: dict[str, Case] = {
         ),
     ),
     "version.list": Case(Call(_fixed({}), "ok", payload={"versions": [], "previous": None}), _invalid()),
+    # The saved lamp, unbuilt and unreleased: its manifest and machine snapshots are the rows that apply.
+    "version.verify": Case(
+        Call(
+            _saved(lambda version: {"version": version}),
+            "ok",
+            payload={
+                "checks": [
+                    {"check": "manifest", "verdict": "pass"},
+                    {"check": "machines", "verdict": "pass"},
+                ],
+                "untagged": [],
+                "findings": [],
+            },
+            present=("version", "version_commit"),
+            saved=True,
+        ),
+        Call(_fixed({"version": "9.9.9"}), "error", ("verify.version_unknown",), saved=True),
+    ),
     "version.restore": Case(
         Call(_restore, "ok", present=("version",), saved=True),
         Call(lambda _s: {"version": "9.9.9", "op_id": new_ulid()}, "error", ("restore.version_unknown",)),

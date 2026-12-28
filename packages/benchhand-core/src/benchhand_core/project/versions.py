@@ -183,7 +183,7 @@ class ElsewhereTag:
     is a version saved from a folder no record names, whose line a save can't follow. Any other is ``damaged``:
     the folder its message records holds no manifest (``missing`` too) or one that isn't this project's version, and
     ``other`` is the project that manifest names when that is another one. A damaged tag is no evidence that a save
-    of its ``op_id`` published anything: a save never writes one."""
+    of its ``op_id`` published anything: a save never writes one. ``commit`` is the commit it peels to, if any."""
 
     name: str
     target: pygit2.Oid
@@ -192,6 +192,7 @@ class ElsewhereTag:
     other: str | None = None
     damaged: bool = False
     missing: bool = False
+    commit: pygit2.Oid | None = None
 
 
 @dataclass(frozen=True)
@@ -248,12 +249,16 @@ def _saved_tag(
     if document is _MISSING:
         # a folder the message records holds the manifest of every version a save wrote there
         recorded = message.project_path is not None
-        return ElsewhereTag(name, target, message.op_id, folder, damaged=recorded, missing=True)
+        return ElsewhereTag(
+            name, target, message.op_id, folder, damaged=recorded, missing=True, commit=commit
+        )
     manifest = _valid_manifest(document)
     if manifest is not None and manifest.project_id != message.project_id:
-        return ElsewhereTag(name, target, message.op_id, folder, manifest.project_id, damaged=True)
+        return ElsewhereTag(
+            name, target, message.op_id, folder, manifest.project_id, damaged=True, commit=commit
+        )
     if manifest is None or manifest.project != folder:
-        return ElsewhereTag(name, target, message.op_id, folder, damaged=True)
+        return ElsewhereTag(name, target, message.op_id, folder, damaged=True, commit=commit)
     if not name.endswith(manifest.version):
         return None
     return VersionTag(name, manifest.version, target, commit, message, owned=True, folder=folder)

@@ -75,6 +75,8 @@ __all__ = [
     "Approval",
     "Approved",
     "approve",
+    "drift_reading",
+    "release_reading",
 ]
 
 APPROVAL_MISSING = "release.approval_missing"
@@ -179,11 +181,13 @@ def _unblocked(prepared: Prepared, waived: dict[tuple[str, str], ReleaseWaiver])
         raise _refuse(BLOCKED, message, view.version)
 
 
-def _reading(result: ReleaseResult) -> Reading:
+def release_reading(result: ReleaseResult) -> Reading:
+    """How an approval reads the release result ``result`` in the release manifest: ``pass``, or ``waived``."""
     return Reading.pass_ if result.status in _PASSING else Reading.waived
 
 
-def _drift(results: Sequence[ReleaseResult]) -> DriftReading:
+def drift_reading(results: Sequence[ReleaseResult]) -> DriftReading:
+    """The approval's ``drift_accepted``, from the view's release results."""
     drift = [each for each in results if each.check is ReleaseCheckId.drift_accepted]
     if drift and all(each.status is CheckResultStatus.pass_ for each in drift):
         return DriftReading.pass_
@@ -207,7 +211,7 @@ def _records(
         payload=view.payload,
         approval=given,
         waivers=waivers,
-        drift_accepted=_drift(view.checks),
+        drift_accepted=drift_reading(view.checks),
     )
     manifest = ReleaseManifest(
         format="benchhand.release/1",
@@ -219,7 +223,9 @@ def _records(
         manifest=pinned.manifest,
         receipt_sha256=pinned.receipt_sha256,
         machines=dict(pinned.manifest.machines),
-        release_checks=[ApprovedResult(**each.model_dump(), reading=_reading(each)) for each in view.checks],
+        release_checks=[
+            ApprovedResult(**each.model_dump(), reading=release_reading(each)) for each in view.checks
+        ],
         approval=given,
         waivers=waivers,
         mates_with=view.mates_with,
