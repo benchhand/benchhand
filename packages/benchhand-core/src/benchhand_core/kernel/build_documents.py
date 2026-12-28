@@ -6,8 +6,9 @@
 M3.7d, bead bhn-ni4ib.42).
 
 A build whose assembly is credited publishes both, before its outputs are measured, so ``outputs_present`` and the
-receipt describe them with the rest. ``viewer/index.html`` is rendered from the verified bytes of the product GLB
-the ``assemble`` stage gave (:func:`~benchhand_core.viewer.render_viewer`). ``report/report.json``,
+receipt describe them with the rest. ``viewer/index.html`` is rendered from the verified bytes of the scene GLB
+the ``assemble`` stage gave (:func:`~benchhand_core.viewer.render_viewer`): every occurrence, the context and the
+existing parts too, each with its role (M6.3a). ``report/report.json``,
 ``report/index.html``, ``report/report.pdf`` and ``report/bom.csv`` are rendered from one
 :func:`~benchhand_core.report.build_report` over the record the build read before any part ran
 (:class:`~benchhand_core.report.build.ReportSource`), the assembly's scene the ``assemble`` stage was sent, each
@@ -36,7 +37,7 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
-from benchhand_contracts.models.report.report_schema import ReportStep
+from benchhand_contracts.models.report.report_schema import ReportAnalysisCase, ReportStep
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, GUIDE_ROLE, OUTPUT_MAX_BYTES
@@ -70,7 +71,7 @@ _MESSAGE_MAX = 4000
 @dataclass(frozen=True)
 class DocumentInputs:
     """What a build's documents are rendered from: the assembly's ``scene`` the ``assemble`` stage was sent, the
-    verified bytes ``glb`` of its product GLB, the build's matched ``checks`` and the record ``source`` the build
+    verified bytes ``glb`` of its scene GLB, the build's matched ``checks`` and the record ``source`` the build
     read before any part ran, the ``infill`` suggestions of its FDM parts, by part number, the solver reports,
     ``analyses``, its FEA results hold, and the ``images`` of its load cases."""
 
@@ -126,20 +127,22 @@ def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:
     report = _report(job, inputs, limit)
     if isinstance(report, Finding):
         return report
-    files, steps = report
-    viewer = _viewer(inputs.glb, steps, limit)
+    files, steps, analyses = report
+    viewer = _viewer(inputs.glb, steps, analyses, limit)
     if isinstance(viewer, Finding):
         return viewer
     return {**viewer, **files}
 
 
-def _viewer(glb: bytes, steps: Sequence[ReportStep], limit: int) -> dict[str, bytes] | Finding:
+def _viewer(
+    glb: bytes, steps: Sequence[ReportStep], analyses: Sequence[ReportAnalysisCase], limit: int
+) -> dict[str, bytes] | Finding:
     """The viewer's page, sized before it is rendered, so a GLB too large to inline is never encoded."""
-    unfit = _unfit(glb, steps, limit)
+    unfit = _unfit(glb, steps, limit, analyses)
     if unfit is not None:
         return unfit
     try:
-        page = render_viewer(glb, steps).encode("utf-8")
+        page = render_viewer(glb, steps, analyses).encode("utf-8")
     except ViewerError as refused:
         return _refused(VIEWER_REFUSED, VIEWER_INDEX, str(refused))
     if len(page) > limit:
@@ -149,9 +152,12 @@ def _viewer(glb: bytes, steps: Sequence[ReportStep], limit: int) -> dict[str, by
     return {VIEWER_INDEX: page}
 
 
-def _unfit(glb: bytes, steps: Sequence[ReportStep], limit: int) -> Finding | None:
-    """``build.viewer_refused`` when the viewer's page of ``glb`` and ``steps`` would be past ``limit``."""
-    size = viewer_size(glb, steps)
+def _unfit(
+    glb: bytes, steps: Sequence[ReportStep], limit: int, analyses: Sequence[ReportAnalysisCase] = ()
+) -> Finding | None:
+    """``build.viewer_refused`` when the viewer's page of ``glb``, ``steps`` and ``analyses`` would be past
+    ``limit``."""
+    size = viewer_size(glb, steps, analyses)
     if size <= limit:
         return None
     message = (
@@ -162,9 +168,9 @@ def _unfit(glb: bytes, steps: Sequence[ReportStep], limit: int) -> Finding | Non
 
 def _report(
     job: Job, inputs: DocumentInputs, limit: int
-) -> tuple[dict[str, bytes], Sequence[ReportStep]] | Finding:
+) -> tuple[dict[str, bytes], Sequence[ReportStep], Sequence[ReportAnalysisCase]] | Finding:
     """Every file of the report, rendered once from the build's record, the build guide among them when it has
-    steps, and its steps; ``report.json`` is bounded before Typst sets it, and every file before any is
+    steps, its steps and its analyses; ``report.json`` is bounded before Typst sets it, and every file before any is
     published."""
     try:
         report = build_report(
@@ -194,7 +200,7 @@ def _report(
             return _refused(
                 REPORT_REFUSED, role, f"{role} is {len(data)} bytes, past the {limit} it may hold"
             )
-    return {role: data for role, data in files.items() if data is not None}, report.steps
+    return {role: data for role, data in files.items() if data is not None}, report.steps, report.analyses
 
 
 def _refused(code: str, path: str, why: str) -> Finding:

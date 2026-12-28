@@ -42,6 +42,7 @@ direction: right
     "occurrence": "KernelInstancePath" { constraint: "req" }
     "pn": "KernelPartNumber" { constraint: "req" }
     "placement": "number[16]" { constraint: "req" }
+    "role": "GlbRole = make|buy|existing|context|tooling|construction"
   }
   "provider_protocol__KernelBuildAssembleInput__outputs": {
     class: owned

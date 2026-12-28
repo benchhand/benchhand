@@ -17,10 +17,14 @@ import struct
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
-from benchhand_contracts.models.report.report_schema import ReportStep
+from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.provider.protocol_schema import ExportTreeLeaf, ExportTreeNode
+from benchhand_contracts.models.report.report_schema import ReportAnalysisCase, ReportStep
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbOccurrenceMark
+from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.instances import Tree
 from benchhand_core.report.steps import report_steps
@@ -55,16 +59,24 @@ CUBE_TRIANGLES = [
 ]  # fmt: skip
 
 
-def product_glb(leaves: Sequence[tuple[str, str]] | None = None) -> bytes:
-    """A product GLB as the kernel writes one: a group over occurrences of a unit cube, no material, one
-    ``POSITION`` attribute, each cube moved 2 m along x from the one before. No normals, as in the kernel's own GLB.
-    By default two occurrences, of LMP-0001 and LMP-0004; else one per ``(pn, instance path)`` of ``leaves``, each
-    marked with its path as the kernel marks it."""
+class Leaf(NamedTuple):
+    """One occurrence of a GLB: its part number, instance path and role, and whether its mark starts it hidden."""
+
+    pn: str
+    path: str
+    role: str = "make"
+    hidden: bool = False
+
+
+def product_glb(leaves: Sequence[Leaf] | None = None) -> bytes:
+    """A GLB as the kernel writes one: a group over occurrences of a unit cube, no material, one ``POSITION``
+    attribute, each cube moved 2 m along x from the one before. No normals, as in the kernel's own GLB. By default
+    two make occurrences, of LMP-0001 and LMP-0004; else one per leaf of ``leaves``, each marked as the kernel marks
+    it, with the generated model of ``viewer/glb-extras``."""
     positions = b"".join(struct.pack("<3f", *corner) for corner in CUBE_CORNERS)
     indices = b"".join(struct.pack("<H", index) for triangle in CUBE_TRIANGLES for index in triangle)
     blob = positions + indices
-    mark = {"kind": "occurrence", "hidden": False}
-    named = [(pn, None) for pn in ("LMP-0001", "LMP-0004")] if leaves is None else list(leaves)
+    named = [Leaf(pn, pn.lower()) for pn in ("LMP-0001", "LMP-0004")] if leaves is None else list(leaves)
     nodes: list[dict[str, Any]] = [
         {
             "name": "product",
@@ -72,12 +84,14 @@ def product_glb(leaves: Sequence[tuple[str, str]] | None = None) -> bytes:
             "extras": {"benchhand": {"kind": "group", "key": "p"}},
         }
     ]
-    for index, (pn, path) in enumerate(named):
-        extras = {**mark, "pn": pn} if path is None else {**mark, "pn": pn, "occurrence": path}
+    for index, (pn, path, role, hidden) in enumerate(named):
+        mark = GlbOccurrenceMark.model_validate(
+            {"kind": "occurrence", "pn": pn, "occurrence": path, "role": role, "hidden": hidden}
+        )
         node: dict[str, Any] = {
-            "name": pn if path is None else f"{pn}@{path}",
+            "name": pn if path == pn.lower() else f"{pn}@{path}",
             "mesh": 0,
-            "extras": {"benchhand": extras},
+            "extras": {"benchhand": mark.model_dump(mode="json")},
         }
         if index:
             node["translation"] = [2 * index, 0, 0]
@@ -112,9 +126,9 @@ def product_glb(leaves: Sequence[tuple[str, str]] | None = None) -> bytes:
     return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
 
 
-def probe(page: Path, *options: str) -> dict[str, Any]:
+def probe(page: Path, *options: str, fragment: str = "") -> dict[str, Any]:
     result = subprocess.run(
-        ["node", str(PROBE), page.as_uri(), *options],
+        ["node", str(PROBE), page.as_uri() + fragment, *options],
         capture_output=True,
         text=True,
         timeout=90,
@@ -167,7 +181,7 @@ def test_write_viewer_puts_the_page_and_the_glb_in_the_build_tree(tmp_path: Path
     assert (tmp_path / "viewer" / "product.glb").read_bytes() == glb
     page = (tmp_path / INDEX_PATH).read_text(encoding="utf-8")
     assert page == render_viewer(glb)
-    assert page.count("<script") == 3  # the GLB, the assembly steps (none here) and the page's script
+    assert page.count("<script") == 4  # the GLB, the steps and the check rows (none here) and the page's script
 
 
 def test_the_written_page_carries_the_full_three_js_licence(tmp_path: Path) -> None:
@@ -231,12 +245,32 @@ def test_a_damaged_glb_leaves_an_existing_viewer_as_it_was(tmp_path: Path, glb: 
 STEPS_FIXTURE = REPO / "tests" / "fixtures" / "lamp-fdm-steps"
 
 
-def _lamp_steps() -> tuple[list[tuple[str, str]], list[ReportStep]]:
-    """Each part instance of lamp-fdm-steps as ``(pn, instance path)``, and its report's steps."""
+def _lamp_scene(*, existing_hidden: bool = False) -> list[Leaf]:
+    """Each occurrence of the scene of lamp-fdm-steps, as ``load_scene`` gives it, with the role the scene tree
+    gives its leaf, and the existing part starting hidden when ``existing_hidden``."""
+    built = load_scene(STEPS_FIXTURE, "assembly")
+    assert isinstance(built, Built), built
+    return [
+        Leaf(leaf.pn, leaf.occurrence, leaf.role.value, existing_hidden and leaf.role.value == "existing")
+        for leaf in _scene_leaves(built.tree.scene)
+    ]
+
+
+def _scene_leaves(node: ExportTreeNode) -> list[ExportTreeLeaf]:
+    found: list[ExportTreeLeaf] = []
+    for child in node.children:
+        found.extend([child] if isinstance(child, ExportTreeLeaf) else _scene_leaves(child))
+    return found
+
+
+def _lamp_steps() -> tuple[list[Leaf], list[ReportStep]]:
+    """Each part instance of lamp-fdm-steps, as ``_lamp_scene`` gives it, and its report's steps."""
     assembly = load_assembly(STEPS_FIXTURE).model
     assert assembly is not None
-    leaves = [(leaf.pn, leaf.path) for leaf in Tree.expand(assembly).leaves]
-    return leaves, report_steps(assembly)
+    assert sorted((leaf.pn, leaf.path) for leaf in Tree.expand(assembly).leaves) == sorted(
+        (each.pn, each.path) for each in _lamp_scene()
+    )
+    return _lamp_scene(), report_steps(assembly)
 
 
 @pytest.fixture(scope="module")
@@ -258,7 +292,7 @@ def test_the_viewer_at_step_n_shows_the_parts_steps_1_to_n_installed_on_top_of_t
     stepped: tuple[dict[str, Any], list[tuple[str, str]]],
 ) -> None:
     opened, leaves = stepped
-    every = [path for _, path in leaves]
+    every = [leaf.path for leaf in leaves]
     _, steps = _lamp_steps()
     stepless = [path for path in every if not any(path in each.installs for each in steps)]
     assert sorted(stepless) == ["base", "upper-link"]
@@ -294,3 +328,117 @@ def test_the_page_holds_the_steps_whole_even_when_an_instruction_closes_a_script
     assert [each["id"] for each in json.loads(data)] == [each.id for each in steps]
     assert json.loads(data)[0]["instructions"] == ["</script><b>press</b>"]
     assert len(page.encode("utf-8")) == viewer_size(product_glb(leaves), [told, *steps[1:]])
+
+
+def _check(check: str, status: str, message: str) -> CheckResult:
+    return CheckResult.model_validate(
+        {
+            "milestone": "build",
+            "check": check,
+            "subject": "LMP-0004/tip",
+            "status": status,
+            "reason": None if status == "pass" else "check.not_built",
+            "message": message,
+        }
+    )
+
+
+HEAD_ROWS = [
+    ReportAnalysisCase(
+        part="LMP-0004",
+        load_case="tip",
+        strength=_check("fea.strength", "pass", "safety factor 3.2 over the limit of 2"),
+        stiffness=_check("fea.stiffness", "unknown", "not built"),
+    )
+]
+
+
+def _opened_scene(root: Path, leaves: list[Leaf], fragment: str = "") -> dict[str, Any]:
+    write_viewer(root, product_glb(leaves), _lamp_steps()[1], HEAD_ROWS)
+    return probe(root / INDEX_PATH, fragment=fragment)
+
+
+@pytest.fixture(scope="module")
+def roled(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The scene of lamp-fdm-steps, its roles as ``load_scene`` gives them, with each role isolated in turn.
+
+    PR-justified: it starts Chrome (about 2 s) because M6.3a's acceptance, what a role's "Only" button shows, is the
+    page script's behaviour, which only a browser runs."""
+    return _opened_scene(tmp_path_factory.mktemp("a roled build") / "lamp", _lamp_scene())
+
+
+@needs_browser
+def test_isolating_buy_shows_the_three_bought_parts_only(roled: dict[str, Any]) -> None:
+    assert roled["errors"] == []
+    assert roled["roles"]["roles"] == ["make", "buy", "existing"]
+    assert roled["roles"]["isolated"]["buy"]["shown"] == ["LMP-0008", "LMP-0009", "LMP-0010"]
+    assert roled["roles"]["isolated"]["buy"]["switches"] == [["make", False], ["buy", True], ["existing", False]]
+    assert roled["roles"]["isolated"]["make"]["shown"] == ["LMP-0001", "LMP-0004"]
+    assert roled["roles"]["isolated"]["existing"]["shown"] == ["LMP-0003"]
+
+
+@needs_browser
+def test_show_all_puts_every_role_back(roled: dict[str, Any]) -> None:
+    assert [part["visible"] for part in roled["first"]["parts"]] == [True] * 6
+    assert roled["first"]["boxes"] == [True] * 6
+
+
+@needs_browser
+def test_an_existing_part_starts_hidden_when_its_mark_says_hidden(tmp_path: Path) -> None:
+    opened = _opened_scene(tmp_path / "lamp", _lamp_scene(existing_hidden=True))
+    shown = {part["pn"]: part["visible"] for part in opened["first"]["parts"]}
+    assert shown == {
+        "LMP-0001": True,
+        "LMP-0003": False,
+        "LMP-0004": True,
+        "LMP-0008": True,
+        "LMP-0009": True,
+        "LMP-0010": True,
+    }
+    assert opened["roles"]["isolated"]["existing"]["shown"] == ["LMP-0003"]
+
+
+@needs_browser
+def test_an_existing_part_starts_shown_when_its_mark_says_it_isnt_hidden(roled: dict[str, Any]) -> None:
+    assert {part["pn"]: part["visible"] for part in roled["first"]["parts"]}["LMP-0003"] is True
+
+
+@needs_browser
+def test_the_part_in_the_url_is_shown_alone_with_its_check_rows(tmp_path: Path) -> None:
+    opened = _opened_scene(tmp_path / "lamp", _lamp_scene(), "#part=LMP-0004")
+    assert [part["pn"] for part in opened["first"]["parts"] if part["visible"]] == ["LMP-0004"]
+    assert opened["partView"] == {
+        "selected": "LMP-0004",
+        "options": ["", "LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"],
+        "panelHidden": False,
+        "status": "Check rows of LMP-0004.",
+        "rows": [
+            ["tip", "fea.strength", "pass", "safety factor 3.2 over the limit of 2"],
+            ["tip", "fea.stiffness", "unknown", "not built"],
+        ],
+    }
+
+
+@needs_browser
+def test_a_part_the_model_doesnt_hold_shows_nothing(tmp_path: Path) -> None:
+    opened = _opened_scene(tmp_path / "lamp", _lamp_scene(), "#part=LMP-9999")
+    assert [part["pn"] for part in opened["first"]["parts"] if part["visible"]] == []
+    assert opened["partView"]["selected"] == "LMP-9999"
+    assert opened["partView"]["status"] == "The report holds no check rows for LMP-9999."
+
+
+@needs_browser
+def test_no_part_open_shows_no_check_panel(roled: dict[str, Any]) -> None:
+    assert roled["partView"]["selected"] == ""
+    assert roled["partView"]["panelHidden"] is True
+
+
+def test_the_page_holds_the_check_rows_of_the_report_and_sizes_itself_with_them() -> None:
+    glb = product_glb(_lamp_scene())
+    page = render_viewer(glb, (), HEAD_ROWS)
+    data = page.partition('<script id="product-checks" type="application/json">')[2].partition("</script>")[0]
+    assert [(row["part"], row["strength"]["status"], row["stiffness"]["message"]) for row in json.loads(data)] == [
+        ("LMP-0004", "pass", "not built")
+    ]
+    assert "solve" not in json.loads(data)[0]
+    assert len(page.encode("utf-8")) == viewer_size(glb, (), HEAD_ROWS)

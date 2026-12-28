@@ -145,7 +145,7 @@ def test_a_byte_stride_under_the_element_width_is_refused_though_the_overlapping
         "key": "product",
         "label": "one",
         "hidden": False,
-        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
     }
 
     with pytest.raises(
@@ -217,8 +217,13 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
         "label": "twice",
         "hidden": False,
         "children": [
-            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY},
-            {"occurrence": "two", "pn": "LMP-0001", "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]]},
+            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"},
+            {
+                "occurrence": "two",
+                "pn": "LMP-0001",
+                "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]],
+                "role": "existing",
+            },
         ],
     }
 
@@ -235,6 +240,23 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
     assert [each.get("mesh") for each in document["nodes"] if "mesh" in each] == [0, 0]
     assert "matrix" not in document["nodes"][1]
     assert document["nodes"][3]["matrix"][12] == 0.01
+    assert [each["extras"]["benchhand"] for each in document["nodes"] if "mesh" not in each] == [
+        {"kind": "occurrence", "pn": "LMP-0001", "occurrence": "one", "role": "make", "hidden": False},
+        {"kind": "occurrence", "pn": "LMP-0001", "occurrence": "two", "role": "existing", "hidden": False},
+        {"kind": "group", "key": "product", "hidden": False},
+    ]
+
+
+def test_a_leaf_with_no_role_is_refused_rather_than_given_a_mark_the_viewer_cant_read() -> None:
+    root = {
+        "key": "product",
+        "label": "twice",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+    }
+
+    with pytest.raises(glb.GlbError, match="occurrence node's mark is refused: role"):
+        assembly_glb.assemble_glb(root, {"LMP-0001": part_glb()})
 
 
 def test_a_tree_with_no_leaf_gives_groups_and_declares_no_buffer() -> None:

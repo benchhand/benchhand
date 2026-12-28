@@ -9,8 +9,9 @@ standard library only.
 group node for each tree node, named by its label, and for each leaf a node named by the leaf's identity
 (``benchhand_kernel.placement.identity``) that carries the placement and holds a copy of the part's nodes. A mesh
 is shared by every occurrence of its part, so a standard part is one definition placed many times (FR-040). Each
-node carries ``extras.benchhand``: its kind, its tree key or part number, and ``hidden``, which is true for a leaf
-under a hidden node, as the STEP file marks it. Nothing of a part is taken but its nodes, meshes, accessors and
+node carries ``extras.benchhand``, a mark of the ``viewer/glb-extras`` contract, written from its generated model:
+its kind, its tree key, or its part number, instance path and role, and ``hidden``, which is true for a leaf under
+a hidden node, as the STEP file marks it. Nothing of a part is taken but its nodes, meshes, accessors and
 buffer views: a material or a texture is left out.
 
 glTF is in metres with Y up, and the tree in millimetres with Z up. The part's own vertices are already in glTF
@@ -22,6 +23,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbGroupMark, GlbOccurrenceMark
+from pydantic import ValidationError
 
 from benchhand_kernel import glb
 from benchhand_kernel.placement import Rotation, Vector, identity, is_identity, rigid
@@ -110,6 +114,16 @@ def _primitive(source: Mapping[str, Any], base: int) -> dict[str, Any]:
     return found
 
 
+def _mark(model: type[GlbGroupMark] | type[GlbOccurrenceMark], **fields: Any) -> dict[str, Any]:
+    """The ``extras`` of a node: its mark, validated against the generated model of the contract, so a leaf with no
+    role or a value the contract refuses is a ``GlbError``, never a node the viewer can't read."""
+    try:
+        return {"benchhand": model.model_validate(fields).model_dump(mode="json", by_alias=True)}
+    except ValidationError as error:
+        problems = "; ".join(f"{'.'.join(str(at) for at in each['loc'])}: {each['msg']}" for each in error.errors())
+        raise glb.GlbError(f"the {fields['kind']} node's mark is refused: {problems}") from None
+
+
 def _group(merged: _Merged, node: Mapping[str, Any], templates: Mapping[str, _Template], hidden: bool) -> int:
     hidden = hidden or bool(node["hidden"])
     children = [
@@ -118,8 +132,8 @@ def _group(merged: _Merged, node: Mapping[str, Any], templates: Mapping[str, _Te
         else _leaf(merged, child, templates, hidden)
         for child in node["children"]
     ]
-    extras = {"benchhand": {"kind": glb.GROUP, "key": node["key"], "hidden": bool(node["hidden"])}}
-    found: dict[str, Any] = {"name": node["label"], "extras": extras}
+    mark = _mark(GlbGroupMark, kind=glb.GROUP, key=node["key"], hidden=bool(node["hidden"]))
+    found: dict[str, Any] = {"name": node["label"], "extras": mark}
     if children:
         found["children"] = children
     return merged.add(found)
@@ -132,14 +146,14 @@ def _leaf(merged: _Merged, leaf: Mapping[str, Any], templates: Mapping[str, _Tem
     found: dict[str, Any] = {
         "name": who,
         "children": [merged.clone(template, root) for root in template.roots],
-        "extras": {
-            "benchhand": {
-                "kind": "occurrence",
-                "pn": leaf["pn"],
-                "occurrence": leaf["occurrence"],
-                "hidden": hidden,
-            }
-        },
+        "extras": _mark(
+            GlbOccurrenceMark,
+            kind="occurrence",
+            pn=leaf["pn"],
+            occurrence=leaf["occurrence"],
+            role=leaf.get("role"),
+            hidden=hidden,
+        ),
     }
     if not is_identity(rotation, translation):
         found["matrix"] = to_gltf(rotation, translation)

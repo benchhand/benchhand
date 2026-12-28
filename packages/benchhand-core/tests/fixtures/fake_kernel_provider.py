@@ -358,11 +358,11 @@ _ASSEMBLE_COVERAGE = {
 
 def assembled_text(key: str, model: str) -> bytes:
     """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text, and for the product GLB
-    a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that text, so the build
-    renders its viewer page. With ``assemble-short-bin`` the GLB's binary chunk declares more bytes than it holds,
+    and for the scene GLB a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that
+    text, so the build renders its viewer page from the scene GLB. With ``assemble-short-bin`` the GLB's binary chunk declares more bytes than it holds,
     its outer length still the file's own."""
     text = f"{key} of {model}\n"
-    if key != "productGlb":
+    if key not in ("productGlb", "sceneGlb"):
         return text.encode()
     blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
     document = {

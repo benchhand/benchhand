@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum, StrEnum
 from benchhand_contracts.base import ContractModel
+from ..viewer import glb_extras_schema
 from ..project import drawing_schema, shared_schema
 from ..drawing import annotations_schema, sheet_schema
 from ..common import runtime_schema
@@ -540,6 +541,10 @@ class ExportTreeLeaf(ContractModel):
     placement: Annotated[list[float], Field(max_length=16, min_length=16)]
     """
     A 4×4 row-major matrix, in mm
+    """
+    role: glb_extras_schema.GlbRole | None = None
+    """
+    What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it
     """
 
 

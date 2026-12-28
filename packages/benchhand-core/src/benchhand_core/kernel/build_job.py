@@ -470,6 +470,7 @@ class _Rows:
     """The assembly's trees the ``assemble`` stage was sent, over the record the build read, or None when none was
     sent: the report's BOM and the scene the joint sweep poses."""
     product_glb: bytes | None = None
+    scene_glb: bytes | None = None
     """The verified bytes of the product GLB the ``assemble`` stage gave: the viewer's model."""
     documents: Documents = field(default_factory=Documents)
     """The viewer's and the report's files this build published, with their sha256 and size, and the error that
@@ -1577,6 +1578,7 @@ def _assembly_reply(
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
     built.product_glb = files["productGlb"].data
+    built.scene_glb = files["sceneGlb"].data
     built.served.add(reply.provider)
     for key, role in KEPT.items():
         built.producers[role] = reply.provider
@@ -2181,7 +2183,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     verified bytes, before the outputs are measured; the report's checks hold the joint sweep's results. A build
     that sent no assemble stage, of some parts or of a version with no assembly, has neither, and a warning says
     why."""
-    if built.assembly != "built" or built.scene is None or built.product_glb is None:
+    if built.assembly != "built" or built.scene is None or built.scene_glb is None:
         skipped = _skipped(call, built)
         if skipped is not None:
             built.findings.append(skipped)
@@ -2194,7 +2196,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     checks = match(expected, [*swept, *_credited_process(built), *fea]).results
     source = _report_source(built)
     inputs = DocumentInputs(
-        built.scene, built.product_glb, checks, source, built.infill, _solves(fea), built.field_images
+        built.scene, built.scene_glb, checks, source, built.infill, _solves(fea), built.field_images
     )
     built.documents = publish_documents(built.job, inputs)
 
