@@ -23,17 +23,22 @@ from __future__ import annotations
 
 import copy
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 from _builds import SUITE
 from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, KernelToolReachInput
+from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import inspection, measure, reach
+from OCP.Bnd import Bnd_Box
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
-from test_inspect import IDENTITY, World, box
+from test_inspect import IDENTITY, MANIFESTS, World, box
 
 FLOOR = 1 / 64
 HOUSING, BEARING, COVER, SCREW, BRACKET = "TST-0101", "TST-0102", "TST-0103", "TST-0104", "TST-0105"
@@ -165,6 +170,22 @@ def test_with_the_bracket_removed_every_interval_is_clear(socket_run: dict[str, 
     assert found["intervals"] == [{"from": 0.0, "to": 50.0, "status": "clear", "obstacles": []}]
 
 
+def test_a_screw_head_that_meets_its_seat_at_the_engaged_pose_is_no_obstacle_of_its_own_tool(
+    socket_run: dict[str, Any],
+) -> None:
+    """The head's underside lies on the cover's top face at the engaged pose, z 24, so the screw touches its seat there
+    (bead bhn-r8r). ``unblocked/0`` has the cover, the receiving part, and the screw in place, and the screw alone is
+    its unit: the touch is the operated part's own, so the reach passes."""
+    head, seat = Bnd_Box(), Bnd_Box()
+    BRepBndLib.Add_s(_cylinder(20, 0, 24, 2.8, 3), head)
+    BRepBndLib.Add_s(blocked_socket()[COVER], seat)
+    assert head.CornerMin().Z() == pytest.approx(seat.CornerMax().Z())
+
+    found = socket_run["reaches"]["unblocked/0"]
+
+    assert (found["status"], found["measured"]) == ("pass", 50.0)
+
+
 def test_a_joint_shifted_by_5_mm_moves_the_placed_box_by_5_mm(socket_run: dict[str, Any]) -> None:
     """The screw's occurrence placed 5 mm along y, as a joint shifted by 5 mm places it: the envelope rides on the
     operated part, so its box moves by the same 5 mm and nothing else."""
@@ -194,10 +215,12 @@ def test_the_approach_is_in_the_receiving_parts_frame(socket_run: dict[str, Any]
 
 
 def test_reaches_of_equal_states_share_one_obstacle_set(socket_run: dict[str, Any]) -> None:
-    """Six reaches in two states: the blocked one, and every other without the bracket, whatever the screw."""
+    """Six reaches in four states: the operated screw is an obstacle past the engaged pose, so the blocked state and
+    the one without the bracket are two sets, and the shifted and the turned screw are one each; the flipped reach
+    shares the unblocked one's."""
     values = socket_run["values"]
 
-    assert values["obstacle_sets"] == 2
+    assert values["obstacle_sets"] == 4
     assert (
         socket_run["reaches"]["again/0"] | {"id": "fasten-cover/0"} == socket_run["reaches"]["fasten-cover/0"]
     )
@@ -309,14 +332,15 @@ UNIT_AT = [0.0, -1.0, 0.0, 100.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0
 """The unit's placement on the frame: at x 100, turned a quarter about z."""
 
 
-def bench_unit(world: World, unit: list[str]) -> dict[str, Any]:
+def bench_unit(world: World, unit: list[str], envelope_low: float = 11.0) -> dict[str, Any]:
     """The body and its cap, a unit, placed on the frame at x 100 and turned a quarter about z. The envelope, a
-    part of the project, is in the body's frame and reaches 1 mm into the cap at the engaged pose."""
+    part of the project, is in the body's frame from z ``envelope_low`` up: by default it reaches 1 mm into the cap at
+    the engaged pose, and from 12 it meets the cap's top face there."""
     geometry = [
         world.part("TST-0201", _corners((-30, -30, -5), (130, 30, 0))),
         world.part("TST-0202", _corners((-10, -10, 0), (10, 10, 10))),
         world.part("TST-0203", _corners((-10, -10, 10), (10, 10, 12))),
-        world.part("TST-0209", _corners((-5, -8, 11), (5, 8, 25))),
+        world.part("TST-0209", _corners((-5, -8, envelope_low), (5, 8, 25))),
     ]
     unit_at = UNIT_AT
     return {
@@ -343,14 +367,23 @@ def bench_unit(world: World, unit: list[str]) -> dict[str, Any]:
 
 
 def test_on_the_bench_unit_the_request_names_the_base_and_the_moving_unit_apart(tmp_path: Path) -> None:
-    """With the whole unit moving the envelope meets only the frame, which it clears; with the body alone the cap is
-    an obstacle, and the envelope is in it at the engaged pose. Either way the envelope is in the body's frame."""
+    """With the body alone moving the cap is an obstacle, and the envelope is in it at the engaged pose. With the
+    whole unit moving the cap is an obstacle past the engagement tolerance: the envelope that holds the cap 1 mm deep
+    still holds it 1/64 mm out, so it fails there too (PR #1441 review r1, P0), where 98eeb1b4 passed it, and no travel
+    of the band is clear, as the envelope holds the cap deeper than the tolerance (review r2, P0). Either way
+    the envelope is in the body's frame."""
     world = World(tmp_path)
 
     [whole] = world.values(bench_unit(world, ["body", "cap"]))["reaches"]
     [alone] = world.values(bench_unit(world, ["body"]))["reaches"]
 
-    assert (whole["status"], whole["measured"]) == ("pass", 20.0)
+    assert (whole["status"], whole["collision"]["obstacle"], whole["collision"]["pose"]) == (
+        "fail",
+        "cap",
+        reach.ENGAGEMENT_MM,
+    )
+    assert whole["measured"] == 0.0
+    assert whole["collision"]["overlap_mm3"] == pytest.approx(10 * 16 * (1.0 - FLOOR), rel=1e-6)
     assert (alone["status"], alone["collision"]["obstacle"], alone["collision"]["pose"]) == (
         "fail",
         "cap",
@@ -362,9 +395,159 @@ def test_on_the_bench_unit_the_request_names_the_base_and_the_moving_unit_apart(
         assert found["base_placement"] == UNIT_AT
 
 
+@pytest.mark.parametrize(
+    ("envelope_low", "expected"),
+    [
+        (12.0, ("pass", None)),
+        (12.0 - FLOOR / 2, ("unknown", "reach.clearance_unbounded")),
+        (12.0 - FLOOR, ("unknown", "reach.clearance_unbounded")),
+        (12.0 - 2 * FLOOR, ("fail", "reach.collision")),
+    ],
+    ids=["touching", "within-tolerance", "at-tolerance", "past-tolerance"],
+)
+def test_an_envelope_meets_its_unit_only_within_the_engagement_tolerance(
+    tmp_path: Path, envelope_low: float, expected: tuple[str, str | None]
+) -> None:
+    """Ported from ``reference/skills/cad-motion/tests/test_engagement.py`` (``ClassifyTests``), whose engagement
+    exempts the interference of a run that ends inside its cap and collides past it. The tool's cap is the
+    engagement tolerance, 1/64 mm. An envelope whose underside lies on the cap's top face at the engaged pose backs
+    straight off it and passes. One that holds the cap no deeper than the tolerance leaves it within it, but backs off
+    a face no farther than the halving floor resolves, so no bound certifies the stretch and the reach is unknown,
+    never a pass. One that holds it deeper still meets it past the tolerance and fails, naming the cap."""
+    world = World(tmp_path)
+
+    [found] = world.values(bench_unit(world, ["body", "cap"], envelope_low=envelope_low))["reaches"]
+
+    assert (found["status"], found.get("reason")) == expected
+    if expected[0] == "pass":
+        assert found["measured"] == 20.0
+    if expected[0] == "fail":
+        assert (found["collision"]["obstacle"], found["collision"]["pose"]) == ("cap", reach.ENGAGEMENT_MM)
+
+
+@pytest.mark.parametrize("reach_mm", [0.01, reach.ENGAGEMENT_MM], ids=["shorter", "equal"])
+def test_a_reach_no_longer_than_the_tolerance_still_fails_an_envelope_1_mm_inside_its_unit(
+    tmp_path: Path, reach_mm: float
+) -> None:
+    """PR #1441 review r2, P0: the tolerance limits how deep the envelope may hold its unit, not only how far it
+    travels before the unit counts. A reach of 0.01 mm lies wholly inside the 1/64 mm band, where d60edd39 never took
+    the unit's overlap and certified it clear, so it passed an envelope 1 mm inside the cap at both ends. Its
+    non-engaged start is checked like any pose, so it fails there, naming the cap."""
+    world = World(tmp_path)
+    request = bench_unit(world, ["body", "cap"])
+    request["reaches"][0]["reach_mm"] = reach_mm
+
+    [found] = world.values(request)["reaches"]
+
+    assert (found["status"], found["reason"]) == ("fail", "reach.collision")
+    assert (found["collision"]["obstacle"], found["collision"]["pose"]) == ("cap", reach_mm)
+    assert not [each for each in found["intervals"] if each["status"] == "clear"]
+
+
+def test_a_seated_head_passes_a_reach_shorter_than_the_tolerance(tmp_path: Path) -> None:
+    """The non-engaged start of a short reach of a head that only touches its seat is clear of it, so the reach still
+    passes: the check of that start takes no credit from a contact the tolerance allows."""
+    world = World(tmp_path)
+    request = socket_request(world)
+    request["reaches"] = [dict(request["reaches"][2], reach_mm=0.01)]
+
+    [found] = world.values(request)["reaches"]
+
+    assert (found["status"], found["measured"]) == ("pass", 0.01)
+
+
+LIPPED = "TST-0106"
+"""The screw with a stem up its axis and a lip on it, z 55 to 56, wider than the socket's bore."""
+
+
+def lipped_screw() -> Any:
+    """The screw, its stem as wide as its head up to z 55 and a lip 4 mm in radius from there to z 56: the socket's
+    tube clears all of it by 0.2 mm at the engaged pose, and its top, z 30, meets the lip 25 mm out."""
+    stem = BRepAlgoAPI_Fuse(blocked_socket()[SCREW], _cylinder(20, 0, 27, 2.8, 28)).Shape()
+    return BRepAlgoAPI_Fuse(stem, _cylinder(20, 0, 55, 4.0, 1)).Shape()
+
+
+def lipped_request(world: World) -> dict[str, Any]:
+    """The socket's request with the lipped screw beside the screw: the lipped reach, then the unblocked one."""
+    request = socket_request(world)
+    request["geometry"].append(world.part(LIPPED, lipped_screw()))
+    request["occurrences"].append({"occurrence": "screw-lipped", "pn": LIPPED, "placement": IDENTITY})
+    lipped = _reach(
+        "lipped/0", "screw-lipped", ["housing", "bearing", "cover", "screw-lipped"], {"pn": LIPPED}
+    )
+    lipped["envelope"] = request["reaches"][2]["envelope"]
+    request["reaches"] = [lipped, request["reaches"][2]]
+    return request
+
+
+def test_a_lip_of_the_operated_part_the_tool_crosses_halfway_out_fails_the_reach(tmp_path: Path) -> None:
+    """PR #1441 review r1, P0: the operated part is an obstacle past the engaged pose. The socket clears the lipped
+    screw there, and every other obstacle all the way, but its tube meets the lip halfway through its 50 mm, so the
+    reach fails at the screw 25 mm out, where 98eeb1b4 passed it. Without the lip the same reach passes."""
+    world = World(tmp_path)
+
+    found, plain = world.values(lipped_request(world))["reaches"]
+
+    assert (found["status"], found["reason"]) == ("fail", "reach.collision")
+    assert (found["collision"]["obstacle"], found["collision"]["pose"]) == ("screw-lipped", 25 + FLOOR)
+    assert found["collision"]["overlap_mm3"] == pytest.approx(math.pi * (4.0**2 - 3.0**2) * FLOOR, rel=1e-6)
+    assert found["measured"] == 25 - FLOOR
+    assert (plain["status"], plain["measured"]) == ("pass", 50.0)
+
+
+OLDER_PROVIDER = (
+    "from benchhand_provider import claim_stdout\n"
+    "claim_stdout()\n"
+    "import runpy\n"
+    "from benchhand_kernel import provider\n"
+    "provider.OPTIONAL_FEATURES = tuple(\n"
+    "    each for each in provider.OPTIONAL_FEATURES if each != provider.REACH_ENGAGEMENT\n"
+    ")\n"
+    "runpy.run_module('benchhand_kernel', run_name='__main__', alter_sys=True)\n"
+)
+"""The kernel provider as one before schema 2.26.0 lists its features: without ``reach-engagement``."""
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["reach-engagement", "older"])
+def test_the_real_host_asks_a_tool_reach_only_of_a_provider_that_lists_reach_engagement(
+    tmp_path: Path, listed: bool
+) -> None:
+    """PR #1441 review r2, P0: a provider before schema 2.26.0 exempts the unit over the whole travel, and its valid
+    pass of the lipped screw would be credited. The real host starts the provider from its manifest and negotiates:
+    one that lists ``reach-engagement`` is asked, and fails the reach at the lipped screw; one that doesn't is never
+    sent the request, and the call is unknown with ``kernel.provider_outdated``."""
+    world = World(tmp_path)
+    request = lipped_request(world)
+    out = world.out_path("unused").parent
+    manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+    command = [sys.executable, "-m", "benchhand_kernel"] if listed else [sys.executable, "-c", OLDER_PROVIDER]
+    connection = start_provider(manifest, command, project_root=world.project)
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        assert ("reach-engagement" in connection.negotiated.features) is listed
+        params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
+        pending = call_hook([connection], HookRequest("kernel", "inspect", params))
+        outcome = pending.result(timeout=300)
+    finally:
+        connection.close()
+
+    assert pending.dispatched is listed
+    if listed:
+        assert outcome.failure is None, outcome.failure
+        assert outcome.result is not None
+        found, _ = outcome.result["output"]["values"]["reaches"]
+        assert (found["status"], found["collision"]["obstacle"]) == ("fail", "screw-lipped")
+        return
+    assert outcome.coverage == "unknown"
+    assert outcome.result is None
+    assert outcome.failure is not None
+    assert outcome.failure.code == "kernel.provider_outdated"
+    assert "reach-engagement" in str(outcome.failure.fix)
+
+
 def test_a_non_rigid_placement_of_a_unit_member_is_refused(tmp_path: Path) -> None:
-    """The cap moves with the body, so it is no obstacle and is never placed; its sheared placement is still
-    refused, before any file is read."""
+    """The cap moves with the body, so the envelope rides on the body's placement alone; the cap's sheared placement
+    is still refused, before any file is read."""
     world = World(tmp_path)
     request = bench_unit(world, ["body", "cap"])
     request["occurrences"][2]["placement"] = [*UNIT_AT[:1], 0.25, *UNIT_AT[2:]]
@@ -379,11 +562,11 @@ def test_a_non_rigid_placement_of_a_unit_member_is_refused(tmp_path: Path) -> No
 
 
 def test_a_receiving_placement_whose_last_row_is_not_exactly_0_0_0_1_is_refused(tmp_path: Path) -> None:
-    """The cap, a unit member and so never placed as an obstacle, is the receiving frame: a last row of
-    0 0 5e-7 1 is within the rotation's tolerance but isn't a rigid placement, so the request is refused before any
-    file is read and never passes. With the exact row the same request passes."""
+    """The cap, a unit member, is the receiving frame: a last row of 0 0 5e-7 1 is within the rotation's tolerance
+    but isn't a rigid placement, so the request is refused before any file is read and never passes. With the exact
+    row the same request, whose envelope meets the cap only at the engaged pose, passes."""
     world = World(tmp_path)
-    request = bench_unit(world, ["body", "cap"])
+    request = bench_unit(world, ["body", "cap"], envelope_low=12.0)
     request["reaches"][0]["receiving"] = "cap"
     projective = list(UNIT_AT)
     projective[14] = 5e-7

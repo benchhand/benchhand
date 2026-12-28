@@ -31,6 +31,7 @@ Relationships in diagram 1:
 | report | composition via `infill` | ReportInfill | 0..* |
 | ReportStep | association via `duration` | quantity_fact (record/common) | 0..1 |
 | ReportStep | association via `cure` | ProjectCure (project/assembly) | 0..1 |
+| ReportStep | association via `tool_reach` | check-result (process/check-result) | 0..1 |
 | report | composition via `steps` | ReportStep | 0..* |
 
 Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/assembly`](../project/assembly.md), [`project/part`](../project/part.md), [`record/common`](../record/common.md), [`solver/analysis`](../solver/analysis.md).
@@ -164,6 +165,7 @@ One assembly operation as the build guide sets it out: the record's fields a rea
 | `cure` | `ProjectCure` | no | hold: the cure time and temperature of the adhesive or potting |
 | `installs` | `ReportInstancePath[]` | yes | The instance path of each part occurrence of the scene the step puts in place, as the product GLB names its occurrences: the step's part, or every part of the unit it installs, for a joining, close, place or bench step; empty for any other kind. Sorted, each once |
 | `removes` | `ReportInstancePath[]` | yes | The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once |
+| `tool_reach` | `check-result` | no | The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access` |
 
 ## Enums
 

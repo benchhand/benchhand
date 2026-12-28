@@ -823,19 +823,24 @@ def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path)
 # --------------------------------------------------------------------------- access
 
 
-def test_a_step_with_tool_access_is_unknown_with_reach_unknown(tmp_path: Path) -> None:
-    """record TestOrder test_the_access_plan_lists_obstacles_and_keeps_a_named_tool_unknown: a tool's reach is no
-    fact, so the step that names one in tool_access can't pass, while a plain tools name is display text."""
+def test_a_step_with_tool_access_is_judged_for_its_order_alone(tmp_path: Path) -> None:
+    """Retires the test that a step with ``tool_access`` is ``unknown`` on a save (bhn-bn3w.9.21). A save once left such
+    a step ``unknown`` with a code that said no check established the tool's reach, for no geometric access check ran on
+    a save. A tool's reach is no fact the record holds, so the save judges the step's order only, and the build's
+    ``assembly.tool_reach`` judges its reach from the kernel (``kernel/test_build_reach.py``). A plain ``tools`` name
+    stays display text."""
     items = steps(*VALID)
     items[2]["tool_access"] = [{"tool": "3 mm hex socket on a ratchet", "approach": [0, 0, -1]}]
     items[3]["tools"] = ["torque driver"]
     results = order(project(tmp_path, items))
-    [found] = (results["fasten-cover"].report or {})["findings"]
-    assert (results["fasten-cover"].status.value, found["code"]) == ("unknown", "access.reach_unknown")
-    assert found["message"].startswith(
-        "fasten-cover needs 3 mm hex socket on a ratchet to reach it past 3 occurrence(s) in place"
-    )
-    assert (results["mount-bracket"].status.value, results[PRODUCT].status.value) == ("pass", "pass")
+    assert {key: each.status.value for key, each in results.items()} == {
+        "seat-bearing": "pass",
+        "fit-cover": "pass",
+        "fasten-cover": "pass",
+        "mount-bracket": "pass",
+        PRODUCT: "pass",
+    }
+    assert [each.report for each in results.values()] == [None] * 5
 
 
 # --------------------------------------------------------------------------- never a pass on what isn't judged

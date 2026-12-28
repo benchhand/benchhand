@@ -309,6 +309,7 @@ def send_hook(
         unfold.input_refusal(sent)
         or unfold.outdated_refusal(sent, connection.negotiated.features)
         or kernel_parameters.outdated_build_refusal(sent, connection.negotiated.features)
+        or kernel_parameters.outdated_reach_refusal(sent, connection.negotiated.features)
         or density.input_refusal(sent)
         or render_input.input_refusal(sent)
     )

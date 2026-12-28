@@ -43,6 +43,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelJointSweepInput,
     KernelMountDistanceInput,
     KernelName,
+    KernelToolReachInput,
 )
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID, HostPartsKernel, PartsKernel, provider_of
@@ -53,6 +54,7 @@ from benchhand_core.kernel.interference_stage import (
     interference_of,
 )
 from benchhand_core.kernel.mount_stage import MOUNT_HOOK, KernelMount, MountKernel, mount_of
+from benchhand_core.kernel.reach_stage import REACH_HOOK, KernelReach, ReachKernel, reach_of
 from benchhand_core.kernel.sheet_stage import SHEET_KERNEL, KernelSheet, sheet_of
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, KernelSweep, SweepKernel, sweep_of
@@ -117,9 +119,9 @@ class KernelAssembly:
     finding: Finding | None = None
 
 
-class BuildKernel(PartsKernel, SweepKernel, MountKernel, InterferenceKernel, Protocol):
+class BuildKernel(PartsKernel, SweepKernel, MountKernel, InterferenceKernel, ReachKernel, Protocol):
     """The way a build job reaches the kernel providers: ``kernel/build`` for both of its stages, and
-    ``kernel/inspect`` for its joint sweep, its mount distances and its interference."""
+    ``kernel/inspect`` for its joint sweep, its mount distances, its interference and its tool reaches."""
 
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
@@ -168,6 +170,11 @@ class HostKernel(HostPartsKernel):
         name = provider_of(kernel)
         asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
         return interference_of(name, self.request(name, out_dir, asked, INTERFERENCE_HOOK))
+
+    def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
+        name = provider_of(kernel)
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return reach_of(name, self.request(name, out_dir, asked, REACH_HOOK))
 
 
 def assembly_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelAssembly:

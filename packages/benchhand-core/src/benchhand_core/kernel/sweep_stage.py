@@ -85,12 +85,18 @@ def sweep_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSweep:
 
 
 def inspection_of[T: BaseModel](
-    name: str, outcome: HookOutcome | ProviderFailure, operation: str, model: type[T]
+    name: str,
+    outcome: HookOutcome | ProviderFailure,
+    operation: str,
+    model: type[T],
+    *,
+    judges_unknown: bool = False,
 ) -> tuple[T | None, Finding | None, float | None]:
     """A ``kernel/inspect`` ``operation``'s accounted reply as :func:`sweep_of` reads one: its validated ``model``
     output, or the finding of a failed call, a refusal, a reply that answers another operation or breaks its
-    contract, or of a coverage that isn't ``pass``. The third is the seconds of the deadline the call passed, when
-    that is why there is no output."""
+    contract, or of a coverage that isn't ``pass``. ``judges_unknown`` keeps the output of a reply whose coverage is
+    ``unknown`` too, for an operation whose subjects each say what they leave unknown, so the caller reads them one
+    by one. The third is the seconds of the deadline the call passed, when that is why there is no output."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
     deadline = _deadline(hooked.failure)
     raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
@@ -98,7 +104,7 @@ def inspection_of[T: BaseModel](
         return None, _invalid(name, operation), None
     answer = answer_inspect(KernelReply(hooked, name), operation, operation)
     if isinstance(answer.output, model):
-        if hooked.coverage != "pass":
+        if hooked.coverage != "pass" and not (judges_unknown and hooked.coverage == "unknown"):
             return None, answer.findings[0], None
         return answer.output, None, None
     if answer.output is None and answer.findings:

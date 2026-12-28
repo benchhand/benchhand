@@ -26,7 +26,13 @@ provider built against 2.22.0 or earlier doesn't know `modelFormat`, and a recei
 define (protocol section 9), so it would take the STEP file for a model.py and run it, or run a saved model.py that
 `step` names by mistake, and pass. So the host sends a part whose `modelFormat` is `step` only to a provider whose
 negotiated features hold `step-import`; any other such part fails with `kernel.provider_outdated`, never sent with
-the field stripped."""
+the field stripped.
+
+A `tool_reach` request is guarded too (schema 2.26.0, bead bhn-bn3w.9.21; PR #1441 review r2, P0). Its shapes didn't
+change, but a pass means more: a provider before 2.26.0 leaves the operated part and its unit out of the obstacles
+over the whole travel, so its valid pass may hide a collision with them. So the host sends `tool_reach` only to a
+provider whose negotiated features hold `reach-engagement`; any other is refused with `kernel.provider_outdated`
+and nothing sent, and every reach of the request stays unknown."""
 
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ from typing import TYPE_CHECKING, Any
 
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.negotiation import INTEGER_PARAMETERS, STEP_IMPORT
+from benchhand_core.providers.negotiation import INTEGER_PARAMETERS, REACH_ENGAGEMENT, STEP_IMPORT
 
 if TYPE_CHECKING:
     from benchhand_core.providers.connection import HookRequest
@@ -43,16 +49,20 @@ if TYPE_CHECKING:
 __all__ = [
     "OUTDATED_FIX",
     "PROVIDER_OUTDATED",
+    "REACH_OUTDATED_FIX",
     "STEP_OUTDATED_FIX",
     "integer_parameters",
     "outdated_build_refusal",
     "outdated_part_failure",
     "outdated_parts",
+    "outdated_reach_refusal",
     "step_outdated_failure",
     "step_outdated_parts",
 ]
 
 BUILD_HOOK = ("kernel", "build")
+INSPECT_HOOK = ("kernel", "inspect")
+REACH_OPERATION = "tool_reach"
 PROVIDER_OUTDATED = "kernel.provider_outdated"
 OUTDATED = "provider-outdated"
 OUTDATED_FIX = (
@@ -61,6 +71,10 @@ OUTDATED_FIX = (
 )
 STEP_FORMAT = "step"
 STEP_OUTDATED_FIX = f"upgrade the kernel provider to one built for provider protocol schema 2.24.0 or later, which lists {STEP_IMPORT}"
+REACH_OUTDATED_FIX = (
+    f"upgrade the kernel provider to one built for provider protocol schema 2.26.0 or later, which lists "
+    f"{REACH_ENGAGEMENT}"
+)
 
 
 def integer_parameters(parameters: Mapping[str, Any] | None) -> list[str]:
@@ -143,4 +157,23 @@ def outdated_build_refusal(request: HookRequest, features: frozenset[str]) -> Pr
         message=f"the kernel provider doesn't list {INTEGER_PARAMETERS}, so it would read the integer parameters "
         f"of {named} as floats; the request isn't sent",
         detail={"parts": needs, "fix": OUTDATED_FIX},
+    )
+
+
+def outdated_reach_refusal(request: HookRequest, features: frozenset[str]) -> ProviderFailure | None:
+    """`kernel.provider_outdated` for a `kernel/inspect` `tool_reach` request to a provider whose negotiated
+    ``features`` lack `reach-engagement`: it would exempt the operated part and its unit over the whole travel, so its
+    pass could hide a collision with them. None for any other request. The request isn't sent, so the call is
+    UNKNOWN."""
+    if (request.kind, request.hook_id) != INSPECT_HOOK or REACH_ENGAGEMENT in features:
+        return None
+    given = request.params.get("input")
+    if not isinstance(given, dict) or given.get("operation") != REACH_OPERATION:
+        return None
+    return ProviderFailure(
+        OUTDATED,
+        code=PROVIDER_OUTDATED,
+        message=f"the kernel provider doesn't list {REACH_ENGAGEMENT}, so it would leave the operated part and its "
+        "unit out of a tool reach's obstacles and could pass a reach that collides with them; the request isn't sent",
+        detail={"fix": REACH_OUTDATED_FIX},
     )
