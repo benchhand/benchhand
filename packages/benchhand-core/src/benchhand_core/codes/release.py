@@ -24,6 +24,7 @@ CODES: Mapping[str, str] = {
     "release.version_deleted": "a tombstone holds the version's tag, so it can't be released",
     "release.version_unknown": "the project saved no version of that name, so there is nothing to release",
     "requirement.no_must": "the project has no must requirement, so requirements_met has nothing to judge and the release registry declares it not applicable",
+    "requirement.not_evaluated": "a requirement has no requirements_met result, because the evaluator judges only must requirements, so serve shows it unknown and gives no credit",
     "requirement.not_measured": "a must requirement names no quantity, or one no check establishes, so nothing measures it; its author's met is only an assertion",
     "requirement.not_met": "a must requirement's verified_by pair fails, or measured a value outside its limit, so the requirement is measured and not met",
     "requirement.pair_unknown": "a must requirement's verified_by pair is unknown, warn or has no result, or passed without measuring the quantity, so the requirement is unknown",
