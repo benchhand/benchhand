@@ -7,12 +7,13 @@ bead bhn-bn3w.9.21).
 
 A step with ``tool_access`` gets one result, whose subject is its id. Each tool access of it, once for every copy of
 the step a sub-build's walk makes, is one reach the kernel backs its envelope out along (``kernel/inspect``
-``tool_reach``), against the occurrences in place at the step's state that don't move with the operated part. The
+``tool_reach``), against the occurrences in place at the step's state, the operated part and its unit among them. The
 step is:
 
-- ``pass`` when every reach is certified clear over its whole travel. The only end contact the kernel allows is with
-  the operated part and what moves with it, which are no obstacles: a screw head that meets its seat at the engaged
-  pose is the operated part's contact, and it passes (bead bhn-r8r);
+- ``pass`` when every reach is certified clear over its whole travel. The operated part and what moves with it are
+  obstacles past the engagement tolerance at the engaged pose, the kernel's ``ENGAGEMENT_MM``, and only within it may
+  the envelope meet them: a screw head that meets its seat there is no contact of the tool, and it passes (bead
+  bhn-r8r), but an envelope that crosses the operated part further out fails (PR #1441 review r1, P0);
 - ``fail`` with ``reach.collision`` when one reach meets an obstacle, naming it and the distance along the approach;
 - ``unknown`` with ``reach.clearance_unbounded`` when the kernel couldn't bound the clearance of a stretch or its
   budget ran out, ``reach.envelope_missing`` for a tool that holds no envelope, approach or reach the kernel could
@@ -83,6 +84,8 @@ MAX_REACH_MM: Final = 10000.0
 """The farthest the contract lets an envelope back out, in mm."""
 _PLACEMENT_TOLERANCE: Final = 1e-6
 _TRAVEL_TOLERANCE: Final = 1e-6
+"""How far past the requested reach a collision may be read; a pass must certify exactly the requested travel,
+which the kernel echoes."""
 
 
 @dataclass(frozen=True)
@@ -230,13 +233,12 @@ def _contradiction(reach: Reach, subject: KernelReachSubject, placed: Mapping[st
         return "its base is placed other than the request placed it"
     if isinstance(subject, KernelReachPass):
         last = subject.intervals[-1]
-        if not math.isclose(last.to, reach.reach_mm, abs_tol=_TRAVEL_TOLERANCE):
+        if last.to != reach.reach_mm:
             return f"its pass is certified over {_mm(last.to)}, not the requested {_mm(reach.reach_mm)}"
-        if not math.isclose(subject.measured, reach.reach_mm, abs_tol=_TRAVEL_TOLERANCE):
+        if subject.measured != reach.reach_mm:
             return f"its pass measures {_mm(subject.measured)}, not the requested {_mm(reach.reach_mm)}"
     if isinstance(subject, KernelReachFail):
-        obstacles = set(reach.in_place) - set(reach.unit)
-        if subject.collision.obstacle not in obstacles:
+        if subject.collision.obstacle not in _obstacles(reach):
             return f"its collision is with {subject.collision.obstacle}, which is no obstacle of the reach"
         if subject.collision.pose > reach.reach_mm + _TRAVEL_TOLERANCE:
             return (
@@ -288,7 +290,8 @@ def _entry(reach: Reach, subject: KernelReachSubject, placed: Mapping[str, Insta
 
 
 def _obstacles(reach: Reach) -> set[str]:
-    return set(reach.in_place) - set(reach.unit)
+    """What the envelope may not meet: everything in place, and past the engaged pose the operated unit too."""
+    return set(reach.in_place) | set(reach.unit)
 
 
 def _subjects(output: KernelToolReachOutput) -> dict[str, KernelReachSubject | None]:

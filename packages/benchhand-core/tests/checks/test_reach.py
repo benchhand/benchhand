@@ -191,7 +191,7 @@ def test_a_clear_reach_passes_the_step_and_measures_no_quantity() -> None:
         None,
         None,
     )
-    assert result.message == "fasten-cover: socket backs out clear over 50 mm past 3 occurrence(s)"
+    assert result.message == "fasten-cover: socket backs out clear over 50 mm past 4 occurrence(s)"
     assert result.report == {
         "accesses": [{"tool": "socket", "reach_mm": 50.0, "samples": 4, "status": "pass"}]
     }
@@ -284,8 +284,12 @@ def test_a_request_that_wasnt_sent_or_got_no_reply_leaves_each_reach_not_run() -
             "its pass measures 30 mm, not the requested 50 mm",
         ),
         (
-            subject("fail", collision={"pose": 10.0, "obstacle": "screw", "overlap_mm3": 1.0}),
-            "its collision is with screw, which is no obstacle of the reach",
+            subject(intervals=[{"from": 0, "to": 50.0 - 1e-9, "status": "clear", "obstacles": []}]),
+            "its pass is certified over 50 mm, not the requested 50 mm",
+        ),
+        (
+            subject(measured=50.0 - 1e-9),
+            "its pass measures 50 mm, not the requested 50 mm",
         ),
         (
             subject("fail", collision={"pose": 10.0, "obstacle": "ghost", "overlap_mm3": 1.0}),
@@ -302,6 +306,32 @@ def test_a_reply_that_contradicts_the_request_is_never_credited(answer: dict[str
 
     assert (result.status.value, result.reason) == ("unknown", REPLY_INCONSISTENT)
     assert result.report["accesses"][0]["problem"] == problem
+
+
+def test_a_pass_over_a_trace_of_a_tiny_reach_is_never_credited() -> None:
+    """PR #1441 review r1, P2: a reach of 1e-6 mm answered as certified over 1e-12 mm is within 1e-6 mm of it, but
+    the kernel echoes the requested travel, so only that exact figure is a pass."""
+    step = StepReach("fasten-cover", (socket(reach_mm=1e-6),))
+    clear = [{"from": 0, "to": 1e-12, "status": "clear", "obstacles": []}]
+
+    [result] = judged(reply(subject(intervals=clear, measured=1e-12)), (step,))
+    [exact] = judged(reply(subject(intervals=[{**clear[0], "to": 1e-6}], measured=1e-6)), (step,))
+
+    assert (result.status.value, result.reason) == ("unknown", REPLY_INCONSISTENT)
+    assert exact.status.value == "pass"
+
+
+def test_a_collision_with_the_operated_part_past_the_engaged_pose_fails_the_step() -> None:
+    """PR #1441 review r1, P0: the screw the socket drives is an obstacle of its own tool past the engaged pose, so
+    the kernel's collision with it is a failure, not a reply that contradicts the request."""
+    hit = {"pose": 25.015625, "obstacle": "screw", "overlap_mm3": 0.34}
+
+    [result] = judged(reply(subject("fail", collision=hit, measured=24.984375)))
+
+    assert (result.status.value, result.reason) == ("fail", COLLISION)
+    assert result.message == (
+        "fasten-cover: socket meets screw 25.0156 mm along its approach (clear to 24.9844 mm)"
+    )
 
 
 def test_a_reach_answered_twice_is_inconsistent() -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.checks.reach import ENVELOPE_MISSING, UNPLACED, Doubt, Reach, StepReach
+from benchhand_core.checks.reach import ENVELOPE_MISSING, UNPLACED, Doubt, Reach, StepReach, ask
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.reach_plan import reach_plan
 
@@ -109,6 +109,21 @@ def test_a_step_without_tool_access_has_no_plan_and_a_plain_tools_name_is_displa
     items = steps(SEAT, COVER, {**SCREW, "tools": ["3 mm hex key"]}, BRACKET)
 
     assert plan(project(tmp_path, items)) == ()
+
+
+def test_a_receiver_not_yet_in_place_is_unplaced_and_never_asked(tmp_path: Path) -> None:
+    """PR #1441 review r1, P0: ``fasten-cover`` comes before ``fit-cover``, so the cover it drives the screw into isn't
+    in place at its state, though the nominal scene holds it. The kernel would back the socket out along the cover's
+    frame with no cover among the obstacles, so the step is unplaced and no reach is sent for it."""
+    items = steps(SEAT, {**SCREW, "tool_access": [SOCKET]}, COVER, BRACKET)
+
+    step = only(project(tmp_path, items))
+
+    assert step == StepReach(
+        "fasten-cover",
+        (Doubt(SOCKET["tool"], UNPLACED, "its receiving part cover isn't in place at fasten-cover's state"),),
+    )
+    assert ask([step], [], {}).request is None
 
 
 @pytest.mark.parametrize(

@@ -77,6 +77,20 @@ def unlisted(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
     return _project(tmp_path_factory.mktemp("unlisted"), listed=False)
 
 
+@pytest.fixture(scope="module")
+def called_project(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """``iron`` with ``STEP`` given the legal id ``project``, the subject a check's placeholder stands on."""
+    found = world(tmp_path_factory.mktemp("called-project"), source=STEPS)
+    assembly = found.folder / "assembly.toml"
+    text = assembly.read_text().replace(f'id = "{STEP}"', 'id = "project"', 1)
+    assembly.write_text(text.replace(INSTRUCTION, INSTRUCTION + IRON, 1))
+    flow = found.folder / "flow.toml"
+    flow.write_text(
+        flow.read_text().replace('  "joint_sweep",\n', '  "joint_sweep",\n  "assembly.tool_reach",\n')
+    )
+    return found, saved(found.save("the lamp")).version
+
+
 def _build(project: World, version: str, kernel: FakeKernel) -> BuildDone:
     done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), None))
     assert isinstance(done, BuildDone), done
@@ -134,7 +148,7 @@ def test_a_step_with_tool_access_gets_one_request_built_from_its_state_and_one_p
         False,
     )
     assert re.fullmatch(
-        r"heat_set_head_bushing: soldering iron backs out clear over 20 mm past 4 occurrence\(s\)",
+        r"heat_set_head_bushing: soldering iron backs out clear over 20 mm past 5 occurrence\(s\)",
         result["message"],
     )
 
@@ -273,6 +287,20 @@ def test_a_project_with_no_step_that_has_tool_access_sends_no_request_and_the_li
     assert kernel.reaches == []
     [result] = _results(done).values()
     assert (result["subject"], result["status"], result["reason"]) == ("project", "unknown", "check.not_run")
+
+
+def test_a_step_whose_id_is_project_is_asked_like_any_other(called_project: tuple[World, str]) -> None:
+    """PR #1441 review r1, P2: ``project`` is a legal step id. A step with that id and a tool access is a subject of
+    the check, not its placeholder, so its reach is sent and it passes."""
+    project, version = called_project
+    kernel = FakeKernel()
+
+    done = _build(project, version, kernel)
+
+    ((_, _, request),) = kernel.reaches
+    assert [each.id for each in request.reaches] == ["project#0"]
+    [result] = _results(done).values()
+    assert (result["subject"], result["status"]) == ("project", "pass")
 
 
 def test_a_build_whose_flow_leaves_the_check_out_marks_it_excluded_and_asks_nothing(

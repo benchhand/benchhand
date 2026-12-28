@@ -33,7 +33,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.7.0",
       note: """
-        `report/report.schema.json` (version `0.7.0`) is provisional. It adds the optional `tool_reach` of a `ReportStep` (design-v8.8 §14 M6.7b, bead `bhn-bn3w.9.21`): the build's matched `process/check-result` of `assembly.tool_reach` on the step. It is `pass`, `fail` with `reach.collision` or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced` or `reach.not_run`, and it holds no `measured`. `report/index.html`, `report/report.pdf` and `report/assembly.html` show it beside the step. It is absent for a step with no `tool_access`.
+        `report/report.schema.json` (version `0.7.0`) is provisional. It adds the optional `tool_reach` of a `ReportStep` (design-v8.8 §14 M6.7b, bead `bhn-bn3w.9.21`): the build's matched `process/check-result` of `assembly.tool_reach` on the step. It is `pass`, `fail` with `reach.collision` or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`, or the matched `unknown` with `check.excluded` of a flow that doesn't list the check, and it holds no `measured`. `report/index.html`, `report/report.pdf` and `report/assembly.html` show it beside the step. It is absent for a step with no `tool_access`.
         Migration note: none: a report that 0.6.0 accepted still validates.
         """,
     },
@@ -326,7 +326,7 @@ model ReportStep {
   @uniqueItems
   removes: ReportInstancePath[];
 
-  /** The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced` or `reach.not_run`. It measures no quantity. Absent for a step with no `tool_access`, and for a step the build's flow doesn't list the check for */
+  /** The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access` */
   tool_reach?: Process.CheckResult.CheckResult;
 }
 

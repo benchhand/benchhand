@@ -66,6 +66,7 @@ __all__ = [
     "hold_subject",
     "load_case_subject",
     "names",
+    "reach_subjects",
     "sweep_subject",
     "made_parts",
 ]
@@ -270,11 +271,16 @@ def _hold_subjects(record: Record) -> list[str]:
     return [hold_subject(case.id, joint) for case in cases for joint in case.held]
 
 
-def _reach_subjects(record: Record) -> list[str]:
+def reach_subjects(assembly: AssemblyFile | None) -> list[str]:
     """The id of each assembly step that declares a ``tool_access``, in the order of the sequence. A step id given twice
-    gives its subject twice, which the expected set marks ambiguous."""
-    steps = (record.assembly.operation or []) if record.assembly is not None else []
+    gives its subject twice, which the expected set marks ambiguous. A step may be called :data:`PROJECT`: the check's
+    placeholder stands on that subject only when this list is empty."""
+    steps = (assembly.operation or []) if assembly is not None else []
     return [step.id for step in steps if step.tool_access]
+
+
+def _reach_subjects(record: Record) -> list[str]:
+    return reach_subjects(record.assembly)
 
 
 @dataclass(frozen=True)

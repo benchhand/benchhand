@@ -192,7 +192,14 @@ from benchhand_core.checks import motion
 from benchhand_core.checks import mount as mounting
 from benchhand_core.checks import reach as reaching
 from benchhand_core.checks import sweep as sweeping
-from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
+from benchhand_core.checks.expected import (
+    CheckRegistry,
+    ExpectedSet,
+    Record,
+    expected_set,
+    made_parts,
+    reach_subjects,
+)
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.checks.matching import match
@@ -1834,11 +1841,12 @@ def _reaches(kernel: ReachKernel, built: _Rows, call: BuildCall, expected: Expec
     plan = reach_plan(built.pinned)
     given = {} if isinstance(plan, str) else {each.step: each for each in plan}
     gap = plan if isinstance(plan, str) else "the project's steps give it no tool access to ask"
+    declared = set(reach_subjects(built.pinned.assembly.model))
     steps = [
         given.get(pair.subject)
         or reaching.StepReach(pair.subject, (reaching.Doubt("its tools", reaching.NOT_RUN, gap),))
         for pair in expected.to_dispatch
-        if pair.check == reaching.CHECK and pair.subject != PROJECT
+        if pair.check == reaching.CHECK and pair.subject in declared
     ]
     if not steps:
         return []

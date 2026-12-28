@@ -15,15 +15,16 @@ in the state its order is. For each step with ``tool_access``, and each copy of 
   holds;
 - ``in_place`` is every occurrence in place at the step's state, and the operated part and its unit;
 - ``receiving`` is the step's ``into``, the occurrence whose frame the approach is in, else the operated part, as
-  ``access_plan`` takes the frame;
+  ``access_plan`` takes the frame; an ``into`` that isn't in place at the step's state, though the scene holds it,
+  leaves the access ``reach.unplaced``: the approach would be in the frame of a part the envelope never meets;
 - ``reach_mm`` is the greatest figure of the tool's known reach, in mm: a range backs the envelope out as far as its
   upper end, which only asks the kernel for more clearance;
 - the envelope is the built geometry of the tool's ``envelope_part``.
 
 A tool access the kernel can't be asked is a :class:`~benchhand_core.checks.reach.Doubt` with its code: a tool known
 by name only, one with no approach or reach, or an envelope that is a sourced file, which no build stages
-(``reach.envelope_missing``), and a step whose part or unit names no one occurrence, an occurrence the walk doesn't hold
-(``reach.unplaced``)."""
+(``reach.envelope_missing``), and a step whose part or unit names no one occurrence, an occurrence the walk doesn't hold,
+or whose receiving part isn't in place yet (``reach.unplaced``)."""
 
 from __future__ import annotations
 
@@ -117,6 +118,8 @@ def _occurrences(found: Sequenced, step: StepState) -> _Where | str:
     absent = sorted(each for each in named if each not in paths)
     if absent:
         return f"the scene holds no occurrence {absent[0]}"
+    if step.into is not None and step.into not in step.present:
+        return f"its receiving part {paths[step.into]} isn't in place at {op.id}'s state"
     in_place = {*step.present, *members}
     return _Where(
         paths[base],
