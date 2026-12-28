@@ -29,7 +29,7 @@ from benchhand_core.providers.connection_waiters import HookRequest, _timeout_of
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
-from kernel.test_build_job import LAMP_PARTS, FakeKernel
+from kernel.test_build_job import LAMP_PARTS, FakeKernel, late_lost, unlink_after_checks
 
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelJointSweepInput"
 
@@ -382,3 +382,26 @@ def test_a_contact_region_added_only_while_the_record_is_read_never_reaches_the_
     assert not done.failed, done.errors
     assert _fit(kernel, "IF-006") == _fit(control, "IF-006")
     assert "aRegion" not in _fit(kernel, "IF-006")
+
+
+def test_a_step_the_sweep_posed_removed_after_checks_json_withdraws_its_passes(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 review r1 (P0): the sweep posed LMP-0004's verified STEP, then it is removed just after
+    ``checks.json``. The build has no receipt, and each side the sweep passed reads unknown with
+    ``build.output_changed`` in ``checks.json``, the build's own checks and the report; the fixed joints keep their
+    declared exemption."""
+    project, version = lamp
+    unlink_after_checks(monkeypatch, "step/LMP-0004.step")
+
+    done = _build(project, version, FakeKernel())
+
+    assert not (done.job.folder / "receipt.json").exists()
+    sides = [("unknown", "build.output_changed")] * 2 + [("not_applicable", "joint.fixed")] * 3
+    assert late_lost(done, "joint_sweep") == sorted(
+        (surface, subject, *outcome)
+        for surface in ("checks", "checks.json", "report")
+        for subject, outcome in zip(
+            ("j-003/high", "j-003/low", "j-007", "j-008", "j-009"), sides, strict=True
+        )
+    )

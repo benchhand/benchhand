@@ -58,7 +58,7 @@ from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.host import PinnedDistribution, Preflight
 from project.save_support import H2D_TOML, World, saved, world
 
-from kernel.test_build_job import MADE
+from kernel.test_build_job import MADE, unlink_after_checks
 from kernel.test_build_reuse import BUILD123D, KEYS, MANUFACTURED, Accessor, Kernel, _resolved
 
 PROVIDER = "kernel-cadquery"
@@ -85,6 +85,7 @@ FDM_CHECKS = (
 )
 PRINTS = [f"print/{pn}.{fmt}" for pn in MADE for fmt in ("3mf", "stl")]
 """The FDM plugin's print files of the lamp's made parts, in the plan's order."""
+WITHDRAWN = ("unknown", "build.output_changed")
 
 
 def _inspected(
@@ -1075,6 +1076,74 @@ def test_a_print_file_of_a_reused_part_removed_before_the_receipt_withdraws_its_
     for found in (_fdm(done), checks):
         assert found[("fdm.print_readback", "LMP-0004")] == ("unknown", "build.output_changed")
         assert found[("fdm.print_readback", "LMP-0001")] == ("pass", None)
+
+
+def test_a_step_removed_before_the_receipt_withdraws_every_fdm_result_of_its_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-802iz: just after the build writes ``checks.json``, LMP-0004's STEP is removed. The build publishes
+    no receipt, and every ``fdm.*`` pass of LMP-0004, each judged from that STEP, reads ``unknown`` with
+    ``build.output_changed`` in both ``checks.json`` and the build's own checks, its declared exemptions staying;
+    LMP-0001's keep theirs. Over 1 s: a
+    lamp build through the FDM plugin. PR-justified: it is the bead's regression of a false pass, which a nightly run
+    would catch only after it merged."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    unlink_after_checks(monkeypatch, "step/LMP-0004.step")
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    assert [each.code for each in done.errors] == ["build.output_changed"]
+    assert not (done.job.folder / "receipt.json").exists()
+    checks = {
+        (each.check, each.subject): (each.status.value, each.reason)
+        for each in done.checks
+        if each.check.startswith("fdm.")
+    }
+    for found in (_fdm(done), checks):
+        lost = {check: outcome for (check, pn), outcome in found.items() if pn == "LMP-0004"}
+        assert lost == {
+            **dict.fromkeys(FDM_CHECKS, WITHDRAWN),
+            "fdm.enclosure": ("not_applicable", "enclosure.not_required"),
+            "fdm.protect_supports": ("not_applicable", "protect.none"),
+        }
+        assert found[("fdm.print_readback", "LMP-0001")] == ("pass", None)
+        assert [key for key, outcome in found.items() if key[1] == "LMP-0001" and outcome == WITHDRAWN] == []
+
+
+def test_a_step_removed_before_the_receipt_keeps_a_known_fdm_failure_of_its_part_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 review r1 (P0): LMP-0004's protected seat fails ``fdm.protect_supports`` on a printer calibrated to
+    30 degrees. With its STEP removed just after ``checks.json``, the late recheck withdraws the part's passes, its
+    ``fdm.print_readback`` among them, but the failure stays the one the build judged, its reason, message and
+    evidence too, in both ``checks.json`` and the build's own checks: a known failure never becomes a waivable
+    unknown (C-09). The receipt's refusal names the file lost. Over 1 s: two lamp builds through the FDM plugin.
+    PR-justified: it is the review's regression of an erased failure."""
+    project, version = _project(tmp_path, CALIBRATED_30, PROTECTED_SEAT)
+    control = _built(project, version, _SteepSeat())
+    unlink_after_checks(monkeypatch, "step/LMP-0004.step")
+
+    done = _built(project, version, _SteepSeat())
+
+    seat, readback = ("fdm.protect_supports", "LMP-0004"), ("fdm.print_readback", "LMP-0004")
+    written = {
+        (each["check"], each["subject"]): each for each in _json(done.job.folder / "checks.json")["checks"]
+    }
+    before = {
+        (each["check"], each["subject"]): each for each in _json(control.job.folder / "checks.json")["checks"]
+    }
+    returned = {(each.check, each.subject): each for each in done.checks}
+    assert before[seat]["status"] == "fail"
+    assert before[readback]["status"] == "pass"
+    assert written[seat] == before[seat]
+    assert returned[seat].model_dump(mode="json", by_alias=True, exclude_none=True) == before[seat]
+    assert (written[readback]["status"], written[readback]["reason"]) == WITHDRAWN
+    assert (returned[readback].status.value, returned[readback].reason) == WITHDRAWN
+    assert [(each.code, each.path) for each in done.errors] == [
+        ("build.output_changed", "step/LMP-0004.step")
+    ]
+    assert not (done.job.folder / "receipt.json").exists()
 
 
 def test_two_jobs_that_miss_one_key_with_other_process_results_mark_the_entry_not_reusable(

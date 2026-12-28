@@ -28,7 +28,7 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
-from kernel.test_build_job import LAMP_PARTS, FakeKernel, mount_reply
+from kernel.test_build_job import LAMP_PARTS, FakeKernel, late_lost, mount_reply, unlink_after_checks
 
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelMountDistanceInput"
 SEAT = (3.935, 0.0, 21.5)
@@ -215,3 +215,20 @@ def test_two_builds_of_one_version_give_identical_mount_results(
 
     assert set(_mounts(first)) == {"j-007"}
     assert _mounts(again) == _mounts(first)
+
+
+def test_a_step_the_mount_measured_removed_after_checks_json_withdraws_its_pass(
+    seated: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 review r1 (P0): the mount distance measured LMP-0001's verified STEP, then it is removed just after
+    ``checks.json``. The build has no receipt, and the mount's pass reads unknown with ``build.output_changed`` in
+    ``checks.json``, the build's own checks and the report."""
+    unlink_after_checks(monkeypatch, "step/LMP-0001.step")
+
+    done, _ = _build(*seated)
+
+    assert not (done.job.folder / "receipt.json").exists()
+    assert late_lost(done, "mount") == [
+        (surface, "j-007", "unknown", "build.output_changed")
+        for surface in ("checks", "checks.json", "report")
+    ]

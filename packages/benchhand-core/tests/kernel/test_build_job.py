@@ -347,6 +347,43 @@ def interference_reply(
     )
 
 
+def unlink_after_checks(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
+    """Remove the one file ``role``, a pattern below the job's folder, matches just after the build publishes
+    ``checks.json``, the last point before the recheck of its measured files."""
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (found,) = job.folder.glob(role)
+            found.unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+
+def late_lost(done: Any, check: str) -> list[tuple[str, str, str | None, str | None]]:
+    """Each ``check`` result, by subject, as ``checks.json``, the build's own checks and ``report/report.json`` hold
+    it: the surface, the subject, its status and its reason."""
+    written = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    report = json.loads((done.job.folder / "report" / "report.json").read_bytes())
+    shown = [
+        *(each["result"] for each in report["sweeps"] + report["mounts"]),
+        *(each["tool_reach"] for each in report["steps"] if each.get("tool_reach")),
+    ]
+    surfaces = {
+        "checks.json": written,
+        "checks": [each.model_dump(mode="json", exclude_none=True) for each in done.checks],
+        "report": shown,
+    }
+    return sorted(
+        (surface, each["subject"], each["status"], each.get("reason"))
+        for surface, found in surfaces.items()
+        for each in found
+        if each["check"] == check
+    )
+
+
 def reach_reply(request: KernelToolReachInput, **subjects: dict[str, Any]) -> KernelToolReachOutput:
     """A ``tool_reach`` reply that certifies each reach of ``request`` clear over its whole travel, with the base placed
     as the request places it, unless ``subjects`` gives a reach's whole subject by its id (the id of a step's first

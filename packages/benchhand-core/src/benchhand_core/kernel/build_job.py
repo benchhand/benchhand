@@ -89,9 +89,11 @@ bhn-ni4ib.8).
    and the hints, count only as the bytes this build published there; a plugin's results count
    only while its part is still built when the outputs are measured, a ``fdm.print_readback`` pass only while
    both of its part's print roles still hold those bytes, and a ``sheet.unfold`` pass only while both of its part's
-   cut roles, ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``, do; the recheck before the receipt withdraws every sheet
-   result of a part whose STEP or manufacturing STEP it found removed or replaced. A reused part isn't run, so its
-   process checks read
+   cut roles, ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``, do; the recheck before the receipt withdraws every result
+   any plugin gave for a part whose STEP, manufacturing STEP or features document it found removed or replaced, and
+   every other result judged from a file it found so, through the one map of the files each was judged from
+   (``_judged_from``, bead bhn-802iz), then renders the report again from what is left (bead bhn-vuawl). A reused
+   part isn't run, so its process checks read
    ``check.not_run``, ``fdm.print_readback`` among them; its print files are its entry's, published from it, and
    count as this build's bytes (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
@@ -173,8 +175,9 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -252,7 +255,13 @@ from benchhand_core.kernel.assemble_stage import (
     assembled,
     assembling_kernel,
 )
-from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
+from benchhand_core.kernel.build_documents import (
+    DocumentInputs,
+    Documents,
+    publish_documents,
+    republish_documents,
+    retire_documents,
+)
 from benchhand_core.kernel.build_lock import Launches, LockSources, environment_of, publish_lock
 from benchhand_core.kernel.build_stage import (
     FEATURES_ROLE,
@@ -357,7 +366,6 @@ from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
 from benchhand_core.process.sheet.checks import UNFOLD as SHEET_UNFOLD
-from benchhand_core.process.sheet.plugin import CHECKS as SHEET_CHECKS
 from benchhand_core.process.sheet.plugin import cut_roles
 from benchhand_core.process.sheet.plugin import held as cut_held
 from benchhand_core.project.assembly import (
@@ -538,6 +546,9 @@ class _Rows:
     documents: Documents = field(default_factory=Documents)
     """The viewer's and the report's files this build published, with their sha256 and size, and the error that
     stopped them or a file of them changed since."""
+    document_inputs: DocumentInputs | None = None
+    """What the viewer and the report were rendered from, once the build rendered them: the late recheck renders them
+    again from its corrected results (:func:`_late_documents`)."""
     records: dict[str, bytes] = field(default_factory=dict)
     """The verified build record of each part built or reused, by part number: the FreeCAD document's measured
     solids, once the record names the part's verified STEP."""
@@ -597,6 +608,10 @@ class _Rows:
     """Each measured output the recheck after ``checks.json`` found removed or replaced since the measurement: its
     roles withdraw the sheets and ``outputs_present`` credited from them, and its parts the core results judged from
     them (:func:`_late_withdrawn`)."""
+    inspected: dict[str, frozenset[str]] = field(default_factory=dict)
+    """The part numbers whose verified geometry each ``kernel/inspect`` request the build sent carried, by the check
+    it answers: the joint sweep's, the mount distances' and the tool reach's, the envelope part's among them. The
+    late recheck withdraws that check's results when it finds a file of one of them lost (:func:`_inspected_files`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -2010,6 +2025,7 @@ def _sweep(
     folder = make_new_job_folder(built.job, SWEEP_OUT)
     if isinstance(folder, Finding):
         return sweeping.not_run(joints, folder.message, {"code": folder.code})
+    built.inspected[sweeping.CHECK] = frozenset(each.pn for each in request.geometry)
     reply = kernel.sweep(built.job.folder / SWEEP_OUT, request)
     if reply.output is None:
         finding = reply.finding
@@ -2073,6 +2089,7 @@ def _mounts(
     folder = make_new_job_folder(built.job, MOUNT_OUT)
     if isinstance(folder, Finding):
         return mounting.not_measured(declared, folder.message, {"code": folder.code})
+    built.inspected[mounting.CHECK] = frozenset(each.pn for each in request.geometry)
     reply = kernel.mount(assembling_kernel(built.kernels), built.job.folder / MOUNT_OUT, request)
     if reply.output is None:
         finding = reply.finding
@@ -2153,6 +2170,7 @@ def _reach_sent(
     folder = make_new_job_folder(built.job, REACH_OUT)
     if isinstance(folder, Finding):
         return None, folder.message
+    built.inspected[reaching.CHECK] = frozenset(each.pn for each in request.geometry)
     reply = kernel.reach(assembling_kernel(built.kernels), built.job.folder / REACH_OUT, request)
     if reply.output is None:
         found = reply.finding.message if reply.finding is not None else "no output"
@@ -2397,7 +2415,7 @@ def _finish(
     stopped = _settled(call, built, (expected, measured, data))
     if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
         return stopped
-    present = _late_present(built, expected, plan, measured)
+    present = partial(_late_present, built, expected, plan, measured)
     results = _late_withdrawn(job, built, (matched.results, present), _late_change(stopped, before, built))
     if isinstance(results, Finding):
         return results
@@ -2448,49 +2466,77 @@ def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) 
 def _late_withdrawn(
     job: Job,
     built: _Rows,
-    checked: tuple[tuple[CheckResult, ...], CheckResult | None],
+    checked: tuple[tuple[CheckResult, ...], _Present],
     changed: Finding | None,
 ) -> tuple[CheckResult, ...] | Finding:
-    """The ``checked`` results, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271
-    delta review, P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and
-    each core result judged from a part whose output changed (PR #1440 review r1, P0) the same; each sheet's pass
-    whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) and each
-    ``fdm.print_readback`` pass of a part whose print file it found changed (PR #1429 review r1, P0) unknown with
-    that code too, and so is every sheet plugin result of a part whose STEP or manufacturing STEP it found changed
-    (PR #1466 review r1, P0), ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
-    missing (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own
-    checks hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
-    receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
-    when the rewrite can't be made."""
+    """The ``checked`` results, or, when the recheck after ``checks.json`` found an output removed or replaced, or
+    ``changed`` names one (PR #1271 delta review, P0), each result judged from a file it found so, but a failure or a
+    declared exemption (:func:`_late_result`), unknown with
+    ``build.output_changed`` and no ``measured`` (:func:`_judged_from`, bead bhn-802iz), ``outputs_present`` as
+    ``present`` gives it again with each planned role found so counted as missing (PR #1406 delta review, P0), and
+    ``checks.json`` rewritten to match, so none of them holds a pass from files the build no longer vouches for. The
+    build has withheld its receipt by then, so no receipt names the first bytes. The report the build published
+    (bead bhn-vuawl) is retired first, whole, then rendered again, and only then is the corrected ``checks.json``
+    written, with ``outputs_present`` following what is on disk: a report file that wasn't put again counts as
+    missing and a file that was carries its new digest (PR #1489 delta review, P0). A kill before the rewrite leaves
+    the first ``checks.json`` and no report. ``build.path_refused`` when a rewrite can't be made, or the refusal of
+    a report that can't be rendered again, after ``checks.json`` says so."""
     results, present = checked
-    found = _late_unfolds(
-        built,
-        _late_document(
-            built, _late_readbacks(built, _late_sheets(built, _late_judged(built, results, changed)))
-        ),
-    )
-    if present is not None:
-        key = (present.check, present.subject)
-        found = tuple(present if (each.check, each.subject) == key else each for each in found)
+    lost = _late_lost(built, changed)
+    found = results
+    if lost:
+        judged = _judged_from(built, results, frozenset(lost))
+        found = tuple(
+            _late_result(each, judged.get((each.check, each.subject), frozenset()), lost) for each in results
+        )
+    rewrite = _late_rewrite(built, found)
+    outcome = None if rewrite is None else _late_documents(built, rewrite)
+    gone = () if rewrite is None else sorted(set(rewrite[1]).difference(outcome.published if outcome else ()))
+    fresh = outcome.published if outcome is not None else {}
+    found = _with_present(found, present((gone, fresh)))
     if found == results:
         return results
     data = _checks_bytes(job, found, built.declared)
     if isinstance(data, Finding):
         return data
     written = replace_in_job(job, CHECKS_FILE, data)
-    return written if isinstance(written, Finding) else found
+    if isinstance(written, Finding):
+        return written
+    return outcome.error if outcome is not None and outcome.error is not None else found
+
+
+_Rewritten = tuple[Sequence[str], Mapping[str, tuple[str, int]]]
+_Present = Callable[[_Rewritten], CheckResult | None]
+"""``outputs_present`` as the late recheck leaves it, given the report roles the rewrite took away and didn't put
+again, and the sha256 and size of each it put: None when it is as measured."""
+
+
+def _with_present(results: tuple[CheckResult, ...], present: CheckResult | None) -> tuple[CheckResult, ...]:
+    """``results`` with ``present`` in place of the ``outputs_present`` they hold, when there is one."""
+    if present is None:
+        return results
+    key = (present.check, present.subject)
+    return tuple(present if (each.check, each.subject) == key else each for each in results)
 
 
 def _late_present(
-    built: _Rows, expected: ExpectedSet, plan: Sequence[PlannedOutput], measured: Sequence[Measured]
+    built: _Rows,
+    expected: ExpectedSet,
+    plan: Sequence[PlannedOutput],
+    measured: Sequence[Measured],
+    rewritten: _Rewritten = ((), {}),
 ) -> CheckResult | None:
-    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced
-    counted as missing, as ``expected`` settles it, or None when it found none of them."""
-    changed = _lost_roles(built)
+    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced, and
+    each of the ``gone`` report roles the rewrite took away and didn't put again, counted as missing, as ``expected``
+    settles it, each role in ``fresh`` with the sha256 and size it was put again with, or None when none of them
+    changes it."""
+    gone, new = rewritten
+    changed = _lost_roles(built).union(gone)
     taken = measured[: len(plan)]
-    if not changed.intersection(each.output.role for each in taken):
+    roles = {each.output.role for each in taken}
+    if not changed.intersection(roles) and not set(new).intersection(roles):
         return None
-    lost = [Measured(each.output, None) if each.output.role in changed else each for each in taken]
+    lost = [_late_measured(each, changed, new) for each in taken]
     present = outputs_present(plan, None, built.process.unplanned, measured=lost)
     key = (present.check, present.subject)
     return next(
@@ -2498,57 +2544,189 @@ def _late_present(
     )
 
 
-def _late_judged(
-    built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
-) -> tuple[CheckResult, ...]:
-    """``results`` with each ``motion.hold`` result and each core result judged from a part the recheck found changed
-    withdrawn, when it found an output ``changed``."""
-    if changed is None:
-        return results
-    parts = _late_parts(built)
-    core = {(each.result.check, each.result.subject) for each in built.judged if each.parts & parts}
-    if not built.motion and not core:
-        return results
-    held = f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran over"
-    judged = (
-        f"{changed.path} was removed or replaced after the build measured it, so nothing judged from its part"
+def _late_measured(each: Measured, changed: frozenset[str], fresh: Mapping[str, tuple[str, int]]) -> Measured:
+    """``each`` as the late recheck leaves it: not found when its role is in ``changed``, with the digest and size
+    it was put again with when it is in ``fresh``."""
+    role = each.output.role
+    if role in changed:
+        return Measured(each.output, None)
+    if role in fresh and each.found is not None:
+        digest, size = fresh[role]
+        return replace(each, found={**each.found, "sha256": digest, "size": size})
+    return each
+
+
+def _late_lost(built: _Rows, changed: Finding | None) -> tuple[str, ...]:
+    """The role of each file the late recheck found removed or replaced, the one ``changed`` names first, such as a
+    file of the assembly a build due no receipt rechecked on its own: what a withdrawal names."""
+    first = () if changed is None or changed.path is None else (changed.path,)
+    return (*first, *sorted(_lost_roles(built).difference(first)))
+
+
+def _judged_from(
+    built: _Rows, results: Sequence[CheckResult], lost: frozenset[str]
+) -> dict[tuple[str, str], frozenset[str]]:
+    """The files among ``lost`` each result was judged from, by its check and subject (bead bhn-802iz), the one map
+    every late withdrawal reads. A core result's are every file of each part it was judged from (PR #1440 review
+    r1, P0); each ``motion.hold`` result's every one, since its cases ran over the whole scene; a result any process
+    plugin gave, or an FEA result, its part's STEP, manufacturing STEP, features document and reused files
+    (:func:`_part_inputs`), with a print file for ``fdm.print_readback`` (PR #1429 review r1, P0) and a cut file for
+    ``sheet.unfold`` (PR #1466 review r1, P0), so a new plugin's results are withdrawn with its part's; a drawn
+    sheet's and its limits' its PDF and its part's inputs (PR #1406 review r1, P0); ``cad.document``'s the FreeCAD
+    document (PR #1470 review r1, P0); a result of the joint sweep, the mount distances or the tool reach the STEP
+    and GLB of each part its request carried (:func:`_inspected_files`, PR #1489 review r1, P0)."""
+    found: dict[tuple[str, str], set[str]] = {}
+    families = (
+        _core_files(built),
+        (((each.check, each.subject), lost) for each in built.motion or ()),
+        _process_files(built),
+        _sheet_files(built, results),
+        _document_files(built, results),
+        _inspected_files(built, results),
     )
-    return tuple(_late_result(each, core, (held, judged)) for each in results)
+    for family in families:
+        for key, roles in family:
+            found.setdefault(key, set()).update(roles)
+    return {key: frozenset(roles & lost) for key, roles in found.items()}
 
 
-def _late_sheets(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
-    """``results`` with each sheet's pass whose evidence the late recheck found removed or replaced withdrawn."""
-    changed = _lost_roles(built)
-    if not changed:
-        return results
-    evidence = _sheet_evidence(built)
-    found: list[CheckResult] = []
+def _core_files(built: _Rows) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each core result with the changed files of each part it was judged from."""
+    owned: dict[str, set[str]] = {}
+    for each in _late_owned(built):
+        owned.setdefault(each.subject, set()).add(each.role)
+    for each in built.judged:
+        roles = frozenset(role for pn in each.parts for role in owned.get(pn, ()))
+        yield (each.result.check, each.result.subject), roles
+
+
+def _process_files(built: _Rows) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each result of a process plugin and of the FEA, with its part's inputs and the files it vouches for."""
+    inputs = _part_inputs(built)
+    for each in built.process.results:
+        own = _VOUCHED.get(each.check)
+        roles = inputs.get(each.subject, frozenset())
+        yield (each.check, each.subject), roles | frozenset(own(each.subject) if own is not None else ())
+    for pn, results in (built.fea or {}).items():
+        for each in results:
+            yield (each.check, each.subject), inputs.get(pn, frozenset())
+
+
+_VOUCHED: Mapping[str, Callable[[str], Iterable[str]]] = {
+    PRINT_READBACK: print_roles,
+    SHEET_UNFOLD: cut_roles,
+}
+"""The files a process check vouches for beside its part's inputs, by check: the print files a readback read and
+the cut files an unfold wrote."""
+
+
+def _sheet_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each drawn sheet's result and each of its limits', with its PDF and its part's inputs."""
+    inputs = _part_inputs(built)
     drawn = {pn for pn in built.sheets.planned if sheet_role(pn) in built.sheets.published}
     for each in results:
-        pn = each.subject.partition("/")[0] if each.check == LIMIT_CHECK else each.subject
-        sheet = each.check in (SHEET_CHECK, LIMIT_CHECK) and pn in drawn
-        lost = sorted(evidence.get(pn, set()) & changed) if sheet else []
-        why = f"{pn}: {lost[0]} was removed or replaced after the build measured it" if lost else ""
-        if lost and each.check == SHEET_CHECK:
-            each = uncredited(each.subject, f"{why}, so its sheet isn't credited")
-        elif lost:
-            each = uncredited_limit(each.subject, why)
-        found.append(each)
-    return tuple(found)
+        pn = _sheet_part(each)
+        if pn in drawn:
+            yield (each.check, each.subject), inputs.get(pn, frozenset()) | {sheet_role(pn)}
 
 
-def _sheet_evidence(built: _Rows) -> dict[str, set[str]]:
-    """The roles each planned sheet is credited from, by part number: its PDF, and its part's STEP, features
-    document and each file its part-cache entry gave."""
-    roles = {pn: {sheet_role(pn)} for pn in built.sheets.planned}
-    for files in (built.steps, built.features):
+def _sheet_part(result: CheckResult) -> str | None:
+    """The part a sheet's result or its limits' is of, or None for any other result."""
+    if result.check == LIMIT_CHECK:
+        return result.subject.partition("/")[0]
+    return result.subject if result.check == SHEET_CHECK else None
+
+
+def _document_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """The ``cad.document`` result with the FreeCAD document."""
+    role = built.document_role
+    for each in results:
+        if role is not None and each.check == CAD_DOCUMENT:
+            yield (each.check, each.subject), frozenset({role})
+
+
+def _inspected_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each result of a check a ``kernel/inspect`` request answered, with the STEP and GLB of each part whose
+    verified geometry that request carried, and each file a reused one's part-cache entry gave."""
+    owned: dict[str, set[str]] = {}
+    for files in (built.steps, built.glbs):
         for pn, (role, _) in files.items():
-            if pn in roles:
-                roles[pn].add(role)
+            owned.setdefault(pn, set()).add(role)
     for role, (pn, _) in built.reused.items():
-        if pn in roles:
-            roles[pn].add(role)
-    return roles
+        owned.setdefault(pn, set()).add(role)
+    for each in results:
+        pns = built.inspected.get(each.check)
+        if pns is not None:
+            yield (each.check, each.subject), frozenset(role for pn in pns for role in owned.get(pn, ()))
+
+
+def _part_inputs(built: _Rows) -> dict[str, frozenset[str]]:
+    """The files each part's checks are judged from, by part number: its STEP, its manufacturing STEP, its features
+    document and each file its part-cache entry gave."""
+    found: dict[str, set[str]] = {}
+    for files in (built.steps, built.manufacture, built.features):
+        for pn, (role, _) in files.items():
+            found.setdefault(pn, set()).add(role)
+    for role, (pn, _) in built.reused.items():
+        found.setdefault(pn, set()).add(role)
+    return {pn: frozenset(roles) for pn, roles in found.items()}
+
+
+def _late_result(result: CheckResult, judged: frozenset[str], lost: Sequence[str]) -> CheckResult:
+    """``result`` withdrawn, naming the first of the ``lost`` files it was ``judged`` from, else as it is; a sheet
+    and its limits read as the sheet stage withdraws them. A failure stays the one it is, with its reason and
+    evidence, and so does a declared exemption: a known failure never becomes a waivable unknown (C-09, PR #1489
+    review r1, P0), and the build's error names the file lost."""
+    role = next((each for each in lost if each in judged), None)
+    if role is None or result.status in _KEPT:
+        return result
+    why = f"{role} was removed or replaced after the build measured it"
+    pn = _sheet_part(result)
+    if result.check == SHEET_CHECK:
+        return uncredited(result.subject, f"{pn}: {why}, so its sheet isn't credited")
+    if pn is not None:
+        return uncredited_limit(result.subject, f"{pn}: {why}")
+    return _withdrawn(result, f"{why}, so nothing judged from it is credited"[:_MESSAGE_MAX])
+
+
+def _late_rewrite(built: _Rows, results: Sequence[CheckResult]) -> tuple[DocumentInputs, list[str]] | None:
+    """The inputs the report this build published is rendered again from, with the corrected checks, and the roles it
+    is put again at, once the late recheck withdrew a result they hold (bead bhn-vuawl): every file the build
+    published but those the recheck or the measurement found another writer's, the build having no receipt to credit
+    the first bytes. None when nothing they hold changed."""
+    inputs = built.document_inputs
+    if inputs is None or not built.documents.published:
+        return None
+    final = {(each.check, each.subject): each for each in results}
+    checks = [final.get((each.check, each.subject), each) for each in inputs.checks]
+    if checks == list(inputs.checks):
+        return None
+    stopped = built.documents.error
+    foreign = _lost_roles(built) | ({stopped.path} if stopped is not None else set())
+    return replace(inputs, checks=checks), [role for role in built.documents.published if role not in foreign]
+
+
+def _late_documents(built: _Rows, rewrite: tuple[DocumentInputs, list[str]]) -> Documents:
+    """Retire the files at the roles of ``rewrite``, whole, then render the report and the viewer again from its
+    checks and put each file in place of the one published: what was put, and the first refusal, which leaves no
+    file of the old report (:func:`retire_documents`). A role the retirement couldn't remove is not put."""
+    inputs, roles = rewrite
+    retired = retire_documents(built.job, roles)
+    if retired is not None:
+        rewritten = Documents(error=retired, roles=tuple(roles))
+    else:
+        rewritten = republish_documents(built.job, inputs, roles)
+    kept = {role: held for role, held in built.documents.published.items() if role not in roles}
+    built.documents = Documents({**kept, **rewritten.published}, built.documents.error, built.documents.roles)
+    if rewritten.error is None:
+        built.document_inputs = inputs
+    return rewritten
 
 
 def _kept(built: _Rows) -> frozenset[str]:
@@ -2561,11 +2739,6 @@ def _lost_roles(built: _Rows) -> frozenset[str]:
     return frozenset(each.role for each in built.late_changed)
 
 
-def _late_parts(built: _Rows) -> frozenset[str]:
-    """The parts that own an output the late recheck found removed or replaced."""
-    return frozenset(each.subject for each in _late_owned(built))
-
-
 def _late_owned(built: _Rows) -> list[PlannedOutput]:
     """Each output the late recheck found removed or replaced that a part owns, but for a sheet's PDF, which is
     drawn from its part and no evidence of it."""
@@ -2573,78 +2746,13 @@ def _late_owned(built: _Rows) -> list[PlannedOutput]:
     return [each for each in built.late_changed if each.subject in built.rows and each.role not in sheets]
 
 
-def _late_result(result: CheckResult, core: Collection[tuple[str, str]], why: tuple[str, str]) -> CheckResult:
-    """``result`` withdrawn by the recheck before the receipt when it is a ``motion.hold`` result or one of the
-    ``core`` results judged from a changed part, else as it is."""
-    if result.check == motion.CHECK:
-        return _withdrawn(result, f"{why[0]} is credited")
-    if (result.check, result.subject) in core:
-        return _withdrawn(result, f"{why[1]} is credited")
-    return result
-
-
-def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
-    """``results`` with each ``fdm.print_readback`` pass of a part whose print file the late recheck found removed
-    or replaced withdrawn, and each ``sheet.unfold`` pass of a part whose cut file it found so."""
-    changed = _lost_roles(built)
-    if not changed:
-        return results
-    return tuple(_late_readback(each, changed) for each in results)
-
-
-def _late_document(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
-    """``results`` with the ``cad.document`` pass withdrawn when the late recheck found the FreeCAD document removed
-    or replaced after the build measured it (PR #1470 review r1, P0): ``build.output_changed``, as for each core
-    check, so neither ``checks.json`` nor the build's own checks hold a pass from a file the build no longer
-    vouches for."""
-    role = built.document_role
-    if role is None or role not in _lost_roles(built):
-        return results
-    why = f"{role} was removed or replaced after the build measured it, so it isn't credited"
-    return tuple(
-        _withdrawn(each, why[:_MESSAGE_MAX])
-        if each.check == CAD_DOCUMENT and each.status is CheckResultStatus.pass_
-        else each
-        for each in results
-    )
-
-
-def _late_readback(result: CheckResult, changed: frozenset[str]) -> CheckResult:
-    """``result`` withdrawn when it is an ``fdm.print_readback`` pass read from a print file in ``changed``, or a
-    ``sheet.unfold`` pass whose cut file is in ``changed``."""
-    if result.status is not CheckResultStatus.pass_:
-        return result
-    roles = {PRINT_READBACK: print_roles, SHEET_UNFOLD: cut_roles}.get(result.check)
-    lost = [role for role in roles(result.subject) if role in changed] if roles is not None else []
-    if not lost:
-        return result
-    return _withdrawn(result, f"{lost[0]} was removed or replaced after the build measured it"[:_MESSAGE_MAX])
-
-
-def _late_unfolds(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
-    """``results`` with every sheet plugin result of a part whose STEP or manufacturing STEP the late recheck found
-    removed or replaced withdrawn (PR #1466 review r1, P0): each was judged from the unfold of those bytes."""
-    changed = _lost_roles(built)
-    lost = {
-        pn: role
-        for files in (built.steps, built.manufacture)
-        for pn, (role, _) in files.items()
-        if role in changed
-    }
-    if not lost:
-        return results
-    why = "was removed or replaced after the build measured it, so nothing unfolded from it is credited"
-    return tuple(
-        _withdrawn(each, f"{lost[each.subject]} {why}"[:_MESSAGE_MAX])
-        if each.check in SHEET_CHECKS and each.subject in lost
-        else each
-        for each in results
-    )
-
-
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
     update = {"status": CheckResultStatus.unknown, "reason": OUTPUT_CHANGED, "message": why, "measured": None}
     return result.model_copy(update=update)
+
+
+_KEPT = frozenset({CheckResultStatus.fail, CheckResultStatus.not_applicable})
+"""The statuses the late recheck never withdraws: a failure, and a declared exemption, neither of them a credit."""
 
 
 def _used(built: _Rows) -> frozenset[str]:
@@ -2810,6 +2918,7 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
     inputs = DocumentInputs(
         built.scene, built.scene_glb, checks, source, built.infill, _solves(fea), built.field_images
     )
+    built.document_inputs = inputs
     built.documents = publish_documents(built.job, inputs)
 
 
@@ -2872,16 +2981,23 @@ def _assembly_held(built: _Rows) -> Finding | None:
 
 def _changed_documents(measured: Sequence[Measured], built: _Rows) -> None:
     """Stop the build when a document file the measurement found missing or other than the bytes this build
-    published there: no build is credited with a document it didn't write."""
+    published there: no build is credited with a document it didn't write. Each such file leaves the files this
+    build published, so nothing it does later puts a file in its place (PR #1489 review r1, P0)."""
     found = {each.output.role: each.found for each in measured}
-    for role, (sha256, size) in built.documents.published.items():
-        row = found.get(role)
-        if built.documents.error is None and (
-            row is None or (row.get("sha256"), row.get("size")) != (sha256, size)
-        ):
-            message = f"{role} isn't the file the build published any more, so the build has no receipt"
-            changed = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
-            built.documents = Documents(built.documents.published, changed)
+    documents = built.documents
+    changed = [
+        role
+        for role, held in documents.published.items()
+        if (row := found.get(role)) is None or (row.get("sha256"), row.get("size")) != held
+    ]
+    if not changed:
+        return
+    stopped = documents.error
+    if stopped is None:
+        message = f"{changed[0]} isn't the file the build published any more, so the build has no receipt"
+        stopped = error(OUTPUT_CHANGED, changed[0], message, subject=PROJECT)
+    kept = {role: held for role, held in documents.published.items() if role not in changed}
+    built.documents = Documents(kept, stopped, documents.roles)
 
 
 def _changed_fcstd(measured: Sequence[Measured], built: _Rows) -> None:

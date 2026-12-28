@@ -33,9 +33,10 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelName,
 )
+from benchhand_contracts.models.report.report_schema import BuildReport
 from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import expected_document_tree
-from benchhand_core.kernel import build_job
+from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import HostKernel, KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.project.open import Opened, open_project
@@ -45,6 +46,9 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import host_failure
+from benchhand_core.record.finding import Finding, error
+from benchhand_core.report import INDEX_PATH, JSON_PATH, PDF_PATH, render_report
+from benchhand_core.viewer import INDEX_PATH as VIEWER_PATH
 from freecad.test_freecad_document_joints import moved_parent, turned
 from project.save_support import World, saved, world
 
@@ -725,6 +729,125 @@ def test_a_document_still_the_published_bytes_after_checks_json_keeps_the_cad_do
     assert not done.failed
     assert document_check(done)["status"] == "pass"
     assert (done.job.folder / "receipt.json").exists()
+
+
+@pytest.mark.parametrize("change", [_removed, _replaced], ids=["removed", "replaced"])
+def test_a_document_lost_after_checks_json_with_a_receipt_due_leaves_no_pass_of_it_in_the_report(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch, change: Callable[[Path], None]
+) -> None:
+    """Bead bhn-vuawl: the FCStd is removed or replaced just after ``checks.json``, with a receipt due. The late
+    recheck withdraws the ``cad.document`` pass, and the report the build published before is rendered again from
+    the corrected results: ``report.json`` reads the document unknown with ``build.output_changed``, and its page
+    and its PDF are that report's render, never the first one's pass."""
+    project, version, _ = lamp
+    _after_checks(monkeypatch, change)
+
+    done = built(project, version, FakeFreeCAD())
+
+    assert not (done.job.folder / "receipt.json").exists()
+    files = {role: (done.job.folder / role).read_bytes() for role in (JSON_PATH, INDEX_PATH, PDF_PATH)}
+    report = BuildReport.model_validate_json(files[JSON_PATH])
+    assert report.document is not None
+    assert (report.document.status.value, report.document.reason) == ("unknown", "build.output_changed")
+    rendered = render_report(report)
+    assert {role: rendered[role] == data for role, data in files.items()} == dict.fromkeys(files, True)
+
+
+def _foreign_pages(measured: Callable[..., Any]) -> Callable[[Any, Any], Any]:
+    """The measurement that finds the viewer's page and the report's replaced first, so the build is due no receipt."""
+
+    def replacing(job: Any, plan: Any) -> Any:
+        for role in (VIEWER_PATH, INDEX_PATH):
+            (job.folder / role).write_bytes(f"<html>another writer's {role}</html>".encode())
+        return measured(job, plan)
+
+    return replacing
+
+
+def test_a_report_rendered_again_after_a_late_loss_leaves_each_file_another_writer_replaced_as_it_is(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 review r1 (P0): another writer replaces the viewer's page and the report's before the measurement,
+    then the FCStd is removed after ``checks.json``. The report is rendered again from the corrected results, but
+    only into the files this build still holds: both pages the measurement found changed stay byte for byte, and
+    ``report.json`` reads the document unknown with ``build.output_changed``."""
+    project, version, _ = lamp
+    monkeypatch.setattr(build_job, "_measured", _foreign_pages(build_job._measured))  # noqa: SLF001
+    _after_checks(monkeypatch, _removed)
+
+    done = built(project, version, FakeFreeCAD())
+
+    assert {role: (done.job.folder / role).read_bytes() for role in (VIEWER_PATH, INDEX_PATH)} == {
+        role: f"<html>another writer's {role}</html>".encode() for role in (VIEWER_PATH, INDEX_PATH)
+    }
+    report = BuildReport.model_validate_json((done.job.folder / JSON_PATH).read_bytes())
+    assert report.document is not None
+    assert (report.document.status.value, report.document.reason) == ("unknown", "build.output_changed")
+
+
+def test_a_report_whose_pdf_cant_be_put_again_after_a_late_loss_leaves_no_file_of_the_old_report(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 review r1 (P0): the FCStd is removed after ``checks.json``, and the report rendered again from the
+    corrected results can't be put at ``report/report.pdf``. The build gives the refusal, and no file of the first
+    report stays to show the ``cad.document`` pass it withdrew: the PDF is gone, and each file put before it is the
+    corrected render."""
+    project, version, _ = lamp
+    _after_checks(monkeypatch, _removed)
+    replace_file = build_documents.replace_in_job
+    jobs: list[Any] = []
+
+    def refusing(job: Any, relative: str, data: bytes) -> Any:
+        jobs.append(job)
+        if relative == PDF_PATH:
+            return error("build.path_refused", relative, f"{relative} can't be put")
+        return replace_file(job, relative, data)
+
+    monkeypatch.setattr(build_documents, "replace_in_job", refusing)
+
+    done = build_version(
+        project.open(), MeasuringKernel(), BuildCall(version, new_ulid(), document=FakeFreeCAD())
+    )
+
+    assert isinstance(done, Finding)
+    assert (done.code, done.path) == ("build.path_refused", PDF_PATH)
+    folder = jobs[0].folder
+    assert not (folder / PDF_PATH).exists()
+    report = BuildReport.model_validate_json((folder / JSON_PATH).read_bytes())
+    assert report.document is not None
+    assert (report.document.status.value, report.document.reason) == ("unknown", "build.output_changed")
+    assert (folder / INDEX_PATH).read_bytes() == render_report(report)[INDEX_PATH]
+    assert not (folder / "receipt.json").exists()
+
+
+def test_a_kill_while_the_report_is_rendered_again_leaves_no_report_showing_the_withdrawn_document_pass(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 delta review, P0: the FCStd is removed after ``checks.json``, and the build is killed while the
+    report is rendered again. The first report is retired before that render starts, so no file of it stays at
+    ``report.json``, ``report/index.html`` or ``report.pdf`` to show the ``cad.document`` pass the build withdrew:
+    at worst the build has no report."""
+    project, version, _ = lamp
+    _after_checks(monkeypatch, _removed)
+    render = build_documents._rendered  # noqa: SLF001
+    jobs: list[Any] = []
+
+    def killed(job: Any, inputs: Any) -> Any:
+        jobs.append(job)
+        if len(jobs) == 2:
+            raise KeyboardInterrupt
+        return render(job, inputs)
+
+    monkeypatch.setattr(build_documents, "_rendered", killed)
+
+    with pytest.raises(KeyboardInterrupt):
+        build_version(
+            project.open(), MeasuringKernel(), BuildCall(version, new_ulid(), document=FakeFreeCAD())
+        )
+
+    assert len(jobs) == 2
+    assert [role for role in (JSON_PATH, INDEX_PATH, PDF_PATH) if (jobs[0].folder / role).exists()] == []
+    assert not (jobs[0].folder / "receipt.json").exists()
 
 
 def test_a_document_changed_after_it_was_published_fails_the_build_and_stays_as_it_is(

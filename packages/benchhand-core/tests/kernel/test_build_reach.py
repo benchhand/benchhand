@@ -27,7 +27,7 @@ from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
-from kernel.test_build_job import FakeKernel, reach_reply
+from kernel.test_build_job import FakeKernel, late_lost, reach_reply, unlink_after_checks
 
 STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelToolReachInput"
@@ -335,3 +335,25 @@ def test_the_report_and_the_build_guide_show_each_steps_result_beside_it(iron: t
         in guide
     )
     assert guide.count("<dt>Tool reach</dt>") == 1
+
+
+@pytest.mark.parametrize(
+    "role", ["step/LMP-0004.step", "kernel/*/parts/LMP-0010/*.step"], ids=["receiving part", "envelope part"]
+)
+def test_a_step_the_reach_was_judged_from_removed_after_checks_json_withdraws_its_pass(
+    iron: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    """PR #1489 review r1 (P0): the tool reach was judged from LMP-0004's verified STEP, and from LMP-0010's, the
+    iron's envelope part, then one of them is removed just after ``checks.json``. The build has no receipt, and the
+    step's pass reads unknown with ``build.output_changed`` in ``checks.json``, the build's own checks and the
+    report."""
+    project, version = iron
+    unlink_after_checks(monkeypatch, role)
+
+    done = build_version(project.open(), FakeKernel(), BuildCall(version, new_ulid(), None))
+
+    assert isinstance(done, BuildDone), done
+    assert not (done.job.folder / "receipt.json").exists()
+    assert late_lost(done, "assembly.tool_reach") == [
+        (surface, STEP, "unknown", "build.output_changed") for surface in ("checks", "checks.json", "report")
+    ]
