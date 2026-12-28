@@ -17,21 +17,24 @@ it was cut short."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.process.sheet_schema import SheetHints, SheetMachine, SheetMaterial
 from pydantic import BaseModel
 
+from benchhand_core.process.outcome import finish, unknown
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.sheet import checks
 from benchhand_core.process.sheet import unfold as flat
 from benchhand_core.process.sheet.materials import BUILTIN_MATERIALS
 from benchhand_core.process.sheet.unfold import KChoice
 
-__all__ = ["SheetPlugin"]
+__all__ = ["CUT_MISSING", "SheetPlugin", "bends_role", "cut_roles", "dxf_role", "held"]
+
+CUT_MISSING = "unfold.cut_missing"
 
 _CHECKS = (
     (checks.UNFOLD, checks.unfold_check),
@@ -60,6 +63,25 @@ def dxf_role(pn: str) -> str:
 
 def bends_role(pn: str) -> str:
     return f"cut/{pn}.bends.json"
+
+
+def cut_roles(pn: str) -> tuple[str, str]:
+    """The roles of the cut files of ``pn``, both from its verified unfold: the DXF and the bend table."""
+    return dxf_role(pn), bends_role(pn)
+
+
+def held(found: CheckResult, roles: Collection[str]) -> CheckResult:
+    """``found``, but a ``sheet.unfold`` pass whose part's cut files aren't both among ``roles``, the roles that hold
+    the bytes the build published, is ``unknown`` with ``unfold.cut_missing``: it vouches for a flat pattern the
+    build doesn't hold."""
+    if found.check != checks.UNFOLD or found.status is not CheckResultStatus.pass_:
+        return found
+    if all(role in roles for role in cut_roles(found.subject)):
+        return found
+    step = unknown(
+        "the cut files of the unfold aren't both the bytes the build published at their roles", CUT_MISSING
+    )
+    return finish(found.subject, checks.UNFOLD, [step], found.report)
 
 
 @dataclass

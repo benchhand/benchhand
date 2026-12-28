@@ -77,7 +77,7 @@ bhn-ni4ib.8).
    and the assembly's files must read the same again after the scene is loaded, else the assembly is
    ``build.source_changed`` and nothing is swept.
 2b. The process plugins (:mod:`~benchhand_core.kernel.process_stage`; design-v8.7 §6; M3.7e): a build given
-   ``BuildCall.processes`` (``model.build`` gives the FDM plugin) makes its expected set from their check registry,
+   ``BuildCall.processes`` (``model.build`` gives the FDM and sheet plugins) makes its expected set from their check registry,
    over the made parts' resolved materials, reads each plugin's machine from the version's snapshot, and plans their
    roles with the core's, all before any stage is sent. The materials are the record's ``materials.toml`` judged from
    the bytes the version's manifest lists: a staged file that isn't them is ``build.source_changed`` and no part is
@@ -86,8 +86,9 @@ bhn-ni4ib.8).
    checked and exported through its plugin, from its verified manufacturing STEP when it is built in a distinct
    manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
    part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
-   only while its part is still built when the outputs are measured, and a ``fdm.print_readback`` pass only while
-   both of its part's print roles still hold those bytes. A reused part isn't run, so its process checks read
+   only while its part is still built when the outputs are measured, a ``fdm.print_readback`` pass only while
+   both of its part's print roles still hold those bytes, and a ``sheet.unfold`` pass only while both of its part's
+   cut roles, ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``, do. A reused part isn't run, so its process checks read
    ``check.not_run``, ``fdm.print_readback`` among them; its print files are its entry's, published from it, and
    count as this build's bytes (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
@@ -330,6 +331,9 @@ from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_role
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
+from benchhand_core.process.sheet.checks import UNFOLD as SHEET_UNFOLD
+from benchhand_core.process.sheet.plugin import cut_roles
+from benchhand_core.process.sheet.plugin import held as cut_held
 from benchhand_core.project.assembly import (
     ASSEMBLY_FILE,
     assembly_of_files,
@@ -2462,7 +2466,7 @@ def _late_result(result: CheckResult, core: Collection[tuple[str, str]], why: tu
 
 def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
     """``results`` with each ``fdm.print_readback`` pass of a part whose print file the late recheck found removed
-    or replaced withdrawn."""
+    or replaced withdrawn, and each ``sheet.unfold`` pass of a part whose cut file it found so."""
     changed = _lost_roles(built)
     if not changed:
         return results
@@ -2470,10 +2474,12 @@ def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[Che
 
 
 def _late_readback(result: CheckResult, changed: frozenset[str]) -> CheckResult:
-    """``result`` withdrawn when it is an ``fdm.print_readback`` pass read from a print file in ``changed``."""
-    if result.check != PRINT_READBACK or result.status is not CheckResultStatus.pass_:
+    """``result`` withdrawn when it is an ``fdm.print_readback`` pass read from a print file in ``changed``, or a
+    ``sheet.unfold`` pass whose cut file is in ``changed``."""
+    if result.status is not CheckResultStatus.pass_:
         return result
-    lost = [role for role in print_roles(result.subject) if role in changed]
+    roles = {PRINT_READBACK: print_roles, SHEET_UNFOLD: cut_roles}.get(result.check)
+    lost = [role for role in roles(result.subject) if role in changed] if roles is not None else []
     if not lost:
         return result
     return _withdrawn(result, f"{lost[0]} was removed or replaced after the build measured it"[:_MESSAGE_MAX])
@@ -2528,12 +2534,13 @@ def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) 
     """The process plugins' results of each part still built, so a part the final measurement failed, such as one
     whose STEP isn't the verified bytes any more, keeps none: its pairs read ``check.not_run``. Given the final
     ``measured`` outputs, a ``fdm.print_readback`` pass counts only while both of its part's print roles hold the
-    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`)."""
+    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`), and a ``sheet.unfold`` pass
+    only while both of its cut roles do (:func:`~benchhand_core.process.sheet.plugin.held`)."""
     kept = [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
     if measured is None:
         return kept
     present = {str(each.found["role"]) for each in measured if each.found is not None}
-    return [held(each, present) for each in kept]
+    return [cut_held(held(each, present), present) for each in kept]
 
 
 def _credited_core(built: _Rows) -> list[CheckResult]:
