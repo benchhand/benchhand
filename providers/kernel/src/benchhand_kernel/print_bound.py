@@ -85,7 +85,9 @@ MAX_EVALUATIONS = 2_000_000
 bounded: each face's nodes, and three midpoints of every sub-triangle its splits could make. One takes about a
 microsecond, so the bound of a part takes a few seconds at most; past it every shell is unbounded."""
 INTERVAL = 1e-9
-"""How far an edge's polygon's ends may lie from its curve's interval's, as a fraction of the interval, at least 1."""
+"""How far an edge's polygon's ends may lie from its curve's interval's, as a fraction of the interval, at least 1;
+and how far a parameter may lie past a B-spline's knots, as a fraction of the knots' span at that end, never absolute
+(``_within_knots``, ``_box``)."""
 OUTWARD = 1e-9
 """The fraction each bound on a derivative, and each second-order term, is raised by: floats round each of the few
 steps that make one by at most a part in 2^53, and the bound must not round below what it bounds."""
@@ -103,7 +105,9 @@ class Surface:
     its radius and second figure (a torus's minor radius, a cone's half-angle), 0 where it has none. A linear
     extrusion ``C(u) + v D`` has instead bounds on ``|C''|`` and ``|C'|`` in their place, and OCCT's ``adaptor``
     gives its points. A B-spline and a surface of revolution have their bounds in ``terms`` (``_bspline``,
-    ``_revolution``), and the parameters they hold over in ``domain``, ``u`` then ``v``, each low and high."""
+    ``_revolution``), and the parameters they hold over in ``domain``, ``u`` then ``v``, each low and high, with the
+    width of the knots' span at each of those ends in ``ends``, by which the rounding a parameter may lie past them is
+    measured (``_box``)."""
 
     kind: str
     origin: Any
@@ -115,6 +119,7 @@ class Surface:
     adaptor: Any = None
     terms: tuple[float, ...] = ()
     domain: tuple[float, float, float, float] = (-math.inf, math.inf, -math.inf, math.inf)
+    ends: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
 
     def at(self, uv: Any) -> Any:
         """The surface's points at the parameters ``uv``, an n by 2 array."""
@@ -287,6 +292,7 @@ def _extrusion(adaptor: Any) -> Surface:
     first, second = _curve_bounds(basis)
     spline = str(basis.GetType()).endswith("BSplineCurve")
     low, high = (basis.FirstParameter(), basis.LastParameter()) if spline else (-math.inf, math.inf)
+    ends = _curve_ends(basis, low, high) if spline else (0.0, 0.0)
     zero = np.zeros(3)
     return Surface(
         "SurfaceOfExtrusion",
@@ -298,16 +304,41 @@ def _extrusion(adaptor: Any) -> Surface:
         first,
         adaptor,
         domain=(low, high, -math.inf, math.inf),
+        ends=(*ends, 0.0, 0.0),
     )
 
 
 def _unframed(
-    kind: str, adaptor: Any, terms: tuple[float, ...], domain: tuple[float, float, float, float]
+    kind: str,
+    adaptor: Any,
+    terms: tuple[float, ...],
+    domain: tuple[float, float, float, float],
+    ends: tuple[float, float, float, float],
 ) -> Surface:
     import numpy as np  # noqa: PLC0415
 
     zero = np.zeros(3)
-    return Surface(kind, zero, zero, zero, zero, adaptor=adaptor, terms=terms, domain=domain)
+    return Surface(kind, zero, zero, zero, zero, adaptor=adaptor, terms=terms, domain=domain, ends=ends)
+
+
+def _end_spans(knots: Any, low: float, high: float) -> tuple[float, float]:
+    """The width of the knots' span at ``low`` and at ``high``, the ends of the range they hold: from each to the
+    nearest knot strictly between them, or to the other end when none is; 0 at an end that isn't finite."""
+
+    if not (math.isfinite(low) and math.isfinite(high)):
+        return 0.0, 0.0
+    inner = knots[(knots > low) & (knots < high)]
+    return float(inner.min(initial=high) - low), float(high - inner.max(initial=low))
+
+
+def _curve_ends(adaptor: Any, low: float, high: float) -> tuple[float, float]:
+    """``_end_spans`` of a B-spline curve's knots between ``low`` and ``high``."""
+    import numpy as np  # noqa: PLC0415
+
+    curve = adaptor.BSpline()
+    return _end_spans(
+        np.array([curve.Knot(i) for i in range(1, curve.NbKnots() + 1)], dtype=float), low, high
+    )
 
 
 def _bspline(adaptor: Any) -> Surface:
@@ -327,13 +358,11 @@ def _bspline(adaptor: Any) -> Surface:
     rows, columns = range(1, local.NbUPoles() + 1), range(1, local.NbVPoles() + 1)
     poles = np.array([[_coordinates(local.Pole(i, j)) for j in columns] for i in rows], dtype=float)
     weights = np.array([[local.Weight(i, j) for j in columns] for i in rows], dtype=float)
-    terms = _net_bounds(
-        poles,
-        weights,
-        ((_knots(local.UKnotSequence()), local.UDegree()), (_knots(local.VKnotSequence()), local.VDegree())),
-    )
+    u_knots, v_knots = _knots(local.UKnotSequence()), _knots(local.VKnotSequence())
+    terms = _net_bounds(poles, weights, ((u_knots, local.UDegree()), (v_knots, local.VDegree())))
     low_u, high_u, low_v, high_v = local.Bounds()
-    return _unframed("BSplineSurface", adaptor, terms, (low_u, high_u, low_v, high_v))
+    ends = (*_end_spans(u_knots, low_u, high_u), *_end_spans(v_knots, low_v, high_v))
+    return _unframed("BSplineSurface", adaptor, terms, (low_u, high_u, low_v, high_v), ends)
 
 
 def _revolution(adaptor: Any) -> Surface:
@@ -350,7 +379,10 @@ def _revolution(adaptor: Any) -> Surface:
     terms = (speed, curvature, _hull_from_axis(profile, axis), _off_axis(profile.Value(middle), axis), middle)
     spline = str(profile.GetType()).endswith("BSplineCurve")
     low, high = (profile.FirstParameter(), profile.LastParameter()) if spline else (-math.inf, math.inf)
-    return _unframed("SurfaceOfRevolution", adaptor, terms, (-math.inf, math.inf, low, high))
+    ends = _curve_ends(profile, low, high) if spline else (0.0, 0.0)
+    return _unframed(
+        "SurfaceOfRevolution", adaptor, terms, (-math.inf, math.inf, low, high), (0.0, 0.0, *ends)
+    )
 
 
 def _off_axis(point: Any, axis: Any) -> float:
@@ -438,7 +470,8 @@ def _knots(sequence: Any) -> Any:
 def _bspline_spans(adaptor: Any) -> tuple[Any, Any, Any]:
     """The knots of a B-spline curve that is C1, and bounds on ``|c'|`` and ``|c''|`` on each span between them, from
     each span's own control net as a Bezier curve (``_arc_bounds``), rational or not. A periodic one is taken as the
-    same curve made not periodic, which must hold the adaptor's whole interval."""
+    same curve made not periodic. Its knots must hold the adaptor's whole interval, past them by ``INTERVAL`` of the
+    span at that end at most (``_within_knots``): past them the curve isn't held by its poles or its spans' bounds."""
     import numpy as np  # noqa: PLC0415
     from OCP.GeomAbs import GeomAbs_Shape  # noqa: PLC0415
 
@@ -449,12 +482,11 @@ def _bspline_spans(adaptor: Any) -> tuple[Any, Any, Any]:
     if curve.Continuity().value < GeomAbs_Shape.GeomAbs_C1.value:
         raise Unbounded("an edge's or a surface's curve is a kinked B-spline")
     low, high = curve.FirstParameter(), curve.LastParameter()
-    slack = INTERVAL * max(1.0, high - low)
-    if not low - slack <= adaptor.FirstParameter() <= adaptor.LastParameter() <= high + slack:
-        raise Unbounded("an edge's or a surface's curve runs past its B-spline's knots")
-    convert = _bezier_converter(curve)
     knots = np.array([curve.Knot(i) for i in range(1, curve.NbKnots() + 1)], dtype=float)
     ends = knots[(knots >= low) & (knots <= high)]
+    if len(ends) < 2 or not _within_knots(ends, adaptor.FirstParameter(), adaptor.LastParameter()):
+        raise Unbounded("an edge's or a surface's curve runs past its B-spline's knots")
+    convert = _bezier_converter(curve)
     if len(ends) != convert.NbArcs() + 1:
         raise Unbounded("an edge's or a surface's curve doesn't split into a Bezier curve a span")
     bounds = [
@@ -462,6 +494,15 @@ def _bspline_spans(adaptor: Any) -> tuple[Any, Any, Any]:
         for number in range(1, convert.NbArcs() + 1)
     ]
     return ends, np.array([each[0] for each in bounds]), np.array([each[1] for each in bounds])
+
+
+def _within_knots(knots: Any, first: float, last: float) -> bool:
+    """Whether ``first`` to ``last`` lies within the increasing ``knots``' range, or past an end of it by ``INTERVAL``
+    of the span at that end at most, the rounding of a parameter. The slack is a part of the span, never absolute, so
+    a curve whose spans are tiny can't run many of them past its knots."""
+    low, high = float(knots[0]), float(knots[-1])
+    below, above = INTERVAL * (float(knots[1]) - low), INTERVAL * (high - float(knots[-2]))
+    return low - below <= first <= last <= high + above
 
 
 def _bezier_converter(curve: Any) -> Any:
@@ -662,6 +703,8 @@ def _edge_chords(
     if not gap <= INTERVAL * max(1.0, abs(last - first)):
         raise Unbounded(f"an edge's polygon doesn't run its curve's whole interval, {first:g} to {last:g}")
     spans = _curve_spans(curve)
+    if not _within_knots(spans[0], params[0], params[-1]):
+        raise Unbounded("an edge's polygon runs past its curve's B-spline's knots")
     along = np.array(params)
     width = np.diff(along)[:, None]
     chord = np.maximum(off[:-1], off[1:]) + _outward(_curving_between(spans, along) * width * width / 8)
@@ -803,7 +846,7 @@ def face_bound(face: Any, reach_mm: float) -> float:
     found, location, mesh = _triangulation(face)
     mesh = _within_domain(surface, mesh)
     keys, eta = _chords(face, found, location, mesh.uv)
-    _trim_within(face, surface.domain)
+    _trim_within(face, surface)
     if not (len(keys) == len(boundary := _boundary(mesh)) and (keys == boundary).all()):
         raise Unbounded(
             "its triangles' outline, by direction, isn't the polygon of its edges as its wires run them"
@@ -819,46 +862,54 @@ def face_bound(face: Any, reach_mm: float) -> float:
 def _within_domain(surface: Surface, mesh: Triangulation) -> Triangulation:
     """``mesh`` with its nodes' parameters moved into those the surface's bounds hold over, such as a B-spline's
     knots' range, a box, so each triangle of parameters lies in it too. A node may lie past it by the rounding of its
-    parameters, ``INTERVAL`` of the range at most, else the face is ``Unbounded``. The bound follows the moved
-    parameters throughout: the node's distance from the surface, and from its edge's curve, is measured at them."""
+    parameters, ``INTERVAL`` of the knots' span at that end at most (``_box``), else the face is ``Unbounded``. The
+    bound follows the moved parameters throughout: the node's distance from the surface, and from its edge's curve, is
+    measured at them."""
     import numpy as np  # noqa: PLC0415
 
-    low, high, slack = _box(surface.domain)
-    if not ((mesh.uv >= low - slack).all() and (mesh.uv <= high + slack).all()):
+    low, high, least, most = _box(surface)
+    if not ((mesh.uv >= least).all() and (mesh.uv <= most).all()):
         raise Unbounded("its triangulation's parameters run past the range its surface's bounds hold over")
     return Triangulation(mesh.points, np.clip(mesh.uv, low, high), mesh.triangles)
 
 
-def _box(domain: tuple[float, float, float, float]) -> tuple[Any, Any, Any]:
-    """The low and high corners, ``u`` then ``v``, of the parameters ``domain`` holds, and the rounding a node's
-    parameters may lie past them by, ``INTERVAL`` of the range."""
+def _box(surface: Surface) -> tuple[Any, Any, Any, Any]:
+    """The low and high corners, ``u`` then ``v``, of the parameters the surface's ``domain`` holds, and the least
+    and most a parameter may be, past them by its rounding: ``INTERVAL`` of the knots' span at that end (``ends``),
+    never absolute, so a surface whose spans are tiny can't be run many of them past its knots."""
     import numpy as np  # noqa: PLC0415
 
-    low_u, high_u, low_v, high_v = domain
+    low_u, high_u, low_v, high_v = surface.domain
+    below_u, above_u, below_v, above_v = surface.ends
     low, high = np.array([low_u, low_v]), np.array([high_u, high_v])
-    return low, high, INTERVAL * np.maximum(1.0, np.where(np.isfinite(high - low), high - low, 1.0))
+    return (
+        low,
+        high,
+        low - INTERVAL * np.array([below_u, below_v]),
+        high + INTERVAL * np.array([above_u, above_v]),
+    )
 
 
-def _trim_within(face: Any, domain: tuple[float, float, float, float]) -> None:
-    """``Unbounded`` when a curve of an edge on ``face`` runs, anywhere in its interval, past the parameters
-    ``domain`` holds, where the surface's bounds don't: the trim is charged by them between each curve and its
+def _trim_within(face: Any, surface: Surface) -> None:
+    """``Unbounded`` when a curve of an edge on ``face`` runs, anywhere in its interval, past the parameters the
+    ``surface``'s domain holds, where the surface's bounds don't: the trim is charged by them between each curve and its
     polygon's chords, whose nodes lie in the domain, so the curve must too, and the domain is a box, so all between
     them does. Each curve is held in a box (``_hull``), which must lie in the domain, or past it by the rounding of its
-    parameters at most, as a node may (``_within_domain``)."""
+    parameters at most, as a node may (``_box``)."""
     import numpy as np  # noqa: PLC0415
     from OCP.BRepAdaptor import BRepAdaptor_Curve2d  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD  # noqa: PLC0415
     from OCP.TopExp import TopExp_Explorer  # noqa: PLC0415
     from OCP.TopoDS import TopoDS  # noqa: PLC0415
 
-    if not np.isfinite(domain).any():
+    if not np.isfinite(surface.domain).any():
         return
-    low, high, slack = _box(domain)
+    _, _, least, most = _box(surface)
     forward = TopoDS.Face(face.Oriented(TopAbs_FORWARD))
     edges = TopExp_Explorer(forward, TopAbs_EDGE)
     while edges.More():
-        least, most = _hull(BRepAdaptor_Curve2d(TopoDS.Edge(edges.Current()), forward))
-        if not ((least >= low - slack).all() and (most <= high + slack).all()):
+        low, high = _hull(BRepAdaptor_Curve2d(TopoDS.Edge(edges.Current()), forward))
+        if not ((low >= least).all() and (high <= most).all()):
             raise Unbounded("an edge's curve on it runs past the range its surface's bounds hold over")
         edges.Next()
 

@@ -15,7 +15,8 @@ whose triangles fold over in the face's parameters; and to faces whose surface o
 names before bounding any. B-spline surfaces, rational or not, and surfaces of revolution of a B-spline or a circular
 profile are held by bounds from their control nets, and a node moved off one is seen; the work is estimated before any,
 and a part past it is unbounded at once (bhn-l0vrv). A B-spline whose curvature squares to nothing in floats, and one
-whose trim's curves run past its knots, are unbounded. The trim is held by direction and whole interval: two filled squares over an annulus's hole
+whose trim's curves run past its knots, are unbounded, by a part of the knots' end span at most, never an absolute
+slack, and so is one whose trim's B-spline curve runs past its own knots. The trim is held by direction and whole interval: two filled squares over an annulus's hole
 and a disk's polygon over a sliver of its circle are unbounded. And it holds the triangles the files hold: a spike
 whose sides the 3MF's decimals drop isn't vouched for."""
 
@@ -28,7 +29,7 @@ from typing import Any
 import pytest
 from benchhand_kernel import export, glb, print_bound, rotation
 from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -530,6 +531,92 @@ def test_a_trim_whose_curves_run_past_a_b_splines_knots_leaves_its_face_unbounde
     with pytest.raises(
         print_bound.Unbounded, match="curve on it runs past the range its surface's bounds hold"
     ):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+TINY_SPAN = 4e-11
+"""The review's knot span ``h``, small enough that a trim many spans past it lies within ``INTERVAL`` of 1."""
+
+
+def test_a_trim_many_tiny_spans_past_a_b_splines_knots_leaves_its_face_unbounded() -> None:
+    """The same patch with knots over ``[0, h] × [0, 1]``, ``h = 4e-11``, trimmed by curves around ``[0, 21 h] × [0,
+    1]`` and meshed only over ``[0, h] × [0, 1]`` (the review's case): the trim's 20 h past the knots lay within the
+    rounding slack of 1e-9, though past them the surface rises to 0.441 mm and the mesh ends at 0.001 mm. The slack is a
+    part of the knots' end span, and the face is unbounded."""
+    h = TINY_SPAN
+    surface = bspline_patch([(0.0, 0.0), (0.0005, 0.0), (0.001, 0.001)], h)
+    face = BRepBuilderAPI_MakeFace(surface, 0.0, 21 * h, 0.0, 1.0, 1e-7).Face()
+    meshed_on(face, [(0.0, 0.0), (h, 0.0), (h, 1.0), (0.0, 1.0)], [(0, 1, 2), (0, 2, 3)])
+    reach = max(
+        BRepAdaptor_Curve2d(TopoDS.Edge(edge), face).Value(end).X()
+        for edge in glb.sub_shapes(face, "Edge")
+        for end in (
+            BRepAdaptor_Curve2d(TopoDS.Edge(edge), face).FirstParameter(),
+            BRepAdaptor_Curve2d(TopoDS.Edge(edge), face).LastParameter(),
+        )
+    )
+    assert reach == pytest.approx(21 * h)
+    assert surface.Value(21 * h, 0.0).Z() == pytest.approx(0.441)
+    with pytest.raises(
+        print_bound.Unbounded, match="curve on it runs past the range its surface's bounds hold"
+    ):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+def extrapolated_side(h: float, past: float) -> Any:
+    """The curve ``u = 0.5 - 0.3 g(t)``, ``v = t / T``, ``t = s / h``, with ``g(t) = t⁸ / 56 - T⁷ t / 56`` and ``T = (h
+    + past) / h``, a B-spline of degree 8 with knots ``[0, h]``, of the polynomial's Bezier poles over ``t`` in ``[0,
+    1]``: ``g'' = t⁶`` is at most 1 there, and ``g`` is 0 at both ends of ``[0, T]``."""
+    from OCP.Geom2d import Geom2d_BSplineCurve  # noqa: PLC0415
+    from OCP.OCP.collections import Array1_double, Array1_gp_Pnt2d, Array1_int  # noqa: PLC0415
+
+    degree, whole = 8, (h + past) / h
+    power = {1: -(whole**7) / 56, 8: 1 / 56}
+    poles = Array1_gp_Pnt2d(1, degree + 1)
+    for k in range(degree + 1):
+        g = sum(math.comb(k, j) / math.comb(degree, j) * a for j, a in power.items() if j <= k)
+        poles.SetValue(k + 1, gp_Pnt2d(0.5 - 0.3 * g, k / degree / whole))
+    knots, mults = Array1_double(1, 2), Array1_int(1, 2)
+    for number, knot in enumerate((0.0, h), start=1):
+        knots.SetValue(number, knot)
+        mults.SetValue(number, degree + 1)
+    return Geom2d_BSplineCurve(poles, knots, mults, degree)
+
+
+def test_a_trim_curve_run_past_its_own_knots_leaves_its_face_unbounded() -> None:
+    """The flat patch ``S(u, v) = (u, v, 0)`` over ``[0, 1]²``, meshed over ``[0, 0.5] × [0, 1]``, whose right side's
+    curve has knots ``[0, h]``, ``h = 1.2e-9``, and runs to ``h + 0.95e-9``, within the rounding slack of 1e-9 (after
+    the review's case, whose 4e-11 span OCCT won't split into a Bezier curve): its poles and its ends lie in the
+    patch, but past its knots it reaches ``u = 0.870``, 0.370 mm from the mesh, which its derivatives over its own
+    knots charged 0.120 mm, within the 0.155 mm reach. A curve must run within its own knots, by a part of its end
+    span, and the face is unbounded."""
+    from OCP.BRepLib import BRepLib  # noqa: PLC0415
+    from OCP.Geom2d import Geom2d_Line  # noqa: PLC0415
+    from OCP.gp import gp_Dir2d  # noqa: PLC0415
+
+    h, past = 1.2e-9, 0.95e-9
+    surface = bspline_patch([(0.0, 0.0), (0.5, 0.0), (1.0, 0.0)], 1.0)
+    side = extrapolated_side(h, past)
+    assert side.Value(1.3312 * h).X() == pytest.approx(0.8698, abs=1e-4)
+    assert all(0.5 <= side.Pole(i).X() <= 1.0 for i in range(1, side.NbPoles() + 1))
+    corners = [(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)]
+    vertices = [BRepBuilderAPI_MakeVertex(gp_Pnt(u, v, 0.0)).Vertex() for u, v in corners]
+
+    def segment(a: int, b: int) -> Any:
+        (ua, va), (ub, vb) = corners[a], corners[b]
+        line = Geom2d_Line(gp_Pnt2d(ua, va), gp_Dir2d(ub - ua, vb - va))
+        return BRepBuilderAPI_MakeEdge(line, surface, vertices[a], vertices[b]).Edge()
+
+    edges = [segment(a, b) for a, b in ((0, 1), (2, 3), (3, 0))]
+    right = BRepBuilderAPI_MakeEdge(side, surface, vertices[1], vertices[2], 0.0, h + past).Edge()
+    face = BRepBuilderAPI_MakeFace(
+        surface, BRepBuilderAPI_MakeWire(edges[0], right, *edges[1:]).Wire()
+    ).Face()
+    BRepLib.BuildCurves3d_s(face)
+    curve = BRepAdaptor_Curve2d(TopoDS.Edge(glb.sub_shapes(face, "Edge")[1]), face)
+    assert (curve.FirstParameter(), curve.LastParameter()) == (0.0, h + past)
+    meshed_on(face, corners, [(0, 1, 2), (0, 2, 3)])
+    with pytest.raises(print_bound.Unbounded, match="runs past its B-spline's knots"):
         print_bound.face_bound(face, SPHERE_REACH_MM)
 
 
