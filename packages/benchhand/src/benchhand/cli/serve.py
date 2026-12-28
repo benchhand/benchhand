@@ -77,9 +77,20 @@ def serve(
         # The socket listens from ``start`` on, so the browser's request waits in its backlog until ``serve``
         # answers it. A launcher that waits for its browser to exit runs in a thread of its own, so it never holds
         # the host, and Ctrl-C reaches ``serve`` (PR #1407 review r1, P1).
-        threading.Thread(target=_open_browser, args=(host.url,), name="serve-open", daemon=True).start()
+        opener = threading.Thread(target=_open_browser, args=(host.url,), name="serve-open", daemon=True)
+        opener.start()
+    else:
+        opener = None
     host.serve()
+    if opener is not None:
+        # The launcher has been asked before ``serve`` returns, so a short-lived session still opens its browser;
+        # one that hangs is left to the daemon thread after this bounded wait (bhn-ehhwf).
+        opener.join(OPEN_JOIN_SECONDS)
     raise typer.Exit(0)
+
+
+OPEN_JOIN_SECONDS = 10.0
+"""How long ``serve`` waits, once it stops, for the browser launcher it started with ``--open``."""
 
 
 def _open_browser(url: str) -> None:
