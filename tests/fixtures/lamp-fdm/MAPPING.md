@@ -139,3 +139,7 @@ exclusion covers only those scripts.
 
 Each `PARAMS` entry is a `[parameters]` key with its value and comment. `font_path` is not one.
 The `[inputs]` table binds it. `grip_flutes = 20` stays an integer, because LMP-0004 passes it to `range()`.
+
+One value departs from the reference. LMP-0001 engraves `LP`, where the reference engraves `LMP`. With the bundled
+font the "M" leaves a wedge of plate 0.035 mm wide at its apex, under the 0.4 mm nozzle, and `fdm.min_feature` fails it.
+Dropping the letter keeps the limit as it is (bhn-11xo2).

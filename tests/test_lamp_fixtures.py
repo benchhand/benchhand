@@ -32,6 +32,9 @@ REFERENCE = HERE.parent / "reference" / "examples" / "lamp-arm" / "hw"
 LAMPS = ["lamp-fdm", "lamp-cnc-link", "lamp-fdm-fea"]
 PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 NOTES = {"README.md", "MAPPING.md", "spec.md"}
+# The one value a fixture sets away from the reference's default (bhn-11xo2): the reference engraves "LMP", and the "M"
+# of the fixture's font leaves a wedge of plate 0.035 mm wide at its apex, which fdm.min_feature rightly fails.
+DEVIATIONS: dict[str, dict[str, Any]] = {"LMP-0001": {"engraving": "LP"}}
 """The files that are prose about a fixture, not part of the project's record."""
 
 
@@ -89,7 +92,7 @@ def test_the_base_engraving_is_a_string_parameter_and_font_path_binds_the_font()
     part = fixture_part("lamp-fdm", "LMP-0001")
     settings = document(load_project_settings(FIXTURES / "lamp-fdm"))
 
-    assert part["parameters"]["engraving"] == "LMP"
+    assert part["parameters"]["engraving"] == "LP"
     assert part["inputs"] == {"font_path": "font"}
     font = FIXTURES / "lamp-fdm" / settings["build"]["inputs"]["font"]
     assert font.read_bytes()[:4] == b"\x00\x01\x00\x00", "a TrueType file"
@@ -164,7 +167,7 @@ def test_the_toml_parameters_are_the_reference_defaults(pn: str) -> None:
     """TOML is authoritative, so each model default of the reference is a ``[parameters]`` value, none more."""
     parameters = fixture_part("lamp-fdm", pn)["parameters"]
 
-    assert parameters == reference_params(pn)
+    assert parameters == {**reference_params(pn), **DEVIATIONS.get(pn, {})}
 
 
 @pytest.mark.parametrize("pn", PARTS)
