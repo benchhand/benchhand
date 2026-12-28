@@ -40,7 +40,7 @@ Relationships in diagram 1:
 |---|---|---|---|
 | `id` | `SheetSlug` | yes |  |
 | `operation` | `enum` | yes |  |
-| `features` | `SheetSlug[1..2]` | yes |  |
+| `features` | `SheetSlug[1..1024]` | yes | The features it measures: one or two, or for a radius with count every feature whose radius it states |
 | `value_mm` | `number` | yes | The value measured on the part's STEP, in mm |
 | `basic` | `boolean` | yes |  |
 | `text` | `string` | yes | The value as painted, such as 40, ⌀6 or R2 |

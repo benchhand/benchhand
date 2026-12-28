@@ -7,7 +7,7 @@
 
 The primitives follow the spike: ISO 129-1 linear dimensions, a diameter on a leader with its ISO 1101 tolerance
 frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators, a frame on a surface on its own
-leader, and centre lines through each feature of size. The placer puts the annotations in a fixed order: diameters
+leader, and centre lines through each feature of size and each arc whose centre a radius locates. The placer puts the annotations in a fixed order: diameters
 with their frames, radii, datums, surface frames, then linear dimensions from the shortest to the longest, so a
 shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
 first, then the tiers or positions in a fixed order, and keeps the first placement that adds no overlap, no dimension
@@ -26,10 +26,16 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
-from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM, extension_findings, leader_findings, leader_tip
+from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame, centred
+from benchhand_kernel.drawing.extension import (
+    ON_GEOMETRY_MM,
+    centre_owner,
+    extension_findings,
+    leader_findings,
+    leader_tip,
+)
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap, leader_direction
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
     Circle,
@@ -142,10 +148,10 @@ def edge_points(view: View, feature: PlaneFeature, outward: Point) -> list[Point
     return sorted((p for p in points if _dot(p, outward) > far - 1e-6), key=lambda p: (p.x, p.y))
 
 
-def _feature_point(view: View, feature: Feature, outward: Point) -> FeaturePoint:
+def _feature_point(view: View, feature: Feature, outward: Point, arc: bool = False) -> FeaturePoint:
     if isinstance(feature, AxisFeature):
-        return FeaturePoint(view.to_sheet(feature.point), feature.radius * view.scale)
-    return FeaturePoint(edge_points(view, feature, outward)[0], 0.0)
+        return FeaturePoint(view.to_sheet(feature.point), feature.radius * view.scale, feature.id, arc)
+    return FeaturePoint(edge_points(view, feature, outward)[0], 0.0, feature.id)
 
 
 def _extension(fp: FeaturePoint, outward: Point, at: float, owner: str) -> Line:
@@ -174,7 +180,7 @@ def linear_dimension(
     dimension: Dimension, place: LinearPlace, view: View, features: dict[str, Feature]
 ) -> Layout:
     outward = OUTWARD[place.side]
-    points = [_feature_point(view, features[f], outward) for f in dimension.features]
+    points = [_feature_point(view, features[f], outward, f == dimension.arc) for f in dimension.features]
     corners = [Point(view.box.x0, view.box.y0), Point(view.box.x1, view.box.y1)]
     at = max(_dot(c, outward) for c in corners) + FIRST_OFFSET_MM + (place.tier - 1) * TIER_STEP_MM
     extensions = [_extension(fp, outward, at, dimension.id) for fp in points]
@@ -336,7 +342,7 @@ def datum_indicator(label: str, place: SurfacePlace, view: View, feature: PlaneF
 
 def centre_lines(view: View, feature: AxisFeature) -> list[Primitive]:
     """Chain lines through a hole: crossed where the axis points at the viewer, along the axis otherwise."""
-    tag = Tag("centre", f"centre_{feature.id}")
+    tag = Tag("centre", centre_owner(feature.id))
     if along_view(view, feature):
         centre = view.to_sheet(feature.point)
         arm = feature.radius * view.scale + CENTRE_OVERSHOOT_MM
@@ -418,13 +424,6 @@ def _linear_places(
         for side in _sides(view, list(views.values()), sides):
             for tier in TIERS:
                 yield LinearPlace(view.plan.id, side, tier)
-
-
-def leader_direction(angle_deg: float) -> Point:
-    """The sheet direction of a leader at ``angle_deg``, anticlockwise from the sheet's +x: from the circle's centre
-    through its tip."""
-    angle = math.radians(angle_deg)
-    return Point(math.cos(angle), -math.sin(angle))
 
 
 def leader_targets(annotations: Annotations) -> set[str]:
@@ -609,11 +608,14 @@ class _Board:
         return bool(found) or _along_another(new_lines, old_lines) or bool(self._own_findings(part))
 
     def _own_findings(self, part: Layout) -> list[Finding]:
+        """The candidate's own lines checked against its own primitives and the centre lines, which an extension
+        line from a located arc's centre continues."""
+        centres = [p for p in self.primitives if p.role == "centre"]
         own = [
             f
             for d in part.dimensions
             if d.dimension_line
-            for f in extension_findings(d, self.views[d.view], part.primitives)
+            for f in extension_findings(d, self.views[d.view], [*part.primitives, *centres])
         ]
         own += [
             Finding(LAYOUT_UNPLACED, f"dimension {d.id}: its leader ends on no edge the view draws")
@@ -686,9 +688,9 @@ def lay_out(
 def _centre_lines(
     views: dict[str, View], features: dict[str, Feature], annotations: Annotations
 ) -> list[Primitive]:
-    """The centre lines of each feature of size: an axis with a diameter or a frame, not a round's arc."""
-    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
-    sized |= {f.feature for f in annotations.frames}
+    """The centre lines of each axis feature ``centred`` names: a feature of size, or an arc whose centre a radius
+    locates, not a fillet's round."""
+    sized = centred(annotations)
     return [
         p
         for view in views.values()

@@ -64,9 +64,9 @@ def _matches(face: bd.Face, kind: bd.GeomType, point: bd.Vector, normal: bd.Vect
     return _cosine(face.normal_at(point), normal) >= NORMAL_COSINE
 
 
-def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]) -> list[bd.Face]:
-    """The face each patch names, each once, in the shape's face order. ``_Unresolved`` names the first patch that
-    matches no face, or more than one."""
+def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]) -> list[int]:
+    """The index of the face each patch names, each once, in the shape's face order. ``_Unresolved`` names the first
+    patch that matches no face, or more than one."""
     held: set[int] = set()
     for index, patch in enumerate(patches):
         support = patch["support_type"]
@@ -86,7 +86,7 @@ def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]
             )
             raise _Unresolved(FEATURE_UNKNOWN, message)
         held.add(on[0])
-    return [faces[number] for number in sorted(held)]
+    return sorted(held)
 
 
 def _plane(name: str, faces: list[bd.Face]) -> PlaneFeature:
@@ -193,8 +193,10 @@ def _joined(name: str, cylinders: list[bd.Face]) -> None:
         )
 
 
-def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
+def _axis(name: str, faces: list[bd.Face], numbers: list[int]) -> AxisFeature:
+    """The axis feature ``faces`` hold; ``numbers`` are their indices in the STEP's faces, in that order."""
     cylinders = [face for face in faces if face.geom_type == bd.GeomType.CYLINDER]
+    held = tuple(n for n, face in zip(numbers, faces, strict=True) if face.geom_type == bd.GeomType.CYLINDER)
     origin, direction, radius = _one_cylinder(name, cylinders)
     _joined(name, cylinders)
     along = sorted((v.center() - origin).dot(direction) for face in cylinders for v in face.vertices())
@@ -208,23 +210,26 @@ def _axis(name: str, faces: list[bd.Face]) -> AxisFeature:
         (along[0], along[-1]),
     )
     start, end = (_vector(origin + direction * t) for t in (along[0], along[-1]))
-    return AxisFeature(name, start, _vector(direction), round(radius, 9), (start, end))
+    return AxisFeature(
+        name, start, _vector(direction), round(radius, 9), (start, end), face=held[0], faces=held
+    )
 
 
 def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    held = _faces(name, faces, entry["locator"]["patches"])
+    numbers = _faces(name, faces, entry["locator"]["patches"])
+    held = [faces[number] for number in numbers]
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
         return _plane(name, held)
-    return _axis(name, held)  # cylinder faces, and any plane faces are its floors
+    return _axis(name, held, numbers)  # cylinder faces, and any plane faces are its floors
 
 
 def _centred(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Vector:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    return _centre(_faces(name, faces, entry["locator"]["patches"]))
+    return _centre([faces[number] for number in _faces(name, faces, entry["locator"]["patches"])])
 
 
 def resolve_centres(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, Vector]:

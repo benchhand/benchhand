@@ -22,7 +22,7 @@ direction: right
     shape: sql_table
     "id": "SheetSlug" { constraint: "req" }
     "operation": "enum" { constraint: "req" }
-    "features": "SheetSlug[1..2]" { constraint: "req" }
+    "features": "SheetSlug[1..1024]" { constraint: "req" }
     "value_mm": "number" { constraint: "req" }
     "basic": "boolean" { constraint: "req" }
     "text": "string" { constraint: "req" }
