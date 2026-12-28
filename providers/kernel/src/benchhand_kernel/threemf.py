@@ -19,6 +19,9 @@ one part as a 3MF package:
 - a colour as a ``basematerials`` group the object points at (``pid``, ``pindex``), as ``#RRGGBBAA``, and a material
   as the model's ``benchhand:material`` metadata.
 
+``dumps_plate`` writes a print plate the same way (M6.6a): one object per item, each named for its part, and one
+build item each, placed by its transform, with no colour.
+
 ``read`` is the other half of the export check (FR-033): it opens a package, refuses one that breaks the structure
 above, and gives the mesh back, so the check can hold the 3MF's triangles against the STL's. It refuses a document
 type declaration and an extra entry, and it reads the package once, within ``MAX_PACKAGE_BYTES`` unpacked."""
@@ -233,6 +236,61 @@ def dumps(  # noqa: PLR0913 - keyword-only labels beside the mesh
     model = _model_xml(
         _written(vertices, triangles), triangles, _Item(_text(name, "name"), material, color, placed)
     )
+    return _package(model)
+
+
+@dataclass(frozen=True)
+class PlateObject:
+    """One item of a print plate: its object's ``name``, its mesh as modelled and its build item's ``transform``,
+    twelve numbers in the order the 3MF core writes an ``ST_Matrix3D``."""
+
+    name: str
+    vertices: Sequence[Sequence[float]]
+    triangles: Sequence[Sequence[int]]
+    transform: Sequence[float]
+
+
+def _plate_object(number: int, each: PlateObject) -> str:
+    vertices = _written(each.vertices, each.triangles)
+    parts = [
+        f'<object id="{number}" name={quoteattr(_text(each.name, "name"))} type="model"><mesh><vertices>'
+    ]
+    parts.extend(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices)
+    parts.append("</vertices><triangles>")
+    parts.extend(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in each.triangles)
+    parts.append("</triangles></mesh></object>")
+    return "".join(parts)
+
+
+def dumps_plate(objects: Sequence[PlateObject], *, material: str | None = None) -> bytes:
+    """The 3MF package of a print plate: one object per item, numbered from 1 in the order given and named for it,
+    and one build item each, in that order, placed by its ``transform``; ``material`` goes into the model's metadata
+    when given. Written as :func:`dumps` writes a part, so one plate gives the same bytes every time. A mesh, text or
+    transform it can't write is a ``ThreeMFError``."""
+    if not objects:
+        raise ThreeMFError("a plate needs at least one item")
+    for each in objects:
+        _checked_mesh(each.vertices, each.triangles)
+        if len(each.transform) != TRANSFORM_NUMBERS:
+            raise ThreeMFError(f"a transform has {len(each.transform)} numbers, not {TRANSFORM_NUMBERS}")
+    namespaces = f'xmlns="{CORE_NS}"' + (f' xmlns:benchhand="{BENCHHAND_NS}"' if material is not None else "")
+    parts = [f'{_PREAMBLE}<model unit="millimeter" xml:lang="en-US" {namespaces}>']
+    if material is not None:
+        text = escape(_text(material, "material"), _TEXT_ENTITIES)
+        parts.append(f'<metadata name="{METADATA_MATERIAL}">{text}</metadata>')
+    parts.append("<resources>")
+    parts.extend(_plate_object(number, each) for number, each in enumerate(objects, start=1))
+    parts.append("</resources><build>")
+    parts.extend(
+        f'<item objectid="{number}" transform={quoteattr(" ".join(map(_number, each.transform)))}/>'
+        for number, each in enumerate(objects, start=1)
+    )
+    parts.append("</build></model>")
+    return _package("".join(parts))
+
+
+def _package(model: str) -> bytes:
+    """The package of the model document ``model``: the three entries in their order, stored and fixed-dated."""
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         for entry, text in zip(ENTRIES, (_content_types(), _relationships(), model), strict=True):

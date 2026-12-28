@@ -177,7 +177,7 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
-from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
+from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion, FdmMachine
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
@@ -296,6 +296,7 @@ from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, ProviderUnkeyed, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
+from benchhand_core.kernel.plate_stage import PlateInputs, PlateRun, Plates, folded, run_plates
 from benchhand_core.kernel.process_stage import (
     PRINT_KERNEL,
     Processes,
@@ -305,8 +306,8 @@ from benchhand_core.kernel.process_stage import (
     joined,
     publish_hints,
     rerun_stage,
-    resolved_machines,
     resolved_materials,
+    resolved_snapshots,
     run_stage,
 )
 from benchhand_core.kernel.reach_stage import REACH_OUT, ReachKernel
@@ -348,6 +349,7 @@ from benchhand_core.kernel.sheet_stage import (
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
+from benchhand_core.process.fdm.plates import plate_roles
 from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_roles
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
@@ -550,6 +552,10 @@ class _Rows:
     """What the process plugins gave, once they ran (:mod:`~benchhand_core.kernel.process_stage`)."""
     machines: Mapping[str, BaseModel] = field(default_factory=dict)
     """Each process plugin's machine, by plugin id, read from the version's snapshot before any part ran."""
+    machine_ids: dict[str, str] = field(default_factory=dict)
+    """The id of each process plugin's machine, by plugin id, from the same snapshot."""
+    plates: PlateRun = field(default_factory=PlateRun)
+    """The print plates the build laid out, planned and published (:mod:`~benchhand_core.kernel.plate_stage`)."""
     manufactured: dict[str, tuple[Path, str]] = field(default_factory=dict)
     """The manufacturing STEP of each part built in a distinct manufactured state, where its kernel wrote it, with
     the verified sha256: what its process plugin measures and prints, never the installed STEP."""
@@ -675,9 +681,10 @@ class BuildCall:
     ``dynamics``, the port a motion case's masses and hold are sent through
     (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``, ``drift``, what
     the build's ``drift_accepted`` is judged with (:mod:`~benchhand_core.kernel.drift`): with none, it stays
-    ``check.not_built``, and ``sheets``, the part sheets' kernel and painter
+    ``check.not_built``, ``sheets``, the part sheets' kernel and painter
     (:mod:`~benchhand_core.kernel.sheet_stage`): with none, the build plans no sheet and ``drawing.sheet`` reads
-    ``check.not_built``."""
+    ``check.not_built``, and ``plates``, the print plates' kernel (:mod:`~benchhand_core.kernel.plate_stage`): with
+    none, the build lays out no plate and ``fdm.print_readback`` reads its parts' own files alone."""
 
     version: str
     job_id: str
@@ -690,6 +697,7 @@ class BuildCall:
     dynamics: Requests | None = None
     drift: Drift | None = None
     sheets: Sheets | None = None
+    plates: Plates | None = None
 
 
 def build_version(
@@ -762,6 +770,7 @@ def build_version(
     )
     _launched_exporter(built)
     _store_printed(built)
+    _plates(call, built, record)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
@@ -811,8 +820,44 @@ def _machines(call: BuildCall, built: _Rows) -> None:
     if call.processes is None:
         return
     job = built.job
-    built.machines, unread = resolved_machines(call.processes.registry, job.source, job.machines)
+    snapshots, unread = resolved_snapshots(call.processes.registry, job.source, job.machines)
+    built.machines = {key: snapshot.machine for key, snapshot in snapshots.items()}
+    built.machine_ids = {key: snapshot.id for key, snapshot in snapshots.items()}
     built.findings.extend(unread)
+
+
+def _plates(call: BuildCall, built: _Rows, record: Record) -> None:
+    """Lay the build's made FDM parts out on print plates (:mod:`~benchhand_core.kernel.plate_stage`), in a build of
+    every part whose call gives a plates kernel, each part from the geometry it is printed from, built or reused. A
+    cancel first lays out none."""
+    if call.plates is None or call.parts is not None or built.cancelled():
+        return
+    pns = sorted(
+        pn
+        for pn, part in record.parts.items()
+        if part.process == PRINT_PROCESS
+        and pn in built.made
+        and pn in built.geometry
+        and built.rows.get(pn, {}).get("state") in DONE
+    )
+    machine = built.machines.get(PRINT_PROCESS)
+    found = (
+        (built.machine_ids[PRINT_PROCESS], machine)
+        if isinstance(machine, FdmMachine) and PRINT_PROCESS in built.machine_ids
+        else None
+    )
+    recorded = dict(built.process.published) | built.printed  # as published, never hashed again
+    prints = {pn: recorded[role][0] for pn in pns if (role := f"print/{pn}.3mf") in recorded}
+    inputs = PlateInputs(
+        found,
+        {pn: record.parts[pn] for pn in pns},
+        {pn: _process_geometry(pn, built) for pn in pns},
+        prints,
+    )
+    built.plates = run_plates(call.plates, built.job, inputs)
+    built.findings.extend(built.plates.findings)
+    for role in built.plates.published:
+        built.producers[role] = provider_of(PRINT_KERNEL)
 
 
 def _processes(
@@ -1457,10 +1502,19 @@ def _record_reused(
             built.reused[path] = (pn, reused.files[role].sha256)
     if (record := reused.files.get(RECORD_ROLE)) is not None:
         built.records[pn] = record.data
+    _reused_manufactured(pn, reused, out_dir, built)
     if document.processes:  # its plugin runs again over the entry's measurements and print files
         files = {reused.paths[role]: reused.files[role].data for role in plugin_roles(document)}
         built.rerun[pn] = ReusedProcess(producer, reused.process, files)
     built.parts[pn] = _reused_row(pn, reused, document, producer)
+
+
+def _reused_manufactured(pn: str, reused: Reused, out_dir: Path, built: _Rows) -> None:
+    """Record the manufacturing STEP of ``pn`` reused from its entry, as when it is built: its process plugin and the
+    print plates print the manufactured state."""
+    manufactured = reused.files.get(MANUFACTURE_ROLE)
+    if manufactured is not None:
+        built.manufactured[pn] = (out_dir / manufactured.name, manufactured.sha256)
 
 
 def _reused_row(pn: str, reused: Reused, document: PartKeyDocument, producer: str) -> dict[str, Any]:
@@ -2325,7 +2379,7 @@ def _finish(
     order of the parts asked."""
     job = built.job
     expected, plan, swept = checked
-    plan = (*plan, *_image_outputs(built))
+    plan = (*plan, *_image_outputs(built), *built.plates.planned)
     record, order = recorded
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
@@ -2447,7 +2501,10 @@ def _late_withdrawn(
     when the rewrite can't be made."""
     results, present = checked
     found = _late_document(
-        built, _late_readbacks(built, _late_sheets(built, _late_judged(built, results, changed)))
+        built,
+        _late_readbacks(
+            built, _late_plates(built, _late_sheets(built, _late_judged(built, results, changed)))
+        ),
     )
     if present is not None:
         key = (present.check, present.subject)
@@ -2513,6 +2570,32 @@ def _late_sheets(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckR
             each = uncredited(each.subject, f"{why}, so its sheet isn't credited")
         elif lost:
             each = uncredited_limit(each.subject, why)
+        found.append(each)
+    return tuple(found)
+
+
+def _late_plates(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    """``results`` with each ``fdm.print_readback`` pass of a part whose plate, or own print file, the late recheck
+    found removed or replaced withdrawn, unknown with ``build.output_changed``, and the digests of a lost plate's
+    files dropped from each of its parts' reports. A failure stands: no lost file makes it right."""
+    changed = _lost_roles(built)
+    if not changed:
+        return results
+    lost = {name for name in set(built.plates.plate_of.values()) if changed.intersection(plate_roles(name))}
+    found: list[CheckResult] = []
+    for each in results:
+        plate = built.plates.plate_of.get(each.subject)
+        gone = plate in lost or bool(changed.intersection(print_roles(each.subject)))
+        if each.check != PRINT_READBACK or plate is None or not gone:
+            found.append(each)
+            continue
+        report = dict(each.report or {})
+        if plate in lost:
+            report["plate"] = {"name": plate, "files": {}}
+        each = each.model_copy(update={"report": report})
+        if each.status is CheckResultStatus.pass_:
+            why = f"{each.subject}'s plate {plate} or print file was removed or replaced after the build measured it"
+            each = _withdrawn(each, f"{why}, so its readback isn't credited")
         found.append(each)
     return tuple(found)
 
@@ -2650,10 +2733,11 @@ def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) 
     ``measured`` outputs, a ``fdm.print_readback`` pass counts only while both of its part's print roles hold the
     bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`)."""
     kept = [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
+    done = _kept(built)  # a reused part keeps any failure its plate found on it
     if measured is None:
-        return kept
+        return list(folded(kept, built.plates, parts=done))
     present = {str(each.found["role"]) for each in measured if each.found is not None}
-    return [held(each, present) for each in kept]
+    return list(folded([held(each, present) for each in kept], built.plates, present, done))
 
 
 def _credited_core(built: _Rows) -> list[CheckResult]:
@@ -2972,6 +3056,9 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     published |= _process_published(built)
     documents |= built.sheets.roles  # a sheet counts only as the PDF this build painted there
     published |= built.sheets.published
+    # a plate counts only as the files this build published there
+    documents |= {each.role for each in built.plates.planned}
+    published |= built.plates.published
     if built.lock is not None:
         published[ENV_LOCK_ROLE] = built.lock
     return tuple(
@@ -3059,17 +3146,22 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
 
 def _late_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
     """The recheck of a build that gets no receipt, of every measured file when it published a sheet, whose credit
-    needs its own (PR #1406 review r1, P0), else of each a part owns (PR #1440 delta review, P0). Each file no
+    needs its own (PR #1406 review r1, P0), else of each a part owns (PR #1440 delta review, P0) and of each print
+    plate's, whose parts' readback needs its own (PR #1472 review r1, P0). Each file no
     longer the one measured goes in ``built.late_changed``, so the sheets, ``outputs_present`` and core results
     credited from it are withdrawn, and with them the ``cad.document`` pass of an FCStd found so (PR #1470 review r1,
     P0), whose role is rechecked though no part owns it. ``build.output_changed`` names the first a part owns, so nothing judged from
     its part is credited; the refusal of the job's folder is returned; else None."""
+    plates = {
+        each.role for each in built.plates.planned
+    }  # project-owned, so no part's: their credit needs this
     files = [
         each
         for each in measured
         if built.sheets.published
         or each.output.subject in built.rows
         or each.output.role == built.document_role
+        or each.output.role in plates
     ]
     changed = _changed_late(job, files)
     if isinstance(changed, Finding):

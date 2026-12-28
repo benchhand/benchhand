@@ -325,6 +325,8 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("env/lock.txt", "benchhand"),
         ("print/hints.json", "benchhand"),
         *((role, SWEEPER) for role in PRINTS),  # lib3mf and trimesh, which read them back, are build123d's
+        ("print/plates/h2d-1.3mf", SWEEPER),  # the lamp's two PETG parts lie on one plate of the H2D (M6.6a)
+        ("print/plates/h2d-1.step", SWEEPER),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
         *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         *((f"kernel/cadquery/parts/{pn}/part.glb", PROVIDER) for pn in sorted((*MADE, *SCENE))),

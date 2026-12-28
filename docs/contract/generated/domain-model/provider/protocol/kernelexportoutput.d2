@@ -4,6 +4,39 @@ direction: right
 "aggregate__provider_protocol__KernelExportOutput": {
   class: aggregate
   label: "KernelExportOutput"
+  "provider_protocol__KernelPlateFailure": {
+    class: owned
+    label: "KernelPlateFailure  «type»"
+    shape: sql_table
+    "field": "KernelPlateField" { constraint: "req" }
+    "pn": "KernelPartNumber"
+    "message": "string" { constraint: "req" }
+  }
+  "provider_protocol__KernelPlateReadback": {
+    class: owned
+    label: "KernelPlateReadback  «type»"
+    shape: sql_table
+    "status": "KernelReadbackStatus = pass|fail|unknown" { constraint: "req" }
+    "failures": "KernelPlateFailure[0..256]" { constraint: "req" }
+    "reason": "KernelCode"
+  }
+  "provider_protocol__KernelPlateResult": {
+    class: owned
+    label: "KernelPlateResult  «type»"
+    shape: sql_table
+    "name": "KernelPlateName" { constraint: "req" }
+    "files": "object[2]" { constraint: "req" }
+    "readback": "KernelPlateReadback" { constraint: "req" }
+  }
+  "provider_protocol__KernelPlateResult__files": {
+    class: owned
+    label: "KernelPlateResult.files  «type»"
+    shape: sql_table
+    "format": "KernelPlateFormat = 3mf|step" { constraint: "req" }
+    "path": "KernelAbsPath" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "bytes": "integer" { constraint: "req" }
+  }
   "provider_protocol__KernelReadbackFailure": {
     class: owned
     label: "KernelReadbackFailure  «type»"
@@ -28,6 +61,7 @@ direction: right
     "files": "object[0..10000]" { constraint: "req" }
     "checks": "object[0..10000]" { constraint: "req" }
     "readback": "KernelPrintReadback[0..5000]"
+    "plates": "KernelPlateResult[0..1000]"
   }
   "provider_protocol__KernelExportOutput__files": {
     class: owned
@@ -56,8 +90,12 @@ direction: right
   link: "./kernelbuildoutput.svg"
 }
 
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateReadback"."failures" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateFailure": "failures [0..256]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateResult"."files" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateResult__files": "files [2]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateResult"."readback" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateReadback": "readback [1]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPrintReadback"."failures" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelReadbackFailure": "failures [0..14]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."files" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__files": "files [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."checks" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput__checks": "checks [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."readback" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPrintReadback": "readback [0..5000]" { class: composition }
+"aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelExportOutput"."plates" -> "aggregate__provider_protocol__KernelExportOutput"."provider_protocol__KernelPlateResult": "plates [0..1000]" { class: composition }

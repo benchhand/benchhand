@@ -28,6 +28,10 @@ mesh that is open, wound inward or cracked is listed in ``output.checks`` with t
 coverage is ``fail`` with the first such file named. The files are still written and listed, so the host can see
 what the provider made and decide what to keep.
 
+A request may carry ``plates`` (provider/protocol 2.29.0, M6.6a), with or without files of its own: each plate's 3MF
+and STEP are written from its items' own 3MFs and its parts' shapes and read back (``benchhand_kernel.plates``), and
+``output.plates`` lists both files and the readback of each. A part with no file asked isn't meshed.
+
 The provider writes only the files the host named, through ``Context.write_artifact``, and a scratch folder it removes
 before it answers. Without the ``artifacts`` feature it can write nothing: the coverage is ``unknown`` with the reason
 and the output lists no file. It never writes the record, staging or ``.benchhand/sealed/`` (FR-055). An input file
@@ -64,6 +68,7 @@ from benchhand_kernel import (
     rotation,
     threemf,
 )
+from benchhand_kernel import plates as plating
 from benchhand_kernel.inspection import Parts, Refusal, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
@@ -247,16 +252,16 @@ def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any], turn: rotation.Mat
     return stl, package
 
 
-def _files(request: KernelExportInput, work: Path) -> tuple[list[Written], list[dict[str, Any]]]:
-    """Each file asked for, made from its part's one mesh, with its report, and each part's print-file readback."""
-    geometry = Parts(request.geometry, work)
+def _files(request: KernelExportInput, geometry: Parts) -> tuple[list[Written], list[dict[str, Any]]]:
+    """Each file asked for, made from its part's one mesh, with its report, and each part's print-file readback. A
+    part with no file asked, as a part of a request of plates alone, isn't meshed."""
     declared = {each.pn: each.model_dump(mode="json") for each in request.parts}
     wanted: dict[str, dict[str, str]] = {}
     for output in request.outputs:
         wanted.setdefault(output.pn, {})[output.format.value] = output.path
     found: list[Written] = []
     readback: list[dict[str, Any]] = []
-    for pn in geometry.select(list(declared)):
+    for pn in geometry.select([each for each in declared if each in wanted]):
         shape, turn = geometry.shape(pn), _turn_of(pn, declared[pn])
         try:
             meshed = tessellate(shape)
@@ -283,6 +288,23 @@ def _refuse_request(request: KernelExportInput) -> None:
     expected = sorted((pn, fmt.value) for pn in pns for fmt in request.formats)
     if asked != expected:
         raise Refusal(EXPORT_FAILED, "the request's outputs aren't one destination per part and format")
+    if not request.outputs and not request.plates:
+        raise Refusal(EXPORT_FAILED, "the request asks no file and no plate")
+    _refuse_plates(request, set(pns))
+
+
+def _refuse_plates(request: KernelExportInput, pns: set[str]) -> None:
+    """``Refusal`` unless each plate has its own name, one destination of each format, and items that are parts of
+    the request, each part on one plate once."""
+    plates = request.plates or []
+    names = [each.name for each in plates]
+    items = [item.pn for each in plates for item in each.items]
+    if len(set(names)) != len(names) or len(set(items)) != len(items) or not set(items) <= pns:
+        raise Refusal(
+            EXPORT_FAILED, "the request's plates don't each name their own parts of the request once"
+        )
+    if any(sorted(out.format.value for out in each.outputs) != ["3mf", "step"] for each in plates):
+        raise Refusal(EXPORT_FAILED, "a plate's outputs aren't one 3MF and one STEP")
 
 
 def _entry(written: Written, artifact: Artifact) -> dict[str, Any]:
@@ -333,14 +355,61 @@ def _output(
     files: list[dict[str, Any]],
     checks: list[dict[str, Any]],
     readback: list[dict[str, Any]],
+    plates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    return KernelExportOutput.model_validate(
-        {"kernel": kernel.model_dump(mode="json"), "files": files, "checks": checks, "readback": readback}
-    ).model_dump(mode="json", by_alias=True, exclude_none=True)
+    found: dict[str, Any] = {
+        "kernel": kernel.model_dump(mode="json"),
+        "files": files,
+        "checks": checks,
+        "readback": readback,
+    }
+    if plates is not None:
+        found["plates"] = plates
+    return KernelExportOutput.model_validate(found).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 def _empty(coverage: Coverage, kernel: KernelIdentity) -> HookResultBase:
     return HookResultBase(coverage=coverage, artifacts=[], output=_output(kernel, [], [], []))
+
+
+def _made_plates(request: KernelExportInput, geometry: Parts, work: Path) -> list[plating.Plate]:
+    """The request's plates, each part on one turned by its rotation as its own 3MF is."""
+    if not request.plates:
+        return []
+    declared = {each.pn: each.model_dump(mode="json") for each in request.parts}
+    turns = {pn: rotation.rounded(_turn_of(pn, declared[pn])) for pn in declared}
+    return plating.make_plates(request.plates, geometry, turns, work)
+
+
+def _write_plates(
+    made: Sequence[plating.Plate], ctx: Context, out_dir: Path
+) -> tuple[list[Artifact], list[dict[str, Any]]]:
+    """Write each plate's files and give their artifacts and each plate's result row."""
+    artifacts: list[Artifact] = []
+    rows: list[dict[str, Any]] = []
+    for plate in made:
+        files = []
+        for each in plate.files:
+            try:
+                name = Path(each.path).relative_to(out_dir).as_posix()
+            except ValueError:
+                raise Refusal(
+                    EXPORT_FAILED, f"a destination of plate {plate.name} is not under outDir"
+                ) from None
+            artifact = ctx.write_artifact(
+                name, each.data, plating.MEDIA_TYPES[each.format], plating.role_of(each.format)
+            )
+            artifacts.append(artifact)
+            files.append(
+                {
+                    "format": each.format,
+                    "path": artifact.path,
+                    "sha256": artifact.sha256,
+                    "bytes": artifact.bytes,
+                }
+            )
+        rows.append({"name": plate.name, "files": files, "readback": plate.readback})
+    return artifacts, rows
 
 
 def serve_export(
@@ -351,10 +420,13 @@ def serve_export(
     try:
         _refuse_request(request)
         with scratch(out_dir) as work:
-            found, readback = _files(request, work)
+            geometry = Parts(request.geometry, work)
+            found, readback = _files(request, geometry)
+            made = _made_plates(request, geometry, work)
         if not ctx.artifacts:
             return _empty(Coverage(status=Status.unknown, reason=NO_ARTIFACTS), kernel)
         artifacts = _write(found, ctx, out_dir)
+        plated, plates = _write_plates(made, ctx, out_dir)
     except Refusal as refusal:
         return _empty(
             Coverage(status=Status.unknown, reason=f"{refusal.code}: {refusal.message}"[:4000]), kernel
@@ -362,10 +434,13 @@ def serve_export(
     broken = _broken(found)
     coverage = Coverage(status=Status.fail, reason=broken) if broken else Coverage(status=Status.pass_)
     files = [_entry(each, artifact) for each, artifact in zip(found, artifacts, strict=True)]
+    checks = [_check_row(each) for each in found]
     return HookResultBase(
         coverage=coverage,
-        artifacts=artifacts,
-        output=_output(kernel, files, [_check_row(each) for each in found], _delivered(readback, found)),
+        artifacts=[*artifacts, *plated],
+        output=_output(
+            kernel, files, checks, _delivered(readback, found), plates if request.plates else None
+        ),
     )
 
 
