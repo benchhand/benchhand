@@ -207,8 +207,10 @@ def _outcome(
         case "fail":
             return {"credit": "not_credited", "evaluation": evaluation}
         case "unknown" | "warn":
-            unknown = _unknown(judged.reason or NOT_EVALUATED, id_, evaluation["message"])
-            return unknown | {"evaluation": evaluation}
+            # The release check already emitted its reason; the route passes it on as it stands.
+            reason = judged.reason or NOT_EVALUATED
+            message = capped(evaluation["message"])
+            return {"credit": "unknown", "reason": reason, "message": message, "evaluation": evaluation}
     message = f"requirements_met gave {id_} the status {judged.status.value}, which gives no credit"
     return _unknown(NOT_EVALUATED, id_, message)
 
