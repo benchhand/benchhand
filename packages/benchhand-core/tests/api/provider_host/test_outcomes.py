@@ -571,6 +571,40 @@ def test_kernel_build_of_a_part_imported_as_step_is_sent_only_to_a_provider_that
 
 
 @pytest.mark.parametrize(
+    "optional", [["step-import"], ["reach-engagement"]], ids=["older", "reach-engagement"]
+)
+def test_kernel_inspect_tool_reach_is_sent_only_to_a_provider_that_lists_reach_engagement(
+    session: Callable[..., Session], optional: list[str]
+) -> None:
+    """PR #1441 review r2, P0: a kernel provider before protocol schema 2.26.0 exempts the operated part and its unit
+    over the whole travel, so its valid pass could hide a collision with them: the call is UNKNOWN with
+    ``kernel.provider_outdated`` and nothing reaches it. One that lists ``reach-engagement`` is asked; another
+    inspection still reaches the older one."""
+    inspect = ("kernel", "inspect")
+    reply = {
+        "hooks": [{"kind": "kernel", "id": "inspect"}],
+        "features": {"required": [], "optional": optional},
+    }
+    each = session({"reply": reply}, manifest(inspect))
+    each.connection.start()
+    params = {"projectRoot": "/project", "outDir": "/project/out", "input": {"operation": "tool_reach"}}
+    pending = call_hook([each.connection], HookRequest(*inspect, params))
+    outcome = pending.result(timeout=KILLED_SECONDS)
+    if "reach-engagement" in optional:
+        assert "kernel/inspect" in each.wait_for_methods(3)
+        return
+    assert not pending.dispatched
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.code == "kernel.provider_outdated"
+    assert "reach-engagement" in str(outcome.failure.fix)
+    assert "kernel/inspect" not in each.methods()
+    other = {**params, "input": {"operation": "mount_distance"}}
+    call_hook([each.connection], HookRequest(*inspect, other))
+    assert "kernel/inspect" in each.wait_for_methods(3)
+
+
+@pytest.mark.parametrize(
     ("models", "count"),
     [({"kFactor": None}, 0), ({"kStandard": "din6935"}, 2)],
     ids=["none", "two"],

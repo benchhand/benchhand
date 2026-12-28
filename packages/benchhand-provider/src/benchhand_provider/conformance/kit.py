@@ -27,10 +27,12 @@ ALL_FEATURES = (
     "rich-unfold",
     "integer-parameters",
     "step-import",
+    "reach-engagement",
 )
 """Every feature benchhand's host offers (protocol section 3), so a case's host is the real one: a provider that lists
 ``rich-unfold`` gets the richer ``cad-app/unfold`` input it negotiated, one that lists ``integer-parameters`` a
-``kernel/build`` part's integer parameter, and one that lists ``step-import`` a part imported as STEP."""
+``kernel/build`` part's integer parameter, one that lists ``step-import`` a part imported as STEP, and one that lists
+``reach-engagement`` a ``tool_reach`` request."""
 PROPOSED_LIMIT = framing.DEFAULT_MAX_MESSAGE_BYTES
 SMALLEST_LIMIT = 65536
 """The lowest ``maxMessageBytes`` the contract allows, which the message-limits case proposes."""

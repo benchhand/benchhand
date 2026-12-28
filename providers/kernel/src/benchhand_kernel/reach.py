@@ -9,10 +9,15 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
   (``contracts/project/assembly.tsp``, ``tool_access``). The kernel moves it into the world frame by the placement of
   ``base`` alone, the operated occurrence: the step's part, or a unit's base. ``approach`` is in the model frame of
   ``receiving``, the step's ``into``, so only that occurrence's rotation takes it into the world frame.
-- **Obstacles.** Every occurrence of ``in_place`` outside ``unit`` is an obstacle. The unit moves with the base, so
-  none of it is one, and the request names the base and the unit apart: an envelope that holds a unit's cap while it
-  drives the unit's base meets neither. Reaches whose obstacles are the same occurrences share one obstacle set; an
-  occurrence is placed and boxed once for the whole request (``sweep.Scene``).
+- **Obstacles.** Every occurrence of ``in_place`` and of ``unit`` is an obstacle. The unit moves with the base, and
+  the envelope engages it at the engaged pose, so within the engagement band, ``ENGAGEMENT_MM`` of travel from that
+  pose or the whole reach when it is shorter, the envelope may meet the unit, but no deeper than the band: the
+  sample at the band's far end, the reach's non-engaged start for a short reach, must find no overlap with it, or
+  no interval of the band is certified clear of it (``ReachSide``). Every pose at or past that end that meets the
+  operated part or a member of its unit collides, as any other obstacle does (PR #1441 reviews r1 and r2, P0). The
+  request names the base and the unit apart: the envelope rides
+  on the base alone. Reaches whose obstacles are the same occurrences share one obstacle set; an occurrence is placed
+  and boxed once for the whole request (``sweep.Scene``).
 - **Backing out.** The envelope travels from the engaged pose against ``approach`` for ``reach_mm``: a prismatic
   motion whose every point moves 1 mm per mm. The walk is M3.11's (``sweep.Side``): a sample at the engaged pose and
   every 1 mm from it, the end itself last, each with the exact overlap of the envelope and each obstacle whose box it
@@ -62,6 +67,10 @@ from benchhand_kernel import collision, measure, placement, sweep
 
 BUDGET: Final = 20_000
 """The most poses a request samples, and the budget of one that sets none."""
+ENGAGEMENT_MM: Final = sweep.FLOOR
+"""The travel from the engaged pose, 1/64 mm, over which the envelope may meet the occurrences of its unit, and the
+deepest it may hold them: the engagement tolerance at the end of the approach. At and past it the unit's occurrences
+are obstacles."""
 MAX_INTERVALS: Final = 256
 """The most intervals a reach lists."""
 NAME_BYTES: Final = 1 << 20
@@ -141,15 +150,42 @@ class Backout:
 
 
 class ReachSide(sweep.Side):
-    """M3.11's walk of one side, each sample charged to the request's budget."""
+    """M3.11's walk of one side, each sample charged to the request's budget. ``engaged`` are the occurrences of the
+    reach's unit, and ``band`` the engagement band: ``ENGAGEMENT_MM`` of travel from the engaged pose, or the whole
+    reach when it is shorter. No sample inside the band takes the unit's overlap, and every sample at or past it
+    does, so the band's far end, the reach's non-engaged start for a short reach, is always checked. An interval of
+    the band is certified clear of the unit only on evidence that the envelope meets it no deeper than the band: the
+    exact distance certifies it, or the sample at the band's far end finds no overlap with any occurrence of the unit
+    (PR #1441 review r2, P0)."""
 
-    def __init__(self, run: sweep.Run, budget: Budget) -> None:
+    def __init__(self, run: sweep.Run, budget: Budget, engaged: frozenset[str]) -> None:
         super().__init__(run, "high")
         self.budget = budget
+        self.engaged = engaged
+        self.band = min(ENGAGEMENT_MM, self.travel)
+        self._left: bool | None = None
 
     def sample(self, travel: float, pairs: Sequence[sweep.Pair], found: sweep.Outcome) -> sweep.Hit | None:
         self.budget.charge()
+        if travel < self.band:
+            pairs = [each for each in pairs if each.other not in self.engaged]
         return super().sample(travel, pairs, found)
+
+    def cleared(self, pair: sweep.Pair, start: float, end: float) -> bool:
+        if super().cleared(pair, start, end):
+            return True
+        if pair.other not in self.engaged or start >= self.band or not self.leaves():
+            return False
+        return end <= self.band or super().cleared(pair, self.band, end)
+
+    def leaves(self) -> bool:
+        """Whether the envelope at the band's far end overlaps no occurrence of the unit: one sample, taken once. A
+        pose within the band then holds the unit no deeper than the travel left to that end, never more than the
+        tolerance."""
+        if self._left is None:
+            unit = [each for each in self.pairs if each.other in self.engaged]
+            self._left = self.sample(self.band, unit, sweep.Outcome()) is None
+        return self._left
 
 
 def _envelope_key(reach: KernelReach) -> str:
@@ -304,7 +340,7 @@ class _Request:
     def obstacles(self, reach: KernelReach) -> tuple[str, ...]:
         """The obstacle set of the reach's state, made once for every reach whose obstacles are the same: each
         obstacle placed and boxed."""
-        key = frozenset(reach.in_place) - frozenset(reach.unit)
+        key = frozenset(reach.in_place) | frozenset(reach.unit)
         if key not in self.obstacle_sets:
             paths = tuple(sorted(key))
             for path in paths:
@@ -320,7 +356,8 @@ class _Request:
         joint = sweep.Joint(reach.id, False, (0.0, 0.0, 0.0), 0.0, 0.0, reach.reach_mm)
         pairs = [sweep.Pair(path, other) for other in self.obstacles(reach)]
         model = Backout(reach.id, path, engaged, direction)
-        side = ReachSide(sweep.Run(self.scene, model, joint, frozenset({path}), pairs, self.fcl), self.budget)
+        run = sweep.Run(self.scene, model, joint, frozenset({path}), pairs, self.fcl)
+        side = ReachSide(run, self.budget, frozenset(reach.unit))
         found, exhausted = Tally(), False
         try:
             side.walk(found)
