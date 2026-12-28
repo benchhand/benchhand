@@ -24,6 +24,7 @@ import zipfile
 from collections.abc import Callable
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 import pygit2
 import pytest
@@ -42,12 +43,23 @@ from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT, git
 from kernel.test_attach import _attached, _build
+from kernel.test_build_lock import Launching
 from project.save_support import World, saved, world
 
 from release.test_release import _approval, _code, _waivers
+from release.test_release import _volume as _stand_in_volume
 
 FOLDER = "lamp-fdm"
 _CNC = CHECKOUT / "tests" / "fixtures" / "lamp-cnc-link"
+_CNC_VOLUMES = {"LMP-0003": 51111.0}
+"""The volume in mm³ the stand-in kernel's record gives the CNC link's upper link: at aluminium's 2.70 g/cm³ its 138 g
+target, so ``mass_target`` passes for it as :func:`~release.test_release._volume` does for the lamp's other parts."""
+
+
+def _volume(pn: str, record: dict[str, Any]) -> None:
+    _stand_in_volume(pn, record)
+    if pn in _CNC_VOLUMES:
+        record["metrics"]["volume_mm3"] = _CNC_VOLUMES[pn]
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +80,7 @@ def built(
     if edit is not None:
         edit(project.folder)
     version = saved(project.save("the lamp")).version
-    _attached(project, _build(project, version))
+    _attached(project, _build(project, version, Launching(tamper=_volume)))
     return project, version
 
 
