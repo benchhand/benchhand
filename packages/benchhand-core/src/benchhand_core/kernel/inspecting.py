@@ -272,7 +272,8 @@ def _interference(arguments: InterferenceInput, version: ResolvedVersion, _out: 
         {
             "operation": "interference",
             "geometry": _dumped(geometry_of(files)),
-            "occurrences": [leaf.model_dump(mode="json", by_alias=True) for leaf in kept],
+            # the viewer role is for assemble; the interference request refuses it (ExportTreeLeaf.role)
+            "occurrences": [leaf.model_dump(mode="json", by_alias=True, exclude={"role"}) for leaf in kept],
             "pairs": pairs,
         }
     )
