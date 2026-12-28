@@ -627,88 +627,90 @@ def _corner(at: float) -> dict[str, Any]:
     return {"values": {"j-001": at}, "points": [["moving", CORNER]]}
 
 
+HINGE_PLAN = [_corner(30.0), {"values": {}, "points": [["moving", CORNER]]}, _corner(120.0), _corner(-60.0)]
+LAMP_OCCURRENCES = ("base", "base-bushing", "upper-link", "head", "head-bushing", "head-insert")
+TRIAD = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 0.0, 100.0]]
+"""Three points off one line: a rigid motion that keeps all three keeps the frame."""
+LAMP_POINTS = [[occurrence, point] for occurrence in LAMP_OCCURRENCES for point in TRIAD]
+LAMP_PLAN = [
+    {"values": {}, "points": LAMP_POINTS},
+    {"values": {"j-003": 30.0}, "points": LAMP_POINTS},
+    {"values": {"j-003": 0.0}, "points": LAMP_POINTS},
+    {"values": {"j-007": 0.0}, "points": []},
+    {"values": {"j-099": 1.0}, "points": []},
+    {"values": {"j-003": "not a number"}, "points": []},
+]
+
+
+@pytest.fixture(scope="module")
+def hinge_posed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """hinge-sweep posed by the page's code in Node: j-001 at 30 deg, at nominal, and past each end of its range.
+
+    PR-justified: one Node run (about 0.2 s, most of it esbuild bundling the page's modules) because M6.3b's
+    acceptance, where the viewer puts the plate, is that code's output; every pose of the plan shares the run."""
+    return _pose(_kernel_scene("hinge-sweep")[0], tmp_path_factory.mktemp("hinge"), HINGE_PLAN)
+
+
+@pytest.fixture(scope="module")
+def lamp_posed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """lamp-fdm posed by the page's code in Node: as shown, j-003 at 30 deg and at nominal, and three refused poses.
+
+    PR-justified: one Node run (about 0.3 s), shared by every pose, for the same reason as ``hinge_posed``."""
+    return _pose(_kernel_scene("lamp-fdm")[0], tmp_path_factory.mktemp("lamp"), LAMP_PLAN)
+
+
 @needs_node
 def test_at_nominal_plus_30_degrees_the_plate_corner_lies_where_the_kernel_s_pinocchio_pose_puts_it(
-    tmp_path: Path,
+    hinge_posed: dict[str, Any],
 ) -> None:
-    glb, _ = _kernel_scene("hinge-sweep")
-
-    posed = _pose(glb, tmp_path, [_corner(30.0), {"values": {}, "points": [["moving", CORNER]]}])
-
-    assert posed["moving"] == ["j-001"]
-    (turned, nominal) = posed["poses"]
+    assert hinge_posed["moving"] == ["j-001"]
+    turned, nominal = hinge_posed["poses"][:2]
     assert turned["taken"] == {"j-001": 30.0}
     assert math.dist(turned["points"][0], _in_glb(CORNER_AT[30.0])) <= WITHIN_M
     assert math.dist(nominal["points"][0], _in_glb(CORNER_AT[0.0])) <= WITHIN_M
 
 
 @needs_node
-def test_a_value_outside_the_range_is_clamped_to_its_end(tmp_path: Path) -> None:
+def test_a_value_outside_the_range_is_clamped_to_its_end(hinge_posed: dict[str, Any]) -> None:
     """Ported from the reference's AnimateLimits.test_values_outside_the_joint_limits_are_rejected
     (reference/skills/cad-viewer/tests/test_viewer.py): a slider clamps where a motion plan refused (M6.3b)."""
-    glb, _ = _kernel_scene("hinge-sweep")
-
-    high, low = _pose(glb, tmp_path, [_corner(120.0), _corner(-60.0)])["poses"]
+    high, low = hinge_posed["poses"][2:]
 
     assert (high["taken"], low["taken"]) == ({"j-001": 90.0}, {"j-001": -45.0})
     assert math.dist(high["points"][0], _in_glb(CORNER_AT[90.0])) <= WITHIN_M
     assert math.dist(low["points"][0], _in_glb(CORNER_AT[-45.0])) <= WITHIN_M
 
 
-LAMP_OCCURRENCES = ("base", "base-bushing", "upper-link", "head", "head-bushing", "head-insert")
-TRIAD = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 0.0, 100.0]]
-"""Three points off one line: a rigid motion that keeps all three keeps the frame."""
+def _moved(pose: dict[str, Any], shown: dict[str, Any]) -> list[str]:
+    """The lamp's occurrences that ``pose`` puts elsewhere than ``shown`` does."""
+    return [
+        occurrence
+        for at, occurrence in enumerate(LAMP_OCCURRENCES)
+        if any(
+            math.dist(pose["points"][at * len(TRIAD) + k], shown["points"][at * len(TRIAD) + k]) > WITHIN_M
+            for k in range(len(TRIAD))
+        )
+    ]
 
 
 @needs_node
-def test_a_joint_moves_its_child_and_what_is_fixed_to_it_and_nothing_else(tmp_path: Path) -> None:
+def test_a_joint_moves_its_child_and_what_is_fixed_to_it_and_nothing_else(lamp_posed: dict[str, Any]) -> None:
     """Ported from the reference's AnimateLimits.test_tracks_move_only_the_parts_beyond_the_joint: on lamp-fdm, j-003
     turns the head, and the bushing and insert fixed to it by j-008 and j-009; at nominal nothing moves."""
-    glb, _ = _kernel_scene("lamp-fdm")
-    points = [[occurrence, point] for occurrence in LAMP_OCCURRENCES for point in TRIAD]
+    shown, turned, nominal = lamp_posed["poses"][:3]
 
-    posed = _pose(
-        glb,
-        tmp_path,
-        [{"values": {}, "points": points}, {"values": {"j-003": 30.0}, "points": points}],
-    )
-    shown, turned = posed["poses"]
-
-    def moved(pose: dict[str, Any], occurrence: str) -> bool:
-        start = LAMP_OCCURRENCES.index(occurrence) * len(TRIAD)
-        return any(
-            math.dist(pose["points"][start + k], shown["points"][start + k]) > WITHIN_M for k in range(3)
-        )
-
-    assert posed["moving"] == ["j-003"]
-    assert sorted(each for each in LAMP_OCCURRENCES if moved(turned, each)) == [
-        "head",
-        "head-bushing",
-        "head-insert",
-    ]
-    nominal = _pose(glb, tmp_path, [{"values": {"j-003": 0.0}, "points": points}])["poses"][0]
-    assert not any(moved(nominal, each) for each in LAMP_OCCURRENCES)
+    assert lamp_posed["moving"] == ["j-003"]
+    assert _moved(turned, shown) == ["head", "head-bushing", "head-insert"]
+    assert _moved(nominal, shown) == []
 
 
 @needs_node
 def test_a_fixed_joint_moves_nothing_and_neither_does_an_unknown_joint_or_a_value_that_isn_t_a_number(
-    tmp_path: Path,
+    lamp_posed: dict[str, Any],
 ) -> None:
     """Ported from the reference's AnimateLimits.test_fixed_unknown_and_degenerate_requests. Its degenerate case, a
     plan of one step, has no counterpart: a slider has no steps."""
-    glb, _ = _kernel_scene("lamp-fdm")
-
-    posed = _pose(
-        glb,
-        tmp_path,
-        [
-            {"values": {"j-007": 0.0}, "points": []},
-            {"values": {"j-099": 1.0}, "points": []},
-            {"values": {"j-003": "not a number"}, "points": []},
-        ],
-    )
-
-    assert [each["error"] for each in posed["poses"]] == [
+    assert [each["error"] for each in lamp_posed["poses"][3:]] == [
         "joint j-007 is fixed, so it doesn't move",
         "the scene has no joint j-099",
         "joint j-003 takes a number, not not a number",
@@ -807,12 +809,18 @@ def test_a_slider_set_past_its_range_poses_the_scene_at_the_range_s_end(hinged: 
     assert math.dist(low["points"][0], _in_glb(CORNER_AT[-45.0])) <= WITHIN_M
 
 
-@needs_browser
-def test_a_fixed_joint_has_no_slider(tmp_path: Path) -> None:
-    root = tmp_path / "lamp"
+@pytest.fixture(scope="module")
+def lamp_page(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """lamp-fdm's viewer page from the kernel's scene GLB, opened.
+
+    PR-justified: it starts Chrome (about 2 s) because "a fixed joint has no slider" (M6.3b) is the page script's
+    behaviour, which only a browser runs, and the lamp is the fixture with fixed joints beside a moving one."""
+    root = tmp_path_factory.mktemp("a jointed build") / "lamp"
     write_viewer(root, *_kernel_scene("lamp-fdm"))
+    return probe(root / INDEX_PATH)
 
-    found = probe(root / INDEX_PATH)
 
-    assert found["errors"] == []
-    assert [each[0] for each in found["joints"]["sliders"]] == ["j-003"]
+@needs_browser
+def test_a_fixed_joint_has_no_slider(lamp_page: dict[str, Any]) -> None:
+    assert lamp_page["errors"] == []
+    assert lamp_page["joints"]["sliders"] == [["j-003", -45, 45, 0]]
