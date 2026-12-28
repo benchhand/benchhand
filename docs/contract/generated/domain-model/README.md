@@ -323,6 +323,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`serve/project`](serve/project.md) |
 | [`serve/requirements`](serve/requirements.md) |
 | [`serve/shared`](serve/shared.md) |
+| [`serve/tools`](serve/tools.md) |
 | [`serve/versions`](serve/versions.md) |
 
 ### `server`

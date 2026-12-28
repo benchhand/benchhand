@@ -19,4 +19,5 @@ import "./parts-index.tsp";
 import "./project.tsp";
 import "./requirements.tsp";
 import "./shared.tsp";
+import "./tools.tsp";
 import "./versions.tsp";

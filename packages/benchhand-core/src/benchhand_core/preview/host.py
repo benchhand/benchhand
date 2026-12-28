@@ -43,6 +43,7 @@ import json
 import mimetypes
 import select
 import socket
+import threading
 import time
 from collections.abc import Callable, Sequence
 from http import HTTPStatus
@@ -94,6 +95,8 @@ OTHER_SITE: Final = "serve.other_site"
 EVENTS_PATH: Final = "/api/events"
 _EVENT_STREAM: Final = "text/event-stream"
 _TOO_MANY = "serve.too_many_clients"
+_START_WAIT_S: Final = 10.0
+"""The longest :meth:`PreviewHost.stop` waits for :meth:`PreviewHost.serve` to begin."""
 _SHUTDOWN_POLL_S: Final = 0.1
 """How often the serving loop looks whether :meth:`PreviewHost.stop` asked it to end."""
 _GONE_CHECK_S: Final = 0.25
@@ -108,6 +111,7 @@ class PreviewHost:
     ) -> None:
         self.kept = kept
         self.events = EventSource(kept)
+        self._serving = threading.Event()
         bound = {"kept": kept, "kernel": kernel, "limits": limits, "events": self.events}
         handler = type("_BoundHandler", (_Handler,), bound)
         self._server = ThreadingHTTPServer((LOOPBACK, port), handler)
@@ -128,6 +132,7 @@ class PreviewHost:
         """Answer requests, each in a thread of its own, until Ctrl-C, a ``KeyboardInterrupt``, then end every event
         stream and close the socket."""
         self.events.start()
+        self._serving.set()
         try:
             self._server.serve_forever(poll_interval=_SHUTDOWN_POLL_S)
         except KeyboardInterrupt:
@@ -137,8 +142,12 @@ class PreviewHost:
             self._server.server_close()
 
     def stop(self) -> None:
-        """Stop :meth:`serve` from another thread; it returns once the request it answers ends."""
-        self._server.shutdown()
+        """Stop :meth:`serve` from another thread; it returns once its serving loop ends. A host whose :meth:`serve`
+        never began within :data:`_START_WAIT_S` has no loop to end, and is closed as it is."""
+        if self._serving.wait(_START_WAIT_S):
+            self._server.shutdown()
+        else:
+            self._server.server_close()
 
 
 def start(

@@ -343,6 +343,45 @@ tools:
     source:
       kind: plan
       ref: docs/design-plan.md#12-build-api-d7
+  - name: serve.start
+    capability: preview-host
+    access: read
+    input: serve/tools.schema.json
+    output: serve/tools.schema.json#/$defs/ServeStarted
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/serve/tools.tsp#serveStartTool
+    note: 'Starts benchhand serve for the bound project inside the MCP server, on 127.0.0.1 and a free port, and gives its URL; a second call gives the running one (design-v8.8-m6 §M6.1; bead bhn-bn3w.9.4).'
+  - name: serve.status
+    capability: preview-host
+    access: read
+    input: serve/tools.schema.json#/$defs/ServeStatusInput
+    output: serve/tools.schema.json#/$defs/ServeStatus
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/serve/tools.tsp#serveStatusTool
+    note: 'Whether the bound project''s serve runs, and its URL (design-v8.8-m6 §M6.1; bead bhn-bn3w.9.4).'
+  - name: serve.stop
+    capability: preview-host
+    access: read
+    input: serve/tools.schema.json#/$defs/ServeStopInput
+    output: serve/tools.schema.json#/$defs/ServeStopped
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/serve/tools.tsp#serveStopTool
+    note: 'Stops the bound project''s serve, so its URL no longer answers (design-v8.8-m6 §M6.1; bead bhn-bn3w.9.4).'
   - name: preview.part
     capability: draft-preview
     access: read

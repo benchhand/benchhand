@@ -1535,6 +1535,90 @@
     },
     {
       "descriptor": {
+        "name": "serve.start",
+        "title": "Start serve",
+        "description": "Starts benchhand serve for the project the session is bound to, inside this server, on 127.0.0.1 and a free port, and returns its URL: the index of the kept builds and the read API. One serve runs per project: a second call returns the URL of the one running and starts nothing. It reads the record and writes nothing of it, and it stops when this server ends or with serve.stop.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStarted",
+        "version": "0.1.0"
+      },
+      "input_schema": "serve.start.input.schema.json",
+      "output_schema": "serve.start.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "serve.status",
+        "title": "Serve status",
+        "description": "Returns whether benchhand serve runs for the project the session is bound to, and its URL when it does.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStatusInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStatus",
+        "version": "0.1.0"
+      },
+      "input_schema": "serve.status.input.schema.json",
+      "output_schema": "serve.status.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "serve.stop",
+        "title": "Stop serve",
+        "description": "Stops the benchhand serve running for the project the session is bound to, so its URL no longer answers, and says whether one was running.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStopInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStopped",
+        "version": "0.1.0"
+      },
+      "input_schema": "serve.stop.input.schema.json",
+      "output_schema": "serve.stop.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "version.diff",
         "title": "Compare two versions",
         "description": "Compares two sides of the open project, from and to, each a saved version or `@working`, the project's files as they are now, unsaved edits included, at the entity level: each entity added or removed, each field of an entity both hold that changed, and each element of a field that is a vector of numbers on both sides, with the value each side holds and the bump reasons the version table gives the change. Also lists each field of a machine snapshot that differs, with the reason machine.changed. Reads the saved versions' trees and, for `@working`, the project's files and the machine library, and makes no git write: the working side's loaders read from temporary trees only. A diff of two saved versions takes no lock; one with `@working` holds the project's store lock for the live read alone, so a restore or a save never starts or finishes during it, and a lock held past its wait is storage.busy. `@working` against itself is read once, so its diff is empty. While an interrupted write plan is unfinished, a diff of `@working` is write.interrupted. A machine of the working project that doesn't resolve is left out of the machine changes, with the warning version.machine_not_compared. A working project that a save would refuse, such as a file that isn't valid TOML, gives that finding and nothing is compared. A version this project hasn't saved is version.unknown, and a side whose entity documents or snapshots aren't what a save writes is version.entities_damaged or version.snapshot_damaged, with nothing compared.",
