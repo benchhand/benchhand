@@ -47,7 +47,10 @@ from urllib.parse import quote, unquote, urlsplit
 
 from benchhand_contracts import Finding
 
+from benchhand_core.config import in_force
+from benchhand_core.config.limits import ResolvedLimits
 from benchhand_core.preview.api import API_PREFIX, answer, method_not_allowed
+from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.api_reply import Reply, error_reply
 from benchhand_core.preview.kept import ATTACHED, KeptBuild, KeptBuilds, SavedVersion
 from benchhand_core.project.open import Opened, Refused, inspect_project
@@ -86,9 +89,11 @@ OTHER_SITE: Final = "serve.other_site"
 class PreviewHost:
     """The HTTP server on ``127.0.0.1``, bound at construction (an ``OSError`` when the port can't be bound)."""
 
-    def __init__(self, kept: KeptBuilds, port: int) -> None:
+    def __init__(
+        self, kept: KeptBuilds, port: int, kernel: Kernel | None = None, limits: ResolvedLimits | None = None
+    ) -> None:
         self.kept = kept
-        handler = type("_BoundHandler", (_Handler,), {"kept": kept})
+        handler = type("_BoundHandler", (_Handler,), {"kept": kept, "kernel": kernel, "limits": limits})
         self._server = HTTPServer((LOOPBACK, port), handler)
         handler.port = self.port
 
@@ -116,14 +121,17 @@ class PreviewHost:
         self._server.shutdown()
 
 
-def start(folder: Path, port: int = 0) -> PreviewHost | Refused | Finding:
+def start(
+    folder: Path, port: int = 0, *, kernel: Kernel | None = None, limits: ResolvedLimits | None = None
+) -> PreviewHost | Refused | Finding:
     """The host of the project at ``folder``, bound to ``port`` on ``127.0.0.1``, a free port for 0; else the open's
-    refusal, or ``cli.port_unavailable``. Nothing is written."""
+    refusal, or ``cli.port_unavailable``. The compare route's exact partition runs on ``kernel`` under the budget
+    ``limits`` give, the run's limits in force; with none each part it would need is unknown. Nothing is written."""
     opened = inspect_project(folder)
     if not isinstance(opened, Opened):
         return opened
     try:
-        return PreviewHost(KeptBuilds(opened), port)
+        return PreviewHost(KeptBuilds(opened), port, kernel, limits)
     except OSError as failure:
         message = f"the preview host can't listen on {LOOPBACK} port {port}: {failure.strerror or failure}"
         action = "give another port with --port N, or leave --port out for a free one"
@@ -137,6 +145,8 @@ def version_url(version: str, role: str) -> str:
 
 class _Handler(BaseHTTPRequestHandler):
     kept: KeptBuilds
+    kernel: Kernel | None
+    limits: ResolvedLimits | None
     port: int
     timeout = REQUEST_TIMEOUT_S
     server_version = "benchhand-serve"
@@ -166,7 +176,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _respond(self, *, head: bool) -> None:
         refused = self._other_site()
-        self._send(refused or _answered(self.kept, self.path), head=head)
+        if refused is None:
+            with in_force.in_force(self.limits):
+                refused = _answered(self.kept, self.path, self.kernel)
+        self._send(refused, head=head)
 
     def _other_site(self) -> Reply | None:
         """The 400 for a request whose ``Host`` or ``Origin`` header names another site, else None."""
@@ -218,7 +231,7 @@ def _foreign_site(hosts: Sequence[str] | None, origins: Sequence[str] | None, po
     return None
 
 
-def _answered(kept: KeptBuilds, target: str) -> Reply:
+def _answered(kept: KeptBuilds, target: str, kernel: Kernel | None) -> Reply:
     """The answer to the request target ``target``: 400 for one that isn't a path, and 404 for a file that can't be
     read, so a request never closes the connection with no answer (PR #1407 review r1, P2). ``/api/`` is the read
     API's, which answers in JSON."""
@@ -229,7 +242,7 @@ def _answered(kept: KeptBuilds, target: str) -> Reply:
     if parts is None:
         return Reply(HTTPStatus.BAD_REQUEST, b"the request target isn't a path that starts with /\n", _TEXT)
     if parts.path.startswith(API_PREFIX):
-        return answer(kept, parts.path, parts.query)
+        return answer(kept, parts.path, parts.query, kernel)
     try:
         status, body, kind = _answer(kept, parts.path)
     except OSError as failure:

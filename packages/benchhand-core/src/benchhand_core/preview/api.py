@@ -21,6 +21,7 @@ Each route answers with the body its contract in ``contracts/serve/`` holds, as 
 ``/api/files/<V>``                  the files of a version's tree, by path and size
 ``/api/files/<V>/<path>``           the bounded file route: one file's bytes
 ``/api/model/<V>``                  the kept build's GLB, as ``model/gltf-binary``
+``/api/diff/<A>-<B>``               the compare of two saved versions, entities and geometry (:mod:`.api_diff`)
 ==================================  =====================================================================
 
 A route with no ``<V>`` reads the version named by ``?version=<V>``, the newest saved version without it. No route
@@ -46,7 +47,8 @@ from benchhand_contracts.models.serve.versions_schema import ServeVersions
 from pydantic import ValidationError
 
 from benchhand_core.flow.advisory import BuildChecks, conditions, read_facts
-from benchhand_core.preview import api_build, api_files, api_record
+from benchhand_core.preview import api_build, api_diff, api_files, api_record
+from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.api_reply import (
     BAD_REQUEST,
     METHOD_NOT_ALLOWED,
@@ -82,15 +84,17 @@ class Call:
     kept: KeptBuilds
     version: str | None
     rest: tuple[str, ...] = ()
+    kernel: Kernel | None = None
 
 
 type Handler = Callable[[Call], Reply]
 
 
-def answer(kept: KeptBuilds, path: str, query: str) -> Reply:
-    """The reply to ``GET`` of ``path`` (below ``/api/``) with the query string ``query``."""
+def answer(kept: KeptBuilds, path: str, query: str, kernel: Kernel | None = None) -> Reply:
+    """The reply to ``GET`` of ``path`` (below ``/api/``) with the query string ``query``; the compare's exact
+    partition runs on ``kernel``, and with none each part it would need is unknown."""
     try:
-        return _route(kept, path, query)
+        return _route(kept, path, query, kernel)
     except ApiError as refusal:
         return error_reply(refusal.status, refusal.findings)
     except (OSError, pygit2.GitError, ValidationError, ValueError, KeyError) as failure:
@@ -104,7 +108,7 @@ def method_not_allowed(method: str) -> Reply:
     return error_reply(HTTPStatus.METHOD_NOT_ALLOWED, [error(METHOD_NOT_ALLOWED, ".", message)], METHODS)
 
 
-def _route(kept: KeptBuilds, path: str, query: str) -> Reply:
+def _route(kept: KeptBuilds, path: str, query: str, kernel: Kernel | None) -> Reply:
     segments = _segments(path)
     handler, version, rest = _resolve(segments)
     asked = _asked_version(query)
@@ -112,7 +116,7 @@ def _route(kept: KeptBuilds, path: str, query: str) -> Reply:
         raise ApiError.api_refusal(
             HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the version is in the path, so no ?version= is taken"
         )
-    return handler(Call(kept, version if version is not None else asked, rest))
+    return handler(Call(kept, version if version is not None else asked, rest, kernel))
 
 
 def _segments(path: str) -> list[str]:
@@ -157,6 +161,8 @@ def _resolve(segments: list[str]) -> tuple[Handler, str | None, tuple[str, ...]]
         return _BY_VERSION[head], tail[0], ()
     if head == "files" and len(tail) > 1 and tail[0]:
         return _file, tail[0], tail[1:]
+    if head == "diff" and len(tail) == 1 and tail[0]:
+        return _diff, None, tail
     raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, "no such route")
 
 
@@ -167,6 +173,14 @@ def _saved(route: Callable[[Saved], Reply]) -> Handler:
 
 def _part(call: Call) -> Reply:
     return api_record.part(open_saved(call.kept, call.version), call.rest[0])
+
+
+def _diff(call: Call) -> Reply:
+    if call.version is not None:
+        raise ApiError.api_refusal(
+            HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the compare names its versions in the path, so no ?version="
+        )
+    return api_diff.compare(call.kept, call.rest[0], call.kernel)
 
 
 def _file(call: Call) -> Reply:
