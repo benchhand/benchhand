@@ -668,6 +668,9 @@ export interface CheckResult {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
    */
   milestone: "save" | "build" | "release";
   /**
@@ -689,6 +692,9 @@ export interface CheckResult {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
@@ -701,6 +707,9 @@ export interface CheckResult {
    * via the `definition` "CheckResultBasis".
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
    * via the `definition` "CheckResultBasis".
    */
   basis?: "machine" | "calibrated" | "generic";
@@ -730,6 +739,9 @@ export interface CheckResult {
  * via the `definition` "CheckResultMeasured".
  *
  * This interface was referenced by `CheckResult2`'s JSON-Schema
+ * via the `definition` "CheckResultMeasured".
+ *
+ * This interface was referenced by `CheckResult3`'s JSON-Schema
  * via the `definition` "CheckResultMeasured".
  */
 export interface CheckResultMeasured {
@@ -798,6 +810,9 @@ export interface CheckResult1 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
    */
   milestone: "save" | "build" | "release";
   /**
@@ -819,6 +834,9 @@ export interface CheckResult1 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
@@ -831,6 +849,9 @@ export interface CheckResult1 {
    * via the `definition` "CheckResultBasis".
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
    * via the `definition` "CheckResultBasis".
    */
   basis?: "machine" | "calibrated" | "generic";
@@ -879,6 +900,9 @@ export interface CheckResult2 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
    */
   milestone: "save" | "build" | "release";
   /**
@@ -900,6 +924,9 @@ export interface CheckResult2 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
@@ -912,6 +939,9 @@ export interface CheckResult2 {
    * via the `definition` "CheckResultBasis".
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
    * via the `definition` "CheckResultBasis".
    */
   basis?: "machine" | "calibrated" | "generic";
@@ -1077,6 +1107,7 @@ export interface ReportStep {
    * The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once
    */
   removes: ReportInstancePath[];
+  tool_reach?: CheckResult3;
 }
 export interface Uncertainty {
   lower?: number;
@@ -1118,6 +1149,82 @@ export interface ProjectCure {
       })
     | FactUnknown
     | FactNotApplicable;
+}
+/**
+ * Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
+ */
+export interface CheckResult3 {
+  /**
+   * The milestone whose checks the result belongs to
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   */
+  milestone: "save" | "build" | "release";
+  /**
+   * The check id, such as mass_target or fdm.enclosure
+   */
+  check: string;
+  /**
+   * What the check ran on, such as a part number or a scene pair
+   */
+  subject: string;
+  /**
+   * A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   */
+  status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check

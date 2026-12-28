@@ -31,6 +31,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `report/report.schema.json` (version `0.7.0`) is provisional. It adds the optional `tool_reach` of a `ReportStep` (design-v8.8 §14 M6.7b, bead `bhn-bn3w.9.21`): the build's matched `process/check-result` of `assembly.tool_reach` on the step. It is `pass`, `fail` with `reach.collision` or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced` or `reach.not_run`, and it holds no `measured`. `report/index.html`, `report/report.pdf` and `report/assembly.html` show it beside the step. It is absent for a step with no `tool_access`.
+        Migration note: none: a report that 0.6.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `report/report.schema.json` (version `0.6.0`) is provisional. It adds the required `steps`: one `ReportStep` per assembly operation (M4.10, design-v8.7 §§2, 10, O13), in the assembly sequence, each `assembly/<sub>.toml` in name order and then `assembly.toml`. Each holds the operation's `id`, `kind`, `part`, and its `into`, `interface`, `direction`, `sub_build`, `instructions` and hold fields (`duration`, `fixture`, `orientation`, `cure`) as the record states them, with `installs` and `removes`: the instance paths of the scene's part occurrences the step puts in place and takes out. It is empty when the project has no operations, and then the build plans no `report/assembly.html`.
@@ -86,7 +93,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -318,6 +325,9 @@ model ReportStep {
   /** The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once */
   @uniqueItems
   removes: ReportInstancePath[];
+
+  /** The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced` or `reach.not_run`. It measures no quantity. Absent for a step with no `tool_access`, and for a step the build's flow doesn't list the check for */
+  tool_reach?: Process.CheckResult.CheckResult;
 }
 
 /** A part occurrence's instance path in the scene: the ids of the occurrences that place it, outermost first, joined by / */

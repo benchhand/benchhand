@@ -21,7 +21,8 @@ build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
 joints still expects each one. ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
-on ``<case>/<joint>`` (design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it
+on ``<case>/<joint>`` (design-v8.8 M6.9a). ``assembly.tool_reach`` is expanded per assembly step with ``tool_access``,
+on the step's id (design-v8.8 M6.7b). A list may still add one the record doesn't make applicable, and then it
 stands on :data:`PROJECT`; so does a listed ``joint_sweep`` or ``mount`` of a record with no joint, or no mount. With
 no result the pair is ``unknown`` with ``check.not_built``, or with ``check.excluded`` when its list leaves it
 out. A subject the record names twice, such as two load cases of one part with one id, is ambiguous: it gives one
@@ -269,6 +270,13 @@ def _hold_subjects(record: Record) -> list[str]:
     return [hold_subject(case.id, joint) for case in cases for joint in case.held]
 
 
+def _reach_subjects(record: Record) -> list[str]:
+    """The id of each assembly step that declares a ``tool_access``, in the order of the sequence. A step id given twice
+    gives its subject twice, which the expected set marks ambiguous."""
+    steps = (record.assembly.operation or []) if record.assembly is not None else []
+    return [step.id for step in steps if step.tool_access]
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
@@ -299,6 +307,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("fea.strength", subjects=_load_case_subjects),
     Deferred("fea.stiffness", subjects=_load_case_subjects),
     Deferred("motion.hold", subjects=_hold_subjects),
+    Deferred("assembly.tool_reach", subjects=_reach_subjects),
     Deferred("cad.document", applies=_every_build),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),

@@ -286,6 +286,10 @@ class ReportStep(ContractModel):
     """
     The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once
     """
+    tool_reach: check_result_schema.CheckResult | None = None
+    """
+    The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced` or `reach.not_run`. It measures no quantity. Absent for a step with no `tool_access`, and for a step the build's flow doesn't list the check for
+    """
 
 
 class ReportAnalysisCase(ContractModel):
