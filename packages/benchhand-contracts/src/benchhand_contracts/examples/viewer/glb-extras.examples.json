@@ -19,6 +19,24 @@
         {
           "kind": "joint",
           "joint": "j-003",
+          "type": "revolute",
+          "parent": "upper-link",
+          "child": "head",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "origin": [
+            360,
+            0,
+            40
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            45
+          ],
           "hidden": true
         }
       ],
@@ -95,6 +113,24 @@
           "pointer": "/kind",
           "instance": {
             "joint": "j-003",
+            "type": "revolute",
+            "parent": "upper-link",
+            "child": "head",
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "origin": [
+              360,
+              0,
+              40
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              45
+            ],
             "hidden": true
           }
         },
@@ -105,6 +141,24 @@
           "instance": {
             "kind": "joint",
             "joint": "j-003",
+            "type": "revolute",
+            "parent": "upper-link",
+            "child": "head",
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "origin": [
+              360,
+              0,
+              40
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              45
+            ],
             "hidden": true,
             "x-conformance-unknown": true
           }
@@ -116,6 +170,24 @@
           "instance": {
             "kind": 12345,
             "joint": "j-003",
+            "type": "revolute",
+            "parent": "upper-link",
+            "child": "head",
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "origin": [
+              360,
+              0,
+              40
+            ],
+            "nominal": 0,
+            "range": [
+              -45,
+              45
+            ],
             "hidden": true
           }
         }

@@ -9,13 +9,16 @@
 // url is then put back in that part's view before each of these, in turn, and read after it: the first occurrence's
 // switch, each role's "Only" button, and "Show all". A page
 // with assembly steps is then stepped from 0 to its last step through its slider, and each step's visible
-// occurrences and label are reported.
+// occurrences and label are reported. Last, the joint sliders are listed, and with --pose each pose of the plan is
+// set through them, as a reader drags them, and the value each joint takes and where each point named lands in the
+// glTF world are reported.
 // packages/benchhand-core/tests/viewer drives it; Chrome comes from PUPPETEER_EXECUTABLE_PATH.
 //
 // With --guide it opens a build guide, report/assembly.html, instead: a static page with no script, reported as every
 // request, its errors, and each step section's id, heading, fields and instructions as the browser lays them out.
 //
-// Usage: node probe.mjs <file-url> [--guide]
+// Usage: node probe.mjs <file-url> [--guide | --pose <plan-json>], where the plan is
+// [{"values": {"<joint>": <value>}, "points": [["<occurrence>", [x, y, z]]]}], each point in mm of its occurrence.
 
 import { createHash } from "node:crypto";
 
@@ -23,6 +26,7 @@ import puppeteer from "puppeteer-core";
 
 const url = process.argv[2];
 const guide = process.argv[3] === "--guide";
+const plan = process.argv[3] === "--pose" ? JSON.parse(process.argv[4]) : [];
 const browser = await puppeteer.launch({
   executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
   headless: true,
@@ -72,6 +76,37 @@ async function readSteps(page) {
     );
   }
   return steps;
+}
+
+/** The joint sliders, and each pose of `plan` set through them: the values the joints take and where the points land. */
+async function readJoints(page) {
+  const sliders = await page.$$eval("#joint-list input[data-joint]", (nodes) =>
+    nodes.map((node) => [node.dataset.joint, Number(node.min), Number(node.max), Number(node.value)]),
+  );
+  const posed = [];
+  for (const { values, points } of plan) {
+    for (const [joint, value] of Object.entries(values)) {
+      await page.$eval(
+        `#joint-list input[data-joint="${joint}"]`,
+        (node, to) => {
+          node.value = String(to);
+          node.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+        value,
+      );
+    }
+    posed.push(
+      await page.evaluate(
+        (asked) => ({
+          joints: window.benchhandViewer.joints(),
+          points: asked.map(([occurrence, point]) => window.benchhandViewer.locate(occurrence, point)),
+        }),
+        points,
+      ),
+    );
+  }
+  const status = await page.$eval("#joints-status", (node) => node.textContent);
+  return { sliders, posed, status };
 }
 
 /** The part view as the page opens: the selector, the part it holds alone and the rows of its check table. */
@@ -173,7 +208,8 @@ async function readViewer(page, requests, errors) {
   const steps = await readSteps(page);
   const roles = await readRoles(page);
   const fromPart = partView.selected === "" ? null : await readFromPart(page, partView.selected);
-  return { requests, errors, status, partView, first, hidden, shown, steps, roles, fromPart };
+  const joints = await readJoints(page);
+  return { requests, errors, status, partView, first, hidden, shown, steps, roles, fromPart, joints };
 }
 
 try {

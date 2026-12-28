@@ -15,7 +15,7 @@ import struct
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple
 
-from benchhand_contracts.models.viewer.glb_extras_schema import GlbGroupMark, GlbOccurrenceMark
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbGroupMark, GlbJointMark, GlbOccurrenceMark
 
 CUBE_CORNERS = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
 CUBE_TRIANGLES = [
@@ -27,12 +27,37 @@ Document = dict[str, Any]
 
 
 class Leaf(NamedTuple):
-    """One occurrence of a GLB: its part number, instance path and role, and whether its mark starts it hidden."""
+    """One occurrence of a GLB: its part number, instance path and role, whether its mark starts it hidden, and its
+    placement, a 4x4 row-major matrix in mm, Z up; by default :func:`placement_of` spaces the leaves along x."""
 
     pn: str
     path: str
     role: str = "make"
     hidden: bool = False
+    placement: tuple[float, ...] | None = None
+
+
+IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def placement_of(leaf: Leaf, index: int) -> tuple[float, ...]:
+    """The placement of ``leaf``, the ``index``-th of its GLB: its own, or else 2 m along x from the one before."""
+    if leaf.placement is not None:
+        return leaf.placement
+    return (1.0, 0.0, 0.0, 2000.0 * index, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+def gltf_matrix(placement: Sequence[float], origin: Sequence[float] = (0.0, 0.0, 0.0)) -> list[float]:
+    """The column-major glTF matrix, metres and Y up, of the frame at ``origin`` mm of ``placement``: a point
+    (x, y, z) mm, Z up, is (x, z, -y) / 1000 in glTF space, so the rotation's rows and columns are renamed the same way
+    and the translation is the placed origin, moved into glTF space."""
+    rows = [list(placement[offset : offset + 4]) for offset in (0, 4, 8)]
+    at = [sum(rows[i][k] * origin[k] for k in range(3)) + rows[i][3] for i in range(3)]
+    axes = ((0, 1.0), (2, 1.0), (1, -1.0))  # glTF axis i is record axis axes[i][0], times axes[i][1]
+    turned = [[axes[i][1] * axes[j][1] * rows[axes[i][0]][axes[j][0]] for j in range(3)] for i in range(3)]
+    shifted = [axes[i][1] * at[axes[i][0]] / 1000.0 for i in range(3)]
+    columns = [[turned[row][col] for row in range(3)] + [0.0] for col in range(3)]
+    return [value for column in [*columns, [*shifted, 1.0]] for value in column]
 
 
 def leaves_of(root: Mapping[str, Any]) -> list[Leaf]:
@@ -48,7 +73,15 @@ def leaves_of(root: Mapping[str, Any]) -> list[Leaf]:
             if "children" in child:
                 below.append((child, hidden))
             else:
-                found.append(Leaf(child["pn"], child["occurrence"], child.get("role", ""), hidden))
+                found.append(
+                    Leaf(
+                        child["pn"],
+                        child["occurrence"],
+                        child.get("role", ""),
+                        hidden,
+                        tuple(child["placement"]),
+                    )
+                )
         stack.extend(reversed(below))
     return found
 
@@ -66,9 +99,34 @@ def _occurrence(leaf: Leaf) -> dict[str, Any]:
     return {"benchhand": mark.model_dump(mode="json")}
 
 
-def scene_document(leaves: Sequence[Leaf]) -> tuple[Document, bytes]:
-    """The JSON and binary chunk of the GLB of ``leaves``: a group, then one node per leaf that holds the cube, each
-    moved 2 m along x from the one before. No material and no normals, as in the kernel's own GLB."""
+def joint_frames(
+    joints: Sequence[Mapping[str, Any]], placed: Mapping[str, Sequence[float]]
+) -> list[dict[str, Any]]:
+    """The hidden ``[Joints]`` group of ``joints``, the scene's joints as a message carries them (``ExportTree``'s),
+    then one node per joint marked with it, at its origin in its parent's placement of ``placed``, as the kernel
+    writes them: the group's children are the nodes after it."""
+    group = GlbGroupMark.model_validate({"kind": "group", "key": "joints", "hidden": True})
+    nodes: list[dict[str, Any]] = [
+        {"name": "[Joints]", "extras": {"benchhand": group.model_dump(mode="json")}}
+    ]
+    for each in joints:
+        mark = GlbJointMark.model_validate({"kind": "joint", **each, "hidden": True})
+        nodes.append(
+            {
+                "name": each["joint"],
+                "matrix": gltf_matrix(placed[each["parent"]], each["origin"]),
+                "extras": {"benchhand": mark.model_dump(mode="json")},
+            }
+        )
+    return nodes
+
+
+def scene_document(
+    leaves: Sequence[Leaf], joints: Sequence[Mapping[str, Any]] = ()
+) -> tuple[Document, bytes]:
+    """The JSON and binary chunk of the GLB of ``leaves``: a group, then one node per leaf that holds the cube, at
+    its placement (:func:`placement_of`), and with ``joints`` the group's last child, the ``[Joints]`` group of
+    :func:`joint_frames`. No material and no normals, as in the kernel's own GLB."""
     positions = b"".join(struct.pack("<3f", *corner) for corner in CUBE_CORNERS)
     indices = b"".join(struct.pack("<H", index) for triangle in CUBE_TRIANGLES for index in triangle)
     group = GlbGroupMark.model_validate({"kind": "group", "key": "product", "hidden": False})
@@ -79,15 +137,22 @@ def scene_document(leaves: Sequence[Leaf]) -> tuple[Document, bytes]:
             "extras": {"benchhand": group.model_dump(mode="json")},
         }
     ]
-    for index, leaf in enumerate(leaves):
+    placed = {leaf.path: placement_of(leaf, index) for index, leaf in enumerate(leaves)}
+    for leaf in leaves:
         node: dict[str, Any] = {
             "name": leaf.pn if leaf.path == leaf.pn.lower() else f"{leaf.pn}@{leaf.path}",
             "mesh": 0,
             "extras": _occurrence(leaf),
         }
-        if index:
-            node["translation"] = [2 * index, 0, 0]
+        if placed[leaf.path] != IDENTITY:
+            node["matrix"] = gltf_matrix(placed[leaf.path])
         nodes.append(node)
+    if joints:
+        at = len(nodes)
+        frames = joint_frames(joints, placed)
+        frames[0]["children"] = list(range(at + 1, at + len(frames)))
+        nodes[0]["children"].append(at)
+        nodes.extend(frames)
     document = {
         "asset": {"version": "2.0"},
         "scene": 0,
@@ -205,9 +270,12 @@ def mesh_mark(document: Document, owner: int) -> None:
     document["meshes"].append({**document["meshes"][0], "extras": dict(_GHOST)})
 
 
-def scene_glb(root: Mapping[str, Any], tampered: str | None = None) -> bytes:
-    """The GLB of the scene tree ``root`` as a message carries it, tampered as ``TAMPERED[tampered]`` when given."""
-    document, blob = scene_document(leaves_of(root))
+def scene_glb(
+    root: Mapping[str, Any], tampered: str | None = None, joints: Sequence[Mapping[str, Any]] = ()
+) -> bytes:
+    """The GLB of the scene tree ``root`` as a message carries it, with the frames of ``joints``, tampered as
+    ``TAMPERED[tampered]`` when given."""
+    document, blob = scene_document(leaves_of(root), joints)
     if tampered is not None:
         TAMPERED[tampered](document)
     return pack(document, blob)

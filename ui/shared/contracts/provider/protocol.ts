@@ -127,6 +127,14 @@ export type KernelModelName = string;
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
 /**
+ * A joint's kind: revolute, prismatic or fixed
+ */
+export type KernelSweepJointType = "revolute" | "prismatic" | "fixed";
+/**
+ * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+ */
+export type KernelInstancePath = string;
+/**
  * A file's path below a part's staged source folder, with / separators: not absolute, and no . or .. segment
  */
 export type KernelSourcePath = string;
@@ -134,10 +142,6 @@ export type KernelSourcePath = string;
  * A parameter name as a model reads it: a Python identifier
  */
 export type KernelParameterName = string;
-/**
- * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
- */
-export type KernelInstancePath = string;
 /**
  * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
  */
@@ -200,10 +204,6 @@ export type KernelInspectInput =
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
 export type KernelMeasureRef = KernelPartRef | KernelFaceRef | KernelPointRef;
-/**
- * A joint's kind: revolute, prismatic or fixed
- */
-export type KernelSweepJointType = "revolute" | "prismatic" | "fixed";
 /**
  * An interface's kind that can touch by design: fit or contact
  */
@@ -1082,12 +1082,18 @@ export interface KernelBuildAssembleInput {
   ];
 }
 /**
- * One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021)
+ * One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, and `joints` the scene's joints, which the assemble stage writes into the scene GLB as joint frames under a hidden `[Joints]` group (spec 006 FR-041; design-v8.8 M6.3b). Nothing else is carried: no pose, envelope, finding, other construction item or saved view, so the assemble stage writes none of them, and no file but the scene GLB holds a joint (FR-021)
  */
 export interface ExportTree {
   model: KernelModelName;
   product: ExportTreeNode;
   scene: ExportTreeNode;
+  /**
+   * The scene's joints, in joint id order, each as the record has it: every joint whose `parent` and `child` are both leaves of the scene tree, a fixed one included, because a fixed joint's child rides on its parent. The assemble stage refuses a joint whose `parent` or `child` isn't one, or a joint id given twice, with kernel.tree_refused. Omitted, the scene has none (protocol 2.26.0)
+   *
+   * @maxItems 5000
+   */
+  joints?: KernelSweepJoint[];
 }
 /**
  * A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params
@@ -1143,6 +1149,31 @@ export interface ExportTreeLeaf {
    * What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it
    */
   role?: "make" | "buy" | "existing" | "context" | "tooling" | "construction";
+}
+/**
+ * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
+ */
+export interface KernelSweepJoint {
+  joint: KernelSlug;
+  type: KernelSweepJointType;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  axis: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin: [number, number, number];
+  nominal: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  range: [number, number];
 }
 /**
  * A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
@@ -1723,31 +1754,6 @@ export interface KernelJointSweepInput {
    * @maxItems 10000
    */
   fits?: KernelSweepFit[];
-}
-/**
- * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
- */
-export interface KernelSweepJoint {
-  joint: KernelSlug;
-  type: KernelSweepJointType;
-  parent: KernelInstancePath;
-  child: KernelInstancePath;
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  axis: [number, number, number];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  origin: [number, number, number];
-  nominal: number;
-  /**
-   * @minItems 2
-   * @maxItems 2
-   */
-  range: [number, number];
 }
 /**
  * A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
