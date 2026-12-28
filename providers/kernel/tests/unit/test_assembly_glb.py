@@ -145,7 +145,7 @@ def test_a_byte_stride_under_the_element_width_is_refused_though_the_overlapping
         "key": "product",
         "label": "one",
         "hidden": False,
-        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
     }
 
     with pytest.raises(
@@ -217,8 +217,13 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
         "label": "twice",
         "hidden": False,
         "children": [
-            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY},
-            {"occurrence": "two", "pn": "LMP-0001", "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]]},
+            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"},
+            {
+                "occurrence": "two",
+                "pn": "LMP-0001",
+                "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]],
+                "role": "existing",
+            },
         ],
     }
 
@@ -235,6 +240,63 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
     assert [each.get("mesh") for each in document["nodes"] if "mesh" in each] == [0, 0]
     assert "matrix" not in document["nodes"][1]
     assert document["nodes"][3]["matrix"][12] == 0.01
+    assert [each["extras"]["benchhand"] for each in document["nodes"] if "mesh" not in each] == [
+        {"kind": "occurrence", "pn": "LMP-0001", "occurrence": "one", "role": "make", "hidden": False},
+        {"kind": "occurrence", "pn": "LMP-0001", "occurrence": "two", "role": "existing", "hidden": False},
+        {"kind": "group", "key": "product", "hidden": False},
+    ]
+
+
+def test_a_leaf_with_no_role_is_refused_rather_than_given_a_mark_the_viewer_cant_read() -> None:
+    root = {
+        "key": "product",
+        "label": "twice",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+    }
+
+    with pytest.raises(glb.GlbError, match="occurrence node's mark is refused: role"):
+        assembly_glb.assemble_glb(root, {"LMP-0001": part_glb()})
+
+
+def test_a_mark_a_part_glb_carries_never_reaches_the_assembly_and_its_other_extras_do() -> None:
+    """``extras.benchhand`` is the assembly writer's alone (PR #1443 review r1): a part GLB whose node carries an
+    occurrence mark, as a part GLB copied from another assembly would, gives an assembly whose only occurrence mark
+    is the leaf's own, so no viewer reads a phantom occurrence inside it."""
+    document, binary = part_glb()
+    stale = {"kind": "occurrence", "pn": "LMP-0002", "occurrence": "ghost", "role": "buy", "hidden": False}
+    document["nodes"][0]["extras"] = {"benchhand": stale, "note": "kept"}
+    root = {
+        "key": "product",
+        "label": "one",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
+    }
+
+    merged, _ = glb.unpack(assembly_glb.assemble_glb(root, {"LMP-0001": (document, binary)}))
+
+    marks = [each["extras"]["benchhand"] for each in merged["nodes"] if "benchhand" in each.get("extras", {})]
+    assert [each["kind"] for each in marks] == ["occurrence", "group"]
+    assert marks[0]["occurrence"] == "one"
+    assert [each.get("extras") for each in merged["nodes"] if "mesh" in each] == [{"note": "kept"}]
+
+
+def test_a_mark_on_a_part_glb_s_mesh_never_reaches_the_assembly_and_its_other_extras_do() -> None:
+    """A viewer copies a mesh's extras to its object as it does a node's (PR #1443 review r2), so a part GLB whose
+    mesh carries an occurrence mark gives an assembly whose meshes carry none, and keep every other key."""
+    document, binary = part_glb()
+    stale = {"kind": "occurrence", "pn": "LMP-0002", "occurrence": "ghost", "role": "buy", "hidden": False}
+    document["meshes"][0]["extras"] = {"benchhand": stale, "note": "kept"}
+    root = {
+        "key": "product",
+        "label": "one",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
+    }
+
+    merged, _ = glb.unpack(assembly_glb.assemble_glb(root, {"LMP-0001": (document, binary)}))
+
+    assert [each.get("extras") for each in merged["meshes"]] == [{"note": "kept"}]
 
 
 def test_a_tree_with_no_leaf_gives_groups_and_declares_no_buffer() -> None:

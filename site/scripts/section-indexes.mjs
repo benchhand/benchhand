@@ -51,6 +51,7 @@ const AREAS = [
   { dir: "sdk", title: "SDK", intro: "The payload of `sdk.describe`: what the build kernel's SDK offers, for an agent writing a part script." },
   { dir: "serve", title: "Serve", intro: "The read API of `benchhand serve`: the JSON bodies of its `/api/` routes, its live events and its error body, which the companion page reads." },
   { dir: "analysis", title: "Analysis", intro: "The arguments and payloads of the analysis tools: `analysis.topopt`, the topology optimisation of a saved version's part, run as a job." },
+  { dir: "viewer", title: "Viewer", intro: "The marks on the nodes of a product or scene GLB that the viewer shows, hides and isolates occurrences by." },
   { dir: "report", title: "Report", intro: "The build report, `report.json`: the outcome of every expected check, the bill of materials and the customer-furnished parts, which the HTML page and the PDF render." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];

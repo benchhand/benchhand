@@ -110,13 +110,15 @@ KIT_GROUP = node(
 def test_the_product_tree_holds_the_built_subassembly_and_the_kit_and_no_context_or_tool() -> None:
     tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP)
 
-    assert tree.model_dump(mode="json")["product"] == node("product", "lamp", [PRODUCT_BASE, KIT_GROUP])
+    assert tree.model_dump(mode="json", exclude_none=True)["product"] == node(
+        "product", "lamp", [PRODUCT_BASE, KIT_GROUP]
+    )
 
 
 def test_the_scene_tree_holds_the_product_then_context_then_tooling() -> None:
     tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP)
 
-    assert tree.model_dump(mode="json")["scene"] == node(
+    assert tree.model_dump(mode="json", exclude_none=True)["scene"] == node(
         "scene",
         "lamp",
         [
@@ -130,7 +132,7 @@ def test_the_scene_tree_holds_the_product_then_context_then_tooling() -> None:
 
 
 def test_a_pair_of_occurrences_is_in_the_scene_and_only_the_shipping_ones_in_the_product() -> None:
-    tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json")
+    tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)
 
     def occurrences(root: dict[str, Any]) -> list[str]:
         found: list[str] = []
@@ -145,7 +147,7 @@ def test_a_pair_of_occurrences_is_in_the_scene_and_only_the_shipping_ones_in_the
 def test_the_message_validates_against_export_tree() -> None:
     tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP)
 
-    assert ExportTree.model_validate(tree.model_dump(mode="json")) == tree
+    assert ExportTree.model_validate(tree.model_dump(mode="json", exclude_none=True)) == tree
     assert tree.model == "lamp"
 
 
@@ -167,16 +169,19 @@ def test_a_jointed_assembly_s_scene_holds_no_joint_pose_envelope_finding_or_cons
         }
     ]
 
-    scene = assembly_tree("lamp", Assembly.model_validate(record), PARTS_FOR_LAMP).model_dump(mode="json")[
-        "scene"
-    ]
+    scene = assembly_tree("lamp", Assembly.model_validate(record), PARTS_FOR_LAMP).model_dump(
+        mode="json", exclude_none=True
+    )["scene"]
 
     assert [(child["key"], child["label"]) for child in scene["children"]] == [
         ("group-product", "[Product]"),
         ("group-context", "[Context]"),
         ("group-tooling", "[Tooling]"),
     ]
-    assert scene == assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json")["scene"]
+    assert (
+        scene
+        == assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)["scene"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -187,7 +192,7 @@ def test_the_message_has_no_member_for_a_saved_view_a_joint_marker_or_a_finding(
     place: str, member: str
 ) -> None:
     # FR-021: the host builds the request through ExportTree, which refuses content the request can't carry.
-    tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json")
+    tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)
     holder = tree if place == "tree" else tree["scene"]
     holder[member] = [{"name": "Section A", "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1]}}]
 
@@ -207,7 +212,7 @@ def test_context_groups_follow_fr_041_s_order_and_reference_and_neighbours_are_h
         [{"id": "base", "title": "Base", "occurrences": ["@wall", "@shelf", "@bracket", "@desk", "@arm"]}],
     )
 
-    scene = assembly_tree("lamp", record, PARTS).model_dump(mode="json")["scene"]
+    scene = assembly_tree("lamp", record, PARTS).model_dump(mode="json", exclude_none=True)["scene"]
 
     context = scene["children"][1]
     assert [(child["key"], child["hidden"]) for child in context["children"]] == [
@@ -246,7 +251,7 @@ def test_nested_subassemblies_nest_as_the_record_nests_them_and_their_placements
         BOUGHT: part(BOUGHT, "buy", purchased_class="fasteners", model_frame="part_local"),
     }
 
-    product = assembly_tree("lamp", record, parts).model_dump(mode="json")["product"]
+    product = assembly_tree("lamp", record, parts).model_dump(mode="json", exclude_none=True)["product"]
 
     [lamp_node] = product["children"]
     assert (lamp_node["key"], [child["key"] for child in lamp_node["children"]]) == (
@@ -272,7 +277,7 @@ def test_a_rotated_placement_is_a_row_major_matrix() -> None:
         [{"id": "base", "title": "Base", "occurrences": ["@arm"]}],
     )
 
-    tree = assembly_tree("lamp", record, PARTS_FOR_LAMP).model_dump(mode="json")
+    tree = assembly_tree("lamp", record, PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)
 
     placement = tree["product"]["children"][0]["children"][0]["children"][0]["placement"]
     assert placement == pytest.approx([0, -1, 0, 10, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], abs=1e-12)
@@ -283,7 +288,7 @@ def test_an_implicit_occurrence_carries_its_part_number_in_lower_case() -> None:
         {"joints": [], "subassemblies": [{"id": "base", "title": "Base", "parts": [MADE]}]}
     )
 
-    product = assembly_tree("lamp", record, PARTS).model_dump(mode="json")["product"]
+    product = assembly_tree("lamp", record, PARTS).model_dump(mode="json", exclude_none=True)["product"]
 
     assert product["children"][0]["children"][0]["children"] == [leaf("lmp-0001", MADE)]
 
@@ -294,7 +299,7 @@ def test_an_implicit_occurrence_carries_its_part_number_in_lower_case() -> None:
 def test_a_made_part_gives_one_product_and_one_scene_tree() -> None:
     tree = part_tree(PARTS[MADE])
 
-    assert tree.model_dump(mode="json") == {
+    assert tree.model_dump(mode="json", exclude_none=True) == {
         "model": MADE,
         "product": node("product", MADE, [node("group-made", "[Made]", [leaf("lmp-0001", MADE)])]),
         "scene": node(
@@ -312,7 +317,7 @@ def test_a_made_part_gives_one_product_and_one_scene_tree() -> None:
 
 
 def test_a_bought_part_sits_under_its_purchased_class() -> None:
-    product = part_tree(PARTS[BOUGHT]).model_dump(mode="json")["product"]
+    product = part_tree(PARTS[BOUGHT]).model_dump(mode="json", exclude_none=True)["product"]
 
     assert product == node(
         "product",

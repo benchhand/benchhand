@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/viewer/glb-extras.schema.json",
+  "title": "GlbMark",
+  "description": "Provisional: the `extras.benchhand` object of one node of the product or scene GLB. The viewer shows, hides and isolates occurrences by their role, and starts each one hidden when its mark says `hidden`. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/GlbGroupMark"
+    },
+    {
+      "$ref": "#/$defs/GlbOccurrenceMark"
+    },
+    {
+      "$ref": "#/$defs/GlbJointMark"
+    }
+  ],
+  "examples": [
+    {
+      "kind": "group",
+      "key": "product",
+      "hidden": false
+    },
+    {
+      "kind": "occurrence",
+      "pn": "LMP-0008",
+      "occurrence": "base-bushing",
+      "role": "buy",
+      "hidden": false
+    },
+    {
+      "kind": "joint",
+      "joint": "j-003",
+      "hidden": true
+    }
+  ],
+  "$defs": {
+    "GlbRole": {
+      "description": "What an occurrence is to a viewer: a make or a buy part that ships, an existing part, context that is checked against and never ships, tooling that builds the product and never ships, or a construction item such as a joint frame",
+      "enum": [
+        "make",
+        "buy",
+        "existing",
+        "context",
+        "tooling",
+        "construction"
+      ]
+    },
+    "GlbGroupMark": {
+      "description": "A node of the tree: a subassembly instance, or the root. `hidden` is the tree's own flag, as the STEP file marks it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "hidden"
+      ],
+      "properties": {
+        "kind": {
+          "const": "group"
+        },
+        "key": {
+          "description": "The subassembly id, or the name of the root",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      }
+    },
+    "GlbOccurrenceMark": {
+      "description": "One occurrence of a part: its part number, its instance path, its role, and whether it starts hidden, which is true for a leaf under a hidden node",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "pn",
+        "occurrence",
+        "role",
+        "hidden"
+      ],
+      "properties": {
+        "kind": {
+          "const": "occurrence"
+        },
+        "pn": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "occurrence": {
+          "description": "The instance path of the occurrence: the ids of the occurrences that place its subassemblies, then its own, joined with /",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16704,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+        },
+        "role": {
+          "$ref": "#/$defs/GlbRole"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      }
+    },
+    "GlbJointMark": {
+      "description": "A joint frame: the joint it belongs to, and whether it starts hidden",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "joint",
+        "hidden"
+      ],
+      "properties": {
+        "kind": {
+          "const": "joint"
+        },
+        "joint": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

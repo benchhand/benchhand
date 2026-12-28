@@ -240,6 +240,9 @@ model ExportTreeLeaf {
   @minItems(16)
   @maxItems(16)
   placement: float64[];
+
+  /** What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it */
+  role?: Viewer.GlbExtras.GlbRole;
 }
 
 /** What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran */

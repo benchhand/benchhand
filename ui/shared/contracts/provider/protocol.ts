@@ -1112,6 +1112,10 @@ export interface ExportTreeLeaf {
     number,
     number
   ];
+  /**
+   * What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it
+   */
+  role?: "make" | "buy" | "existing" | "context" | "tooling" | "construction";
 }
 /**
  * A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only

@@ -88,7 +88,8 @@ def _parts_of(root: Mapping[str, Any]) -> list[str]:
 
 
 def _check_cover(job: Mapping[str, Any]) -> None:
-    """``TreeRefused`` unless the geometry holds one entry for each part a leaf names, and no other."""
+    """``TreeRefused`` unless the geometry holds one entry for each part a leaf names, and no other, every leaf has a
+    role and the outputs follow the trees."""
     named = {pn for tree in job["trees"] for side in ("product", "scene") for pn in _parts_of(tree[side])}
     held = [each["pn"] for each in job["geometry"]]
     if len(set(held)) != len(held):
@@ -97,6 +98,17 @@ def _check_cover(job: Mapping[str, Any]) -> None:
         raise TreeRefused(f"no geometry for {', '.join(missing)}, which a leaf names")
     if extra := sorted(set(held) - named):
         raise TreeRefused(f"geometry for {', '.join(extra)}, which no leaf names")
+    roleless = sorted(
+        leaf["occurrence"]
+        for tree in job["trees"]
+        for side in ("product", "scene")
+        for leaf in _leaves(tree[side])
+        if "role" not in leaf
+    )
+    if roleless:
+        raise TreeRefused(
+            f"the leaves {', '.join(roleless[:5])} have no role, which the viewer reads from the GLB"
+        )
     models = [tree["model"] for tree in job["trees"]]
     if models != [each["model"] for each in job["outputs"]]:
         raise TreeRefused("the outputs don't name the trees' models in the trees' order")

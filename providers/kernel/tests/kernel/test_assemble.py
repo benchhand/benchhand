@@ -52,8 +52,12 @@ def node(key: str, label: str, children: list[dict[str, Any]], hidden: bool = Fa
     return {"key": key, "label": label, "hidden": hidden, "children": children}
 
 
+ROLES = {MADE: "make", BOUGHT: "buy", EXISTING: "existing", TOOL: "tooling", KIT: "make"}
+"""What each part is to a viewer, as the host gives it in its leaf's ``role``."""
+
+
 def leaf(occurrence: str, pn: str, placement: list[float] = IDENTITY) -> dict[str, Any]:
-    return {"occurrence": occurrence, "pn": pn, "placement": placement}
+    return {"occurrence": occurrence, "pn": pn, "placement": placement, "role": ROLES[pn]}
 
 
 PRODUCT_BASE = node(
@@ -462,6 +466,38 @@ def test_a_leaf_with_no_geometry_is_refused_by_part_number(tmp_path: Path) -> No
         result.result["coverage"]["reason"]
         == "kernel.tree_refused: no geometry for LMP-0005, which a leaf names"
     )
+
+
+def test_a_leaf_with_no_role_is_refused_by_occurrence(tmp_path: Path) -> None:
+    trees, entries = lamp_request(tmp_path)
+    bare = json.loads(json.dumps(trees))
+    del bare[0]["product"]["children"][0]["children"][0]["children"][0]["role"]
+
+    _, result = run(tmp_path, bare, entries, ["lamp"])
+
+    reason = result.result["coverage"]["reason"]
+    assert reason == "kernel.tree_refused: the leaves arm have no role, which the viewer reads from the GLB"
+
+
+def test_each_occurrence_node_of_the_scene_glb_marks_its_role_and_hidden_flag(tmp_path: Path) -> None:
+    trees, entries = lamp_request(tmp_path)
+
+    out, result = run(tmp_path, trees, entries, ["lamp"])
+
+    assert result.result["coverage"]["status"] == "pass", result.result
+    document, _ = glb.unpack((out / "models" / "lamp" / "scene.glb").read_bytes())
+    marks = [
+        each["extras"]["benchhand"]
+        for each in document["nodes"]
+        if each.get("extras", {}).get("benchhand", {}).get("kind") == "occurrence"
+    ]
+    assert sorted((each["occurrence"], each["role"], each["hidden"]) for each in marks) == [
+        ("arm", "make", False),
+        ("desk", "existing", False),
+        ("jig", "tooling", True),
+        ("screw", "buy", False),
+        ("spare", "make", True),
+    ]
 
 
 def test_a_placement_that_scales_is_refused(tmp_path: Path) -> None:
