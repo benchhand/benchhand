@@ -84,26 +84,23 @@ def _directions(drawing: ProjectPartDrawing) -> list[tuple[str, Any]]:
     return [(name, getattr(spec, name)) for name in AXES if getattr(spec, name) is not None]
 
 
+def _named(items: Any, fields: tuple[str, ...], drawing: ProjectPartDrawing) -> set[str]:
+    """The features that each item's ``fields`` name, a datum label by its feature."""
+    values = (getattr(item, field) for item in items for field in fields)
+    return {feature_of(value, drawing) for value in values if value is not None}
+
+
 def frame_names(drawing: ProjectPartDrawing) -> tuple[set[str], set[str]]:
     """The feature ids the frame and the views name: those resolved as a plane or an axis (lines, origin, a view's
     ``along_axis``), and those only a centre is taken of (``toward``)."""
-    resolved: set[str] = set()
-    centred: set[str] = set()
     spec = drawing.coordinate_frame
-    if spec is not None:
-        resolved |= {feature_of(r, drawing) for r in getattr(spec.origin, "intersection", None) or ()}
-    for _, direction in _directions(drawing):
-        for field in ("normal_to", "parallel_to", "toward_axis"):
-            if getattr(direction, field) is not None:
-                resolved.add(feature_of(getattr(direction, field), drawing))
-        if direction.toward is not None:
-            centred.add(feature_of(direction.toward, drawing))
-    for view in drawing.views or ():
-        if view.along_axis is not None:
-            resolved.add(feature_of(view.along_axis, drawing))
-        if view.toward is not None:
-            centred.add(feature_of(view.toward, drawing))
-    return resolved, centred
+    origin = getattr(spec.origin, "intersection", None) if spec is not None else None
+    directions = [direction for _, direction in _directions(drawing)]
+    views = drawing.views or ()
+    resolved = {feature_of(name, drawing) for name in origin or ()}
+    resolved |= _named(directions, ("normal_to", "parallel_to", "toward_axis"), drawing)
+    resolved |= _named(views, ("along_axis",), drawing)
+    return resolved, _named([*directions, *views], ("toward",), drawing)
 
 
 def _plane_meets_axis(plane: PlaneFeature, axis: AxisFeature) -> Vector:
