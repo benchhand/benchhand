@@ -179,6 +179,10 @@ runs at either end of a range.
     let way = if "direction" in s { " along " + vec(s.direction) } else { "" }
     let sub = if "sub_build" in s { " (sub-build " + s.sub_build + ")" } else { "" }
     [#block[Step #str(number), #s.id: #s.kind #s.part#into#face#way#sub.] <step>]
+    if "tool_reach" in s {
+      let why = if "reason" in s.tool_reach { " (" + s.tool_reach.reason + ")" } else { "" }
+      [#block(inset: (left: 1em))[Tool reach: #s.tool_reach.status#why] <step-reach>]
+    }
     for line in s.at("instructions", default: ()) {
       [#block(inset: (left: 1em))[#line] <step-instruction>]
     }

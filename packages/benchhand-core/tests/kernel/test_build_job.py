@@ -39,12 +39,15 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelMountDistanceInput,
     KernelMountDistanceOutput,
     KernelName,
+    KernelToolReachInput,
+    KernelToolReachOutput,
 )
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.kernel.interference_stage import KernelInterference
 from benchhand_core.kernel.mount_stage import KernelMount
+from benchhand_core.kernel.reach_stage import KernelReach
 from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -210,6 +213,9 @@ class FakeKernel:
     interferences: list[tuple[KernelName, Path, KernelInterferenceInput]] = field(default_factory=list)
     interfered: Callable[[KernelInterferenceInput], KernelInterference] | None = None
     """How an ``interference`` request is answered, when not by :func:`interference_reply`."""
+    reaches: list[tuple[KernelName, Path, KernelToolReachInput]] = field(default_factory=list)
+    reached: Callable[[KernelToolReachInput], KernelReach] | None = None
+    """How a ``tool_reach`` request is answered, when not by :func:`reach_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -281,6 +287,12 @@ class FakeKernel:
             return self.interfered(request)
         return KernelInterference(f"kernel-{kernel.value}", interference_reply(request))
 
+    def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
+        self.reaches.append((kernel, out_dir, request))
+        if self.reached is not None:
+            return self.reached(request)
+        return KernelReach(f"kernel-{kernel.value}", reach_reply(request))
+
 
 def interference_reply(
     request: KernelInterferenceInput, overlaps: dict[tuple[str, str], list[dict[str, Any]]] | None = None
@@ -295,6 +307,32 @@ def interference_reply(
     kernel_id = {"name": "build123d", "version": "0.13.0"}
     return KernelInterferenceOutput.model_validate(
         {"operation": "interference", "kernel": kernel_id, "values": {"pairs": rows}}
+    )
+
+
+def reach_reply(request: KernelToolReachInput, **subjects: dict[str, Any]) -> KernelToolReachOutput:
+    """A ``tool_reach`` reply that certifies each reach of ``request`` clear over its whole travel, with the base placed
+    as the request places it, unless ``subjects`` gives a reach's whole subject by its id (the id of a step's first
+    reach is ``<step>#0``)."""
+    placed = {each.occurrence: each.placement for each in request.occurrences}
+    rows = []
+    for each in request.reaches:
+        rows.append(
+            subjects.get(each.id)
+            or {
+                "id": each.id,
+                "base_placement": placed[each.base],
+                "envelope_mm": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]},
+                "samples": 2,
+                "intervals": [{"from": 0, "to": each.reach_mm, "status": "clear", "obstacles": []}],
+                "status": "pass",
+                "measured": each.reach_mm,
+            }
+        )
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    values = {"reaches": rows, "obstacle_sets": 1, "samples": 2 * len(rows), "budget": 20000}
+    return KernelToolReachOutput.model_validate(
+        {"operation": "tool_reach", "kernel": kernel_id, "values": values}
     )
 
 

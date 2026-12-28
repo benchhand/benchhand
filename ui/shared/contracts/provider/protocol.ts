@@ -2215,7 +2215,7 @@ export interface KernelMountPoint {
   point: [number, number, number];
 }
 /**
- * The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
+ * The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state, the operated part and what moves with it among them past the engagement tolerance: within 1/64 mm of the engaged pose, or the whole reach when it is shorter, the envelope may meet the occurrences of its `unit`, but no deeper than that band, so the pose at its far end must overlap none of them. A provider lists the feature `reach-engagement` to be sent this request (schema 2.25.0). It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
  */
 export interface KernelToolReachInput {
   operation: "tool_reach";
@@ -2244,7 +2244,7 @@ export interface KernelToolReachInput {
   budget?: number;
 }
 /**
- * One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle
+ * One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` and of `unit` is an obstacle, except that over the first 1/64 mm of travel from the engaged pose, the engagement tolerance, or over the whole reach when it is shorter, an occurrence of `unit` is one only where the envelope holds it deeper than that band: the envelope engages the operated part there, the pose at the band's far end, the reach's non-engaged start for a short reach, that overlaps the part or its unit is a `reach.collision` with it, and so is any pose past it that meets them
  */
 export interface KernelReach {
   /**
@@ -2253,7 +2253,7 @@ export interface KernelReach {
   id: string;
   base: KernelInstancePath;
   /**
-   * The occurrences that move with `base`, `base` among them
+   * The occurrences that move with `base`, `base` among them: obstacles past the engagement tolerance
    *
    * @minItems 1
    * @maxItems 5000

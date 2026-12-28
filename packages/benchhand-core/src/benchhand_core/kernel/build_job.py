@@ -185,6 +185,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelMountDistanceInput,
     KernelName,
     KernelPartRequest,
+    KernelToolReachInput,
+    KernelToolReachOutput,
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
@@ -194,8 +196,16 @@ from pydantic import BaseModel, ValidationError
 from benchhand_core.checks import features, motion
 from benchhand_core.checks import interference as interfering
 from benchhand_core.checks import mount as mounting
+from benchhand_core.checks import reach as reaching
 from benchhand_core.checks import sweep as sweeping
-from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
+from benchhand_core.checks.expected import (
+    CheckRegistry,
+    ExpectedSet,
+    Record,
+    expected_set,
+    made_parts,
+    reach_subjects,
+)
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.checks.matching import match
@@ -286,6 +296,7 @@ from benchhand_core.kernel.process_stage import (
     resolved_materials,
     run_stage,
 )
+from benchhand_core.kernel.reach_stage import REACH_OUT, ReachKernel
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
@@ -333,6 +344,7 @@ from benchhand_core.project.assembly import (
     is_assembly_file,
 )
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, absent_file, load_project
+from benchhand_core.project.checks.reach_plan import reach_plan
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.job import (
     PATH_REFUSED,
@@ -1725,6 +1737,10 @@ def _swept(
     if _to_run(ran, mounting.CHECK):
         expected = ran
         results.extend(_mounts(kernel, built, call, joints))
+    ran = expected.built(reaching.CHECK)
+    if _to_run(ran, reaching.CHECK):
+        expected = ran
+        results.extend(_reaches(kernel, built, call, ran))
     return expected, results
 
 
@@ -1966,15 +1982,18 @@ def _geometry(built: _Rows, scene: Built) -> list[dict[str, Any]] | str:
         files = built.geometry.get(pn)
         if files is None:
             return f"the scene places {pn}, which has no verified geometry in this build"
-        geometry.append(
-            {
-                "pn": pn,
-                "step": {"path": str(files.step), "sha256": files.step_sha256},
-                "glb": {"path": str(files.glb), "sha256": files.glb_sha256},
-                "source": files.source,
-            }
-        )
+        geometry.append(_geometry_row(pn, files))
     return geometry
+
+
+def _geometry_row(pn: str, files: PartFiles) -> dict[str, Any]:
+    """One part's verified geometry as the ``kernel/inspect`` requests carry it."""
+    return {
+        "pn": pn,
+        "step": {"path": str(files.step), "sha256": files.step_sha256},
+        "glb": {"path": str(files.glb), "sha256": files.glb_sha256},
+        "source": files.source,
+    }
 
 
 def _mounts(
@@ -2026,6 +2045,59 @@ def _mount_request(
         first = refusal.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+
+
+def _reaches(kernel: ReachKernel, built: _Rows, call: BuildCall, expected: ExpectedSet) -> list[CheckResult]:
+    """One ``assembly.tool_reach`` result for each step the set expects it of, in its order (:mod:`benchhand_core.checks.
+    reach`): the one ``tool_reach`` request over the scene the assembly was built from, with each step's state from the
+    record the build pinned. A step the plan doesn't give is ``reach.not_run``, as every step is while there is no built
+    assembly, a cancel came first, the request breaks its contract or the call gives no usable reply."""
+    plan = reach_plan(built.pinned)
+    given = {} if isinstance(plan, str) else {each.step: each for each in plan}
+    gap = plan if isinstance(plan, str) else "the project's steps give it no tool access to ask"
+    declared = set(reach_subjects(built.pinned.assembly.model))
+    steps = [
+        given.get(pair.subject)
+        or reaching.StepReach(pair.subject, (reaching.Doubt("its tools", reaching.NOT_RUN, gap),))
+        for pair in expected.to_dispatch
+        if pair.check == reaching.CHECK and pair.subject in declared
+    ]
+    if not steps:
+        return []
+    if built.assembly != "built" or built.scene is None:
+        return reaching.not_run(
+            steps, "the build has no assembly built from every part, so it has no scene to reach in"
+        )
+    if call.cancelled():
+        return reaching.not_run(steps, "the build was cancelled before its tool reaches")
+    instances = built.scene.instances
+    geometry = {pn: _geometry_row(pn, files) for pn, files in built.geometry.items()}
+    asked = reaching.ask(steps, instances, geometry)
+    if asked.request is None:
+        return reaching.reach_results(asked, (None, "no tool access of it can be asked"), instances)
+    why = _reach_sent(kernel, built, asked)
+    return reaching.reach_results(asked, why, instances)
+
+
+def _reach_sent(
+    kernel: ReachKernel, built: _Rows, asked: reaching.Asked
+) -> tuple[KernelToolReachOutput | None, str]:
+    """The kernel's output for ``asked``'s request, or None and why there is none."""
+    try:
+        request = KernelToolReachInput.model_validate(asked.request)
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return None, f"its request breaks the kernel's contract at {where}: {first['msg']}"
+    folder = make_new_job_folder(built.job, REACH_OUT)
+    if isinstance(folder, Finding):
+        return None, folder.message
+    reply = kernel.reach(assembling_kernel(built.kernels), built.job.folder / REACH_OUT, request)
+    if reply.output is None:
+        found = reply.finding.message if reply.finding is not None else "no output"
+        return None, f"{reply.provider} gave no tool reach: {found}"
+    built.served.add(reply.provider)
+    return reply.output, ""
 
 
 def _sweep_request(
