@@ -62,7 +62,7 @@ APPLICABLE = [
     *INTERFERENCE,
     # features_present, as the lamp's interface ends name features (§2 Features).
     ("features_present", "project"),
-    # Deferred checks the design declares applicable to every build (§§2, 22).
+    # Checks the design declares applicable to every build (§§2, 22): cad.document is a core check (M4.21).
     ("cad.document", "project"),
     ("save_checks", "project"),
     ("build_checks", "project"),
@@ -147,7 +147,6 @@ def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_e
     on_project = (
         "features_present",
         "drawing.sheet",
-        "cad.document",
         "save_checks",
         "build_checks",
         "requirements_met",
@@ -429,6 +428,7 @@ def test_no_deferred_or_unsupported_pair_is_dispatched() -> None:
     expected = expected_set(CheckRegistry(), lamp_record(), lamp_flow())
     assert all(pair.gap is None for pair in expected.to_dispatch)
     assert sorted(pair.key for pair in expected.to_dispatch) == [
+        ("cad.document", "project"),
         ("mass_target", "LMP-0001"),
         ("mass_target", "LMP-0004"),
         ("outputs_present", "project"),

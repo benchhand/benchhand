@@ -136,12 +136,17 @@ def readback_of(scene: CadAppDocumentExportInput, box: list[float] = BOX) -> dic
 class FakeFreeCAD:
     """Answers ``cad-app/document-export`` with ``DOCUMENT`` at ``outDir/cad/<project>.FCStd``, the read-back tree of
     the scene it was sent, changed by ``change``, and ``DOCUMENT``'s sha256 as the bytes its readback read;
-    ``answer`` replaces the whole answer."""
+    ``answer`` replaces the whole answer. ``missing`` is why no supported FreeCAD serves the hook, None when one
+    does."""
 
     change: Callable[[dict[str, Any]], None] | None = None
     answer: Callable[[Path], HookOutcome | ProviderFailure] | None = None
     box: list[float] = field(default_factory=lambda: list(BOX))
     asked: list[tuple[Path, CadAppDocumentExportInput]] = field(default_factory=list)
+    missing: str | None = None
+
+    def unserved(self) -> str | None:
+        return self.missing
 
     def export_document(
         self, out_dir: Path, scene: CadAppDocumentExportInput
@@ -182,6 +187,20 @@ def built(
 def missing(done: BuildDone) -> list[str]:
     checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
     return next(each for each in checks if each["check"] == "outputs_present")["report"]["missing"]
+
+
+def document_check(done: BuildDone) -> dict[str, Any]:
+    """The one ``cad.document`` result of the build's ``checks.json`` (M4.21)."""
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (found,) = [each for each in checks if each["check"] == "cad.document"]
+    assert found["subject"] == "project"
+    return found
+
+
+SCOPE = (
+    "FreeCAD both writes and reads the document, so its readback checks the document's structure, not its solids "
+    "against the STEP files, and the document holds no TechDraw page"
+)
 
 
 def receipt_roles(done: BuildDone) -> dict[str, str]:
@@ -236,6 +255,36 @@ def test_a_whole_build_sends_the_versions_scene_and_publishes_the_document_whose
     assert ROLE not in missing(done)
     assert not done.failed
     assert codes(done) == ["output.missing"]
+    check = document_check(done)
+    assert (check["status"], check.get("reason")) == ("pass", None)
+    assert check["message"] == f"{ROLE} reads back as the tree of its scene. {SCOPE}"
+
+
+def test_a_host_with_no_supported_freecad_plans_no_document_and_cad_document_is_unknown_with_freecad_missing(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """Design-v8.7 §22, No FreeCAD: the locator finds none, so the build plans no document and sends nothing; the
+    role is neither missing nor in the receipt, the build is whole, and ``cad.document`` is ``unknown`` with
+    ``fcstd.freecad_missing``, which says why."""
+    project, version, _ = lamp
+    freecad = FakeFreeCAD(missing="FreeCAD can't be located: a host without FreeCAD")
+
+    done = built(project, version, freecad)
+
+    assert freecad.asked == []
+    assert not done.failed
+    assert ROLE not in missing(done)
+    assert ROLE not in done.planned
+    assert ROLE not in receipt_roles(done)
+    assert not (done.job.folder / "document").exists()
+    check = document_check(done)
+    assert (check["status"], check["reason"]) == ("unknown", "fcstd.freecad_missing")
+    assert check["message"] == (
+        "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: "
+        f"FreeCAD can't be located: a host without FreeCAD. {SCOPE}"
+    )
+    (gap,) = [finding for finding in done.findings if finding.code == "fcstd.freecad_missing"]
+    assert gap.severity.value == "warning"
 
 
 @pytest.mark.parametrize(
@@ -389,6 +438,26 @@ def test_a_document_whose_tree_differs_from_the_expected_one_fails_the_build_wit
     assert_failed_with_no_document(done, "build.document_mismatch")
 
 
+def test_a_stub_export_that_changes_one_label_fails_cad_document_with_tree_mismatch_naming_the_object(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """M4.21: the readback's ``head`` link is Labelled ``head moved``, so neither tree holds the other's object:
+    ``cad.document`` fails with ``fcstd.tree_mismatch`` naming both Labels, and the document isn't published."""
+    project, version, _ = lamp
+
+    def relabelled(output: dict[str, Any]) -> None:
+        head_link(output)["label"] = "head moved"
+
+    done = built(project, version, FakeFreeCAD(change=relabelled))
+
+    assert_failed_with_no_document(done, "build.document_mismatch")
+    check = document_check(done)
+    assert (check["status"], check["reason"]) == ("fail", "fcstd.tree_mismatch")
+    assert check["message"] == (
+        f"{ROLE} reads back as another tree than its scene's: head, head moved differ. {SCOPE}"
+    )
+
+
 def test_a_read_back_tree_within_the_tolerances_is_the_expected_one(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
@@ -522,6 +591,8 @@ def test_a_build_of_some_parts_sends_no_document(lamp: tuple[World, str, pygit2.
     assert isinstance(done, BuildDone)
     assert freecad.asked == []
     assert ROLE not in missing(done)
+    check = document_check(done)
+    assert (check["status"], check["reason"]) == ("unknown", "check.not_run")
 
 
 def test_a_part_titled_so_that_its_app_part_has_its_solids_label_is_a_label_collision_and_sends_no_request(
@@ -551,6 +622,9 @@ def test_a_part_titled_so_that_its_app_part_has_its_solids_label_is_a_label_coll
     assert ROLE in missing(done)
     assert ROLE not in receipt_roles(done)
     assert {row["state"] for row in done.rows} == {"built"}
+    check = document_check(done)
+    assert (check["status"], check["reason"]) == ("fail", "fcstd.label_collision")
+    assert check["message"] == f"{collision.message}. {SCOPE}"
 
 
 def test_a_part_whose_record_measures_no_solid_gives_no_document_request(

@@ -11,7 +11,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
+    "fcstd.freecad_missing": "no supported FreeCAD serves cad-app/document-export on this host, so the build plans no FreeCAD document and cad.document is unknown, which a release can waive",
     "fcstd.label_collision": "two objects of a build's FreeCAD document would share a Label, such as a part titled so that its App::Part has its solid's Label, which FreeCAD would change with a suffix, so no cad-app/document-export request is sent",
+    "fcstd.tree_mismatch": "a build's FreeCAD document reads back as another tree than its scene's, so cad.document fails, naming each object that differs, and the document isn't published",
     "freecad.addon_digest_mismatch": "a FreeCAD addon's commit archive doesn't hash to the sha256 its provider's lock pins, so nothing of it was extracted",
     "freecad.addon_extract_refused": "a FreeCAD addon's commit archive can't be extracted inside its staging folder",
     "freecad.addon_fetch_failed": "a FreeCAD addon's commit archive couldn't be fetched within its bounds",

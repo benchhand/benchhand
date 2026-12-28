@@ -34,6 +34,14 @@ and that isn't credited is an error, ``build.document_failed`` or ``build.docume
 tree isn't the expected one, naming what differs, and the build fails with no receipt (design-v8.7 §22, Refusal).
 A scene whose tree would give two objects one Label is ``fcstd.label_collision``, a warning naming both, and no
 request is sent (M4.20, C-46).
+
+The ``cad.document`` check (design-v8.7 §22, M4.21; :func:`document_result`) reads what came of the document:
+``pass`` for a credited one, ``fail`` with ``fcstd.tree_mismatch`` for a tree that isn't the expected one, naming
+each object that differs, ``fail`` with ``fcstd.label_collision``, and ``unknown`` with the code of any other
+finding that left the build with no document. A host where no supported FreeCAD serves the hook
+(:meth:`DocumentExport.unserved`) plans no document, and the check is ``unknown`` with ``fcstd.freecad_missing``.
+FreeCAD both writes and reads the file, so the check covers the document's structure, not its solids against the STEP
+files, and the document holds no TechDraw page: every message of the check says both.
 """
 
 from __future__ import annotations
@@ -44,6 +52,11 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
 from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportInput,
     CadAppDocumentExportOutput,
@@ -68,20 +81,28 @@ from benchhand_core.providers.findings import failure_finding
 from benchhand_core.record.finding import error, warning
 
 __all__ = [
+    "CAD_DOCUMENT",
     "DOCUMENT_FAILED",
     "DOCUMENT_MISMATCH",
     "DOCUMENT_OUT",
     "DOCUMENT_PROVIDER",
+    "FREECAD_MISSING",
     "LABEL_COLLISION",
+    "TREE_MISMATCH",
     "DocumentExport",
     "DocumentRequest",
+    "document_result",
     "expected_tree",
     "exported",
+    "freecad_missing",
 ]
 
 DOCUMENT_FAILED: Final = "build.document_failed"
 DOCUMENT_MISMATCH: Final = "build.document_mismatch"
 LABEL_COLLISION: Final = "fcstd.label_collision"
+FREECAD_MISSING: Final = "fcstd.freecad_missing"
+TREE_MISMATCH: Final = "fcstd.tree_mismatch"
+CAD_DOCUMENT: Final = "cad.document"
 DOCUMENT_OUT: Final = "document"
 DOCUMENT_PROVIDER: Final = "freecad"
 DOCUMENT_METHOD: Final = "cad-app/document-export"
@@ -91,10 +112,25 @@ _OUTPUT: Final = (
 )
 _SUBJECT: Final = "project"
 _MESSAGE_MAX: Final = 4000
+_SCOPE: Final = (
+    "FreeCAD both writes and reads the document, so its readback checks the document's structure, not its solids "
+    "against the STEP files, and the document holds no TechDraw page"
+)
+# The status and the reason ``cad.document`` takes from the finding that left a build with no document; any other
+# finding gives ``unknown`` with its own code.
+_VERDICTS: Final = {
+    LABEL_COLLISION: (CheckResultStatus.fail, LABEL_COLLISION),
+    DOCUMENT_MISMATCH: (CheckResultStatus.fail, TREE_MISMATCH),
+}
 
 
 class DocumentExport(Protocol):
     """The way a build job reaches the ``freecad`` provider's ``cad-app/document-export`` hook."""
+
+    def unserved(self) -> str | None:
+        """Why no supported FreeCAD serves ``cad-app/document-export`` on this host, or None when one does. The
+        build asks before any stage is sent, and plans no document when there is a reason."""
+        ...
 
     def export_document(
         self, out_dir: Path, scene: CadAppDocumentExportInput
@@ -215,3 +251,29 @@ def _failed(why: str) -> Finding:
 def _refused(why: str) -> Finding:
     message = f"the build has no FreeCAD document: {why}"
     return warning(DOCUMENT_REFUSED, DOCUMENT_PROVIDER, message[:_MESSAGE_MAX], subject=_SUBJECT)
+
+
+def freecad_missing(why: str) -> Finding:
+    """The warning of a build that plans no document because no supported FreeCAD serves the hook here: ``why``
+    says what the host found instead (design-v8.7 §22, No FreeCAD)."""
+    message = f"the build plans no FreeCAD document: no supported FreeCAD serves {DOCUMENT_METHOD} on this host: {why}"
+    return warning(FREECAD_MISSING, DOCUMENT_PROVIDER, message[:_MESSAGE_MAX], subject=_SUBJECT)
+
+
+def document_result(role: str | None, found: Finding | None) -> CheckResult:
+    """The ``cad.document`` result of a build: ``pass`` for the credited document at ``role`` when ``found`` is None,
+    else what the finding that left the build with no credited document gives (:data:`_VERDICTS`)."""
+    if found is None:
+        status, reason = CheckResultStatus.pass_, None
+        said = f"{role} reads back as the tree of its scene"
+    else:
+        status, reason = _VERDICTS.get(found.code, (CheckResultStatus.unknown, found.code))
+        said = found.message
+    return CheckResult(
+        milestone=CheckResultMilestone.build,
+        check=CAD_DOCUMENT,
+        subject=_SUBJECT,
+        status=status,
+        reason=reason,
+        message=f"{said}. {_SCOPE}"[:_MESSAGE_MAX],
+    )

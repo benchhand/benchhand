@@ -18,8 +18,8 @@ silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the
 to one pair per two scene occurrences, ``<a>+<b>`` by instance path (:func:`_interference_subjects`),
 ``fea.strength`` and ``fea.stiffness`` for each load case of a made part (two pairs per case, on ``<PN>/<case>``),
 and, when no made part declares a load case, each one a list names on :data:`PROJECT`, declared inapplicable with
-``fea.no_load_case``, as there is nothing to analyse, and ``cad.document`` and the release's own checks for every
-build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
+``fea.no_load_case``, as there is nothing to analyse, and the release's own checks for every
+build. ``cad.document`` is a core check, once per build on :data:`PROJECT` (design-v8.7 §22, M4.21). ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
 joints still expects each one. ``drawing.sheet`` is expanded per made part with a ``[drawing]`` table, on its part
 number (design-v8.7 §10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
@@ -56,6 +56,7 @@ from benchhand_core.kernel.scene import SceneRefusedError, build_scene
 
 __all__ = [
     "CORE",
+    "CAD_DOCUMENT",
     "DEFERRED",
     "FEA_NO_LOAD_CASE",
     "JOINT_FIXED",
@@ -82,6 +83,8 @@ __all__ = [
 # The subject of a check that runs once per build. A part number never looks like it, so the two can't collide.
 PROJECT = "project"
 OUTPUTS_PRESENT = "outputs_present"
+# The check of a build's FreeCAD document, once per build on PROJECT (design-v8.7 §22; M4.21).
+CAD_DOCUMENT = "cad.document"
 # The reason the registry declares ``joint_sweep`` inapplicable to a fixed joint: it has no travel to sweep (C-23).
 JOINT_FIXED = "joint.fixed"
 # The reason the registry declares ``fea.strength`` and ``fea.stiffness`` inapplicable to the project when a list
@@ -199,8 +202,19 @@ def _outputs_present(parts: Parts) -> list[ExpectedPair]:
     return [ExpectedPair(OUTPUTS_PRESENT, PROJECT, milestone=CheckResultMilestone.release)]
 
 
+def _cad_document(parts: Parts) -> list[ExpectedPair]:
+    """One pair per build on :data:`PROJECT`, whatever a list says (design-v8.7 §22, The check in the build): a build
+    with no document result, such as a build of some parts, reads ``check.not_run``."""
+    return [ExpectedPair(CAD_DOCUMENT, PROJECT)]
+
+
 # The core checks, each giving its applicable pairs for the version's parts.
-CORE: tuple[Callable[[Parts], list[ExpectedPair]], ...] = (_readback, _mass_target, _outputs_present)
+CORE: tuple[Callable[[Parts], list[ExpectedPair]], ...] = (
+    _readback,
+    _mass_target,
+    _outputs_present,
+    _cad_document,
+)
 
 
 # Whether the loaded record makes a deferred check applicable (design-v8.7 §2 Expected set).
@@ -362,7 +376,6 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("fea.stiffness", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("motion.hold", subjects=_hold_subjects),
     Deferred("assembly.tool_reach", subjects=_reach_subjects),
-    Deferred("cad.document", applies=_every_build),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),
     Deferred("requirements_met", _RELEASE, _every_build),
