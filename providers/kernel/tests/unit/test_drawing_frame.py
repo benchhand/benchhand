@@ -69,6 +69,36 @@ def _table(base: dict[str, Any], **changed: Any) -> ProjectPartDrawing:
     return ProjectPartDrawing.model_validate(base | changed)
 
 
+def test_two_axes_toward_features_that_aren_t_square_refuse_the_sheet_rather_than_turn_one() -> None:
+    """z off the bed, x toward a centre on +x and y toward one on the diagonal: the stated y isn't square to x, so
+    the sheet refuses rather than draw y as +y."""
+    frame = {
+        "origin": {"intersection": ["A", "B"]},
+        "z": {"normal_to": "A", "toward": "boss_top"},
+        "x": {"toward": "east"},
+        "y": {"toward": "north_east"},
+    }
+    centres = CENTRES | {"east": (10.0, 0.0, 0.0), "north_east": (10.0, 10.0, 0.0)}
+    with pytest.raises(DrawingRefused) as refusal:
+        resolve_frame(_table(BASE, coordinate_frame=frame), LMP_0001, centres)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        ("drawing.unsupported", "coordinate_frame x and y: the axes aren't square to each other")
+    ]
+
+
+def test_two_axes_toward_features_square_to_each_other_fix_the_frame() -> None:
+    frame = {
+        "origin": {"intersection": ["A", "B"]},
+        "z": {"normal_to": "A", "toward": "boss_top"},
+        "x": {"toward": "east"},
+        "y": {"toward": "north"},
+    }
+    centres = CENTRES | {"east": (10.0, 0.0, 3.0), "north": (0.0, 10.0, 5.0)}
+    assert resolve_frame(_table(BASE, coordinate_frame=frame), LMP_0001, centres) == Frame(
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+    )
+
+
 def test_the_base_plates_frame_stands_z_off_its_bed_and_x_toward_its_mount_slots() -> None:
     assert resolve_frame(_table(BASE), LMP_0001, CENTRES) == Frame(
         (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)

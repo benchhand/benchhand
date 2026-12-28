@@ -209,10 +209,14 @@ def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
 
 def section_plan(view_id: str, normal: Vector, principal: ViewPlan, up: Vector = UP) -> ViewPlan:
     """Where the section looks from: along the normal, with ``up`` (the frame's z axis) made square to the normal,
-    unless the plane is square to it, when it is drawn as the view from above or below the principal is. ``up`` and
-    ``right`` are unit and square to each other and to the normal, as ``drawing_view`` projects."""
+    unless the plane is square to it, when it is drawn as the view from above or below the principal is. A plane
+    square to the principal view itself is drawn with the principal's up, so it doesn't roll with how far the
+    principal leans off the normal. ``up`` and ``right`` are unit and square to each other and to the normal, as
+    ``drawing_view`` projects."""
     frame_up = up
-    if abs(dot(normal, frame_up)) > 1 - PARALLEL:
+    if abs(dot(normal, principal.direction)) > 1 - PARALLEL:
+        up = principal.up
+    elif abs(dot(normal, frame_up)) > 1 - PARALLEL:
         up = neg(principal.direction) if dot(normal, frame_up) > 0 else principal.direction
     up = _unit(_sub(up, _scaled(normal, dot(up, normal))))
     return ViewPlan(view_id, normal, up, _unit(cross(neg(normal), up)), "section")

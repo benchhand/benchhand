@@ -54,7 +54,7 @@ from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, Segment, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.plan import ViewPlan  # noqa: E402
 from benchhand_kernel.drawing.primitives import Line, Polygon, Tag, Text, line  # noqa: E402
-from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
+from benchhand_kernel.drawing.resolved import Frame, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.section import Cut, build_section, refuse_over_bounds  # noqa: E402
 from benchhand_kernel.drawing.sectionview import fill_primitives  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -460,6 +460,46 @@ def test_a_normal_axis_through_a_circular_pocket_s_floor_cuts_through_its_centre
     assert (cut.normal, cut.parent.id) == ((1.0, 0.0, 0.0), "front")
     drawn = build_section(part, _Record("section_a"), "A", cut, 1.0)
     assert sum(hatch.face_area(face) for face in drawn.faces) == pytest.approx(400.0 - 12.0 * 7.0, abs=1e-3)
+
+
+def _bored() -> bd.Shape:
+    """A 40 x 20 x 10 mm block about the origin with a ⌀6 bore through it along z at x = 5."""
+    return bd.Box(40, 20, 10) - bd.Pos(5, 0, 0) * bd.Cylinder(3, 10)
+
+
+BORE = {
+    "bore": {
+        "locator": {
+            "patches": [{"support_type": "cylinder", "point_mm": [8.0, 0.0, 0.0], "normal": [-1, 0, 0]}]
+        }
+    }
+}
+SIDE = ViewPlan("side", (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), "below")
+
+
+@pytest.mark.parametrize("lean", [0.0, 1e-5], ids=["exact", "leaning"])
+def test_a_section_normal_to_z_under_a_plan_principal_keeps_the_plan_s_y_up(lean: float) -> None:
+    """In a stated XYZ frame, a principal plan along z (exactly, or leaning 10⁻⁵ rad toward x, which the planner
+    still takes as a plan), a side view along +y, and a section normal to z through the bore's centre: the section is
+    seen as the plan is, +y up, rather than undefined (exact) or rolled to -x up (leaning)."""
+    part = _bored()
+    features = resolve.resolve_features(part, BORE, {"bore"})
+    plan = ViewPlan(
+        "plan",
+        (math.sin(lean), 0.0, math.cos(lean)),
+        (0.0, 1.0, 0.0),
+        (math.cos(lean), 0.0, -math.sin(lean)),
+        "principal",
+    )
+    frame = Frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    view = types.SimpleNamespace(
+        id="section_a", through=["bore"], normal_axis=types.SimpleNamespace(value="z")
+    )
+    cut = section.cutting_plane(view, features, {}, [plan, SIDE], frame)
+    assert (cut.origin, cut.normal, cut.parent.id) == ((5.0, 0.0, 0.0), (0.0, 0.0, 1.0), "side")
+    drawn = build_section(part, _Record("section_a"), "A", cut, 1.0)
+    assert drawn.view.plan.up == pytest.approx((0.0, 1.0, 0.0), abs=1e-9)
+    assert drawn.view.plan.right == pytest.approx((1.0, 0.0, 0.0), abs=1e-9)
 
 
 def test_a_section_naming_a_selector_it_doesnt_own_is_refused(brk_0001: Built, tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
+from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -314,6 +315,68 @@ def test_the_shade_cap_s_two_faces_are_one_shaft(shapes: dict[str, Any]) -> None
     )
 
 
+def _patch(
+    support: str, point: tuple[float, float, float], normal: tuple[float, float, float]
+) -> dict[str, Any]:
+    return {"support_type": support, "point_mm": list(point), "normal": list(normal)}
+
+
+def _unresolved(part: Any, *patches: dict[str, Any]) -> list[tuple[str, str]]:
+    with pytest.raises(DrawingRefused) as refusal:
+        resolve_features(part, {"bore": {"locator": {"patches": list(patches)}}}, {"bore"})
+    return [(f.code, f.message) for f in refusal.value.findings]
+
+
+def test_two_blind_bores_from_opposite_ends_on_one_axis_are_not_one_bore() -> None:
+    """A 20 mm block with a ⌀4 x 5 mm blind bore into each end: one axis and one radius, but 10 mm of the block's
+    web between them, where a section through the merged bore's centre would cut solid material."""
+    block = (
+        bd.Box(20, 20, 20) - bd.Pos(0, 0, 7.5) * bd.Cylinder(2, 5) - bd.Pos(0, 0, -7.5) * bd.Cylinder(2, 5)
+    )
+    walls = (
+        _patch("cylinder", (2.0, 0.0, 7.5), (-1.0, 0.0, 0.0)),
+        _patch("cylinder", (2.0, 0.0, -7.5), (-1.0, 0.0, 0.0)),
+    )
+    assert _unresolved(block, *walls) == [
+        (
+            "drawing.unsupported",
+            "feature bore: the part's material lies between its cylinder faces along the axis, so they are no one "
+            "bore or shaft",
+        )
+    ]
+
+
+def _pocketed_block() -> Any:
+    """A 40 x 20 x 10 mm block with a ⌀6 blind bore at x = -10 and a 6 mm square pocket at x = +10, both 5 mm deep
+    from the top: the bore's floor and the pocket's lie in one plane, z = 0."""
+    return bd.Box(40, 20, 10) - bd.Pos(-10, 0, 2.5) * bd.Cylinder(3, 5) - bd.Pos(10, 0, 2.5) * bd.Box(6, 6, 5)
+
+
+BORE_WALL = _patch("cylinder", (-7.0, 0.0, 2.5), (-1.0, 0.0, 0.0))
+
+
+def test_a_plane_face_at_a_bore_s_end_height_that_doesn_t_cap_it_is_not_its_floor() -> None:
+    """The pocket's floor is square to the bore's axis at its end, 20 mm off it: no floor of the bore."""
+    remote = _patch("plane", (10.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    assert _unresolved(_pocketed_block(), BORE_WALL, remote) == [
+        (
+            "drawing.unsupported",
+            "feature bore: a plane face at the end of its axis shares no edge with its cylinder, so it caps no bore "
+            "of the feature",
+        )
+    ]
+
+
+def test_the_floor_that_caps_a_blind_bore_is_its_floor() -> None:
+    floor = _patch("plane", (-10.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    bore = resolve_features(
+        _pocketed_block(), {"bore": {"locator": {"patches": [BORE_WALL, floor]}}}, {"bore"}
+    )
+    assert bore["bore"] == AxisFeature(
+        "bore", (-10.0, 0.0, 0.0), (0.0, 0.0, 1.0), 3.0, ((-10.0, 0.0, 0.0), (-10.0, 0.0, 5.0))
+    )
+
+
 def test_cylinder_faces_of_two_bores_are_not_one_axis(shapes: dict[str, Any]) -> None:
     """LMP-0001's mount counterbores: four faces, two at each slot's end, on four axes."""
     with pytest.raises(DrawingRefused) as refusal:
@@ -353,11 +416,35 @@ BASE_PLATE: dict[str, Any] = {
 or clocking datum yet, and the one dimension of the seat's size it places on these views."""
 
 
+def _slot_corners(part: Any) -> list[tuple[float, float]]:
+    """The model x and y of each vertex of the faces the mount slots' witnesses lie on."""
+    points = [
+        bd.Vector(*patch["point_mm"]) for patch in _entry("LMP-0001")["mount_slots"]["locator"]["patches"]
+    ]
+    held = [face for face in part.faces() if any(face.distance_to(point) < 1e-5 for point in points)]
+    return sorted({(v.X, v.Y) for face in held for v in face.vertices()})
+
+
+def _farthest(view: Any, corners: list[tuple[float, float]], sense: float) -> float:
+    """How far the farthest corner lies from the view's drawn visible edges, placed from the seat's drawn circle at
+    ``sense`` times its model x across the sheet. The slots are symmetric about the model's y = 0, so either sign of
+    y is taken; ``sense`` alone is what mirrors the view."""
+    ((seat, _),) = [circle for circle in view.circles if abs(circle[1] - 3.885) < 1e-3]
+
+    def nearest(point: Point) -> float:
+        return min(distance_to_segment(point, segment) for segment in view.visible)
+
+    return max(
+        min(nearest(Point(seat.x + sense * x, seat.y + side * y)) for side in (1.0, -1.0)) for x, y in corners
+    )
+
+
 def test_the_base_plate_s_plan_is_seen_down_its_frame_s_z_with_the_mount_slots_on_the_right(
     shapes: dict[str, Any],
 ) -> None:
     """The frame's x points toward the slots, at -x of the model, so the plan draws them right of the seat and the
-    view opposite it, from below, draws them left of it."""
+    view opposite it, from below, draws them left of it: every corner of the slots lies on an edge the view draws
+    there, and the mirrored drawing would miss them by over 10 mm."""
     sheet = _compose(shapes, "LMP-0001", BASE_PLATE)
     assert check_sheet(sheet) == []
     plan, underside = sheet.views["plan"], sheet.views["underside"]
@@ -367,10 +454,9 @@ def test_the_base_plate_s_plan_is_seen_down_its_frame_s_z_with_the_mount_slots_o
         (-1.0, 0.0, 0.0),
     )
     assert underside.plan.beside == "rear" and underside.box.x0 > plan.box.x1
-    (slots,) = resolve_centres(shapes["LMP-0001"], _entry("LMP-0001"), {"mount_slots"}).values()
-    seat = (0.0, 0.0, 0.0)
-    assert plan.to_sheet(slots).x > plan.to_sheet(seat).x
-    assert underside.to_sheet(slots).x < underside.to_sheet(seat).x
+    slots = _slot_corners(shapes["LMP-0001"])
+    assert _farthest(plan, slots, -1.0) < 0.01 < 10 < _farthest(plan, slots, 1.0)
+    assert _farthest(underside, slots, 1.0) < 0.01 < 10 < _farthest(underside, slots, -1.0)
     (section,) = sheet.sections
     assert (section.parent, section.view.plan.direction, section.view.plan.up) == (
         "plan",
@@ -429,11 +515,15 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
     gives, interface sizes no fit states, axis and clocking datums, profiles and a note's reference (Known gaps of
     docs/phases/m4-15b-lamp-sheets.md)."""
     left: dict[str, list[str]] = {}
+    sizes: dict[str, int] = {}
     for pn in ("LMP-0001", "LMP-0004"):
         with pytest.raises(DrawingRefused) as refusal:
             _compose(shapes, pn, REFERENCE_BLOCKS[pn])
         assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
+        general = [f.message for f in refusal.value.findings if "size general" in f.message]
+        sizes[pn] = len(general)
         left[pn] = [f.message for f in refusal.value.findings if "size general" not in f.message]
+    assert sizes == {"LMP-0001": 15, "LMP-0004": 22}, "the general sizes Known gaps lists"
     assert left == {
         "LMP-0001": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "

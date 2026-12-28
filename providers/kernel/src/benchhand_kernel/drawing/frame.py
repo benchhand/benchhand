@@ -10,7 +10,8 @@ intersection of a plane with an axis, or of three planes. Each stated axis is fi
 
 - its line, by ``normal_to`` a plane (the plane's outward normal) or ``parallel_to`` an axis feature;
 - its direction alone, by ``toward`` a feature: from the origin toward the feature's centre, made square to the
-  axes whose line is fixed.
+  axes whose line is fixed, and no other: two such axes must then come out square to each other, so none is
+  turned to fit the other.
 
 ``toward`` a feature's centre, or ``toward_axis`` the nearest point of an axis, gives a line its sense. Without
 either, ``normal_to`` keeps the plane's outward normal. Two or three axes are stated, square to one another, and
@@ -238,8 +239,10 @@ def resolve_frame(
         else:
             found[name] = _sensed(name, direction, line, toward)
     _square(found)
+    fixed = list(found.values())
     for name, toward in alone:
-        found[name] = _square_to(name, toward, list(found.values()))
+        found[name] = _square_to(name, toward, fixed)
+    _square(found)
     x, y, z = _completed(found)
     return Frame(origin, x, y, z)
 

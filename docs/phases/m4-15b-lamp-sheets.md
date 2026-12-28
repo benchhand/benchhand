@@ -24,7 +24,7 @@ protocol version changes.
   - The origin is where a plane meets an axis, or where three planes meet.
   - An axis's line is fixed `normal_to` a plane, with the plane's outward normal, or `parallel_to` an axis feature.
     An axis with only `toward` points from the origin toward the feature's centre, made square to the axes whose
-    line is fixed.
+    line is fixed and to no other: two such axes must come out square to each other, so neither is turned to fit.
   - `toward` a feature's centre, or `toward_axis` the nearest point of an axis, gives a line its sense.
   - Two or three axes are stated, square to one another, and the third completes a right-handed frame.
 
@@ -43,11 +43,15 @@ protocol version changes.
   - An `along_axis` without `toward`, an `opposite` that names no earlier view, a `toward` without `along_axis`,
     and more than one of `normal_to`, `along_axis` and `opposite` on one view are refused.
 - **Sections in the frame** (`section.py`). A section through a single axis holds the frame's x axis, its up is the
-  frame's z, and `normal_axis` names the frame's axes. In the model's frame these are the model's, as before.
+  frame's z, and `normal_axis` names the frame's axes. A section square to the principal view, such as one normal
+  to z under a plan, keeps the principal's up, however little the principal leans off it. In the model's frame
+  these are the model's, as before.
 - **Axis features of several faces** (`resolve.py`). An axis feature holds several cylinder faces when they share
-  one axis line and one radius, within 1e-6 mm, as LMP-0004's seat and cap do. It holds plane faces when each is a
-  floor square to its axis at one of its ends, as LMP-0004's insert hole's floor is. Cylinder faces of several
-  axes or radii, and a plane that isn't such a floor, are `drawing.unsupported`.
+  one axis line and one radius, within 1e-6 mm, as LMP-0004's seat and cap do, and no material lies across a gap
+  between them along the axis: a groove may split the cylinder, as it splits the cap, but the web between two bores
+  drilled from opposite ends may not. It holds plane faces when each is a floor square to its axis at one of its
+  ends and shares an edge with its cylinder, as LMP-0004's insert hole's floor does. Cylinder faces of several axes
+  or radii or with material between them, and a plane that isn't such a floor, are `drawing.unsupported`.
 - **Centres.** A feature that the frame or a view is only `toward` is taken as the centre of the box round the
   faces its witnesses lie on, whatever they are (`resolve_centres`). So LMP-0001's mount slots fix its x axis.
 - **Fixture.** `providers/kernel/tests/fixtures/lamp-fdm-cq/` gains LMP-0001's STEP and both parts'
@@ -62,11 +66,13 @@ process by kernel-build123d on the committed STEPs and checked as `draw_sheet` c
 | Item | Test |
 |---|---|
 | `coordinate_frame` is no longer refused for LMP-0001 or LMP-0004 | U `test_the_base_plates_frame_stands_z_off_its_bed_and_x_toward_its_mount_slots`, `test_the_head_s_frame_keeps_the_seating_face_s_normal_and_points_z_to_the_cap_top`; K `test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks` |
-| A frame the table doesn't fix is refused, naming the field | U `test_a_frame_the_table_doesnt_fix_refuses_the_sheet` (10 cases), `test_a_left_handed_frame_refuses_the_sheet` |
+| A frame the table doesn't fix is refused, naming the field | U `test_a_frame_the_table_doesnt_fix_refuses_the_sheet` (10 cases), `test_a_left_handed_frame_refuses_the_sheet`, `test_two_axes_toward_features_that_aren_t_square_refuse_the_sheet_rather_than_turn_one` |
 | Views `along_axis` with `toward`, and `opposite`, draw on the real parts | K `test_the_base_plate_s_plan_is_seen_down_its_frame_s_z_with_the_mount_slots_on_the_right`, `test_the_head_is_seen_along_its_cap_from_the_cap_top_and_along_its_seat_from_the_knuckle`; U `test_a_principal_view_along_the_frame_s_z_has_its_y_up_and_the_view_opposite_it_is_mirrored_on_the_right`, `test_a_view_along_an_axis_is_seen_from_the_side_it_is_toward` |
 | A view whose direction isn't fixed is refused | U `test_a_view_whose_direction_the_table_doesnt_fix_refuses_the_sheet` (5 cases), `test_a_view_that_names_more_than_one_direction_is_refused_before_anything_is_drawn` (2 cases) |
 | Without a frame the views are planned as before | U `test_a_view_in_the_model_s_frame_is_planned_as_before`; the bracket's K cases in `test_drawing.py`, `test_drawing_section.py` and `test_drawing_detail.py` |
-| The resolver places seat, cap and insert_hole on LMP-0004 | K `test_a_bore_split_into_two_cylinder_faces_is_one_axis`, `test_the_shade_cap_s_two_faces_are_one_shaft`, `test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end`, `test_cylinder_faces_of_two_bores_are_not_one_axis` |
+| The resolver places seat, cap and insert_hole on LMP-0004 | K `test_a_bore_split_into_two_cylinder_faces_is_one_axis`, `test_the_shade_cap_s_two_faces_are_one_shaft`, `test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end`, `test_cylinder_faces_of_two_bores_are_not_one_axis`, `test_the_floor_that_caps_a_blind_bore_is_its_floor` |
+| Faces that share an axis but form no one feature are refused | K `test_two_blind_bores_from_opposite_ends_on_one_axis_are_not_one_bore`, `test_a_plane_face_at_a_bore_s_end_height_that_doesn_t_cap_it_is_not_its_floor` |
+| A section normal to the principal keeps its up | K `test_a_section_normal_to_z_under_a_plan_principal_keeps_the_plan_s_y_up` (exact, leaning) in `test_drawing_section.py` |
 | Both reference sheets draw with no `drawing.unsupported`; `lamp-fdm-sheets` passes from installed wheels | **not done** (Known gaps) |
 
 The asymmetric check: LMP-0001's frame x points toward its mount slots, at -x of the model. The plan draws them
