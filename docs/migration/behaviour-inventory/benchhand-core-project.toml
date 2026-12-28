@@ -44,6 +44,6 @@ reason = "record.write_exploration killed at its pause points in a real process 
 
 [[module]]
 path = "packages/benchhand-core/tests/project/test_gc.py"
-disposition = "keep"
+disposition = "port"
 bead = "M5.2"
-reason = "benchhand gc's collection of <C>/large/ and <C>/pins/ (bhn-dvcjf.2, C-07): a live-job pin from another worktree keeps an old file, a gone owner's pin is removed, a young or second-linked file is kept, an unreadable root deletes nothing, a second open keeps a live job's directory, recovered slots and a pending release survive every sweep, and the ported KT/storage/test_collect.py:181,215,435 cases"
+reason = "new v8 test module, which reaches the record bundle manifest through kernel/test_attach.py and release/test_release_compose.py: benchhand gc's collection of <C>/large/ and <C>/pins/ (bhn-dvcjf.2, C-07): a live-job pin from another worktree keeps an old file, a gone owner's pin is removed, a young or second-linked file is kept, an unreadable root deletes nothing, a second open keeps a live job's directory, recovered slots and a pending release survive every sweep, and the ported KT/storage/test_collect.py:181,215,435 cases"
