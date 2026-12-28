@@ -37,7 +37,11 @@ from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import HostKernel, KernelAssembly
+from benchhand_core.kernel.attach import ATTACHED, FAILED, build_ref
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
+from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import ProviderFailure, calls
@@ -48,7 +52,10 @@ from benchhand_core.providers.diagnostics import host_failure
 from freecad.test_freecad_document_joints import moved_parent, turned
 from project.save_support import World, saved, world
 
+from kernel.test_attach import _attached, _log, _project_refs, _whole
 from kernel.test_build_job import LAMP_PARTS, FakeKernel, step_of
+from kernel.test_build_lock import LAUNCHED, Launching, launched
+from kernel.test_build_reuse import Accessor
 
 RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 ROLE = "cad/lamp-fdm.FCStd"
@@ -855,3 +862,58 @@ def test_the_document_export_is_sent_to_the_freecad_provider_as_the_dumped_scene
 
     assert outcome is reply
     assert sent == [("freecad", tmp_path, SCENE, "cad-app/document-export")]
+
+
+def measured(pn: str, record: dict[str, Any]) -> None:
+    """A ``Launching`` record with the measures of its one solid, at ``BOX`` and the identity, as a kernel of
+    protocol 2.11.0 writes: what the FreeCAD document's expected tree is made from."""
+    record["metrics"]["per_solid"] = [{"bounds_mm": BOX, "pose": IDENTITY}]
+
+
+def whole_build(
+    project: World,
+    version: str,
+    freecad: FakeFreeCAD | None = None,
+    tamper: Callable[[str, dict[str, Any]], None] | None = None,
+) -> BuildDone:
+    """A build of the lamp with its process plugin and a launch record that holds the ``freecad`` provider, so every
+    planned output is present when ``freecad`` credits the document (M4.3's whole build). ``tamper`` changes each
+    record after its measures are added."""
+
+    def records(pn: str, record: dict[str, Any]) -> None:
+        measured(pn, record)
+        if tamper is not None:
+            tamper(pn, record)
+
+    kernel = Launching(
+        tamper=records, environments={**LAUNCHED, "freecad": launched("f" * 64)}, dispatched=["freecad"]
+    )
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(version, new_ulid(), document=freecad or FakeFreeCAD(), processes=processes)
+    done = build_version(project.open(), kernel, call, Accessor())
+    assert isinstance(done, BuildDone), done
+    return done
+
+
+def test_a_document_removed_after_the_receipt_and_before_attach_is_never_attached_and_a_retry_attaches(
+    tmp_path: Path,
+) -> None:
+    """M4.21, as M4.3 reads its PDF case: the FCStd removed after the build's receipt and before its attach. The job
+    directory no longer holds what the receipt lists, so attach records the build under ``build-failed/`` with
+    ``build.evidence_missing``, and ``builds/<V>`` stays absent; a retry attaches the document with its digest."""
+    project = world(tmp_path, subfolder="lamp-fdm", lamp=True)
+    version = saved(project.save("the lamp"))
+    done = whole_build(project, version.version)
+    assert document_check(done)["status"] == "pass"
+    (done.job.folder / ROLE).unlink()
+
+    failed = _attached(project, done)
+
+    assert failed.outcome == FAILED
+    assert "build.evidence_missing" in {each.code for each in _log(project, failed.commit).findings}
+    refs = _project_refs(project)
+    assert failed.ref in refs
+    assert build_ref(project.open().project_id, version.version_commit) not in refs
+    retried = _attached(project, whole_build(project, version.version))
+    assert retried.outcome == ATTACHED
+    assert _whole(project, version.version_commit).outputs[ROLE] == sha256(DOCUMENT)

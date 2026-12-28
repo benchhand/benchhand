@@ -39,6 +39,7 @@ from benchhand_core.providers.manifests import MANIFEST_FILE
 from job_support import wait_until
 
 from ..host_support import call_lease
+from ..provider_discovery.support import AbsentFreeCAD
 from ..wheel_support import FakeUv
 from .support import (
     BUILT_PROVIDER,
@@ -512,3 +513,121 @@ def test_system_provider_whose_command_is_not_on_path_gives_spawn_failed_naming_
     assert outcome.failure is not None
     assert codes(outcome.failure) == ("provider-spawn-failed", "infra.provider.spawn_failed")
     assert outcome.failure.message.startswith("can't start the provider 'kindly-no-such-program': ")
+
+
+# ---- whether a supported FreeCAD serves cad-app/document-export (design-v8.7 §22, No FreeCAD; M4.21) -------------
+
+
+class SelectedFreeCAD:
+    """A test locator that selects ``freecadcmd`` at ``status``, as the lookup reports a FreeCAD it found, and counts
+    the lookups."""
+
+    def __init__(self, status: str | None, version: str | None = "1.1.4") -> None:
+        self.status = status
+        self.version = version
+        self.finds = 0
+
+    def find(self) -> FreeCADInterpreter | FreeCADNotFound:
+        self.finds += 1
+        return FreeCADInterpreter(
+            Path("/opt/freecad/bin/freecadcmd"), status=self.status, version=self.version
+        )
+
+
+def document_host(
+    tmp_path: Path, freecad: Any, *, hook: str = "document-export", kind: str = "freecad"
+) -> ProviderHost:
+    """A host over one listed provider named ``freecad`` of environment kind ``kind`` that declares the ``cad-app``
+    hook ``hook``, and the locator ``freecad``."""
+    user, project = tmp_path / "user", tmp_path / "project"
+    (user / "freecad").mkdir(parents=True)
+    project.mkdir()
+    lines = [
+        'name = "freecad"',
+        'version = "1.0.0"',
+        'kinds = ["cad-app"]',
+        'command = ["/nonexistent/freecadcmd"]',
+    ]
+    lines += [
+        "",
+        "[protocol]",
+        "min = 1",
+        "max = 1",
+        "",
+        "[[hooks]]",
+        'kind = "cad-app"',
+        f'id = "{hook}"',
+        "",
+    ]
+    lines += ["[environment]", f'kind = "{kind}"', ""]
+    lines += ["[needs]", "freecad = true", "chromium = false", "network = false", ""]
+    (user / "freecad" / MANIFEST_FILE).write_text("\n".join(lines))
+    (user / "benchhand.toml").write_text('[providers]\nmanifests = ["freecad/benchhand-provider.toml"]\n')
+    paths = ConfigPaths(
+        user_file=user / "benchhand.toml", project_file=project / "benchhand.toml", home=tmp_path
+    )
+    (tmp_path / "builtin").mkdir()
+    return ProviderHost(
+        load_config(paths),
+        project_root=project,
+        builtin_root=tmp_path / "builtin",
+        roots=[],
+        freecad=freecad,
+        input_roots=InputRoots(project=project, user_config=user, package=(tmp_path / "builtin",)),
+    )
+
+
+def unserved(host: ProviderHost) -> str | None:
+    try:
+        return host.freecad_unserved("freecad", "cad-app", "document-export")
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("status", ["supported", "deprecated"])
+def test_a_listed_freecad_serves_the_document_export_and_nothing_starts(tmp_path: Path, status: str) -> None:
+    locator = SelectedFreeCAD(status)
+
+    assert unserved(document_host(tmp_path, locator)) is None
+    assert locator.finds == 1
+
+
+def test_no_freecad_the_locator_finds_is_why_the_hook_is_unserved(tmp_path: Path) -> None:
+    found = unserved(document_host(tmp_path, AbsentFreeCAD()))
+
+    assert found == "FreeCAD can't be located: a test machine without FreeCAD"
+
+
+@pytest.mark.parametrize(
+    ("status", "version", "why"),
+    [
+        ("unlisted", "0.21.2", "the FreeCAD found, 0.21.2, is unlisted, not a supported one"),
+        (None, None, "the FreeCAD found, of an unknown version, is unlisted, not a supported one"),
+    ],
+    ids=["unlisted", "no status"],
+)
+def test_a_freecad_that_isnt_listed_doesnt_serve_the_hook(
+    tmp_path: Path, status: str | None, version: str | None, why: str
+) -> None:
+    assert unserved(document_host(tmp_path, SelectedFreeCAD(status, version))) == why
+
+
+def test_a_freecad_provider_that_doesnt_declare_the_hook_or_run_under_freecad_doesnt_serve_it(
+    tmp_path: Path,
+) -> None:
+    locator = SelectedFreeCAD("supported")
+
+    undeclared = unserved(document_host(tmp_path / "hook", locator, hook="unfold"))
+    system = unserved(document_host(tmp_path / "kind", locator, kind="system"))
+
+    assert undeclared == "the provider freecad doesn't declare the hook cad-app/document-export"
+    assert system == "the provider freecad doesn't run under FreeCAD"
+    assert locator.finds == 0
+
+
+def test_a_host_with_no_freecad_provider_says_so(tmp_path: Path) -> None:
+    host = kind_host(tmp_path, "system", ["/nonexistent/kindly"], freecad=SelectedFreeCAD("supported"))
+
+    found = unserved(host)
+
+    assert found == "no runnable provider is named freecad"
