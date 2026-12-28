@@ -37,7 +37,7 @@ import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing import checks, detail, detail_checks, detail_draw  # noqa: E402
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
-from benchhand_kernel.drawing.compose import compose  # noqa: E402
+from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
@@ -68,7 +68,7 @@ def _compose(built: Built, table: dict[str, Any]) -> Sheet:
         ProjectPartDrawing.model_validate(table),
         ProjectProductDrawing.model_validate(DEFAULTS),
     )
-    return compose(shape, entry, record, defaults, TITLE)
+    return compose(shape, entry, Asked(record, defaults), TITLE)
 
 
 @pytest.fixture(scope="module")

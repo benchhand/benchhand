@@ -32,6 +32,8 @@ Relationships in diagram 2:
 |---|---|---|---|
 | KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
+| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
 | KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..5000 |
@@ -49,11 +51,6 @@ Relationships in diagram 2:
 | KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
 | KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..10000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
-| KernelDrawSheetInput | composition via `step` | KernelFileRef | 1 |
-| KernelDrawSheetInput | composition via `features` | KernelFileRef | 1 |
-| KernelDrawSheetInput | association via `drawing` | ProjectPartDrawing (project/drawing) | 1 |
-| KernelDrawSheetInput | association via `defaults` | ProjectProductDrawing (project/drawing) | 1 |
-| KernelDrawSheetInput | composition via `title_block` | KernelSheetTitle | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelDrawSheetInput | — |
 | KernelMountDistanceInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelMountDistanceInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
@@ -496,20 +493,25 @@ Relationships in diagram 26:
 | KernelExportInput.parts | association via `rotation` | ProjectRotation (project/shared) | 0..1 |
 | KernelExportInput | composition via `parts` | KernelExportInput.parts | 1..5000 |
 | KernelExportInput | composition via `outputs` | KernelExportInput.outputs | 1..10000 |
-| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..128 |
-| SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
+| KernelDrawSheetInput | composition via `step` | KernelFileRef | 1 |
+| KernelDrawSheetInput | composition via `features` | KernelFileRef | 1 |
+| KernelDrawSheetInput | association via `drawing` | ProjectPartDrawing (project/drawing) | 1 |
+| KernelDrawSheetInput | association via `defaults` | ProjectProductDrawing (project/drawing) | 1 |
+| KernelDrawSheetInput | composition via `title_block` | KernelSheetTitle | 1 |
+| KernelDrawSheetInput | composition via `fits` | KernelSheetFit | 0..1000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelDrawSheetInput | — |
 
-### 27. `SolverDensityInput`
+### 27. `SolverMeshOutput`
 
-![Diagram 27 of provider/protocol, SolverDensityInput: the table below lists its relationships](protocol/solverdensityinput.svg)
+![Diagram 27 of provider/protocol, SolverMeshOutput: the table below lists its relationships](protocol/solvermeshoutput.svg)
 
 Relationships in diagram 27:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | SolverDensityCase | composition via `loads` | SolverDensityLoad | 1..64 |
-| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
-| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
+| SolverMeshOutput | composition via `groups` | SolverGroupCount | 1..128 |
+| SolverMeshOutput | composition via `quality` | SolverMeshQuality | 0..1 |
 | SolverDensityInput | composition via `material` | SolverElasticMaterial | 1 |
 | SolverDensityInput | composition via `cases` | SolverDensityCase | 1..16 |
 | SolverSolveInput | composition via `material` | SolverElasticMaterial | 1 |
@@ -518,9 +520,9 @@ Relationships in diagram 27:
 | SolverSolveOutput | composition via `bands` | SolverZoneBand | 0..128 |
 | SolverRenderInput | composition via `solve` | SolverSolveInput | 1 |
 
-### 28. `KernelPartDiagnostics`
+### 28. `KernelSweepFit`
 
-![Diagram 28 of provider/protocol, KernelPartDiagnostics: the table below lists its relationships](protocol/kernelpartdiagnostics.svg)
+![Diagram 28 of provider/protocol, KernelSweepFit: the table below lists its relationships](protocol/kernelsweepfit.svg)
 
 Relationships in diagram 28:
 
@@ -530,29 +532,28 @@ Relationships in diagram 28:
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
-| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
+| KernelSweepFit | composition via `a_region` | KernelSweepFit.a_region | 0..1 |
+| KernelSweepFit | composition via `b_region` | KernelSweepFit.b_region | 0..1 |
 | KernelReachRun | composition via `envelope_mm` | KernelReachRun.envelope_mm | 1 |
 | KernelReachWalk | composition via `envelope_mm` | KernelReachWalk.envelope_mm | 1 |
 | KernelReachWalk | composition via `intervals` | KernelReachInterval | 0..256 |
-| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
 
-### 29. `SolverGroupMap`
+### 29. `SolverMeshInput`
 
-![Diagram 29 of provider/protocol, SolverGroupMap: the table below lists its relationships](protocol/solvergroupmap.svg)
+![Diagram 29 of provider/protocol, SolverMeshInput: the table below lists its relationships](protocol/solvermeshinput.svg)
 
 Relationships in diagram 29:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| SolverMeshInput | composition via `groups` | SolverGroupRequest | 1..128 |
 | SolverGroupMap | composition via `groups` | SolverGroup | 1..128 |
 | DynamicsHoldOutput | composition via `drift` | DynamicsDrift | 1..64 |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 30. `KernelSweepRun`
+### 30. `KernelBuildPartResult`
 
-![Diagram 30 of provider/protocol, KernelSweepRun: the table below lists its relationships](protocol/kernelsweeprun.svg)
+![Diagram 30 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/kernelbuildpartresult.svg)
 
 Relationships in diagram 30:
 
@@ -651,6 +652,27 @@ What a `kernel/inspect` request carries in `input`: one operation. Each takes th
 |---|---|---|---|
 | `operation` | `discriminator` | yes |  |
 
+### `KernelMassPropsInput`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const mass_props` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+| `densities` | `object[0..5000]` | no | Each part's density from its record's material; a part without one gets no mass |
+| `inertia` | `boolean` | no | When true, each part with a density also gets its inertia tensor, `inertia_g_mm2`, for a dynamics scene (provider protocol 2.18.0). Absent or false, no part gets one |
+
+### `KernelMassPropsInput.densities`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `gPerCm3` | `number` | yes |  |
+
 ### `KernelInspectPartsInput`
 
 In diagram 2.
@@ -728,36 +750,6 @@ One part's two geometries, as the host resolved them: a in version a, b in versi
 | `pn` | `KernelPartNumber` | yes |  |
 | `a` | `PartGeometry` | no |  |
 | `b` | `PartGeometry` | no |  |
-
-### `KernelDrawSheetInput`
-
-In diagram 2.
-
-The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const draw_sheet` | yes |  |
-| `pn` | `KernelPartNumber` | yes |  |
-| `step` | `KernelFileRef` | yes | The part's STEP file, with its sha256 |
-| `features` | `KernelFileRef` | yes | A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256 |
-| `drawing` | `ProjectPartDrawing` | yes | The part's [drawing] table |
-| `defaults` | `ProjectProductDrawing` | yes | benchhand.toml's [drawing] defaults |
-| `title_block` | `KernelSheetTitle` | yes |  |
-
-### `KernelSheetTitle`
-
-In diagram 2.
-
-The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `title` | `KernelLabel` | yes |  |
-| `material` | `KernelLabel` | yes | The material's name |
-| `finish` | `KernelLabel` | no | The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder |
-| `revision` | `string` | yes | The version name, \<prefix>\<semver> |
-| `date` | `string` | yes | The version commit's committer date in UTC |
 
 ### `KernelMountDistanceInput`
 
@@ -2745,9 +2737,56 @@ In diagram 26.
 | `format` | `KernelExportFormat = stl\|3mf` | yes |  |
 | `path` | `KernelAbsPath` | yes |  |
 
-### `SolverMeshQuality`
+### `KernelDrawSheetInput`
 
 In diagram 26.
+
+The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const draw_sheet` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `step` | `KernelFileRef` | yes | The part's STEP file, with its sha256 |
+| `features` | `KernelFileRef` | yes | A features.json (store/features FeaturesDocument) that holds the part's entry, with its sha256 |
+| `drawing` | `ProjectPartDrawing` | yes | The part's [drawing] table |
+| `defaults` | `ProjectProductDrawing` | yes | benchhand.toml's [drawing] defaults |
+| `title_block` | `KernelSheetTitle` | yes |  |
+| `fits` | `KernelSheetFit[0..1000]` | no | The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one |
+
+### `KernelSheetTitle`
+
+In diagram 26.
+
+The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `title` | `KernelLabel` | yes |  |
+| `material` | `KernelLabel` | yes | The material's name |
+| `finish` | `KernelLabel` | no | The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder |
+| `revision` | `string` | yes | The version name, \<prefix>\<semver> |
+| `date` | `string` | yes | The version commit's committer date in UTC |
+
+### `KernelSheetFit`
+
+In diagram 26.
+
+One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `feature` | `semantic_id` | yes |  |
+| `interface` | `string` | yes | The fit interface, IF and three digits |
+| `class` | `string` | no | The ISO 286 tolerance class of this side, one the core's ISO 286 data covers: H on the hole's side, or c, d, f, g, h, js, k, m, n, p or s on the shaft's, of a grade from 6 to 11 |
+| `size_mm` | `number` | no | The size the fit applies to, in millimetres: the stated limits' size, or the nominal size a designation such as 6 H7/g6 names with its class. The sheet draws the fit only after a size it measures as this one, to the digits it draws |
+| `lower_mm` | `number` | no |  |
+| `upper_mm` | `number` | no |  |
+| `unconfirmed` | `boolean` | no | True when the limits' source isn't known: the sheet draws "unconfirmed" beside them |
+
+### `SolverMeshQuality`
+
+In diagram 27.
 
 The shape quality of a mesh's volume elements, by the mean ratio of each element's four corner nodes: 12 (3 V)^(2/3) over the sum of the squares of its six edges. It is 1 for a regular tetrahedron and falls toward 0 as the element flattens.
 
@@ -2758,7 +2797,7 @@ The shape quality of a mesh's volume elements, by the mean ratio of each element
 
 ### `SolverMeshOutput`
 
-In diagram 26.
+In diagram 27.
 
 What a `solver/mesh` result carries in `output`. The counts let the core refuse a group that holds no node, as `fea.load_unapplied`, before it reads the group map.
 
@@ -2773,7 +2812,7 @@ What a `solver/mesh` result carries in `output`. The counts let the core refuse 
 
 ### `SolverGroupCount`
 
-In diagram 26.
+In diagram 27.
 
 How many nodes and volume elements one group holds
 
@@ -2916,7 +2955,7 @@ What a `solver/render` request carries in `input`: the solve to draw, the core's
 
 ### `KernelSweepFit`
 
-In diagram 27.
+In diagram 28.
 
 A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
 
@@ -2931,7 +2970,7 @@ A `fit` or `contact` interface between the occurrences `a` and `b`. Where its re
 
 ### `KernelSweepFit.a_region`
 
-In diagram 27.
+In diagram 28.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2940,7 +2979,7 @@ In diagram 27.
 
 ### `KernelSweepFit.b_region`
 
-In diagram 27.
+In diagram 28.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2993,27 +3032,6 @@ In diagram 28.
 | `origin` | `number[3]` | yes |  |
 | `normal` | `number[3]` | yes |  |
 
-### `KernelMassPropsInput`
-
-In diagram 28.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const mass_props` | yes |  |
-| `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
-| `densities` | `object[0..5000]` | no | Each part's density from its record's material; a part without one gets no mass |
-| `inertia` | `boolean` | no | When true, each part with a density also gets its inertia tensor, `inertia_g_mm2`, for a dynamics scene (provider protocol 2.18.0). Absent or false, no part gets one |
-
-### `KernelMassPropsInput.densities`
-
-In diagram 28.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `gPerCm3` | `number` | yes |  |
-
 ### `KernelReachRun`
 
 In diagram 28.
@@ -3058,9 +3076,19 @@ In diagram 28.
 | `min` | `number[3]` | yes |  |
 | `max` | `number[3]` | yes |  |
 
-### `SolverMeshInput`
+### `HookParamsBase`
 
 In diagram 28.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `projectRoot` | `AbsPath` | yes |  |
+| `outDir` | `AbsPath` | yes |  |
+| `input` | `object` | yes |  |
+
+### `SolverMeshInput`
+
+In diagram 29.
 
 What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The host checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap` that isn't a plain path beneath the request's `outDir`. The provider refuses with `invalid-params`, before it writes anything, a `mesh` and `groupMap` that name one file, and either of them that names `step` or `features`, each compared by what it names on disk, not by its spelling, and it meshes one copy of `step` that it reads once. A feature with a witness point on no face of the STEP, on more than one, or on one face whose outward normal there isn't the patch's normal, resolves to no face, and is a `fail` with no `output`, as `fea.feature_unknown`. A mesh that gmsh refuses is a `fail` with no `output`, as `fea.mesh_failed`, and so is a mesh where no volume element has a face on the faces of a `loaded` group, as `fea.load_unapplied`: its force would reach no node of the volume. Each such `fail` is the hook's, never a check's: the `fea.strength` and `fea.stiffness` results of the load case are `unknown` with the same code and no `measured`.
 
@@ -3076,7 +3104,7 @@ What a `solver/mesh` request carries in `input`: one design space to mesh, with 
 
 ### `SolverGroupRequest`
 
-In diagram 28.
+In diagram 29.
 
 One group to mark: the faces of one feature, under an id the core chose
 
@@ -3153,16 +3181,6 @@ In diagram 29.
 | `outDir` | `AbsPath` | yes |  |
 | `input` | `CliRunInput` | yes |  |
 
-### `HookParamsBase`
-
-In diagram 29.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `projectRoot` | `AbsPath` | yes |  |
-| `outDir` | `AbsPath` | yes |  |
-| `input` | `object` | yes |  |
-
 ### `CancelParams`
 
 In diagram 29.
@@ -3207,7 +3225,7 @@ In diagram 29.
 
 ### `KernelBuildPartResult`
 
-In diagram 29.
+In diagram 30.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

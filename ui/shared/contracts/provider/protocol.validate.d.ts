@@ -106,6 +106,7 @@ export declare const validateKernelStepEndpoint: ValidateFunction;
 export declare const validateKernelStepFace: ValidateFunction;
 export declare const validateKernelDiffInput: ValidateFunction;
 export declare const validateKernelDrawSheetInput: ValidateFunction;
+export declare const validateKernelSheetFit: ValidateFunction;
 export declare const validateKernelSheetTitle: ValidateFunction;
 export declare const validateKernelDiffPair: ValidateFunction;
 export declare const validateKernelStrictBooleanStatus: ValidateFunction;

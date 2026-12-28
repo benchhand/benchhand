@@ -422,6 +422,52 @@ model KernelDrawSheetInput {
   defaults: Project.Drawing.ProjectProductDrawing;
 
   title_block: KernelSheetTitle;
+
+  /** The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one */
+  @maxItems(1000)
+  fits?: KernelSheetFit[];
+}
+
+/** One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed */
+@extension(
+  "oneOf",
+  #[
+    #{
+      required: #["class"],
+      not: #{
+        anyOf: #[
+          #{ required: #["lower_mm"] },
+          #{ required: #["upper_mm"] },
+          #{ required: #["unconfirmed"] }
+        ],
+      },
+    },
+    #{
+      required: #["size_mm", "lower_mm", "upper_mm"],
+      not: #{ required: #["class"] },
+    }
+  ]
+)
+model KernelSheetFit {
+  feature: Records.Common.semantic_id;
+
+  /** The fit interface, IF and three digits */
+  @pattern("^IF-[0-9]{3}$")
+  `interface`: string;
+
+  /** The ISO 286 tolerance class of this side, one the core's ISO 286 data covers: H on the hole's side, or c, d, f, g, h, js, k, m, n, p or s on the shaft's, of a grade from 6 to 11 */
+  @pattern("^(?:H|[cdfghkmnps]|js)(?:[6-9]|1[01])$")
+  class?: string;
+
+  /** The size the fit applies to, in millimetres: the stated limits' size, or the nominal size a designation such as 6 H7/g6 names with its class. The sheet draws the fit only after a size it measures as this one, to the digits it draws */
+  @minValueExclusive(0)
+  size_mm?: float64;
+
+  lower_mm?: float64;
+  upper_mm?: float64;
+
+  /** True when the limits' source isn't known: the sheet draws "unconfirmed" beside them */
+  unconfirmed?: boolean;
 }
 
 /** The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them */
@@ -2815,6 +2861,23 @@ model KernelQueryInvalidOutput {
     material: "PETG",
     revision: "v0.1.0",
     date: "2026-12-23",
+  }
+);
+
+@@example(
+  KernelSheetFit,
+  #{ `interface`: "IF-001", feature: "hole", class: "H7", size_mm: 6.0 }
+);
+
+@@example(
+  KernelSheetFit,
+  #{
+    `interface`: "IF-001",
+    feature: "hole",
+    size_mm: 6.0,
+    lower_mm: 0.0,
+    upper_mm: 0.012,
+    unconfirmed: true,
   }
 );
 

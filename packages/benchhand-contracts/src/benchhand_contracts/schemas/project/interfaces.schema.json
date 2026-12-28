@@ -4,7 +4,7 @@
   "title": "InterfacesFile",
   "description": "Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "propertyNames": {
     "$ref": "#/$defs/ProjectInterfaceId"
@@ -127,7 +127,7 @@
       }
     },
     "ProjectFitSide": {
-      "description": "One side's size and limit deviations, in millimetres",
+      "description": "One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10)",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -144,6 +144,46 @@
         },
         "upper_mm": {
           "type": "number"
+        },
+        "source": {
+          "description": "Where the limits come from. Omitted, the source is unknown, and a sheet draws the limits as unconfirmed",
+          "$ref": "#/$defs/ProjectLimitSource"
+        }
+      }
+    },
+    "ProjectLimitSource": {
+      "description": "A known source, such as a datasheet's URL and table, or a source stated unknown with the reason",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ProjectLimitSourceText"
+        },
+        {
+          "$ref": "#/$defs/ProjectUnknownLimitSource"
+        }
+      ]
+    },
+    "ProjectLimitSourceText": {
+      "description": "A known source of a fit's limits, such as a datasheet's URL and table",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "ProjectUnknownLimitSource": {
+      "description": "Limits whose source isn't known, with the reason, such as values derived from another part's datasheet",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "unknown"
+        },
+        "reason": {
+          "maxLength": 1000,
+          "$ref": "../record/common.schema.json#/$defs/nonblank_text"
         }
       }
     },
