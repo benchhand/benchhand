@@ -175,6 +175,9 @@ def test_the_report_says_waiver_required_and_only_the_manifest_holds_the_waiver(
     waivers = {(each.check, each.subject): each.reason for each in manifest.waivers}
 
     assert waivers[SEQUENCE] == "the second prototype, for the shop: sheet.bend_sequence"
+    (part,) = _report(released.tagged["index.html"]).sheet
+    needs = {(c.result.check, c.result.subject): c.release.value for c in part.checks}
+    assert needs[SEQUENCE] == "waiver required"
     reasons = [entry for entry, data in released.tagged.items() if b"the second prototype" in data]
     assert reasons == ["manifest.json"]
 
