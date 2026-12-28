@@ -11,7 +11,10 @@ process, as a job directory's ``owner.json`` does, so a pin that a killed job le
 host, no start identity), the pin is *live* and benchhand gc keeps every file it names, from any worktree, since
 ``<C>`` is in git's common dir. Once its owner is gone the pin is *stale*, and gc removes it.
 
-A pin is written whole or not at all: a synced temporary file renamed over ``<job>.json``, then the folder synced.
+A pin is written whole or not at all: a synced temporary file renamed over ``<job>.json``, then the folder synced,
+under the project's store lock, once every file it names is checked to be there (:func:`pin_large`). benchhand gc
+holds that lock from its reading of the pins through its last delete, so a pin is either read by a gc, which then
+keeps what it names, or written after that gc ended, when what it names is checked again.
 :func:`read_pins` reads every pin for gc, under the project's store lock; a pin that isn't a regular file of its
 contract, or whose ``job`` isn't its file name, can't be read, and gc stops with ``gc.root_unreadable``. A dot
 name is a writer's temporary file and is skipped."""
@@ -31,15 +34,18 @@ from pydantic import ValidationError
 
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.staging import StagingState, judge_owner_record
+from benchhand_core.kernel.attach import LARGE_DIR
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.store import Store, project_store_dir
 from benchhand_core.project.ulid import is_ulid
 from benchhand_core.storage.atomic import write_atomic_at
 from benchhand_core.storage.inside import open_folder_below
+from benchhand_core.storage.lock import hold_store_lock
 
 __all__ = [
     "PIN_FORMAT",
     "PINS_DIR",
+    "MissingLargeError",
     "PinUnreadableError",
     "Pins",
     "pin_large",
@@ -58,6 +64,15 @@ _FILE: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 class PinUnreadableError(OSError):
     """A pin, or the pins folder, that can't be read: the name of the file or folder."""
+
+
+class MissingLargeError(Exception):
+    """A pin named files that aren't under ``<C>/large/``, perhaps removed by gc before the pin could be written:
+    ``missing``, their sha256, sorted."""
+
+    def __init__(self, missing: tuple[str, ...]) -> None:
+        super().__init__(f"no file under large/ for {', '.join(missing)}")
+        self.missing = missing
 
 
 @dataclass(frozen=True)
@@ -82,8 +97,13 @@ def _pins_folder(store: Store, project_id: str, *, create: bool) -> Iterator[int
 
 def pin_large(store: Store, project_id: str, job_id: str, large: Collection[str]) -> None:
     """Write the pin of the job ``job_id``, owned by this process, naming the sha256 of each file under
-    ``<C>/large/`` in ``large``: a new pin, or one that replaces the job's earlier pin. ``ValueError`` for a job id
-    that isn't a ULID or a name that isn't a sha256; ``LinkedFolderError`` when a folder on the way is a link."""
+    ``<C>/large/`` in ``large``: a new pin, or one that replaces the job's earlier pin. It is written under the
+    project's store lock, which benchhand gc holds from its reading of the pins through its last delete, and only
+    once each file it names is a regular file under ``<C>/large/``: a file gc removed before the pin could be
+    written is never reserved. ``MissingLargeError``, with nothing written, names each file that isn't there; the
+    job installs those bytes again, then pins. ``ValueError`` for a job id that isn't a ULID or a name that isn't a
+    sha256; ``LinkedFolderError`` when a folder on the way is a link; ``StorageBusyError`` when the lock isn't free
+    in time. The caller doesn't hold the store lock."""
     if not is_ulid(job_id):
         raise ValueError("a pin is named by its job's ULID")
     pid = os.getpid()
@@ -100,15 +120,43 @@ def pin_large(store: Store, project_id: str, job_id: str, large: Collection[str]
             "large": sorted(set(large)),
         }
     )
-    with _pins_folder(store, project_id, create=True) as folder:
-        assert folder is not None  # made when missing
-        write_atomic_at(
-            folder, f"{job_id}{_SUFFIX}", canonical_json(pin.model_dump(mode="json", by_alias=True))
-        )
+    data = canonical_json(pin.model_dump(mode="json", by_alias=True))
+    with hold_store_lock(store.common_dir, project_id):
+        missing = _missing(store, project_id, pin.large)
+        if missing:
+            raise MissingLargeError(missing)
+        with _pins_folder(store, project_id, create=True) as folder:
+            assert folder is not None  # made when missing
+            write_atomic_at(folder, f"{job_id}{_SUFFIX}", data)
+
+
+def _missing(store: Store, project_id: str, large: Collection[str]) -> tuple[str, ...]:
+    """Each name of ``large`` that is no regular file under ``<C>/large/``, no link followed."""
+    if not large:
+        return ()
+    relative = project_store_dir(store, project_id).relative_to(store.common_dir)
+    folder = open_folder_below(store.common_dir, [*relative.parts, LARGE_DIR])
+    if folder is None:
+        return tuple(sorted(large))
+    try:
+        return tuple(name for name in sorted(large) if not _regular_at(folder, name))
+    finally:
+        os.close(folder)
+
+
+def _regular_at(folder: int, name: str) -> bool:
+    try:
+        return stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return False
 
 
 def unpin_large(store: Store, project_id: str, job_id: str) -> None:
-    """Remove the pin of the job ``job_id``, when there is one, and sync the folder."""
+    """Remove the pin of the job ``job_id``, when there is one, and sync the folder. No lock is taken: a removal
+    only takes a root away, and a gc that read the pin before keeps what it names in that pass. ``ValueError`` for
+    a job id that isn't a ULID."""
+    if not is_ulid(job_id):
+        raise ValueError("a pin is named by its job's ULID")
     with _pins_folder(store, project_id, create=False) as folder:
         if folder is None:
             return

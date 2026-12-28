@@ -6,17 +6,21 @@
 bhn-dvcjf.2) [C-07, RI-8].
 
 :func:`collect` runs from any worktree of the repository, on the project's ``<C>`` in git's common dir, under the
-project's store lock, which attach and every part-cache store take too:
+project's store lock, which attach, every part-cache store and every pin writer take too:
 
-1. **Roots, read before anything is deleted.** Every ref of the repository, tags, ``<P>`` refs (pending releases,
-   builds, every ``<W>``, a gone worktree's included) and the user's own, names a commit. Each such commit and each
-   of its parents that is a build tree (``receipt.json`` and ``checks.json`` at its root) is walked, and every
-   ``store/large-pointer`` blob in it names a file under ``<C>/large/`` to keep. Then every live-job pin
-   (:mod:`benchhand_core.project.pins`) whose owner still runs, or can't be judged here, names more. A ref that
-   names an object the store lacks, a build tree that can't be walked, a pin that can't be read, or a ``<C>``
-   folder that is a link or can't be listed stops the collection with ``gc.root_unreadable``, and nothing is
-   deleted. A symbolic ref that names no ref, such as a remote's ``HEAD`` after its branch went, names nothing; so
-   does a parent a shallow clone lacks.
+1. **Roots, read before anything is deleted.** Every ref each live worktree sees
+   (:func:`~benchhand_core.project.retention.live_worktree_refs`, which draft retention reads too): the common
+   dir's refs, tags, ``<P>`` refs (pending releases, builds, every ``<W>``, a gone worktree's included) and the
+   user's own, each worktree's own refs and its ``HEAD``, detached or not, names a commit. Every commit reachable
+   from one, through all its ancestors, that is a build tree (``receipt.json`` and ``checks.json`` at its root) is
+   walked, and every ``store/large-pointer`` blob in it names a file under ``<C>/large/`` to keep. Then every
+   live-job pin (:mod:`benchhand_core.project.pins`) whose owner still runs, or can't be judged here, names more.
+   A ref or ``HEAD`` that can't be read or names an object the store lacks, a symbolic ref that can't be resolved,
+   a parent the store lacks below a commit that is no shallow boundary, a build tree that can't be walked, a pin
+   that can't be read, or a ``<C>`` folder that is a link or can't be listed stops the collection with
+   ``gc.root_unreadable``, and nothing is deleted. A symbolic ref that names a ref that doesn't exist, such as a
+   remote's ``HEAD`` after its branch went, names nothing; so does a shallow clone's boundary, whose parents it
+   lacks.
 2. **The sweep of gone worktrees** (:func:`~benchhand_core.project.sweep.sweep_gone_worktrees`), which reads its
    own roots first and stops the same way.
 3. **Large files.** A regular file ``<C>/large/<sha256>`` that no root names, has one link and was last written
@@ -54,6 +58,7 @@ from benchhand_core.kernel.attach import LARGE_DIR
 from benchhand_core.kernel.build_job import CHECKS_FILE
 from benchhand_core.kernel.part_cache import Evicted, PartCache, evict
 from benchhand_core.project.pins import PinUnreadableError, read_pins, remove_stale_pins
+from benchhand_core.project.retention import SYMBOLIC_DEPTH, WorktreeRef, live_worktree_refs
 from benchhand_core.project.store import Store, project_store_dir
 from benchhand_core.project.sweep import ROOT_UNREADABLE, Swept, sweep_gone_worktrees
 from benchhand_core.project.versions import object_header
@@ -176,43 +181,57 @@ def _remove(large: int, names: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def large_roots(store: Store) -> set[str] | Finding:
-    """The sha256 of each file under ``<C>/large/`` that a build tree a ref names points to (step 1 of the module);
-    ``gc.root_unreadable`` when a ref, an object it names or a build tree can't be read."""
-    repo = store.repo
-    walk = _Walk(repo)
+    """The sha256 of each file under ``<C>/large/`` that a build tree reachable from a ref points to (step 1 of the
+    module); ``gc.root_unreadable`` when a ref, an object it reaches or a build tree can't be read."""
+    walk = _Walk(store.repo)
     try:
-        for name in list(repo.references):
-            commit = _commit_of(repo, name)
+        for ref in live_worktree_refs(store):
+            commit = _commit_of(store.repo, ref)
             if commit is not None:
-                walk.commit(commit)
+                walk.reachable(commit)
     except _Unreadable as failure:
         return _unreadable(str(failure))
-    except pygit2.GitError:
-        return _unreadable("the repository's refs")
+    except (pygit2.GitError, OSError, KeyError, ValueError) as failure:
+        return _unreadable(f"the repository's refs ({failure})")
     return walk.found
 
 
-def _commit_of(repo: pygit2.Repository, name: str) -> pygit2.Commit | None:
-    """The commit the ref ``name`` names, its tags peeled; None for a ref that is gone, a symbolic ref that names no
-    ref, or one that names no commit, such as a tag of a blob."""
-    reference = repo.references.get(name)
-    if reference is None:
-        return None
-    if not isinstance(reference.target, pygit2.Oid):
-        try:
-            reference = reference.resolve()
-        except (KeyError, pygit2.GitError):
+def _target(ref: WorktreeRef) -> pygit2.Oid | None:
+    """The object id ``ref`` names, through symbolic refs, which ``ref.repo`` resolves; None when one names a ref
+    that doesn't exist, as a remote's ``HEAD`` after its branch went. A symbolic ref to a name no ref may have, or
+    a chain longer than git's own limit, raises :class:`_Unreadable`; one that can't be read raises
+    ``pygit2.GitError``."""
+    target = ref.target
+    for _ in range(SYMBOLIC_DEPTH + 1):
+        if isinstance(target, pygit2.Oid):
+            return target
+        if not pygit2.reference_is_valid_name(target):
+            raise _Unreadable(f"the symbolic ref {ref.name}, which names {target!r}, no name a ref may have")
+        reference = ref.repo.references.get(target)
+        if reference is None:
             return None
-    found = repo.get(reference.target)
+        target = reference.target
+    raise _Unreadable(f"the symbolic ref {ref.name}, a chain longer than {SYMBOLIC_DEPTH}")
+
+
+def _commit_of(repo: pygit2.Repository, ref: WorktreeRef) -> pygit2.Commit | None:
+    """The commit ``ref`` names, its tags peeled; None for a symbolic ref that names no ref, or a ref that names no
+    commit, such as a tag of a blob."""
+    oid = _target(ref)
+    if oid is None:
+        return None
+    found = repo.get(oid)
     while isinstance(found, pygit2.Tag):
         found = repo.get(found.target)
     if found is None:
-        raise _Unreadable(f"the ref {name}")
+        raise _Unreadable(f"the ref {ref.name}")
     return found if isinstance(found, pygit2.Commit) else None
 
 
 class _Walk:
-    """The build trees of the commits it is given and their parents, each walked once."""
+    """The build trees of every commit reachable from the commits it is given, each commit and tree walked once.
+    A shallow clone's boundary commit has no parents here, as libgit2 grafts it; any other parent the store lacks
+    raises :class:`_Unreadable`."""
 
     def __init__(self, repo: pygit2.Repository) -> None:
         self.repo = repo
@@ -220,19 +239,23 @@ class _Walk:
         self._commits: set[pygit2.Oid] = set()
         self._trees: set[pygit2.Oid] = set()
 
-    def commit(self, commit: pygit2.Commit) -> None:
-        self._build(commit)
-        for parent_id in commit.parent_ids:
-            parent = self.repo.get(parent_id)
-            if isinstance(parent, pygit2.Commit):
-                self._build(parent)
-            elif not self.repo.is_shallow:
-                raise _Unreadable(f"the commit {parent_id}")
+    def reachable(self, tip: pygit2.Commit) -> None:
+        pending = [tip]
+        while pending:
+            commit = pending.pop()
+            if commit.id in self._commits:
+                continue
+            self._commits.add(commit.id)
+            self._build(commit)
+            for parent_id in commit.parent_ids:
+                if parent_id in self._commits:
+                    continue
+                parent = self.repo.get(parent_id)
+                if not isinstance(parent, pygit2.Commit):
+                    raise _Unreadable(f"the commit {parent_id}, a parent of {commit.id}")
+                pending.append(parent)
 
     def _build(self, commit: pygit2.Commit) -> None:
-        if commit.id in self._commits:
-            return
-        self._commits.add(commit.id)
         tree = self.repo.get(commit.tree_id)
         if not isinstance(tree, pygit2.Tree):
             raise _Unreadable(f"the tree of the commit {commit.id}")

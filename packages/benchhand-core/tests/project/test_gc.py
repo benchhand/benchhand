@@ -15,13 +15,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from pathlib import Path
 
+import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
+from benchhand_core.project import gc as collecting
+from benchhand_core.project import pins as pinning
 from benchhand_core.project.gc import LARGE_GRACE_SECONDS, Collected, collect
 from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.open import Opened, open_project
@@ -166,27 +172,68 @@ def test_a_large_file_under_a_day_old_or_with_a_second_link_is_kept(project: Wor
     assert _held(store, project_id) == sorted([fresh, linked])
 
 
-def _broken_ref(store: Store, project_id: str) -> None:
+def _broken_ref(project: World, store: Store, project_id: str) -> None:
     (store.common_dir / "refs" / "tags" / "broken").write_text(f"{'0' * 39}1\n")
 
 
-def _broken_pin(store: Store, project_id: str) -> None:
+def _broken_pin(project: World, store: Store, project_id: str) -> None:
     folder = project_store_dir(store, project_id) / "pins"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{new_ulid()}.json").write_bytes(b"{}")
 
 
-def _linked_large(store: Store, project_id: str) -> None:
+def _linked_large(project: World, store: Store, project_id: str) -> None:
     folder = _large(store, project_id)
     elsewhere = folder.parent / "elsewhere"
     folder.rename(elsewhere)
     folder.symlink_to(elsewhere)
 
 
+def _looped_symbolic_ref(project: World, store: Store, project_id: str) -> None:
+    """Two symbolic refs that name each other: resolving either fails, which is no ref that is simply gone."""
+    heads = store.common_dir / "refs" / "heads"
+    (heads / "loop-a").write_text("ref: refs/heads/loop-b\n")
+    (heads / "loop-b").write_text("ref: refs/heads/loop-a\n")
+
+
+def _shallow_missing_parent(project: World, store: Store, project_id: str) -> None:
+    """A shallow clone whose one boundary is the main branch's tip, and a pending release's ref to a commit whose
+    parent, its build, the store lacks, though that commit is no boundary."""
+    repo = store.repo
+    tip = repo[repo.head.target].peel(pygit2.Commit)
+    (store.common_dir / "shallow").write_text(f"{tip.id}\n")
+    raw = (
+        f"tree {tip.tree_id}\nparent {'1' * 40}\n"
+        "author a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\nthe release of a build the clone lacks\n"
+    )
+    held = repo.odb.write(pygit2.enums.ObjectType.COMMIT, raw.encode())
+    repo.references.create(pending_ref(project_id, "9.9.9"), held)
+
+
+def _unreadable_worktree_head(project: World, store: Store, project_id: str) -> None:
+    """A live linked worktree whose ``HEAD`` holds neither a ref nor an object id."""
+    _linked(project, "broken-head")
+    (store.common_dir / "worktrees" / "broken-head" / "HEAD").write_text("not a head\n")
+
+
 @pytest.mark.parametrize(
     "unreadable",
-    [_broken_ref, _broken_pin, _linked_large],
-    ids=["a ref naming an object the store lacks", "a pin that breaks its contract", "large/ is a link"],
+    [
+        _broken_ref,
+        _broken_pin,
+        _linked_large,
+        _looped_symbolic_ref,
+        _shallow_missing_parent,
+        _unreadable_worktree_head,
+    ],
+    ids=[
+        "a ref naming an object the store lacks",
+        "a pin that breaks its contract",
+        "large/ is a link",
+        "a symbolic ref that can't be resolved",
+        "a shallow clone lacking a parent below no boundary",
+        "a linked worktree's HEAD",
+    ],
 )
 def test_an_unreadable_root_stops_gc_and_deletes_nothing(project: World, unreadable: object) -> None:
     """Ported from ``KT/storage/test_collect.py:215``: with a root that can't be read, gc gives
@@ -202,14 +249,14 @@ def test_an_unreadable_root_stops_gc_and_deletes_nothing(project: World, unreada
     git(project.root, "worktree", "remove", "--force", str(gone))
     refs = sorted(store.repo.references)
     assert callable(unreadable)
-    unreadable(store, project_id)
+    unreadable(project, store, project_id)
 
     found = collect(store, project_id)
 
     assert isinstance(found, Finding) and found.code == "gc.root_unreadable", found
     assert (_large(store, project_id) / orphan).exists()
     assert (project_store_dir(store, project_id) / "pins" / f"{job_id}.json").exists()
-    assert [name for name in sorted(store.repo.references) if name != "refs/tags/broken"] == refs
+    assert set(refs) <= set(store.repo.references)
 
 
 def test_with_every_root_readable_gc_clears_a_gone_worktree_and_an_old_unnamed_file(project: World) -> None:
@@ -326,3 +373,130 @@ def test_no_interleaving_of_an_attach_and_gc_loses_a_large_file(
     assert (after.large, aged.large) == ((), ())
     assert isinstance(attached_build(store, opened.project_id, done.job.version_commit), AttachedBuild)
     assert _held(store, opened.project_id) == names
+
+
+@dataclass(frozen=True)
+class _Lamp:
+    """The lamp, built and attached with the large-file threshold lowered, each large file of its build two days
+    old, and its build ref deleted, so nothing but what a test adds holds ``build``, the build commit; ``named``
+    are the build's files under ``<C>/large/`` and ``orphan`` an old file nothing ever named."""
+
+    project: World
+    store: Store
+    project_id: str
+    build: pygit2.Oid
+    named: list[str]
+    orphan: str
+
+
+def _lamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Lamp:
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    attached = _attached(project, _build(project, version))
+    project_id = project.open().project_id
+    store = _store(project.folder)
+    named = _held(store, project_id)
+    assert named
+    for name in named:
+        _age(_large(store, project_id) / name, _OLD)
+    git(project.root, "update-ref", "-d", attached.ref)
+    orphan = _put(store, project_id, _ORPHAN)
+    return _Lamp(project, store, project_id, attached.commit, named, orphan)
+
+
+def test_with_its_build_ref_gone_and_nothing_else_holding_it_a_build_s_large_files_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control of the roots below: once the build ref is deleted and nothing else reaches the build, gc
+    removes its old large files with the orphan."""
+    lamp = _lamp(tmp_path, monkeypatch)
+
+    found = _collected(lamp.store, lamp.project_id)
+
+    assert sorted(found.large) == sorted([*lamp.named, lamp.orphan])
+
+
+def _detached_head(lamp: _Lamp, linked: Path) -> None:
+    git(linked, "update-ref", "--no-deref", "HEAD", str(lamp.build))
+
+
+def _worktree_ref(lamp: _Lamp, linked: Path) -> None:
+    git(linked, "update-ref", "refs/worktree/keep", str(lamp.build))
+
+
+@pytest.mark.parametrize(
+    "hold", [_detached_head, _worktree_ref], ids=["its detached HEAD", "a ref of its own"]
+)
+def test_a_build_another_worktree_holds_keeps_its_large_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold: object
+) -> None:
+    """[C-07] A linked worktree alone holds the build, by its detached ``HEAD`` or by a ref only it sees
+    (``refs/worktree/``): gc from the main worktree keeps every large file of the build and removes the orphan."""
+    lamp = _lamp(tmp_path, monkeypatch)
+    linked = _linked(lamp.project, "holder")
+    assert callable(hold)
+    hold(lamp, linked)
+
+    found = _collected(lamp.store, lamp.project_id)
+
+    assert found.large == (lamp.orphan,)
+    assert _held(lamp.store, lamp.project_id) == lamp.named
+
+
+def test_a_build_deep_in_a_branch_s_history_keeps_its_large_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two commits that are no build trees sit on the build, and only a branch at the top holds it: gc follows
+    the whole history, keeps every large file of the build and removes the orphan."""
+    lamp = _lamp(tmp_path, monkeypatch)
+    repo = lamp.store.repo
+    empty = repo.TreeBuilder().write()
+    who = pygit2.Signature("a", "a@b", 0, 0)
+    tip = lamp.build
+    for message in ("one on the build", "two on the build"):
+        tip = repo.create_commit(None, who, who, message, empty, [tip])
+    repo.references.create("refs/heads/keep", tip)
+
+    found = _collected(lamp.store, lamp.project_id)
+
+    assert found.large == (lamp.orphan,)
+    assert _held(lamp.store, lamp.project_id) == lamp.named
+
+
+def test_a_pin_written_while_gc_runs_never_reserves_a_file_gc_removed(
+    project: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GC has read the pins and decided to remove an old file nothing names when a job in another worktree pins
+    it. The pin waits for gc's lock, then finds the file gone and is refused with nothing written, so no live pin
+    ever names a file that isn't there."""
+    project_id = project.open().project_id
+    main = _store(project.folder)
+    orphan = _put(main, project_id, _ORPHAN)
+    linked = _store(_linked(project, "publisher"))
+    scanned, resume = threading.Event(), threading.Event()
+    read_pins = collecting.read_pins
+
+    def paused(store: Store, project_id: str) -> pinning.Pins:
+        pins = read_pins(store, project_id)
+        scanned.set()
+        assert resume.wait(30)
+        return pins
+
+    monkeypatch.setattr(collecting, "read_pins", paused)
+    job_id = new_ulid()
+    pin = project_store_dir(main, project_id) / "pins" / f"{job_id}.json"
+    with ThreadPoolExecutor(2) as pool:
+        collector = pool.submit(collect, main, project_id)
+        assert scanned.wait(30)
+        publisher = pool.submit(pin_large, linked, project_id, job_id, [orphan])
+        wait([publisher], timeout=0.5)
+        resume.set()
+        found = collector.result(30)
+        failure = publisher.exception(30)
+
+    assert isinstance(found, Collected) and found.large == (orphan,), found
+    assert not pin.exists() or (_large(main, project_id) / orphan).exists()
+    assert failure is not None
+    assert isinstance(failure, pinning.MissingLargeError) and failure.missing == (orphan,)
+    assert not pin.exists()
