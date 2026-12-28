@@ -615,7 +615,18 @@ def test_a_fit_with_a_designation_plans_the_sheet(tmp_path: Path) -> None:
     )
     version, _ = _version(project)
 
-    done, kernel = _build(project, version)
+    def classed(request: KernelDrawSheetInput) -> KernelSheet:
+        """The fixture's sheet with the hole's class painted after its diameter, as the provider draws it (M4.15)."""
+        sheet = drawn(request)
+        for item in sheet["items"]:
+            if item["kind"] == "text" and item["owner"] == "hole_diameter" and item["role"] == "value":
+                item["text"] += " H11"
+                item["box"]["x1"] = round(
+                    item["box"]["x0"] + len(item["text"]) * ADVANCE_EM * item["size_mm"], 4
+                )
+        return KernelSheet("kernel-build123d", sheet=sheet)
+
+    done, kernel = _build(project, version, Drawing(answer=classed))
 
     assert kernel.drawn_parts == ["BRK-0001", "BRK-0002"]
     assert _sheets(done) == {"BRK-0001": ("pass", None), "BRK-0002": ("pass", None)}

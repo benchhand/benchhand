@@ -52,11 +52,20 @@ direction: right
     "size_mm": "number" { constraint: "req" }
     "lower_mm": "number" { constraint: "req" }
     "upper_mm": "number" { constraint: "req" }
+    "source": "ProjectLimitSource"
+  }
+  "project_interfaces__ProjectUnknownLimitSource": {
+    class: owned
+    label: "ProjectUnknownLimitSource  «type»"
+    shape: sql_table
+    "status": "const unknown" { constraint: "req" }
+    "reason": "nonblank_text" { constraint: "req" }
   }
 }
 
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterfaceEnd"."region" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectRegion": "region [0..1]" { class: composition }
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterface" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterfaceEnd": "a, b [1]" { class: composition }
+"aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitSide"."source" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectUnknownLimitSource": "source [0..1]" { class: composition }
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitLimits" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitSide": "a, b [0..1]" { class: composition }
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFit"."limits" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitLimits": "limits [0..1]" { class: composition }
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterface"."fit" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFit": "fit [0..1]" { class: composition }

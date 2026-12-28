@@ -8919,6 +8919,99 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSheetFit",
+      "valid": [
+        {
+          "interface": "IF-001",
+          "feature": "hole",
+          "class": "H7",
+          "size_mm": 6
+        },
+        {
+          "interface": "IF-001",
+          "feature": "hole",
+          "size_mm": 6,
+          "lower_mm": 0,
+          "upper_mm": 0.012,
+          "unconfirmed": true
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/interface",
+          "instance": {
+            "feature": "hole",
+            "class": "H7",
+            "size_mm": 6
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "interface": "IF-001",
+            "feature": "hole",
+            "class": "H7",
+            "size_mm": 6,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/interface",
+          "instance": {
+            "interface": 12345,
+            "feature": "hole",
+            "class": "H7",
+            "size_mm": 6
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/interface",
+          "instance": {
+            "feature": "hole",
+            "size_mm": 6,
+            "lower_mm": 0,
+            "upper_mm": 0.012,
+            "unconfirmed": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "interface": "IF-001",
+            "feature": "hole",
+            "size_mm": 6,
+            "lower_mm": 0,
+            "upper_mm": 0.012,
+            "unconfirmed": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/interface",
+          "instance": {
+            "interface": 12345,
+            "feature": "hole",
+            "size_mm": 6,
+            "lower_mm": 0,
+            "upper_mm": 0.012,
+            "unconfirmed": true
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSheetTitle",
       "valid": [
         {

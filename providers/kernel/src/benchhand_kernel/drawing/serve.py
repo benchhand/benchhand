@@ -27,7 +27,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 
-from benchhand_kernel.drawing.compose import draw_sheet
+from benchhand_kernel.drawing import fits
+from benchhand_kernel.drawing.compose import Asked, draw_sheet
 from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, Finding
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
@@ -69,7 +70,8 @@ def _values(
     request: KernelDrawSheetInput, shape: bd.Shape, features: dict[str, Any], max_message_bytes: int
 ) -> tuple[dict[str, Any], Coverage]:
     try:
-        sheet = draw_sheet(shape, features, request.drawing, request.defaults, _title(request))
+        asked = Asked(request.drawing, request.defaults, fits.from_request(request.fits))
+        sheet = draw_sheet(shape, features, asked, _title(request))
         values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
         _reply_budget(values, min(max_message_bytes - REPLY_ENVELOPE_BYTES, MAX_REPLY_BYTES))
     except DrawingRefused as refusal:

@@ -1,6 +1,15 @@
 ...@../../classes
 direction: right
 
+"provider_protocol__KernelBuildPartResult": {
+  class: owned
+  label: "KernelBuildPartResult  «type»"
+  shape: sql_table
+  "pn": "string" { constraint: "req" }
+  "status": "enum pass|fail" { constraint: "req" }
+  "error": "string"
+  "seconds": "number"
+}
 "provider_protocol__KernelSweepRun": {
   class: owned
   label: "KernelSweepRun  «type»"
@@ -54,7 +63,7 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./solverdensityinput.svg"
+  link: "./kernelsweepfit.svg"
 }
 
 "provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

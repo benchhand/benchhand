@@ -8,11 +8,12 @@ honour refuses the sheet with ``drawing.unsupported``, naming the field, before 
 is ever dropped and drawn as a plain dimension.
 
 - a feature's intent in ``[drawing.features]``: only ``size = "general"``, which the title block's general
-  tolerance covers, and ``presentation = "auto"``. ``size = "general"`` holds only for a feature that one of the
-  table's size dimensions measures (a diameter or radius of it, or a distance between planes that names it),
-  because the sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a
-  feature that none measures is refused by its ``size``. A fit (``size = "interface"``), a thread, a profile, a location
-  scheme, an axial location, a tolerance policy, a texture or edges of its own are M4.15's;
+  tolerance covers, ``size = "interface"`` on a feature that one of the request's fits names, whose size is followed
+  by that fit (M4.15), and ``presentation = "auto"``. Either size holds only for a feature that one of the table's
+  size dimensions measures (a diameter or radius of it, or a distance between planes that names it), because the
+  sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a feature that none
+  measures is refused by its ``size``. ``size = "interface"`` on a feature no fit names, a thread, a profile, a
+  location scheme, an axial location, a tolerance policy, a texture or edges of its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to`` (a section view's ``through`` and ``normal_axis`` are its own), and a view
   on another sheet than the first. A detail view takes its ``feature`` and ``scale`` only, and a dimension's
@@ -24,7 +25,7 @@ A view's own scale is checked against the sheet's in ``compose``, which knows th
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Any
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
@@ -74,18 +75,28 @@ def _sized(drawing: ProjectPartDrawing) -> set[str]:
     }
 
 
-def _features(drawing: ProjectPartDrawing) -> Iterator[str]:
+def _features(drawing: ProjectPartDrawing, fitted: Collection[str]) -> Iterator[str]:
     sized = _sized(drawing)
     for name, intent in (drawing.features or {}).items():
-        if intent.size is not None and _value(intent.size) != "general":
-            yield f"feature {name}: size {_value(intent.size)}: the sheet draws no fit or interface size yet"
-        elif intent.size is not None and name not in sized:
-            yield f"feature {name}: size general: no [drawing] dimension gives its size, so the sheet can't paint it"
+        yield from _size_messages(name, intent, name in sized, name in fitted)
         if intent.presentation is not None and _value(intent.presentation) != "auto":
             yield f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto only"
         for field in FEATURE_FIELDS:
             if getattr(intent, field) is not None:
                 yield f"feature {name}: {field}: the sheet draws no feature {field} yet"
+
+
+def _size_messages(name: str, intent: Any, sized: bool, fitted: bool) -> Iterator[str]:
+    """Why the sheet can't paint the feature's stated ``size``: an interface size with no fit, or a size no
+    dimension of the table gives."""
+    size = _value(intent.size) if intent.size is not None else None
+    if size == "interface" and not fitted:
+        yield (
+            f"feature {name}: size interface: no fit interface states an ISO 286 class or limits for it, so "
+            "the sheet has no fit to draw"
+        )
+    elif size is not None and not sized:
+        yield f"feature {name}: size {size}: no [drawing] dimension gives its size, so the sheet can't paint it"
 
 
 def _selectors(view: Any) -> Iterator[str]:
@@ -139,10 +150,13 @@ def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Itera
             yield f"standards {key} {stated}: the sheet draws to ISO standards only"
 
 
-def refuse_unhonoured(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> None:
-    """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour."""
+def refuse_unhonoured(
+    drawing: ProjectPartDrawing, defaults: ProjectProductDrawing, fitted: Collection[str] = ()
+) -> None:
+    """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour, with
+    ``fitted`` the features the request's fits name."""
     messages = [
-        *_features(drawing),
+        *_features(drawing, fitted),
         *_views(drawing),
         *_dimensions(drawing),
         *_rest(drawing, defaults),

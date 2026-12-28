@@ -52,8 +52,9 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing import checks, layout, views  # noqa: E402
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.annotations import Annotations  # noqa: E402
-from benchhand_kernel.drawing.compose import compose  # noqa: E402
+from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
+from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.plan import VISIBLE_MM  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, FeaturePoint, Line, Polygon, Rect, Tag, Text, line  # noqa: E402
@@ -148,7 +149,7 @@ def compose_sheet(pn: str, built: Built, drawing: dict[str, Any] | None = None) 
     shape = bd.import_step(str(built.step))
     title = Title(pn, TITLE["title"], TITLE["material"], TITLE["finish"], REVISION, DATE)
     record = ProjectPartDrawing.model_validate(drawing if drawing is not None else _table(pn))
-    return compose(shape, entry, record, ProjectProductDrawing.model_validate(DEFAULTS), title)
+    return compose(shape, entry, Asked(record, ProjectProductDrawing.model_validate(DEFAULTS)), title)
 
 
 @pytest.fixture(scope="module")
@@ -643,7 +644,8 @@ def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
             [
                 (
                     "drawing.unsupported",
-                    "feature hole: size interface: the sheet draws no fit or interface size yet",
+                    "feature hole: size interface: no fit interface states an ISO 286 class or limits for it, so "
+                    "the sheet has no fit to draw",
                 )
             ],
         ),
@@ -1157,12 +1159,11 @@ def test_a_title_value_that_differs_from_the_request_is_missing(sheet: Sheet) ->
             ),
         ),
         (
-            lambda t: t["sheet"].update(scale="auto"),
-            ("drawing.unsupported", "scale auto: the sheet draws a stated scale until M4.15"),
-        ),
-        (
-            lambda t: t.update(surface_texture={"open": "no basis for a value yet"}),
-            ("drawing.unsupported", "surface_texture is open: the sheet draws an open texture from M4.15 on"),
+            lambda t: (t["sheet"].update(scale="auto"), t["views"][0].update(scale="2:1")),
+            (
+                "drawing.unsupported",
+                "view front: scale 2:1: an auto sheet draws every view at the scale it chooses",
+            ),
         ),
         (
             lambda t: t["sheet"].update(scale="1000:1"),
@@ -1177,7 +1178,7 @@ def test_a_title_value_that_differs_from_the_request_is_missing(sheet: Sheet) ->
             ("drawing.over_budget", "the drawing names 17 views; a sheet holds 16"),
         ),
     ],
-    ids=["coordinate-frame", "sheet-scale-auto", "open-texture", "scale-digits", "scale-small", "views"],
+    ids=["coordinate-frame", "view-scale-on-auto", "scale-digits", "scale-small", "views"],
 )
 def test_the_stated_refusals_and_bounds_draw_no_sheet(
     brk_0001: Built, tmp_path: Path, change, expected: tuple[str, str]
@@ -1279,3 +1280,260 @@ def test_a_step_that_occt_can_t_read_is_unreadable(brk_0001: Built, tmp_path: Pa
     code, message = _invalid(draw(tmp_path, "BRK-0001", Built(step, brk_0001.features)))
     assert code == "kernel.input_unreadable"
     assert message.startswith("the part's STEP")
+
+
+# --- auto scale, the open texture and fit text (design-v8.7 §10; M4.15, bead bhn-hdcaj.15) ------------------------
+
+
+def _auto(*sizes: str) -> dict[str, Any]:
+    table = _table("BRK-0001")
+    table["sheet"] = {"sizes": list(sizes), "scale": "auto"}
+    return table
+
+
+def _page(result: dict[str, Any]) -> tuple[str, str, str]:
+    """The drawn sheet's size, its scale, and the scale its title block paints."""
+    assert result["coverage"]["status"] == "pass"
+    sheet = result["output"]["values"]["sheet"]
+    field = next(each["value"] for each in sheet["fields"] if each["key"] == "scale")
+    return sheet["page"]["size"], sheet["scale"], field
+
+
+def test_auto_takes_the_largest_iso_5455_scale_its_size_holds(brk_0001: Built, tmp_path: Path) -> None:
+    assert _page(draw(tmp_path, "BRK-0001", brk_0001, _auto("A3"))) == ("A3", "2:1", "2:1")
+
+
+def test_on_a4_alone_auto_takes_each_smaller_scale_before_it_is_too_small(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    stated = _table("BRK-0001")
+    stated["sheet"] = {"sizes": ["A4"], "scale": "2:1"}
+    assert [code for code, _ in refusal(draw(tmp_path / "stated", "BRK-0001", brk_0001, stated))] == [
+        "drawing.sheet_too_small"
+    ]
+    assert refusal(draw(tmp_path / "auto", "BRK-0001", brk_0001, _auto("A4"))) == [
+        (
+            "drawing.sheet_too_small",
+            "no sheet of A4 holds the views and annotations at any scale from 5:1 to 1:10; at 1:1, dimension "
+            "base_thickness: no placement on its views passes the overlap lint",
+        )
+    ]
+
+
+def test_auto_tries_every_scale_on_the_first_listed_size_before_the_next(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tried: list[tuple[str, str]] = []
+    original = compose_module._on_sheet  # noqa: SLF001 - the attempts are the behaviour under test
+
+    def on_sheet(part: Any, layout: Any, size: str) -> Any:
+        tried.append((size, layout.scale))
+        return original(part, layout, size)
+
+    monkeypatch.setattr(compose_module, "_on_sheet", on_sheet)
+    sheet = compose_sheet("BRK-0001", brk_0001, _auto("A4", "A3"))
+    assert (sheet.size, sheet.scale) == ("A3", "2:1")
+    sizes = [size for size, _ in tried]
+    assert sizes == sorted(sizes, key=["A4", "A3"].index) and tried[-1] == ("A3", "2:1")
+    assert ("A4", "2:1") in tried
+
+
+def test_auto_is_too_small_when_no_scale_it_tries_fits(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(compose_module, "AUTO_SCALES", ("5:1", "2:1"))
+    with pytest.raises(DrawingRefused) as refused:
+        compose_sheet("BRK-0001", brk_0001, _auto("A4"))
+    assert _codes(refused.value.findings) == [
+        (
+            "drawing.sheet_too_small",
+            "no sheet of A4 holds the views and annotations at any scale from 5:1 to 2:1",
+        )
+    ]
+
+
+OPEN = {"open": "no standard gives an as-printed PETG roughness"}
+
+
+def test_an_open_texture_draws_the_general_note_in_place_of_a_texture(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    table = _table("BRK-0001")
+    table["surface_texture"] = OPEN
+    result = draw(tmp_path, "BRK-0001", brk_0001, table)
+    assert result["coverage"]["status"] == "pass"
+    values = result["output"]["values"]
+    texture = [
+        (each["kind"], each["text"]) for each in values["sheet"]["items"] if each["owner"] == "texture"
+    ]
+    assert texture == [("text", "3. Surface texture: not specified")]
+    assert "texture" not in values["annotations"]
+
+
+def test_a_sheet_that_drops_the_open_texture_note_is_refused(brk_0001: Built) -> None:
+    table = _table("BRK-0001")
+    table["surface_texture"] = OPEN
+    sheet = compose_sheet("BRK-0001", brk_0001, table)
+    assert checks.reconcile(sheet) == []
+    assert _codes(checks.reconcile(_without(sheet, lambda p: p.owner != "texture"))) == [
+        (
+            "drawing.characteristic_missing",
+            "surface_texture: open: the sheet doesn't paint the general note 'Surface texture: not specified'",
+        )
+    ]
+
+
+HOLE_FIT = {"feature": "hole", "interface": "IF-001"}
+
+
+@pytest.mark.parametrize(
+    ("fit", "text"),
+    [
+        ({"class": "H7"}, "\u23006 H7"),
+        ({"class": "H7", "size_mm": 6.0}, "\u23006 H7"),
+        ({"size_mm": 6.0, "lower_mm": -0.02, "upper_mm": 0.02}, "\u23006 \u00b10.02"),
+        ({"size_mm": 6.0, "lower_mm": 0.0, "upper_mm": 0.1}, "\u23006 +0.1/0"),
+        (
+            {"size_mm": 6.0, "lower_mm": -0.02, "upper_mm": 0.02, "unconfirmed": True},
+            "\u23006 \u00b10.02 unconfirmed",
+        ),
+    ],
+    ids=["class", "class-at-its-nominal", "limits", "one-sided", "unconfirmed"],
+)
+def test_a_size_on_a_fitted_feature_is_followed_by_its_fit(
+    brk_0001: Built, tmp_path: Path, fit: dict[str, Any], text: str
+) -> None:
+    result = draw(tmp_path, "BRK-0001", brk_0001, fits=[HOLE_FIT | fit])
+    assert result["coverage"]["status"] == "pass"
+    values = result["output"]["values"]
+    assert _texts(values["sheet"]["items"], "hole_diameter") == [text]
+    dimensions = {each["id"]: each["text"] for each in values["annotations"]["dimensions"]}
+    assert dimensions["hole_diameter"] == text
+    assert dimensions["hole_location_x"] == "25"  # a location carries no fit
+
+
+def test_a_feature_of_interface_size_is_drawn_with_its_fit(brk_0001: Built, tmp_path: Path) -> None:
+    table = _with(_table("BRK-0001"), "features.hole", {"size": "interface"})
+    result = draw(tmp_path, "BRK-0001", brk_0001, table, fits=[HOLE_FIT | {"class": "H7"}])
+    assert result["coverage"]["status"] == "pass"
+    assert _texts(result["output"]["values"]["sheet"]["items"], "hole_diameter") == ["\u23006 H7"]
+
+
+@pytest.mark.parametrize(
+    ("fits", "expected"),
+    [
+        (
+            [HOLE_FIT | {"size_mm": 6.1, "lower_mm": -0.02, "upper_mm": 0.02}],
+            (
+                "drawing.fit_mismatch",
+                "dimension hole_diameter: the fit IF-001 states the size 6.1 mm, and the part's STEP measures "
+                "6.000 mm, drawn as 6",
+            ),
+        ),
+        (
+            [HOLE_FIT | {"size_mm": 6.0004, "lower_mm": -0.0001, "upper_mm": 0.0001}],
+            (
+                "drawing.fit_mismatch",
+                "dimension hole_diameter: the fit IF-001 states the size 6.0004 mm, and the part's STEP measures "
+                "6.000 mm, drawn as 6",
+            ),
+        ),
+        (
+            [HOLE_FIT | {"class": "H7", "size_mm": 8.0}],
+            (
+                "drawing.fit_mismatch",
+                "dimension hole_diameter: the fit IF-001 states the size 8 mm, and the part's STEP measures "
+                "6.000 mm, drawn as 6",
+            ),
+        ),
+        (
+            [HOLE_FIT | {"size_mm": 6.0, "lower_mm": 0.1, "upper_mm": -0.1}],
+            (
+                "drawing.tolerance_invalid",
+                "fit IF-001 on hole: the lower deviation +0.1 is above the upper \u22120.1",
+            ),
+        ),
+        (
+            [HOLE_FIT | {"class": "H7"}, {"feature": "hole", "interface": "IF-002", "class": "H8"}],
+            (
+                "drawing.unsupported",
+                "dimension hole_diameter: the fits IF-001, IF-002 state other texts for it: H7, H8",
+            ),
+        ),
+        (
+            [{"feature": "bend_inner", "interface": "IF-001", "class": "H7"}],
+            ("drawing.unsupported", "dimension bend_inner_radius: a fit follows a diameter, not a radius"),
+        ),
+    ],
+    ids=[
+        "size-mismatch",
+        "nominal-off-by-less-than-a-drawn-digit",
+        "class-off-its-nominal",
+        "lower-above-upper",
+        "two-texts",
+        "radius",
+    ],
+)
+def test_a_fit_the_sheet_can_t_draw_as_stated_refuses_it(
+    brk_0001: Built, tmp_path: Path, fits: list[dict[str, Any]], expected: tuple[str, str]
+) -> None:
+    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, fits=fits)) == [expected]
+
+
+@pytest.mark.parametrize(
+    "fit",
+    [
+        {"class": "H99"},
+        {"class": "G7"},
+        {"class": "x6"},
+        {"class": "H7", "lower_mm": 0.0, "upper_mm": 0.1, "unconfirmed": True},
+        {"class": "H7", "unconfirmed": True},
+    ],
+    ids=["grade-99", "hole-g", "shaft-x", "class-with-limits", "class-unconfirmed"],
+)
+def test_a_fit_past_its_contract_is_refused_before_any_sheet_is_drawn(
+    brk_0001: Built, tmp_path: Path, fit: dict[str, Any]
+) -> None:
+    (tmp_path / "project").mkdir()
+    (tmp_path / "tmp").mkdir()
+    request = {
+        "operation": "draw_sheet",
+        "pn": "BRK-0001",
+        "step": _ref(brk_0001.step),
+        "features": _ref(brk_0001.features),
+        "drawing": _table("BRK-0001"),
+        "defaults": DEFAULTS,
+        "title_block": TITLE,
+        "fits": [HOLE_FIT | fit],
+    }
+    with provider(tmp_path / "project", tmp_path / "tmp") as host:
+        reply = host.inspect(tmp_path / "out", request).reply
+    assert "result" not in reply
+    error = reply["error"]["data"]
+    assert error["code"] == "invalid-params"
+    assert error["detail"]["pointer"] in ("/input/fits/0", "/input/fits/0/class")
+    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
+
+
+def test_a_sheet_that_drops_a_fit_from_its_painted_value_is_refused(brk_0001: Built) -> None:
+    entry = json.loads(brk_0001.features.read_text(encoding="utf-8"))["parts"]["BRK-0001"]["features"]
+    record = ProjectPartDrawing.model_validate(_table("BRK-0001"))
+    asked = Asked(record, ProjectProductDrawing.model_validate(DEFAULTS), (Fit("hole", "IF-001", "H7"),))
+    title = Title("BRK-0001", TITLE["title"], TITLE["material"], TITLE["finish"], REVISION, DATE)
+    sheet = compose(bd.import_step(str(brk_0001.step)), entry, asked, title)
+    assert checks.reconcile(sheet) == []
+    dropped = _painted(
+        sheet,
+        [
+            dataclasses.replace(p, text="\u23006")
+            if isinstance(p, Text) and p.owner == "hole_diameter" and p.role == "value"
+            else p
+            for p in sheet.annotations
+        ],
+    )
+    assert _codes(checks.reconcile(dropped)) == [
+        (
+            "drawing.characteristic_missing",
+            "dimension hole_diameter: the sheet paints ['\u23006'], not its value \u23006 H7",
+        )
+    ]

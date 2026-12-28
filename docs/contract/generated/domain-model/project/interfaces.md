@@ -17,6 +17,7 @@ Relationships in diagram 1:
 | ProjectInterfaceEnd | composition via `region` | ProjectRegion | 0..1 |
 | ProjectInterface | composition via `a` | ProjectInterfaceEnd | 1 |
 | ProjectInterface | composition via `b` | ProjectInterfaceEnd | 1 |
+| ProjectFitSide | composition via `source` | ProjectUnknownLimitSource | 0..1 |
 | ProjectFitLimits | composition via `a` | ProjectFitSide | 0..1 |
 | ProjectFitLimits | composition via `b` | ProjectFitSide | 0..1 |
 | ProjectFit | composition via `limits` | ProjectFitLimits | 0..1 |
@@ -77,13 +78,23 @@ The limits of each side of a fit
 
 ### `ProjectFitSide`
 
-One side's size and limit deviations, in millimetres
+One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `size_mm` | `number` | yes |  |
 | `lower_mm` | `number` | yes |  |
 | `upper_mm` | `number` | yes |  |
+| `source` | `ProjectLimitSource` | no | Where the limits come from. Omitted, the source is unknown, and a sheet draws the limits as unconfirmed |
+
+### `ProjectUnknownLimitSource`
+
+Limits whose source isn't known, with the reason, such as values derived from another part's datasheet
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `const unknown` | yes |  |
+| `reason` | `nonblank_text` | yes |  |
 
 ## Enums
 
