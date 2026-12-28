@@ -466,7 +466,38 @@ def _mismatch(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | No
     for key, value in wanted.items():
         if fields.get(key) != value:
             return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
+    return _fit_unpainted(sheet, asked)
+
+
+def _fit_unpainted(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | None:
+    """A fit the request sent that the sheet doesn't paint after a size of its feature: a value that doesn't end
+    with its class, or with "unconfirmed" for unconfirmed limits, or that carries nothing after the size, so a
+    provider that drew no fit is never credited with one."""
+    sizes: dict[str, list[str]] = {}
+    for dimension in asked.drawing.dimensions or ():
+        if _operation(dimension) in fits.SIZE_OPERATIONS - {"radius"}:
+            for feature in dimension.features:
+                sizes.setdefault(feature, []).append(dimension.id)
+    values: dict[str, list[str]] = {}
+    for item in sheet.get("items") or []:
+        if isinstance(item, Mapping) and item.get("kind") == "text" and item.get("role") == "value":
+            values.setdefault(str(item.get("owner")), []).append(str(item.get("text")))
+    for each in asked.fits or ():
+        fit = getattr(each, "root", each)
+        for dimension in sizes.get(fit.feature, ()):
+            if not any(_shows(fit, text) for text in values.get(dimension, ())):
+                return f"a sheet that paints no fit {fit.interface} after its size {dimension}"
     return None
+
+
+def _shows(fit: Any, text: str) -> bool:
+    """Whether a painted value ``text`` carries ``fit`` after its size."""
+    tolerance_class = getattr(fit, "class_", None)
+    if tolerance_class is not None:
+        return text.endswith(f" {tolerance_class}")
+    if fit.unconfirmed:
+        return text.endswith(" unconfirmed")
+    return " " in text.strip()
 
 
 def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf: bytes) -> None:

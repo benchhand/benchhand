@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput
 from benchhand_contracts.models.release.view_schema import ReleaseWaiver
 from benchhand_core.kernel.attach import ATTACHED
 from benchhand_core.kernel.build_job import BuildDone
@@ -26,7 +27,19 @@ from benchhand_core.release.approve import Approval, Approved, approve
 from benchhand_core.release.view import Prepared, prepare
 from project.save_support import World
 
-from kernel.test_build_sheets import FIT, Drawing, _attach, _blob, _build, _project, _sheets, _tree, _version
+from kernel.test_build_sheets import (
+    ADVANCE_EM,
+    FIT,
+    Drawing,
+    _attach,
+    _blob,
+    _build,
+    _project,
+    _sheets,
+    _tree,
+    _version,
+    drawn,
+)
 
 _OPEN = "no standard or vendor specification gives an as-printed PETG roughness"
 _TEXTURE = '[drawing.surface_texture]\nparameter = "Ra"\nlimit_um = 3.2\nprocess = "removal_required"'
@@ -65,6 +78,27 @@ def _fits(kernel: Drawing) -> dict[str, list[dict[str, Any]]]:
     }
 
 
+def _painting(suffix: str | None) -> Drawing:
+    """The in-process kernel, its sheet's hole diameter painted with ``suffix`` after it, as a provider that draws
+    the request's fit does; None paints none."""
+
+    def answer(request: KernelDrawSheetInput) -> KernelSheet:
+        sheet = drawn(request)
+        for item in sheet["items"]:
+            if (
+                suffix
+                and item["kind"] == "text"
+                and item["owner"] == "hole_diameter"
+                and item["role"] == "value"
+            ):
+                item["text"] = f"{item['text']} {suffix}"
+                box = item["box"]
+                box["x1"] = round(box["x0"] + len(item["text"]) * ADVANCE_EM * item["size_mm"], 4)
+        return KernelSheet("kernel-build123d", sheet=sheet)
+
+    return Drawing(answer=answer)
+
+
 def _built(project: World, kernel: Drawing | None = None) -> tuple[BuildDone, Drawing]:
     version, _ = _version(project)
     return _build(project, version, kernel)
@@ -74,7 +108,7 @@ def test_a_designation_sends_the_hole_its_own_class_and_no_limit_values(tmp_path
     project = _project(tmp_path, FIT)
     _fit(project, 'fit = { hole = "a", designation = "6 H7/g6" }')
 
-    done, kernel = _built(project)
+    done, kernel = _built(project, _painting("H7"))
 
     assert _fits(kernel) == {
         "BRK-0001": [{"feature": "hole", "interface": "IF-001", "class": "H7"}],
@@ -99,7 +133,7 @@ def test_swapping_the_ends_keeps_the_h7_on_the_hole(tmp_path: Path) -> None:
     _edit(project, "interfaces.toml", *_SWAPPED)
     _fit(project, 'fit = { hole = "b", designation = "6 H7/g6" }')
 
-    _, kernel = _built(project)
+    _, kernel = _built(project, _painting("H7"))
 
     assert _fits(kernel)["BRK-0001"] == [{"feature": "hole", "interface": "IF-001", "class": "H7"}]
 
@@ -124,28 +158,37 @@ _LIMIT_SOURCES = {
         '"ISO 286-2, table 2"',
         {"unconfirmed": None},
         ("pass", None, "source", "ISO 286-2, table 2"),
+        "+0.012/0",
     ),
     "unknown": (
         f'{{ status = "unknown", reason = "{_UNKNOWN}" }}',
         {"unconfirmed": True},
         ("unknown", "drawing.limit_unconfirmed", "reason", _UNKNOWN),
+        "+0.012/0 unconfirmed",
     ),
     "omitted": (
         None,
         {"unconfirmed": True},
         ("unknown", "drawing.limit_unconfirmed", "reason", "the fit's limits state no source"),
+        "+0.012/0 unconfirmed",
     ),
 }
 
 
-@pytest.mark.parametrize(("source", "sent", "expected"), _LIMIT_SOURCES.values(), ids=_LIMIT_SOURCES.keys())
+@pytest.mark.parametrize(
+    ("source", "sent", "expected", "painted"), _LIMIT_SOURCES.values(), ids=_LIMIT_SOURCES.keys()
+)
 def test_stated_limits_are_sent_with_their_source_and_each_gets_its_limit_source_result(
-    tmp_path: Path, source: str | None, sent: dict[str, Any], expected: tuple[str, str | None, str, str]
+    tmp_path: Path,
+    source: str | None,
+    sent: dict[str, Any],
+    expected: tuple[str, str | None, str, str],
+    painted: str,
 ) -> None:
     project = _project(tmp_path, FIT)
     _fit(project, _limits(source))
 
-    done, kernel = _built(project)
+    done, kernel = _built(project, _painting(painted))
 
     stated = {"feature": "hole", "interface": "IF-001", "size_mm": 6.0, "lower_mm": 0.0, "upper_mm": 0.012}
     assert _fits(kernel)["BRK-0001"] == [stated | {k: v for k, v in sent.items() if v is not None}]
@@ -154,6 +197,33 @@ def test_stated_limits_are_sent_with_their_source_and_each_gets_its_limit_source
     status, reason, key, value = expected
     assert (result["status"], result.get("reason"), result["report"][key]) == (status, reason, value)
     assert _sheets(done)["BRK-0001"] == ("pass", None)
+
+
+@pytest.mark.parametrize(
+    ("fit", "painted"),
+    [('fit = { hole = "a", designation = "6 H7/g6" }', None), (_limits(None), "+0.012/0")],
+    ids=["class-not-painted", "unconfirmed-not-painted"],
+)
+def test_a_sheet_that_doesn_t_paint_the_fit_it_was_sent_is_never_credited(
+    tmp_path: Path, fit: str, painted: str | None
+) -> None:
+    project = _project(tmp_path, FIT)
+    _fit(project, fit)
+
+    done, _ = _built(project, _painting(painted))
+
+    sheet = _checks(done, "drawing.sheet")["BRK-0001"]
+    assert (sheet["status"], sheet["reason"]) == ("fail", "kernel.reply_invalid")
+    assert "paints no fit IF-001 after its size hole_diameter" in sheet["message"]
+    assert [each["status"] for each in _checks(done, "drawing.limit_source").values()] in (
+        [],
+        ["unknown"],
+        ["not_applicable"],
+    )
+    assert all(
+        each["reason"] != "drawing.limit_unconfirmed"
+        for each in _checks(done, "drawing.limit_source").values()
+    )
 
 
 def test_a_refused_sheet_leaves_its_limits_not_run(tmp_path: Path) -> None:
@@ -217,7 +287,7 @@ def test_release_prepare_lists_the_open_texture_and_the_unconfirmed_limit_apart_
     _fit(project, _limits(f'{{ status = "unknown", reason = "{_UNKNOWN}" }}'))
     _edit(project, "parts/BRK-0001/part.toml", _TEXTURE, f'[drawing.surface_texture]\nopen = "{_OPEN}"')
     version, _ = _version(project)
-    done, _ = _build(project, version)
+    done, _ = _build(project, version, _painting("+0.012/0 unconfirmed"))
     _attach(project, done)
 
     prepared = _prepared(project, version)
