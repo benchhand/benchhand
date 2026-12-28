@@ -19,6 +19,7 @@ direction: right
     "mounts": "ReportMount[]" { constraint: "req" }
     "infill": "ReportInfill[]" { constraint: "req" }
     "steps": "ReportStep[]" { constraint: "req" }
+    "document": "check-result"
   }
   "report_report__ReportIdentity": {
     class: owned
@@ -165,3 +166,4 @@ direction: right
 "aggregate__report_report"."report_report__ReportStep"."cure" -> "stub__project_assembly__ProjectCure": "cure [0..1]" { class: association }
 "aggregate__report_report"."report_report__ReportStep"."tool_reach" -> "stub__process_check_result": "tool_reach [0..1]" { class: association }
 "aggregate__report_report"."report_report"."steps" -> "aggregate__report_report"."report_report__ReportStep": "steps [0..*]" { class: composition }
+"aggregate__report_report"."report_report"."document" -> "stub__process_check_result": "document [0..1]" { class: association }

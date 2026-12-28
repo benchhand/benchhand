@@ -335,7 +335,8 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     assert FREECADCMD is not None
     subprocess.run([FREECADCMD, str(read)], check=True, capture_output=True, cwd=base, timeout=600)
     tree = json.loads(out.read_text(encoding="utf-8"))
-    return {"built": built, "tree": tree, "document": document, "receipt": receipt}
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    return {"built": built, "tree": tree, "document": document, "receipt": receipt, "checks": checks}
 
 
 def by_label(lamp: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -395,6 +396,9 @@ def test_the_installed_model_build_succeeds_and_publishes_the_document_with_no_d
         hashlib.sha256(data).hexdigest(),
         len(data),
     )
+    # M4.21: a supported FreeCAD served the hook, so the build planned the document, and its cad.document passes.
+    (document,) = [each for each in lamp["checks"] if each["check"] == "cad.document"]
+    assert (document["subject"], document["status"]) == ("project", "pass"), document
 
 
 def test_a_same_key_model_build_replays_the_credited_build(lamp: dict[str, Any]) -> None:

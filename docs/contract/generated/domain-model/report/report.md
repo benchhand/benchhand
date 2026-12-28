@@ -33,6 +33,7 @@ Relationships in diagram 1:
 | ReportStep | association via `cure` | ProjectCure (project/assembly) | 0..1 |
 | ReportStep | association via `tool_reach` | check-result (process/check-result) | 0..1 |
 | report | composition via `steps` | ReportStep | 0..* |
+| report | association via `document` | check-result (process/check-result) | 0..1 |
 
 Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/assembly`](../project/assembly.md), [`project/part`](../project/part.md), [`record/common`](../record/common.md), [`solver/analysis`](../solver/analysis.md).
 
@@ -53,6 +54,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | `mounts` | `ReportMount[]` | yes | The mount of each fixed joint that declares one, in the record's joint order: the matched result of mount on it (design-v8.7 §2 Assembly operations, O28). It is empty when no joint declares a mount |
 | `infill` | `ReportInfill[]` | yes | The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one |
 | `steps` | `ReportStep[]` | yes | Each assembly operation in the assembly sequence, each assembly/\<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations |
+| `document` | `check-result` | no | The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts |
 
 ### `ReportIdentity`
 

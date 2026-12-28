@@ -32,6 +32,7 @@ from benchhand_contracts.models.store.manifest_schema import PartRevision
 from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.sweep import sweep_results
+from benchhand_core.kernel.document_stage import document_result
 from benchhand_core.kernel.scene import Built, load_scene
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.run import check_project
@@ -709,6 +710,40 @@ def test_a_build_with_no_joint_reads_the_sweep_not_assessed() -> None:
     report = _report(BEAM)
     assert report.sweeps == []
     assert "Not assessed: the record has no joint to sweep." in _query(report, "<sweep-none>", "body")
+
+
+def _without_document(checks: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    return tuple(each for each in checks if each.check != "cad.document")
+
+
+SCOPE = "FreeCAD both writes and reads the document, so its readback checks the document's structure"
+NO_TECHDRAW = "the document holds no TechDraw page"
+
+
+def test_the_pdf_and_the_page_carry_the_cad_document_result_and_say_it_holds_no_techdraw_page() -> None:
+    """M4.21: the handover's scope statement is in the rendered report, not only in ``checks.json``."""
+    checks = (*_without_document(_matched(BEAM)), document_result("cad/beam.FCStd", None))
+    report = _report(BEAM, checks=checks)
+
+    [line] = _query(report, "<document-check>", "body")
+    assert line.startswith("Document project: pass.")
+    assert SCOPE in line
+    assert line.endswith(NO_TECHDRAW)
+    assert _query(report, "<document-none>", "body") == []
+    rendered = render_report(report)
+    on_page = json.loads(_data_script(rendered[INDEX_PATH].decode("utf-8")))["document"]
+    assert on_page == json.loads(rendered[JSON_PATH])["document"]
+    assert NO_TECHDRAW in on_page["message"]
+    assert "FreeCAD document" in rendered[INDEX_PATH].decode("utf-8")
+
+
+def test_a_build_with_no_document_result_reads_the_document_not_assessed() -> None:
+    report = _report(BEAM, checks=_without_document(_matched(BEAM)))
+
+    assert report.document is None
+    assert "document" not in json.loads(render_report(report)[JSON_PATH])
+    assert _query(report, "<document-none>", "body") == ["Not assessed: this build made no FreeCAD document."]
+    assert _query(report, "<document-check>", "body") == []
 
 
 _DATA_OPEN = '<script id="report-data" type="application/json">'

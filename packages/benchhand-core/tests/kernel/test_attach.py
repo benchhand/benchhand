@@ -24,6 +24,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pygit2
 import pytest
@@ -61,7 +62,8 @@ from benchhand_core.project.ulid import new_ulid
 from git_support import git
 from project.save_support import World, saved, world
 
-from kernel.test_build_lock import Launching
+from kernel.test_build_document import BOX, DOCUMENT, IDENTITY, ROLE, FakeFreeCAD, document_check, sha256
+from kernel.test_build_lock import LAUNCHED, Launching, launched
 from kernel.test_build_reuse import Accessor
 
 _WAIT_SECONDS = 30.0
@@ -634,3 +636,58 @@ def test_an_attach_killed_at_each_step_leaves_no_build_or_a_whole_one_and_a_retr
     assert list(_project_refs(project)) == [name]
     assert _whole(project, commit).commit == outcome.commit
     assert project.open().queued == ()
+
+
+def measured(pn: str, record: dict[str, Any]) -> None:
+    """A ``Launching`` record with the measures of its one solid, at ``BOX`` and the identity, as a kernel of
+    protocol 2.11.0 writes: what the FreeCAD document's expected tree is made from."""
+    record["metrics"]["per_solid"] = [{"bounds_mm": BOX, "pose": IDENTITY}]
+
+
+def whole_build(
+    project: World,
+    version: str,
+    freecad: FakeFreeCAD | None = None,
+    tamper: Callable[[str, dict[str, Any]], None] | None = None,
+) -> BuildDone:
+    """A build of the lamp with its process plugin and a launch record that holds the ``freecad`` provider, so every
+    planned output is present when ``freecad`` credits the document (M4.3's whole build). ``tamper`` changes each
+    record after its measures are added."""
+
+    def records(pn: str, record: dict[str, Any]) -> None:
+        measured(pn, record)
+        if tamper is not None:
+            tamper(pn, record)
+
+    kernel = Launching(
+        tamper=records, environments={**LAUNCHED, "freecad": launched("f" * 64)}, dispatched=["freecad"]
+    )
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(version, new_ulid(), document=freecad or FakeFreeCAD(), processes=processes)
+    done = build_version(project.open(), kernel, call, Accessor())
+    assert isinstance(done, BuildDone), done
+    return done
+
+
+def test_a_document_removed_after_the_receipt_and_before_attach_is_never_attached_and_a_retry_attaches(
+    tmp_path: Path,
+) -> None:
+    """M4.21, as M4.3 reads its PDF case: the FCStd removed after the build's receipt and before its attach. The job
+    directory no longer holds what the receipt lists, so attach records the build under ``build-failed/`` with
+    ``build.evidence_missing``, and ``builds/<V>`` stays absent; a retry attaches the document with its digest."""
+    project = world(tmp_path, subfolder="lamp-fdm", lamp=True)
+    version = saved(project.save("the lamp"))
+    done = whole_build(project, version.version)
+    assert document_check(done)["status"] == "pass"
+    (done.job.folder / ROLE).unlink()
+
+    failed = _attached(project, done)
+
+    assert failed.outcome == FAILED
+    assert "build.evidence_missing" in {each.code for each in _log(project, failed.commit).findings}
+    refs = _project_refs(project)
+    assert failed.ref in refs
+    assert build_ref(project.open().project_id, version.version_commit) not in refs
+    retried = _attached(project, whole_build(project, version.version))
+    assert retried.outcome == ATTACHED
+    assert _whole(project, version.version_commit).outputs[ROLE] == sha256(DOCUMENT)
