@@ -378,7 +378,7 @@ def test_every_route_still_answers_while_another_process_holds_the_project_lock(
     """A second process holds both the project lock and the store lock for the whole run: each route gives the very
     body it gave before, and none waits for the lock."""
     opened = lamp.project.open()
-    before = {path: lamp.get(path).body for path in _every_route()}
+    before = {path: lamp.get(path) for path in _every_route()}
     holder = subprocess.Popen(
         [sys.executable, "-c", _HOLD, str(lamp.project.folder), opened.project_id],
         stdin=subprocess.PIPE,
@@ -387,12 +387,15 @@ def test_every_route_still_answers_while_another_process_holds_the_project_lock(
     )
     try:
         assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
-        during = {path: lamp.get(path).body for path in _every_route()}
+        during = {path: lamp.get(path) for path in _every_route()}
     finally:
         holder.communicate("", timeout=30)
 
     assert holder.returncode == 0
-    assert during == before
+    assert {path: answer.status for path, answer in during.items()} == dict.fromkeys(before, 200)
+    assert {path: answer.body for path, answer in during.items()} == {
+        path: answer.body for path, answer in before.items()
+    }
 
 
 @pytest.mark.parametrize(
