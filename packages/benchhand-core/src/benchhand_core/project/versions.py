@@ -183,7 +183,9 @@ class ElsewhereTag:
     is a version saved from a folder no record names, whose line a save can't follow. Any other is ``damaged``:
     the folder its message records holds no manifest (``missing`` too) or one that isn't this project's version, and
     ``other`` is the project that manifest names when that is another one. A damaged tag is no evidence that a save
-    of its ``op_id`` published anything: a save never writes one. ``commit`` is the commit it peels to, if any."""
+    of its ``op_id`` published anything: a save never writes one. ``commit`` is the commit it peels to, if any. One
+    that is ``misnamed`` holds a manifest of this project whose version its name doesn't end in, and is listed in
+    :attr:`SavedVersions.misnamed`."""
 
     name: str
     target: pygit2.Oid
@@ -193,15 +195,18 @@ class ElsewhereTag:
     damaged: bool = False
     missing: bool = False
     commit: pygit2.Oid | None = None
+    misnamed: bool = False
 
 
 @dataclass(frozen=True)
 class SavedVersions:
-    """The tags this project's saves wrote, under any prefix, the prefixes they hold, and the tags of this project
-    saved from another folder."""
+    """The tags this project's saves wrote, under any prefix, the prefixes they hold, the tags of this project
+    saved from another folder, and ``misnamed``: each tag whose message names this project and whose commit holds a
+    manifest of it whose version the tag's name doesn't end in, such as another name of one of its versions."""
 
     tags: tuple[VersionTag, ...]
     elsewhere: tuple[ElsewhereTag, ...] = ()
+    misnamed: tuple[ElsewhereTag, ...] = ()
 
     def with_op_id(self, op_id: str) -> VersionTag | None:
         """This project's version whose tag carries ``op_id``."""
@@ -219,10 +224,11 @@ def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) 
     in the folder the message records (:func:`_folder`). The prefix doesn't matter, so neither does an edit of it,
     and the folder doesn't either, so neither does a rename of it. A tag whose message names the project and whose
     commit holds no manifest of the project, of that folder, there is an :class:`ElsewhereTag`; one that holds it
-    under another name, such as ``git tag stable v0.1.0`` makes, is neither. Each manifest is read, judged and
-    dropped in turn."""
+    under a name that doesn't end in its version, such as ``git tag stable v0.1.0`` makes, is neither, and is listed
+    in ``misnamed``. Each manifest is read, judged and dropped in turn."""
     found: list[VersionTag] = []
     elsewhere: list[ElsewhereTag] = []
+    misnamed: list[ElsewhereTag] = []
     for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
         name = ref.name.removeprefix(TAGS)
         target = ref.resolve().target
@@ -233,16 +239,17 @@ def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) 
         tag = _saved_tag(repo, name, target, message, project_path)
         if isinstance(tag, VersionTag):
             found.append(tag)
-        elif tag is not None:
-            elsewhere.append(tag)
-    return SavedVersions(tuple(found), tuple(elsewhere))
+        else:
+            (misnamed if tag.misnamed else elsewhere).append(tag)
+    return SavedVersions(tuple(found), tuple(elsewhere), tuple(misnamed))
 
 
 def _saved_tag(
     repo: pygit2.Repository, name: str, target: pygit2.Oid, message: VersionTagMessage, project_path: str
-) -> VersionTag | ElsewhereTag | None:
+) -> VersionTag | ElsewhereTag:
     """The tag ``name``, whose message names its project, judged by the manifest in the folder it records: a version
-    that project's save wrote, an :class:`ElsewhereTag`, or None for another name of one of its versions."""
+    that project's save wrote, or an :class:`ElsewhereTag`, ``misnamed`` for a name that doesn't end in the version
+    of a manifest of this project, such as another name of one of its versions."""
     commit = _peeled(repo, target)
     folder = _folder(message, project_path)
     document = None if commit is None else _manifest_document(repo, commit, folder)
@@ -260,7 +267,7 @@ def _saved_tag(
     if manifest is None or manifest.project != folder:
         return ElsewhereTag(name, target, message.op_id, folder, damaged=True, commit=commit)
     if not name.endswith(manifest.version):
-        return None
+        return ElsewhereTag(name, target, message.op_id, folder, misnamed=True, commit=commit)
     return VersionTag(name, manifest.version, target, commit, message, owned=True, folder=folder)
 
 

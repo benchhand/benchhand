@@ -14,8 +14,9 @@ row, in this order, and its findings:
   ``entities_sha256``, and every ``source`` file and ``[build.inputs]`` file it lists must be a blob of its tree
   with that sha256. Its source, derived again as a save derives it, must give its ``inputs``, each part's
   ``source_sha256`` and its ``entities_sha256``. Else ``verify.manifest_damaged``. A tag whose message names this
-  project and whose commit holds no manifest of it is a damaged version, picked as any other: by its name, or as
-  the latest when its version is, so a damaged latest version fails and is never passed over for an older one.
+  project and whose commit holds no manifest of it, or, when its name is this project's tag prefix and a semver,
+  a manifest of another version, is a damaged version, picked as any other: by its name, or as the latest when its
+  version is, so a damaged latest version fails and is never passed over for an older one.
 - **machines.** Each snapshot the manifest's ``machines`` names must be in the tree with that sha256, a
   ``store/machine-snapshot`` of its process, and the tree must hold no other. Else ``verify.snapshot_damaged``.
 - **build**, when ``<P>/builds/<V>`` exists: the build must be whole, its parent, receipt and every output's bytes
@@ -32,9 +33,12 @@ row, in this order, and its findings:
   view digest, entries, approval and waivers are the tag's approval's, whose ``manifest`` and ``machines`` are the
   version's and whose ``receipt_sha256`` is the kept build's. Its ``release_checks``, ``mates_with`` and ``missing``
   with its entries must make a gate view whose digest is the approval's ``view_sha256``, and each check's reading
-  and the approval's ``drift_accepted`` must be what those checks give. Else ``zip.manifest_mismatch``. The view
-  is held to the approval's digest, not judged again from the build. With no zip there, ``zip.absent`` (info) and
-  the check is ``not_assessed``; an ``exports/`` that is a link or can't be read is ``zip.exports_unread``.
+  and the approval's ``drift_accepted`` must be what those checks give, and its waivers must be one for each
+  waivable pair of that view, none of whose pairs fails, as approval requires
+  (:func:`~benchhand_core.release.approve.waivers_refused`). Else ``zip.manifest_mismatch``. The view is held to
+  the approval's digest, not judged again from the build. With no zip there, ``zip.absent`` (info) and the check is
+  ``not_assessed``; an ``exports/`` that is a link or can't be read is ``zip.exports_unread``. It passes only with
+  the release tag bound and the version's manifest and kept build read, else it is ``not_assessed`` with no error.
 - **entries.** Each entry the approval plans must be in the kept build or the version's tree with its sha256 and
   size (:func:`~benchhand_core.release.compose.payload_bytes`), and the issued zip must hold exactly those entries
   and ``manifest.json``, each inflating to its sha256 and size. Else ``zip.entry_mismatch``. It passes only with
@@ -44,7 +48,8 @@ row, in this order, and its findings:
   zip's ``manifest.json``, as ``release.compose`` writes it (:func:`~benchhand_core.release.archive.write_zip`). The
   same bytes are ``equal``. Other bytes, every entry checked equal as it is written, are ``encoder_differs``, the
   warning ``zip.encoder_differs``, only when every member header field but its compressed size, offset and deflate
-  option bits, the members' order, the archive's comment and the bytes between members are the issued zip's; else
+  option bits, the members' order, the archive's comment, its end record but the central directory's offset, and
+  the bytes between members are the issued zip's, and its comment ends at the end of the file; else
   ``zip.recompose_differs``. It needs the issued zip and its checks passed, else it is ``not_assessed``.
 
 ``untagged`` lists each regular file of ``exports/`` named as this project's zips are that no release tag's message
@@ -103,7 +108,7 @@ from benchhand_core.project.versions import (
     tree_prefix,
 )
 from benchhand_core.record.finding import error, info, warning
-from benchhand_core.release.approve import drift_reading, release_reading
+from benchhand_core.release.approve import drift_reading, release_reading, waivers_refused
 from benchhand_core.release.archive import EXPORTS, write_zip
 from benchhand_core.release.checks import sort_pairs
 from benchhand_core.release.compose import payload_bytes
@@ -142,6 +147,9 @@ _LOCAL = struct.Struct("<4s2B4HL2L2H")
 """A zip member's local header, as ``zipfile`` reads it, its name and extra field after it."""
 _DEFLATE_OPTIONS = 0x06
 """The bits of a member's flags that its deflate encoder sets from its level."""
+_END = struct.Struct("<4s4H2LH")
+"""A zip's end of central directory record, its comment after it."""
+_END_SIGNATURE = b"PK\x05\x06"
 _GAP_CAP = 1 << 20
 """The most bytes read of a header or a stretch between a zip's members when its layout is compared."""
 
@@ -262,14 +270,27 @@ def _version_of(name: str, prefixes: frozenset[str]) -> str | None:
     return next((name[cut:] for cut in range(len(name)) if semver_core(name[cut:]) is not None), None)
 
 
+def _misnamed_version(name: str, prefixes: frozenset[str]) -> str | None:
+    """The version the tag name ``name`` ends in after one of this project's tag prefixes, or, before it has one, its
+    longest semver suffix; None when it ends in none, as an alias such as ``stable`` does."""
+    if not prefixes:
+        return _version_of(name, prefixes)
+    return next(
+        (name[len(p) :] for p in prefixes if name.startswith(p) and semver_core(name[len(p) :]) is not None),
+        None,
+    )
+
+
 def _candidates(saved: SavedVersions) -> list[VersionTag]:
     """This project's saved versions, and, as damaged ones, each tag whose message names the project and whose
     commit holds no manifest of it in the folder read (:class:`~benchhand_core.project.versions.ElsewhereTag`),
-    named for the version its name ends in. A damaged tag is a candidate, so a latest version whose manifest is
-    damaged or gone is verified and fails, never passed over for an older one."""
+    named for the version its name ends in, and each whose name is this project's prefix and a semver and whose
+    manifest names another version (``misnamed``). A damaged tag is a candidate, so a latest version whose manifest
+    is damaged, gone or of another version is verified and fails, never passed over for an older one."""
     tags = [tag for tag in saved.tags if tag.commit is not None]
-    for each in saved.elsewhere:
-        version = _version_of(each.name, saved.prefixes)
+    named = [(each, _version_of(each.name, saved.prefixes)) for each in saved.elsewhere]
+    named += [(each, _misnamed_version(each.name, saved.prefixes)) for each in saved.misnamed]
+    for each, version in named:
         if version is not None:
             tags.append(
                 VersionTag(
@@ -578,6 +599,8 @@ def _unviewed(release: _Release, issued: ReleaseManifest) -> list[str]:
         differ.append("release_checks readings")
     if drift_reading(results) != approval.drift_accepted:
         differ.append("drift readings")
+    if waivers_refused(view, issued.waivers) is not None:
+        differ.append("waivers (they aren't one for each waivable pair of its view, or a pair of it fails)")
     return differ
 
 
@@ -638,8 +661,9 @@ def _read_zip(release: _Release, archive: zipfile.ZipFile, file: IO[bytes]) -> _
 def _layout(file: IO[bytes], archive: zipfile.ZipFile) -> tuple[object, ...] | None:
     """Everything of the zip ``file`` but its deflate streams and what they set: each member's central and local
     header fields in order, but its compressed size, its offset and the deflate option bits of its flags; the
-    bytes before, between and after its members' data; and the archive's comment. None when a header can't be
-    read or a stretch between members is past :data:`_GAP_CAP`. A zip64 extra field, which carries the sizes, is
+    bytes before, between and after its members' data; the archive's comment; and its end record
+    (:func:`_end_record`). None when a header or the end record can't be read, a byte follows the comment, or a
+    stretch between members is past :data:`_GAP_CAP`. A zip64 extra field, which carries the sizes, is
     compared whole."""
     infos = archive.infolist()
     rows: list[object] = [archive.comment, len(infos)]
@@ -662,7 +686,24 @@ def _layout(file: IO[bytes], archive: zipfile.ZipFile) -> tuple[object, ...] | N
         local[3] &= ~_DEFLATE_OPTIONS
         del local[8]  # the compressed size
         rows.append((_central(each), tuple(local), named, gap))
-    return tuple(rows)
+    end = _end_record(file, archive)
+    return None if end is None else (*rows, end)
+
+
+def _end_record(file: IO[bytes], archive: zipfile.ZipFile) -> tuple[object, ...] | None:
+    """The zip's end record, but the central directory's offset, which moves with the deflate streams, and the bytes
+    between its central directory and it; None unless it is the one ``archive`` read, with its declared comment
+    ending at the end of the file, so no byte past it goes uncompared."""
+    size = file.seek(0, os.SEEK_END)
+    at = size - _END.size - len(archive.comment)
+    record = _read_at(file, at, _END.size)
+    if record is None or len(record) != _END.size:
+        return None
+    fields = _END.unpack(record)
+    if fields[0] != _END_SIGNATURE or fields[7] != len(archive.comment):
+        return None
+    between = _read_at(file, archive.start_dir + fields[5], at - archive.start_dir - fields[5])
+    return None if between is None else (*fields[:6], fields[7], between)
 
 
 def _central(each: zipfile.ZipInfo) -> tuple[object, ...]:
@@ -803,11 +844,13 @@ def _recompose(release: _Release, archive: _Archive) -> tuple[list[Finding], str
 
 def _release_rows(release: _Release, exports: _Exports, recompose: bool, report: _Report) -> ReleaseZip:
     archive = _archive(release, exports)
-    report.add("zip", archive.findings, assessed=archive.assessed)
+    # the zip check compares the version's manifest and the kept build's receipt too, so it passes only with both
+    whole = archive.assessed and release.bound and release.manifest is not None and release.build is not None
+    report.add("zip", archive.findings, assessed=whole)
     entries_ok = _entries_check(release, archive, report)
     recomposed = None
     if recompose:
-        ready = entries_ok and archive.manifest_bytes is not None and not archive.mismatched
+        ready = whole and entries_ok and archive.manifest_bytes is not None and not archive.mismatched
         found, recomposed = _recompose(release, archive) if ready else ([], None)
         report.add("recompose", found, assessed=ready)
     zip_ = release.message.zip

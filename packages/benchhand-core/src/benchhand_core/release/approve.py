@@ -43,6 +43,7 @@ from benchhand_contracts.models.release.view_schema import (
     ReleaseCheckId,
     ReleasePair,
     ReleaseResult,
+    ReleaseView,
     ReleaseWaiver,
 )
 from benchhand_contracts.models.store.approval_schema import (
@@ -77,6 +78,7 @@ __all__ = [
     "approve",
     "drift_reading",
     "release_reading",
+    "waivers_refused",
 ]
 
 APPROVAL_MISSING = "release.approval_missing"
@@ -145,12 +147,11 @@ def _given(approval: Approval) -> None:
         raise _refuse(APPROVAL_MISSING, message, approval.version)
 
 
-def _waived(prepared: Prepared, approval: Approval) -> dict[tuple[str, str], ReleaseWaiver]:
-    view = prepared.view
+def _waived(view: ReleaseView, waivers: Sequence[ReleaseWaiver]) -> dict[tuple[str, str], ReleaseWaiver]:
     failed = {(pair.check, pair.subject) for pair in view.failed}
     waivable = {(pair.check, pair.subject) for pair in view.waivable}
     found: dict[tuple[str, str], ReleaseWaiver] = {}
-    for waiver in approval.waivers:
+    for waiver in waivers:
         key = (waiver.check, waiver.subject)
         if key in failed:
             message = (
@@ -170,8 +171,7 @@ def _waived(prepared: Prepared, approval: Approval) -> dict[tuple[str, str], Rel
     return found
 
 
-def _unblocked(prepared: Prepared, waived: dict[tuple[str, str], ReleaseWaiver]) -> None:
-    view = prepared.view
+def _unblocked(view: ReleaseView, waived: dict[tuple[str, str], ReleaseWaiver]) -> None:
     if view.failed:
         message = f"{view.version} can't be released while these fail: {_named(view.failed)}"
         raise _refuse(BLOCKED, message, view.version)
@@ -179,6 +179,16 @@ def _unblocked(prepared: Prepared, waived: dict[tuple[str, str], ReleaseWaiver])
     if open_pairs:
         message = f"{view.version} can't be released until a waiver names each of {_named(open_pairs)}"
         raise _refuse(BLOCKED, message, view.version)
+
+
+def waivers_refused(view: ReleaseView, waivers: Sequence[ReleaseWaiver]) -> Finding | None:
+    """The finding approval refuses ``waivers`` with for the gate view ``view``, or None when they are exactly one
+    waiver for each of its waivable pairs and none of its pairs fails."""
+    try:
+        _unblocked(view, _waived(view, waivers))
+    except _Refused as refused:
+        return refused.finding
+    return None
 
 
 def release_reading(result: ReleaseResult) -> Reading:
@@ -287,8 +297,8 @@ def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approve
             "approved; show them the view again with release.prepare"
         )
         raise _refuse(STALE, message, view.version)
-    waived = _waived(prepared, approval)
-    _unblocked(prepared, waived)
+    waived = _waived(view, approval.waivers)
+    _unblocked(view, waived)
     waivers = [waived[key] for key in sorted(waived)]
     stored, manifest = _records(prepared, approval, waivers, _now())
     manifest_bytes = _bytes(manifest)

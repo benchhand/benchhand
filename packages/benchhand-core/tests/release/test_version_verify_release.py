@@ -179,15 +179,29 @@ def test_with_no_version_named_the_latest_saved_version_is_verified(lamp: tuple[
     assert _verified(project).version == version
 
 
+def _version_changed(data: bytes) -> bytes:
+    document = json.loads(data)
+    document["version"] = "9.9.9"
+    return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+
+
+_LATEST_DAMAGE: dict[str, Callable[[bytes], bytes]] = {
+    "not_json": lambda _data: b"{ not json",
+    "another_version": _version_changed,
+}
+
+
+@pytest.mark.parametrize("damage", sorted(_LATEST_DAMAGE))
 def test_a_latest_version_whose_manifest_is_damaged_is_verified_and_fails_and_never_falls_back_to_an_older_one(
-    lamp: tuple[World, str],
+    lamp: tuple[World, str], damage: str
 ) -> None:
-    """A second version saved, then its tag pointed at a copy of its commit whose manifest.json isn't JSON, its tag
-    message kept: the default verify picks it, not the older released version, and so does naming it."""
+    """A second version saved, then its tag pointed at a copy of its commit whose manifest.json isn't JSON, or is a
+    valid manifest of version 9.9.9, its tag name and message kept: the default verify picks it, not the older
+    released version, and so does naming it."""
     project, older = lamp
     (project.folder / "spec.md").write_text("# Lamp\n\nA second version.\n")
     newest = saved(project.save("the second")).version
-    _retag_version(project, newest, f"{_VERSION_DIR}/manifest.json", lambda _data: b"{ not json")
+    _retag_version(project, newest, f"{_VERSION_DIR}/manifest.json", _LATEST_DAMAGE[damage])
 
     for named in (None, newest):
         found = _verified(project, named)
@@ -300,9 +314,14 @@ def test_with_the_issued_zip_gone_entries_is_not_assessed(lamp: tuple[World, str
     assert ("zip.absent", "info") in _codes(found)
 
 
-def _reissue(project: World, version: str, edit: Callable[[bytes], bytes]) -> None:
+def _reissue(
+    project: World,
+    version: str,
+    edit: Callable[[bytes], bytes],
+    approval: Callable[[dict[str, Any]], None] = lambda _approval: None,
+) -> None:
     """The issued zip replaced by ``edit`` of its bytes, and the release tag's zip reference pointed at that
-    archive, its approval, target and tagger kept, as a hand-made release would."""
+    archive, its approval ``approval`` edits and its target and tagger kept, as a hand-made release would."""
     repo = repo_of(project)
     ref = repo.references[_release_ref(version)]
     tag = repo[ref.target]
@@ -312,6 +331,7 @@ def _reissue(project: World, version: str, edit: Callable[[bytes], bytes]) -> No
     path = project.folder / "exports" / name
     data = edit(path.read_bytes())
     path.write_bytes(data)
+    approval(message["approval"])
     text = release_message(message["approval"], name, hashlib.sha256(data).hexdigest()).decode()
     ref.delete()
     repo.create_tag(f"release/v{version}", tag.target, pygit2.enums.ObjectType.COMMIT, tag.tagger, text)
@@ -364,6 +384,42 @@ def test_an_issued_manifest_whose_gate_view_isn_t_the_approved_one_is_zip_manife
     assert ("zip.manifest_mismatch", "error") in _codes(found)
 
 
+def _drift_unwaived(document: dict[str, Any]) -> None:
+    document["waivers"] = [each for each in document["waivers"] if each["check"] != "drift_accepted"]
+
+
+def test_a_release_whose_manifest_and_approval_both_drop_a_needed_waiver_is_zip_manifest_mismatch(
+    lamp: tuple[World, str],
+) -> None:
+    """The lamp's ``drift_accepted`` waiver removed from both the issued manifest and the tag's approval, the tag's
+    zip_sha256 updated, the view digest, results and readings left as they are: the view's waivable pair has no
+    waiver, which approval refuses, so the zip doesn't pass."""
+    project, version = lamp
+    assert any(
+        each.check == "drift_accepted"
+        for each in tag_message(project, _release_ref(version)).approval.waivers
+    )
+    _reissue(project, version, _manifest_edited(_drift_unwaived), _drift_unwaived)
+
+    found = _verified(project, version)
+
+    assert _rows(found)["zip"] == "fail"
+    assert ("zip.manifest_mismatch", "error") in _codes(found)
+
+
+def test_a_release_of_a_version_whose_manifest_is_damaged_gets_no_zip_pass(lamp: tuple[World, str]) -> None:
+    """The released lamp's version tag pointed at a copy of its commit whose manifest.json isn't JSON, the release
+    tag and its zip left intact: the release isn't bound to this version and its manifest can't be read, so the
+    zip's clean partial check is not assessed."""
+    project, version = lamp
+    _retag_version(project, version, f"{_VERSION_DIR}/manifest.json", lambda _data: b"{ not json")
+
+    found = _verified(project, version)
+
+    rows = _rows(found)
+    assert (rows["manifest"], rows["release_tag"], rows["zip"]) == ("fail", "fail", "not_assessed")
+
+
 def test_the_issued_manifest_composed_again_unchanged_still_passes(lamp: tuple[World, str]) -> None:
     """The positive control of the gate-view cases: the same reissue with nothing edited passes every check."""
     project, version = lamp
@@ -414,13 +470,18 @@ def _mode_changed(data: bytes) -> bytes:
     return data[:at] + mode + data[at + 4 :]
 
 
-@pytest.mark.parametrize("edit", [_commented, _mode_changed], ids=["comment", "mode"])
+def _trailed(data: bytes) -> bytes:
+    """Bytes after the end record's zero-length comment, which ``zipfile`` reads past without showing them."""
+    return data + b"trailer"
+
+
+@pytest.mark.parametrize("edit", [_commented, _mode_changed, _trailed], ids=["comment", "mode", "trailer"])
 def test_recompose_of_a_zip_whose_metadata_differs_is_not_encoder_differs(
     lamp: tuple[World, str], edit: Callable[[bytes], bytes]
 ) -> None:
-    """Only the archive's comment, or a member's mode, changed, and the tag's zip reference pointed at it: every
-    entry and the manifest still match, and the bytes that differ aren't deflate output, so the recomposition
-    fails rather than warns."""
+    """Only the archive's comment, a member's mode or bytes after its end record changed, and the tag's zip
+    reference pointed at it: every entry and the manifest still match, and the bytes that differ aren't deflate
+    output, so the recomposition fails rather than warns."""
     project, version = lamp
     _reissue(project, version, edit)
 
