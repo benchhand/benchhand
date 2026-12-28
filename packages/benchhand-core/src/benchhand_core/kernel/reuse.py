@@ -37,8 +37,9 @@ The key holds the part's process plugin, its version and the roles the build's p
 such as ``print/<PN>.3mf`` and ``print/<PN>.stl``, when the build runs one for it (``PartReuse.plugins``), and the
 entry then holds those files too: the build stores a part its plugin serves once the plugin's run published every
 file it planned for it (:func:`plugin_roles`), and a hit publishes them at their roles in the build tree, each
-naming the entry as its producer. The plugin's checks still run only over the parts its kernels built, never over a
-reused one (:mod:`~benchhand_core.kernel.process_stage`). A part of the ``sheet`` process has no key, as no sheet
+naming the entry as its producer. The entry also holds the measurements the plugin's run made of the part
+(``process.json``, ``StoredWith.process``), and a hit gives them back (``Reused.process``), so the build runs the
+plugin's checks again over a reused part with no kernel (:func:`~benchhand_core.kernel.process_stage.rerun_stage`). A part of the ``sheet`` process has no key, as no sheet
 provider runs in a build. A part with a
 ``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
 then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
@@ -82,6 +83,7 @@ from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelName, KernelPartRequest
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
+from benchhand_contracts.models.store.part_cache_process_schema import PartCacheProcess
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import BaseModel
 
@@ -145,6 +147,7 @@ __all__ = [
     "Placement",
     "PartReuse",
     "Reused",
+    "StoredWith",
     "analysis_unpinned",
     "bound_key",
     "evicted",
@@ -267,13 +270,27 @@ class PartReuse:
 
 
 @dataclass(frozen=True)
+class StoredWith:
+    """What a part's entry holds besides its kernel outputs: the solver report of each of its load cases, for a part
+    whose key holds the solver's key, and the measurements its process plugin's run made of it, for a part a plugin
+    served."""
+
+    analyses: Sequence[AnalysisReport] = ()
+    process: PartCacheProcess | None = None
+
+
+@dataclass(frozen=True)
 class Reused:
-    """A reused part: its key, each file published from its entry, by role, its build record included, and the
-    path of each below the job directory."""
+    """A reused part: its key, each file published from its entry, by role, its build record included, the
+    path of each below the job directory, and its process plugin's measurements from the entry, which the lookup
+    verified with its files; None when the entry holds none."""
 
     key: str
     files: Mapping[str, VerifiedArtifact]
     paths: Mapping[str, str]
+    process: PartCacheProcess | None = None
+    process_sha256: str | None = None
+    """The sha256 of the entry's ``process.json`` the lookup verified, which ``process`` was read from."""
 
 
 def _inputs(
@@ -543,6 +560,10 @@ class Placement:
     pn: str
     key: str
     rows: tuple[tuple[str, str, bytes], ...]
+    process: PartCacheProcess | None = None
+    """The process plugin's measurements from the entry, which the lookup verified with its files."""
+    process_sha256: str | None = None
+    """The sha256 of the entry's ``process.json`` ``process`` was read from."""
 
 
 def placement(job: Job, request: KernelPartRequest, hit: Hit) -> Placement | None:
@@ -558,7 +579,8 @@ def placement(job: Job, request: KernelPartRequest, hit: Hit) -> Placement | Non
         if relative is None:
             return None
         planned.append((role, relative, data))
-    return Placement(request.pn, hit.entry.key, tuple(planned))
+    process_sha256 = hit.entry.process_sha256 if hit.process else None
+    return Placement(request.pn, hit.entry.key, tuple(planned), hit.process, process_sha256)
 
 
 def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
@@ -577,7 +599,7 @@ def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
         name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
-    return Reused(placed.key, files, paths)
+    return Reused(placed.key, files, paths, placed.process, placed.process_sha256)
 
 
 def source_changed(
@@ -603,10 +625,11 @@ def stored(
     document: PartKeyDocument,
     files: Mapping[str, VerifiedArtifact],
     made_by: tuple[str, str],
-    analyses: Sequence[AnalysisReport] = (),
+    also: StoredWith | None = None,
 ) -> Finding | None:
     """Store a built part's verified kernel outputs ``files``, by role, as the entry of ``document``'s key, made by
-    the version commit and job ``made_by``, with the solver report of each of its load cases, ``analyses``. Nothing is stored for a part whose files lack a role of its key
+    the version commit and job ``made_by``, with what ``also`` holds: the solver report of each of its load cases
+    and the measurements its process plugin's run made of it. Nothing is stored for a part whose files lack a role of its key
     document or its build record, or whose record doesn't hold for them (:func:`_record_holds`), as no lookup
     would credit it. ``cache.store_failed`` when the store fails."""
     record = files.get(RECORD_ROLE)
@@ -615,7 +638,10 @@ def stored(
     if not _record_holds(record.data, document, files):
         return None
     outputs = [CachedOutput(role, Path(files[role].name).name, files[role].data) for role in document.outputs]
-    result = KernelResult(document, outputs, record.data, True, True, *made_by, analyses=analyses)
+    also = also or StoredWith()
+    result = KernelResult(
+        document, outputs, record.data, True, True, *made_by, analyses=also.analyses, process=also.process
+    )
     try:
         outcome = store(cache, result).outcome
     except (OSError, StorageBusyError, ValueError) as failure:

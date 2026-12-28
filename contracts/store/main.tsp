@@ -18,6 +18,7 @@ import "./machine-snapshot.tsp";
 import "./manifest.tsp";
 import "./one-path-plan.tsp";
 import "./part-cache-entry.tsp";
+import "./part-cache-process.tsp";
 import "./part-key.tsp";
 import "./pending-save.tsp";
 import "./receipt.tsp";

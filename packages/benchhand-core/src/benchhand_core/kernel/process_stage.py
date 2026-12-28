@@ -53,15 +53,22 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published create-only, its sha256 and size kept
   as the print files' are. The build publishes it after the static analysis, which the suggestion reads.
 
-A part reused from the part cache isn't run: its entry holds its print files with the kernel's results, and the
-build publishes them from it (:mod:`~benchhand_core.kernel.reuse`), but its process checks read ``check.not_run``.
+A part reused from the part cache is run through its plugin again, over what its entry gave, the lookup having
+verified each file by its sha256 (:func:`rerun_stage`): the measurements the build that stored it ran for the plugin
+(``process.json``, ``store/part-cache-process``), which :func:`run_stage` gives each part it ran
+(``ProcessRun.measured``), and its print files, which the build published from the entry
+(:mod:`~benchhand_core.kernel.reuse`). A measurement counts only for the request this build asks, density included,
+and the print pair's readback only while the files it names by sha256 are the ones the entry gave; a measurement the
+entry lacks, or holds for another request, is ``build.process_unrun`` naming why, and the checks that need it read
+``unknown``, never a pass. No kernel sees a reused part.
 Nothing here judges a check: the plugins do."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -76,6 +83,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
 )
 from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot
+from benchhand_contracts.models.store.part_cache_process_schema import PartCacheMeasurement, PartCacheProcess
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks.expected import PROJECT, Parts
@@ -84,12 +92,19 @@ from benchhand_core.kernel.assemble_stage import PartFiles
 from benchhand_core.kernel.build_stage import REPLY_INVALID, provider_of
 from benchhand_core.kernel.exporting import not_kept, role_of
 from benchhand_core.kernel.link import KernelReply
+from benchhand_core.kernel.part_cache import PROCESS_FORMAT
 from benchhand_core.kernel.replies import answer_export, answer_inspect
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, parse_snapshot, read_snapshot_bytes
 from benchhand_core.process.fdm.hints import hints_document
 from benchhand_core.process.fdm.plugin import FdmPlugin
-from benchhand_core.process.fdm.readback import PRINT_FORMATS, export_rotation, held
+from benchhand_core.process.fdm.readback import (
+    PRINT_FORMATS,
+    PRINT_MEASURE,
+    export_rotation,
+    held,
+    print_roles,
+)
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.registry import ProcessRegistry, resolved_material
 from benchhand_core.process.run import BuildContext, DispatchPlan, run_processes
@@ -106,8 +121,11 @@ __all__ = [
     "ProcessKernel",
     "ProcessRun",
     "Processes",
+    "ReusedProcess",
     "StageInputs",
+    "joined",
     "publish_hints",
+    "rerun_stage",
     "resolved_machines",
     "resolved_materials",
     "run_stage",
@@ -196,6 +214,20 @@ class ProcessRun:
     launched: Mapping[str, str | None] = field(default_factory=dict)
     """The digest of the environment key each part's print pair was exported in, by part number, None when the host
     reported none: a part's entry stores its print files only under that key."""
+    measured: Mapping[str, PartCacheProcess] = field(default_factory=dict)
+    """The measurements the kernel gave each part's plugin, by part number, each with the request it answered: a
+    part's entry stores them as its ``process.json``."""
+
+
+@dataclass(frozen=True)
+class ReusedProcess:
+    """What a part reused from the part cache is run through its plugin again over: its ``entry``, as the receipt
+    names it, the ``process`` measurements the entry holds, None when it holds none, and the bytes of each print file
+    the build published from it, by role. The lookup verified each by its sha256."""
+
+    entry: str
+    process: PartCacheProcess | None
+    printed: Mapping[str, bytes] = field(default_factory=dict)
 
 
 def resolved_materials(
@@ -275,7 +307,129 @@ def run_stage(
         if role in kept and hashlib.sha256(kept[role]).hexdigest() == sha256
     }
     launched = {pn: pair.launched for pn, pair in stage.pairs.items()}
-    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published), data, launched)
+    plugins = {part.pn: plugin.id for plugin, part in processes.registry.served(parts)}
+    measured = {pn: found for pn, rows in stage.kept.items() if (found := _cached(pn, plugins.get(pn), rows))}
+    return ProcessRun(
+        results, run.unplanned, producers, findings, dict(run.published), data, launched, measured
+    )
+
+
+def _cached(pn: str, plugin: str | None, rows: Sequence[dict[str, Any]]) -> PartCacheProcess | None:
+    """The measurements of ``pn`` that its entry stores, None when no plugin ran it or they don't fit the
+    contract: its entry then holds none, and a build that reuses it judges nothing from them."""
+    if plugin is None:
+        return None
+    try:
+        return PartCacheProcess.model_validate(
+            {"format": PROCESS_FORMAT, "pn": pn, "plugin": plugin, "measurements": rows}
+        )
+    except ValidationError:
+        return None
+
+
+def _described(request: MeasureRequest, density: float | None) -> dict[str, Any]:
+    """The request a measurement answers, with no path, as JSON: its operation, its arguments and, for
+    ``mass_props``, the part's density, which the key doesn't cover. A cached measurement counts only for this."""
+    found: dict[str, Any] = {"operation": request.operation, "arguments": dict(request.arguments)}
+    if request.operation == "mass_props" and density is not None:
+        found["density_g_cm3"] = density
+    return json.loads(json.dumps(found, allow_nan=False))
+
+
+def rerun_stage(
+    registry: ProcessRegistry,
+    parts: Parts,
+    plan: DispatchPlan,
+    given: StageInputs,
+    reused: Mapping[str, ReusedProcess],
+) -> ProcessRun:
+    """Run each served part of ``parts``, each reused from the part cache, through its plugin again, with the
+    resolved materials and machines ``given``, over what its entry gave in ``reused``: no kernel sees it, and no
+    file is written, as its print files are published already. Its results are this build's."""
+    replay = _Replay(reused, given.densities)
+    context = BuildContext(replay.measure, replay.produce, given.machines, given.materials)
+    run = run_processes(registry, parts, context, Path(), plan, publish=replay.publish)
+    results = tuple(held(each, run.published) for each in run.results)
+    return ProcessRun(results, run.unplanned, findings=_once((*replay.findings, *run.findings)))
+
+
+def joined(first: ProcessRun, then: ProcessRun) -> ProcessRun:
+    """``first`` with the results, unplanned outputs and findings of ``then``, a run of other parts."""
+    return replace(
+        first,
+        results=(*first.results, *then.results),
+        unplanned=(*first.unplanned, *then.unplanned),
+        findings=(*first.findings, *then.findings),
+    )
+
+
+@dataclass
+class _Replay:
+    """The build's side of a reused part's run: its measurements from its entry, and its print files as the build
+    published them from it."""
+
+    reused: Mapping[str, ReusedProcess]
+    densities: Mapping[str, float]
+    findings: list[Finding] = field(default_factory=list)
+
+    def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        found: dict[str, Any] = {}
+        for request in requests:
+            entry = self._measured(part.pn, request)
+            if isinstance(entry, Finding):
+                self.findings.append(entry)
+            else:
+                found[request.key] = entry
+        return found
+
+    def produce(self, part: Part, request: OutputRequest) -> bytes | Finding:
+        data = self.reused[part.pn].printed.get(request.role)
+        if data is None:
+            return _unrun(part.pn, f"the output {request.role} isn't a file its entry gave")
+        return data
+
+    def publish(self, role: str, data: bytes) -> Finding | None:
+        """None for the bytes the build published at ``role`` from a reused part's entry: they are there already."""
+        if any(each.printed.get(role) == data for each in self.reused.values()):
+            return None
+        message = f"{role} isn't a file a reused part's entry gave, so nothing is written there"
+        return error(PATH_REFUSED, role, message, subject=PROJECT)
+
+    def _measured(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding:
+        """The entry's measurement of ``request``, or the finding that says why it has none that counts."""
+        reused = self.reused[pn]
+        what = f"{pn} was reused from {reused.entry}, whose entry holds"
+        rows = reused.process.measurements if reused.process is not None else ()
+        row = next((each for each in rows if each.key == request.key), None)
+        if reused.process is None:
+            return _unrun(pn, f"{what} no measurements of its process plugin")
+        if row is None:
+            return _unrun(pn, f"{what} no {request.key} measurement ({request.operation})")
+        if _typed(row.request) != _typed(_described(request, self.densities.get(pn))):
+            return _unrun(
+                pn, f"{what} its {request.key} measurement for another request than this build asks"
+            )
+        if request.key == PRINT_MEASURE and not _same_files(row, reused.printed, pn):
+            return _unrun(pn, f"{what} a print readback of other files than the ones it gave")
+        return dict(row.value)
+
+
+def _typed(value: Any) -> str:
+    """``value`` as JSON that keeps each value's type, so ``false`` isn't ``0`` and ``1`` isn't ``1.0``, as they are
+    to Python's ``==``."""
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+def _same_files(row: PartCacheMeasurement, printed: Mapping[str, bytes], pn: str) -> bool:
+    """Whether the print readback ``row`` names, by sha256, exactly the print files the entry gave."""
+    files = row.value.get("files")
+    roles = dict(zip(PRINT_FORMATS, print_roles(pn), strict=True))
+    if not isinstance(files, Mapping) or set(files) != set(roles):
+        return False
+    return all(
+        roles[fmt] in printed and hashlib.sha256(printed[roles[fmt]]).hexdigest() == files[fmt]
+        for fmt in roles
+    )
 
 
 def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
@@ -347,6 +501,8 @@ class _Stage:
     producers: dict[str, str] = field(default_factory=dict)
     folders: dict[str, int] = field(default_factory=dict)
     pairs: dict[str, _Pair] = field(default_factory=dict)
+    kept: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """Each measurement the kernel gave, by part number, with the request it answered, as its entry stores it."""
 
     def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
         found: dict[str, Any] = {}
@@ -356,6 +512,9 @@ class _Stage:
                 self.findings.append(entry)
             elif entry is not None:
                 found[request.key] = entry
+                asked = _described(request, self.given.densities.get(part.pn))
+                row = {"key": request.key, "request": asked, "value": entry}
+                self.kept.setdefault(part.pn, []).append(row)
         return found
 
     def produce(self, part: Part, request: OutputRequest) -> bytes | Finding:

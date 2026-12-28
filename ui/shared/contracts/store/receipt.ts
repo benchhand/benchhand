@@ -273,6 +273,10 @@ export interface ReceiptReusedPart {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   measurements_sha256: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  process_sha256?: string;
 }
 /**
  * The part's whole key document

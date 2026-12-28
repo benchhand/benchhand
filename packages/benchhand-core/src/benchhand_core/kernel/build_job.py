@@ -280,8 +280,11 @@ from benchhand_core.kernel.process_stage import (
     PRINT_KERNEL,
     Processes,
     ProcessRun,
+    ReusedProcess,
     StageInputs,
+    joined,
     publish_hints,
+    rerun_stage,
     resolved_machines,
     resolved_materials,
     run_stage,
@@ -291,6 +294,7 @@ from benchhand_core.kernel.reuse import (
     PartReuse,
     Placement,
     Reused,
+    StoredWith,
     analysis_unpinned,
     evicted,
     header_refusal,
@@ -322,7 +326,7 @@ from benchhand_core.kernel.sheet_stage import (
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
-from benchhand_core.process.fdm.readback import held
+from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_roles
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
@@ -480,6 +484,9 @@ class _Rows:
     printed: dict[str, tuple[str, int]] = field(default_factory=dict)
     """The sha256 and size of each print file a reused part's entry gave, by its role, as this build published
     it: the only bytes there that count."""
+    rerun: dict[str, ReusedProcess] = field(default_factory=dict)
+    """What each reused part a process plugin serves is run through its plugin again over: its entry's measurements
+    and the print files the build published from it."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
     images: bool = False
@@ -788,9 +795,10 @@ def _processes(
     resolved: tuple[PartStages, Mapping[str, Any]],
 ) -> None:
     """Run the process plugins (:mod:`~benchhand_core.kernel.process_stage`) over each made part its kernel built in
-    this build, from the record the build pinned, the machines it read before any part ran and the resolved
-    materials the expected set was made from, then publish ``print/hints.json`` for a build of every part. A call
-    with no plugins runs none, and a cancel first runs no plugin."""
+    this build, and again over each one reused from the part cache, from the record the build pinned, the machines it
+    read before any part ran and the resolved materials the expected set was made from, then publish
+    ``print/hints.json`` for a build of every part. A call with no plugins runs none, and a cancel first runs no
+    plugin."""
     processes = call.processes
     if processes is None:
         return
@@ -804,7 +812,7 @@ def _processes(
     )
     given = StageInputs(
         {pn: (kernels[pn], _process_geometry(pn, built)) for pn in ran},
-        _densities(record, _materials_of(built.pinned), ran),
+        _densities(record, _materials_of(built.pinned), [*ran, *built.rerun]),
         materials,
         built.machines,
         {
@@ -818,6 +826,12 @@ def _processes(
         built.process = run_stage(processes, built.job, {pn: record.parts[pn] for pn in ran}, plan, given)
         built.producers.update(built.process.producers)
         built.findings.extend(built.process.findings)
+    reused = sorted(pn for pn in built.rerun if pn in built.made)
+    if not built.cancelled() and reused:  # no kernel sees them: their entries' measurements and print files
+        parts = {pn: record.parts[pn] for pn in reused}
+        again = rerun_stage(processes.registry, parts, plan, given, built.rerun)
+        built.process = joined(built.process, again)
+        built.findings.extend(again.findings)
     if call.parts is None:  # the hints describe the whole version's FDM parts, as the documents do
         built.hinting = (given, plan.outputs)  # published after the static analysis (:func:`_hinted`)
 
@@ -913,7 +927,8 @@ def _store_printed(built: _Rows) -> None:
             built.pending[pn] = (document, printed)
             continue
         del built.pending[pn]
-        failed = stored(built.reuse.cache, document, printed, made_by)
+        process = StoredWith(process=built.process.measured.get(pn))
+        failed = stored(built.reuse.cache, document, printed, made_by, process)
         if failed is not None:
             built.findings.append(failed)
 
@@ -1059,7 +1074,11 @@ def _store_solved(
             continue
         _bind(built.parts[pn], document)
         failed = stored(
-            built.reuse.cache, document, {**files, **drawn}, made_by, [each for each in found if each]
+            built.reuse.cache,
+            document,
+            {**files, **drawn},
+            made_by,
+            StoredWith([each for each in found if each], built.process.measured.get(pn)),
         )
         if failed is not None:
             built.findings.append(failed)
@@ -1411,7 +1430,15 @@ def _record_reused(
             built.reused[path] = (pn, reused.files[role].sha256)
     if (record := reused.files.get(RECORD_ROLE)) is not None:
         built.records[pn] = record.data
-    built.parts[pn] = {
+    if document.processes:  # its plugin runs again over the entry's measurements and print files
+        files = {reused.paths[role]: reused.files[role].data for role in plugin_roles(document)}
+        built.rerun[pn] = ReusedProcess(producer, reused.process, files)
+    built.parts[pn] = _reused_row(pn, reused, document, producer)
+
+
+def _reused_row(pn: str, reused: Reused, document: PartKeyDocument, producer: str) -> dict[str, Any]:
+    """The receipt's row of ``pn`` reused from its entry, naming the ``process.json`` it verified when it has one."""
+    row = {
         "pn": pn,
         "source": "reused",
         "key": reused.key,
@@ -1419,6 +1446,9 @@ def _record_reused(
         "entry": producer,
         "measurements_sha256": reused.files[RECORD_ROLE].sha256,
     }
+    if reused.process_sha256 is not None:
+        row["process_sha256"] = reused.process_sha256
+    return row
 
 
 def _solves_of(hit: Hit, document: PartKeyDocument) -> list[AnalysisReport] | None:
@@ -2310,14 +2340,15 @@ def _late_withdrawn(
     """The ``checked`` results, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271
     delta review, P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and
     each core result judged from a part whose output changed (PR #1440 review r1, P0) the same; each sheet's pass
-    whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) unknown with that
-    code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as missing
-    (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own checks
-    hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
+    whose PDF, STEP or features document it found removed or replaced (PR #1406 review r1, P0) and each
+    ``fdm.print_readback`` pass of a part whose print file it found changed (PR #1429 review r1, P0) unknown with
+    that code too, ``outputs_present`` as ``checked`` gives it again with each planned role found so counted as
+    missing (PR #1406 delta review, P0), and ``checks.json`` rewritten to match, so neither it nor the build's own
+    checks hold a pass from files the build no longer vouches for. The build has withheld its receipt by then, so no
     receipt names the first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused``
     when the rewrite can't be made."""
     results, present = checked
-    found = _late_sheets(built, _late_judged(built, results, changed))
+    found = _late_readbacks(built, _late_sheets(built, _late_judged(built, results, changed)))
     if present is not None:
         key = (present.check, present.subject)
         found = tuple(present if (each.check, each.subject) == key else each for each in found)
@@ -2425,6 +2456,25 @@ def _late_result(result: CheckResult, core: Collection[tuple[str, str]], why: tu
     if (result.check, result.subject) in core:
         return _withdrawn(result, f"{why[1]} is credited")
     return result
+
+
+def _late_readbacks(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckResult, ...]:
+    """``results`` with each ``fdm.print_readback`` pass of a part whose print file the late recheck found removed
+    or replaced withdrawn."""
+    changed = _lost_roles(built)
+    if not changed:
+        return results
+    return tuple(_late_readback(each, changed) for each in results)
+
+
+def _late_readback(result: CheckResult, changed: frozenset[str]) -> CheckResult:
+    """``result`` withdrawn when it is an ``fdm.print_readback`` pass read from a print file in ``changed``."""
+    if result.check != PRINT_READBACK or result.status is not CheckResultStatus.pass_:
+        return result
+    lost = [role for role in print_roles(result.subject) if role in changed]
+    if not lost:
+        return result
+    return _withdrawn(result, f"{lost[0]} was removed or replaced after the build measured it"[:_MESSAGE_MAX])
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:

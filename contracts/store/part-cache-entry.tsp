@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `store/part-cache-entry.schema.json` 0.3.0 adds `process_sha256` (design-v8.7 §9 Part cache, Binding; bead `bhn-lykus`): the sha256 of the entry's `process.json` (`store/part-cache-process`), the measurements the build that stored it ran for the part's process plugin. A lookup verifies the file with the entry's other files, and a build that reuses the part runs the plugin's checks again over them. Migration note: none: an entry that 0.2.0 accepted still validates, and it has no process measurements, so a reused part's checks that need one read unknown.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `store/part-cache-entry.schema.json` 0.2.0 adds `analyses` (design-v8.7 §6 Cache, §9 Part cache; M3.17, bead `bhn-ni4ib.18`): the solver report (`solver/analysis`) of each load case of a part whose key document holds the solver's environment key, in the part's load-case order, stored with its kernel results once every case has run. A reused part takes its solves from them and starts no solver. Migration note: none: an entry that 0.1.0 accepted still validates, and it has no analyses, so a part with load cases misses on it.
@@ -42,7 +48,7 @@ namespace Store.PartCacheEntry;
 /** Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache) */
 @summary("PartCacheEntry")
 @id("https://benchhand.dev/contracts/store/part-cache-entry.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model PartCacheEntry {
   format: "benchhand.part-cache-entry/1";
@@ -75,6 +81,9 @@ model PartCacheEntry {
   /** The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries */
   @maxItems(64)
   analyses?: Solver.Analysis.AnalysisReport[];
+
+  /** The sha256 of the entry's process.json (store/part-cache-process): the measurements the build that stored it ran for the part's process plugin over its outputs. Absent for a part no plugin served, and from an entry stored before 0.3.0 */
+  process_sha256?: Provider.Protocol.Sha256;
 }
 
 /** One output of an entry: the role the kernel listed it under, its file name in the entry's folder, and the sha256 and size of its bytes. The object is closed */

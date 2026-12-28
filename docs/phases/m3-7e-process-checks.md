@@ -47,7 +47,7 @@ Bead bhn-ni4ib.46, the last slice of M3.7. Design-v8.7 §5 (Build), §6 (Boundar
 ## Departures
 
 - Only the FDM plugin runs in `model.build`. The sheet plugin's measurements and files are hooks of `sheet-flatmat`, which a build doesn't run. A sheet part keeps `process.unsupported`.
-- A reused part isn't run through its plugin. Its part-cache entry holds the kernel's results alone, and `build_evidence` requires every output of a reused part to name its entry. So its process checks read `check.not_run` and its print files are `output.missing`. The part key still holds no plugin.
+- A reused part isn't run through its plugin. Its part-cache entry holds the kernel's results alone, and `build_evidence` requires every output of a reused part to name its entry. So its process checks read `check.not_run` and its print files are `output.missing`. The part key still holds no plugin. Bead `bhn-lykus` closes this gap: the entry stores the measurements the plugin's run made, and a reused part's checks run again over them and its print files.
 - Each print format is its own `kernel/export` request. So the export carries no `readback`, which needs both formats in one request. `fdm.print_readback` is M3.20's (bhn-ni4ib.21).
 - The wheel test gives kernel-build123d's `kernel/inspect` a 60 s deadline in the copy's `benchhand.toml`, so the joint sweep may read `unknown`. The sweep on the real lamp is M3.12b's test (PR #1255).
 

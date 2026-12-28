@@ -1,0 +1,26 @@
+...@../../classes
+direction: right
+
+"aggregate__store_part_cache_process": {
+  class: aggregate
+  label: "part-cache-process"
+  "store_part_cache_process": {
+    class: document
+    label: "part-cache-process  «document»"
+    shape: sql_table
+    "format": "const benchhand.part-cache-process/1" { constraint: "req" }
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "plugin": "string" { constraint: "req" }
+    "measurements": "PartCacheMeasurement[0..16]" { constraint: "req" }
+  }
+  "store_part_cache_process__PartCacheMeasurement": {
+    class: owned
+    label: "PartCacheMeasurement  «type»"
+    shape: sql_table
+    "key": "string" { constraint: "req" }
+    "request": "object" { constraint: "req" }
+    "value": "object" { constraint: "req" }
+  }
+}
+
+"aggregate__store_part_cache_process"."store_part_cache_process"."measurements" -> "aggregate__store_part_cache_process"."store_part_cache_process__PartCacheMeasurement": "measurements [0..16]" { class: composition }

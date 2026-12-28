@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/part-cache-process.schema.json",
+  "title": "PartCacheProcess",
+  "description": "Provisional: process.json of a part-cache entry, the measurements the build that stored it ran for the part's process plugin over its verified outputs. A build that reuses the part runs the plugin's checks again over them, and credits one only for the request it asks now. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "pn",
+    "plugin",
+    "measurements"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.part-cache-process/1"
+    },
+    "pn": {
+      "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+    },
+    "plugin": {
+      "description": "The id of the process plugin that asked for the measurements",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "measurements": {
+      "description": "Each measurement the kernel gave the plugin, in the order the plugin asked for them",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/PartCacheMeasurement"
+      }
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.part-cache-process/1",
+      "pn": "LMP-0004",
+      "plugin": "fdm",
+      "measurements": [
+        {
+          "key": "bounds",
+          "request": {
+            "operation": "inspect",
+            "arguments": {}
+          },
+          "value": {
+            "pn": "LMP-0004",
+            "valid": true,
+            "solids": 1,
+            "faces": 6,
+            "bounds_mm": {
+              "min": [
+                0,
+                0,
+                0
+              ],
+              "max": [
+                40,
+                30,
+                20
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "PartCacheMeasurement": {
+      "description": "One measurement: the plugin's key for it, the request the build sent for it with no path, and the part's one entry of the kernel's passing reply, or, for the print pair, its readback with the sha256 of each file kept. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "request",
+        "value"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "request": {
+          "description": "The request as the build sent it, with no path: its operation and arguments, and the part's density for mass_props",
+          "type": "object",
+          "maxProperties": 8
+        },
+        "value": {
+          "description": "What the kernel measured of the part",
+          "type": "object",
+          "maxProperties": 64
+        }
+      }
+    }
+  }
+}
