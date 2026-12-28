@@ -189,13 +189,27 @@ def _limit_text(requirement: ProjectRequirement) -> str:
     return " and ".join(sides)
 
 
-def _canonical(value: float, unit: str) -> tuple[str, Fraction] | None:
+def _canonical(value: float | Fraction | None, unit: str) -> tuple[str, Fraction] | None:
     """``value`` in ``unit`` as its dimension and an exact fraction in that dimension's canonical unit, as
     ``checks/motion`` compares a limit; None for an unknown unit or a value that is no finite number."""
     entry: UnitEntry | None = unit_entry(unit)
-    if entry is None or not math.isfinite(value):
+    if entry is None or value is None or (isinstance(value, float) and not math.isfinite(value)):
         return None
     return entry.dimension, Fraction(value) * Fraction(entry.factor) + Fraction(entry.offset)
+
+
+def _exact(measured: CheckResultMeasured) -> float | Fraction | None:
+    """The value a limit is compared with: the result's ``exact`` fraction when it gives one, so a value rounded onto
+    a limit is never taken for one on it (PR #1440 delta review, P0), else its ``value``. None when ``exact`` doesn't
+    round to ``value``, since then the result says two things."""
+    if measured.exact is None:
+        return measured.value
+    exact = Fraction(measured.exact)
+    try:
+        rounded = float(exact)
+    except OverflowError:
+        return None
+    return exact if rounded == measured.value else None
 
 
 @dataclass(frozen=True)
@@ -211,7 +225,7 @@ def _judge(measured: CheckResultMeasured, requirement: ProjectRequirement, *, up
     limit = requirement.limit
     if limit is None:
         return _Judged()
-    value = _canonical(measured.value, measured.unit.value)
+    value = _canonical(_exact(measured), measured.unit.value)
     low = None if limit.min is None else _canonical(limit.min, limit.unit.value)
     high = None if limit.max is None else _canonical(limit.max, limit.unit.value)
     if (

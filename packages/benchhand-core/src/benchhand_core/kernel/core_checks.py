@@ -114,11 +114,12 @@ def glb_unbound(pn: str, record: PartBuildRecord, glb_sha256: str | None) -> str
     return None
 
 
-def mass_tolerance(flow: FlowFile | None) -> float | None:
-    """The flow's ``[args.mass_target] tolerance_pct``, None when it gives no number."""
+def mass_tolerance(flow: FlowFile | None) -> float | int | None:
+    """The flow's ``[args.mass_target] tolerance_pct`` as it gives it, an integer kept whole so the exact comparison
+    sees its very value, None when it gives no number (a bool isn't one)."""
     table = (flow.args or {}).get("mass_target") if flow is not None else None
     value = table.get("tolerance_pct") if table is not None else None
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
 def _mass_g(record: PartBuildRecord | str, density: float | None) -> Fraction | None:

@@ -14,6 +14,7 @@ passes every pair with no overlap, unless a test gives components. The lamp's tw
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,12 +22,15 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, KernelName
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.interference_stage import KernelInterference
+from benchhand_core.project.load import REQUIREMENTS, judge
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
+from benchhand_core.release.requirements import by_pair, requirements_met
 from project.save_support import World, saved, world
 
 from kernel.test_build_document import MeasuringKernel, record_of
@@ -63,6 +67,31 @@ def _results(done: BuildDone, check: str) -> dict[str, dict[str, Any]]:
 
 def _outcome(result: dict[str, Any]) -> tuple[str, str | None]:
     return result["status"], result.get("reason")
+
+
+def _surfaces(done: BuildDone) -> tuple[dict[tuple[str, str], Any], dict[tuple[str, str], Any]]:
+    """The outcome of each result by (check, subject): in the ``checks.json`` the build wrote, and in its own
+    checks."""
+    written = {
+        (each["check"], each["subject"]): _outcome(each)
+        for each in json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    }
+    returned = {(each.check, each.subject): (each.status.value, each.reason) for each in done.checks}
+    return written, returned
+
+
+def _after_checks(monkeypatch: pytest.MonkeyPatch, remove: Any) -> None:
+    """Run ``remove`` on the job's folder just after the build publishes ``checks.json``: the seam is
+    ``test_build_motion``'s."""
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            remove(job.folder)
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
 
 
 def _record(pn: str, **changes: Any) -> bytes:
@@ -163,15 +192,23 @@ def test_mass_target_judges_the_measured_volume_times_the_density_against_the_ta
     assert found["LMP-0004"]["measured"]["value"] == pytest.approx(127.0)
 
 
+def _saved(
+    factory: pytest.TempPathFactory, name: str, *, density: str, target: str, tolerance: str
+) -> tuple[World, str]:
+    """The lamp with PETG at ``density`` g/cm³, LMP-0004's target at ``target`` g and the flow's tolerance at
+    ``tolerance`` %."""
+    found = world(factory.mktemp(name), lamp=True)
+    _edit(found.folder / "materials.toml", "density_g_cm3 = 1.27", f"density_g_cm3 = {density}")
+    _edit(found.folder / "parts/LMP-0004/part.toml", "mass_target_g = 62", f"mass_target_g = {target}")
+    _edit(found.folder / "flow.toml", "tolerance_pct = 10", f"tolerance_pct = {tolerance}")
+    return found, saved(found.save(name)).version
+
+
 @pytest.fixture(scope="module")
 def unit_density(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
     """The lamp with PETG at 1 g/cm³, LMP-0004's target at 10 g and the flow's tolerance at 90 %, so its band is 1 g
     to 19 g and a volume of 1,000 mm³ is its lower bound."""
-    found = world(tmp_path_factory.mktemp("unit"), lamp=True)
-    _edit(found.folder / "materials.toml", "density_g_cm3 = 1.27", "density_g_cm3 = 1")
-    _edit(found.folder / "parts/LMP-0004/part.toml", "mass_target_g = 62", "mass_target_g = 10")
-    _edit(found.folder / "flow.toml", "tolerance_pct = 10", "tolerance_pct = 90")
-    return found, saved(found.save("the lamp at 1 g/cm³")).version
+    return _saved(tmp_path_factory, "unit", density="1", target="10", tolerance="90")
 
 
 @pytest.mark.parametrize(
@@ -189,6 +226,36 @@ def test_mass_target_compares_the_mass_with_both_bounds_exactly_and_includes_the
     )
 
     assert _outcome(_results(done, "mass_target")["LMP-0004"]) == (status, None)
+
+
+_AT_MOST_1_G = """
+[REQ-101]
+text = "The head weighs at most 1 g"
+priority = "must"
+quantity = "mass"
+limit = { max = 1, unit = "g" }
+verified_by = [{ check = "mass_target", subject = "LMP-0004" }]
+"""
+
+
+def test_a_mass_a_hair_above_a_limit_is_never_credited_by_the_float_it_rounds_to(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """PR #1440 delta review, P0: the next float above 1000/17 mm³ at 17 g/cm³ is a mass above 1 g that rounds to
+    1.0; ``mass_target`` passes it within 1 g +/- 1 %, and the release gate compares the exact mass the result
+    carries, so a requirement of at most 1 g isn't met."""
+    project = _saved(tmp_path_factory, "hair", density="17", target="1", tolerance="1")
+    volume = math.nextafter(1000 / 17, math.inf)
+
+    done = _build(*project, MeasuringKernel(records={"LMP-0004": _record("LMP-0004", volume_mm3=volume)}))
+
+    found = _results(done, "mass_target")["LMP-0004"]
+    assert (_outcome(found), found["measured"]["value"]) == (("pass", None), 1.0)
+    loaded = judge("requirements.toml", _AT_MOST_1_G, REQUIREMENTS)
+    assert loaded.model is not None, loaded.findings
+    results = [CheckResult.model_validate(found)]
+    (met,) = requirements_met(loaded.model, by_pair(results), {})
+    assert (met.status, met.reason) == (CheckResultStatus.fail, "requirement.not_met")
 
 
 def test_a_part_whose_record_can_t_be_read_has_no_mass_to_judge(lamp: tuple[World, str]) -> None:
@@ -421,36 +488,68 @@ def test_a_step_removed_after_checks_json_is_published_withdraws_every_core_pass
     """Review r1 of PR #1440: the recheck before the receipt finds LMP-0004's published STEP removed and withholds
     the receipt, but ``checks.json`` and the build's own checks kept the core passes judged from it. The seam is
     ``test_build_motion``'s."""
-    publish = build_job.publish_in_job
-
-    def then_remove(job: Any, relative: str, data: bytes) -> Any:
-        published = publish(job, relative, data)
-        if relative == build_job.CHECKS_FILE:
-            (job.folder / "step" / "LMP-0004.step").unlink()
-        return published
-
-    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+    _after_checks(monkeypatch, lambda folder: (folder / "step" / "LMP-0004.step").unlink())
 
     done = _build(*lamp, MeasuringKernel(features=_features(**ALL_FEATURES)))
 
     assert [finding.code for finding in done.errors] == ["build.output_changed"]
     assert not (done.job.folder / "receipt.json").exists()
     changed = ("unknown", "build.output_changed")
-    written = {
-        (each["check"], each["subject"]): _outcome(each)
-        for each in json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
-    }
-    returned = {(each.check, each.subject): (each.status.value, each.reason) for each in done.checks}
     dependent = [
         ("readback", "LMP-0004"),
         ("mass_target", "LMP-0004"),
         ("features_present", "project"),
         *(("no_interference", pair) for pair in LAMP_PAIRS),
     ]
-    for surface in (written, returned):
+    for surface in _surfaces(done):
         assert {key: surface[key] for key in dependent} == dict.fromkeys(dependent, changed)
         assert surface[("readback", "LMP-0001")] == ("pass", None), "a part whose files stand keeps its pass"
     assert [each.name for each in done.job.folder.iterdir() if each.name.endswith(".tmp")] == []
+
+
+def _fresh_glb(folder: Path) -> None:
+    (glb,) = (folder / "kernel").rglob("parts/LMP-0004/part.glb")
+    glb.unlink()
+
+
+def test_a_fresh_glb_removed_after_checks_json_is_published_withdraws_its_part_s_readback_and_the_receipt(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1440 delta review, P0: ``readback`` credits the agreement of the GLB the build verified, but a built
+    part's GLB wasn't measured with the plan, so its loss after ``checks.json`` left the pass and a receipt that
+    didn't name it."""
+    _after_checks(monkeypatch, _fresh_glb)
+
+    done = _build(*lamp, MeasuringKernel(features=_features(**ALL_FEATURES)))
+
+    assert [finding.code for finding in done.errors] == ["build.output_changed"]
+    assert not (done.job.folder / "receipt.json").exists()
+    for surface in _surfaces(done):
+        assert surface[("readback", "LMP-0004")] == ("unknown", "build.output_changed")
+        assert surface[("readback", "LMP-0001")] == ("pass", None)
+
+
+def test_a_whole_build_s_receipt_names_each_built_part_s_glb(lamp: tuple[World, str]) -> None:
+    done = _build(*lamp, MeasuringKernel(features=_features(**ALL_FEATURES)))
+
+    roles = {row["role"] for row in json.loads((done.job.folder / "receipt.json").read_bytes())["outputs"]}
+    assert {f"kernel/cadquery/parts/{pn}/part.glb" for pn in ("LMP-0001", "LMP-0004")} <= roles
+
+
+def test_a_build_that_already_failed_withdraws_the_passes_of_a_part_whose_step_is_removed_after_checks_json(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1440 delta review, P0: LMP-0001 fails, so no receipt is due and no recheck of the parts' files ran;
+    LMP-0004's passes stood after its published STEP was removed."""
+    _after_checks(monkeypatch, lambda folder: (folder / "step" / "LMP-0004.step").unlink())
+
+    done = _build(*lamp, MeasuringKernel(failing={"LMP-0001"}, features=_features(**ALL_FEATURES)))
+
+    assert "build.output_changed" in [finding.code for finding in done.errors]
+    changed = ("unknown", "build.output_changed")
+    for surface in _surfaces(done):
+        assert surface[("readback", "LMP-0004")] == changed
+        assert surface[("mass_target", "LMP-0004")] == changed
 
 
 # a part reused from the part cache

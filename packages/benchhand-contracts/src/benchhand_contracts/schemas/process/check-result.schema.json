@@ -4,7 +4,7 @@
   "title": "CheckResult",
   "description": "Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -120,7 +120,14 @@
           "pattern": "^[a-z][a-z0-9_]*$"
         },
         "value": {
+          "description": "The value as a float, as the report shows it",
           "type": "number"
+        },
+        "exact": {
+          "description": "The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value",
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$"
         },
         "unit": {
           "$ref": "../common/quantity.schema.json#/$defs/units"

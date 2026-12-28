@@ -428,6 +428,9 @@ class _Rows:
     steps: dict[str, tuple[str, str]] = field(default_factory=dict)
     features: dict[str, tuple[str, str]] = field(default_factory=dict)
     """The role and verified sha256 of each built part's features document, where its kernel wrote it."""
+    glbs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The role and verified sha256 of each built part's GLB, where its kernel wrote it: its ``readback`` credits
+    the GLB agreement of this file, so it is measured with the plan and listed in the receipt."""
     findings: list[Finding] = field(default_factory=list)
     errors: dict[str, Finding] = field(default_factory=dict)
     geometry: dict[str, PartFiles] = field(default_factory=dict)
@@ -1459,7 +1462,7 @@ def _ask_stage(
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
-            _record_geometry(pn, (name, out_dir, outcome), built)
+            _record_geometry(pn, (name, out_dir, outcome), reply.provider, built)
             _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
@@ -1474,15 +1477,21 @@ def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:
         built.fail(pn, failure.code, failure.message)
 
 
-def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
+def _record_geometry(
+    pn: str, staged: tuple[KernelName, Path, StageOutcome], provider: str, built: _Rows
+) -> None:
     """Keep the STEP and GLB of ``pn``, built, where its kernel wrote them, with their verified sha256, for the
     ``assemble`` stage, and its manufacturing STEP, when it has one, for its process plugin. A part with no verified
-    GLB has no geometry, so an assembly that names it isn't sent."""
+    GLB has no geometry, so an assembly that names it isn't sent. The GLB is the part's evidence too, since its
+    ``readback`` credits that file's agreement: it is measured with the plan and listed in the receipt."""
     name, out_dir, outcome = staged
     step, glb = outcome.steps[pn], outcome.glbs.get(pn)
     if glb is None or built.rows.get(pn, {}).get("state") != "built":
         return
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256)
+    role = f"{KERNEL_OUT}/{name.value}/{glb.name}"
+    built.producers[role] = provider
+    built.glbs.setdefault(pn, (role, glb.sha256))
     built.kernels.add(name)
     manufactured = outcome.files.get(pn, {}).get(MANUFACTURE_ROLE)
     if manufactured is not None:
@@ -2076,7 +2085,13 @@ def _finish(
         expected = expected.built(STRENGTH).built(STIFFNESS)
     _documents(call, built, expected, swept)
     _lock(built)
-    extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
+    extra = (
+        *_scene_steps(built),
+        *_features(built),
+        *_fresh_glbs(built),
+        *_reused_files(built),
+        *_assembly_scene(built),
+    )
     taken = _measured(job, (*plan, *extra))
     if isinstance(taken, Finding):
         return taken
@@ -2297,9 +2312,9 @@ def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
 def _settled(
     call: BuildCall, built: _Rows, measured: tuple[ExpectedSet, Sequence[Measured], bytes]
 ) -> Finding | None:
-    """The receipt of a whole build, or the recheck of the assembly's files of a build that gets none: the error
-    that stopped the receipt, or None. A file of the assembly changed since it was measured withdraws the
-    assembly's credit instead."""
+    """The receipt of a whole build, or the recheck of the assembly's files and the parts' files of a build that gets
+    none: the error that stopped the receipt or names a part's file changed since it was measured, or None. A file
+    of the assembly changed since it was measured withdraws the assembly's credit instead."""
     whole = (
         built.assembly_error is None
         and built.documents.error is None
@@ -2311,7 +2326,7 @@ def _settled(
             built.assembly_error is None
         ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
             built.assembly_error = _assembly_rechecked(built.job, measured[1], built)
-        return None
+        return _parts_rechecked(built.job, measured[1], built)
     stopped = _receipt(call, built.job, measured, built)
     if isinstance(stopped, Finding) and stopped.code == OUTPUT_CHANGED and stopped.path in built.assembled:
         built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
@@ -2486,11 +2501,18 @@ def _features(built: _Rows) -> tuple[PlannedOutput, ...]:
     return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.features.items()))
 
 
+def _fresh_glbs(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The GLB of each built part, in its kernel's folder, measured with the plan: the part's ``readback`` credits
+    its agreement, so losing it before the receipt withdraws that credit (PR #1440 delta review, P0). A reused
+    part's GLB is one of its entry's files (:func:`_reused_files`)."""
+    return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.glbs.items()))
+
+
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
-    """Fail each built part whose STEP or features document the measurement found missing or other than its
+    """Fail each built part whose STEP, features document or GLB the measurement found missing or other than its
     kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
-    for files, what in ((built.steps, "STEP"), (built.features, "features document")):
+    for files, what in ((built.steps, "STEP"), (built.features, "features document"), (built.glbs, "GLB")):
         for pn, (role, sha256) in sorted(files.items()):
             if built.rows.get(pn, {}).get("state") not in DONE:
                 continue
@@ -2517,13 +2539,16 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
 
 
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
-    """The measurement with each built part's STEP and features document and each file of the assembly that isn't
-    its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
+    """The measurement with each built part's STEP, features document and GLB and each file of the assembly that
+    isn't its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
     each document role, the FreeCAD document's among them, counted as missing unless its document is credited and
     it holds the very bytes this build published. So is each process plugin's role and ``print/hints.json``: only
     the bytes this build's run published there count, never a file that was there first, one a refused write left,
     one replaced since, or one at the role of a part that wasn't run."""
-    verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
+    verified = {
+        role: sha256
+        for role, sha256 in (*built.steps.values(), *built.features.values(), *built.glbs.values())
+    }
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
     documents: set[str] = {*DOCUMENT_ROLES, GUIDE_ROLE, ENV_LOCK_ROLE}
@@ -2607,22 +2632,48 @@ def _receipt(
 def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
     """``build.output_changed`` when a file of the ``assemble`` stage is no longer the file measured, removed or
     replaced since, or the job's folder can't be opened again; None when each is, or when there is none."""
-    files = [each for each in measured if each.output.role in built.assembled]
-    if not files:
-        return None
-    root = open_job_folder(job)
-    if isinstance(root, Finding):
-        return root
-    try:
-        changed = changed_since(files, root)
-    finally:
-        os.close(root)
+    changed = _changed_late(job, [each for each in measured if each.output.role in built.assembled])
+    if isinstance(changed, Finding):
+        return changed
     if not changed:
         return None
     message = (
         f"{changed[0]} was removed or replaced after the build measured it, so the assembly has no credit"
     )
     return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
+
+
+def _parts_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
+    """The recheck of a build that gets no receipt, of each measured file a part owns (PR #1440 delta review, P0):
+    ``build.output_changed`` naming the first that is no longer the file measured, with each such part in
+    ``built.late_changed`` so every core result judged from it is withdrawn; the refusal of the job's folder; else
+    None."""
+    files = [each for each in measured if each.output.subject in built.rows]
+    changed = _changed_late(job, files)
+    if isinstance(changed, Finding):
+        return changed
+    if not changed:
+        return None
+    built.late_changed = frozenset(each.output.subject for each in files if each.output.role in changed)
+    message = (
+        f"{changed[0]} was removed or replaced after the build measured it, so nothing judged from its part is "
+        "credited"
+    )
+    return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
+
+
+def _changed_late(job: Job, files: Sequence[Measured]) -> list[str] | Finding:
+    """The role of each of ``files`` no longer the file measured, removed or replaced since, below the job's folder
+    opened again, or its refusal. None of them is read again."""
+    if not files:
+        return []
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return root
+    try:
+        return changed_since(files, root)
+    finally:
+        os.close(root)
 
 
 def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:

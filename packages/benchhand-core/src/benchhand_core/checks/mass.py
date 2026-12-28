@@ -45,8 +45,9 @@ def _result(
     status: CheckResultStatus,
     message: str,
     code: str | None = None,
-    mass_g: float | None = None,
+    mass_g: tuple[float, Fraction] | None = None,
 ) -> CheckResult:
+    """The result, with ``mass_g`` as the float it shows and the exact fraction a limit is compared with."""
     return CheckResult(
         milestone=CheckResultMilestone.build,
         check=MASS_TARGET,
@@ -54,17 +55,31 @@ def _result(
         status=status,
         reason=code,
         message=message,
-        measured=CheckResultMeasured(quantity="mass", value=mass_g, unit=Units.g)
+        measured=CheckResultMeasured(quantity="mass", value=mass_g[0], exact=str(mass_g[1]), unit=Units.g)
         if mass_g is not None
         else None,
     )
 
 
-def _exact(value: float | Fraction | None) -> Fraction | None:
-    """``value`` as an exact fraction, None when it isn't a finite number of at least zero."""
-    if value is None or (isinstance(value, float) and not math.isfinite(value)) or value < 0:
+def _exact(value: float | int | Fraction | None) -> Fraction | None:
+    """``value`` as an exact fraction, an integer kept whole, None when it isn't a finite number of at least zero or
+    is a bool."""
+    if (
+        value is None
+        or isinstance(value, bool)
+        or (isinstance(value, float) and not math.isfinite(value))
+        or value < 0
+    ):
         return None
     return Fraction(value)
+
+
+def _shown(value: Fraction) -> float | None:
+    """``value`` as the float a message and ``measured.value`` show, None when it is past the largest float."""
+    try:
+        return float(value)
+    except OverflowError:
+        return None
 
 
 def within_tolerance(mass_g: Fraction, target_g: float, tolerance_pct: Fraction) -> bool:
@@ -77,7 +92,7 @@ def within_tolerance(mass_g: Fraction, target_g: float, tolerance_pct: Fraction)
 
 
 def mass_target(
-    pn: str, part: PartFile, mass_g: float | Fraction | None, tolerance_pct: float | None
+    pn: str, part: PartFile, mass_g: float | Fraction | None, tolerance_pct: float | int | None
 ) -> CheckResult:
     """The ``mass_target`` result of ``part``: ``mass_g`` is the nominal solid mass the kernel measured, exact when the
     caller holds it as a fraction, None when it has none (a part with no density), and ``tolerance_pct`` the flow's
@@ -88,16 +103,16 @@ def mass_target(
     if target is None:
         raise ValueError(f"{pn} has no mass_target_g, so mass_target has no pair for it")
     exact = _exact(mass_g)
-    if exact is None:
+    shown_g = None if exact is None else _shown(exact)
+    if exact is None or shown_g is None:
         return _result(pn, CheckResultStatus.unknown, f"{pn} has no measured mass", MEASUREMENT_MISSING)
-    shown_g = float(exact)
     caveat = " (an upper bound: infill is below 100 %)" if mass_is_upper_bound(part) else ""
     shown = f"{shown_g:g} g nominal solid mass{caveat}, target {target:g} g"
     tolerance = _exact(tolerance_pct)
     if tolerance is None:
         message = f"{shown}, and the flow gives no tolerance_pct to judge it by"
-        return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, shown_g)
+        return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, (shown_g, exact))
     within = within_tolerance(exact, target, tolerance)
     status = CheckResultStatus.pass_ if within else CheckResultStatus.fail
     word = "within" if within else "outside"
-    return _result(pn, status, f"{shown}, {word} {float(tolerance):g} %", mass_g=shown_g)
+    return _result(pn, status, f"{shown}, {word} {float(tolerance):g} %", mass_g=(shown_g, exact))

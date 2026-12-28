@@ -8,12 +8,13 @@ record a result is judged from, the flow's tolerance, the verdict over several f
 from __future__ import annotations
 
 import hashlib
+from fractions import Fraction
 
 import pytest
 from benchhand_contracts.models.project.assembly_schema import ProjectRole
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.store.features_schema import PartFeatures
-from benchhand_core.checks import features, interference
+from benchhand_core.checks import features, interference, mass
 from benchhand_core.checks.expected import Record, expected_set
 from benchhand_core.kernel.core_checks import bound_record, mass_tolerance
 from benchhand_core.kernel.scene import Instance
@@ -68,7 +69,8 @@ def _with_args(args: dict[str, dict[str, object]] | None) -> FlowFile:
 @pytest.mark.parametrize(
     ("args", "tolerance"),
     [
-        ({"mass_target": {"tolerance_pct": 10}}, 10.0),
+        ({"mass_target": {"tolerance_pct": 10}}, 10),
+        ({"mass_target": {"tolerance_pct": 9007199254740995}}, 9007199254740995),  # no float holds it
         ({"mass_target": {"tolerance_pct": 2.5}}, 2.5),
         ({"mass_target": {"tolerance_pct": True}}, None),
         ({"mass_target": {"tolerance_pct": "10"}}, None),
@@ -80,11 +82,43 @@ def _with_args(args: dict[str, dict[str, object]] | None) -> FlowFile:
 def test_the_tolerance_is_the_number_the_flow_gives_mass_target_and_none_otherwise(
     args: dict[str, dict[str, object]] | None, tolerance: float | None
 ) -> None:
-    assert mass_tolerance(_with_args(args)) == tolerance
+    found = mass_tolerance(_with_args(args))
+
+    assert (found, type(found)) == (tolerance, type(tolerance))
 
 
 def test_no_flow_gives_no_tolerance() -> None:
     assert mass_tolerance(None) is None
+
+
+def test_an_integer_tolerance_no_float_holds_is_compared_whole() -> None:
+    """PR #1440 delta review, P0: 9,007,199,254,740,995 % of 100 g puts the upper bound at 9,007,199,254,741,095 g,
+    but as a float the tolerance is 9,007,199,254,740,996 %, which admits the 9,007,199,254,741,096 g of 1,000 mm³ at
+    9,007,199,254,741,096 g/cm³. A save refuses an integer past 2^53 - 1, so a flow is given it here."""
+    part = lamp_record().parts["LMP-0004"].model_copy(update={"mass_target_g": 100})
+    tolerance = mass_tolerance(_with_args({"mass_target": {"tolerance_pct": 9007199254740995}}))
+
+    found = mass.mass_target("LMP-0004", part, Fraction(1000) * 9007199254741096 / 1000, tolerance)
+
+    assert found.status.value == "fail"
+
+
+def test_a_mass_past_the_largest_float_is_unknown_never_a_crash() -> None:
+    """PR #1440 delta review, P2: 1e308 mm³ at 10,000 g/cm³ is 1e309 g, which no float holds."""
+    part = lamp_record().parts["LMP-0004"]
+
+    found = mass.mass_target("LMP-0004", part, Fraction(1e308) * 10000 / 1000, 10)
+
+    assert (found.status.value, found.reason, found.measured) == ("unknown", "measurement.missing", None)
+
+
+def test_a_mass_result_carries_its_exact_mass_beside_the_float_it_shows() -> None:
+    part = lamp_record().parts["LMP-0004"]
+
+    found = mass.mass_target("LMP-0004", part, Fraction(124, 2), 10)
+
+    assert found.measured is not None
+    assert (found.measured.value, found.measured.exact) == (62.0, "62")
 
 
 def _named(pn: str | None, feature: str) -> features.Named:

@@ -325,6 +325,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         *((role, SWEEPER) for role in PRINTS),  # lib3mf and trimesh, which read them back, are build123d's
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
         *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
+        *((f"kernel/cadquery/parts/{pn}/part.glb", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
         (f"{SCENE_FILES}/scene.glb", PROVIDER),
     ]
@@ -675,6 +676,7 @@ def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_
         ("env/lock.txt", "project"),
         ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003"),
         ("kernel/cadquery/parts/LMP-0003/features.json", "LMP-0003"),
+        ("kernel/cadquery/parts/LMP-0003/part.glb", "LMP-0003"),
     ]
     assert _credited(server, job_id)
 

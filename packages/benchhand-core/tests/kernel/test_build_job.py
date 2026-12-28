@@ -80,13 +80,14 @@ RECEIPT_ROLES = [
     *DOCUMENTS[1:],
     *(f"kernel/cadquery/parts/{pn}/part.step" for pn in LAMP_PARTS if pn not in MADE),
     *(f"kernel/cadquery/parts/{pn}/features.json" for pn in LAMP_PARTS),
+    *(f"kernel/cadquery/parts/{pn}/part.glb" for pn in LAMP_PARTS),
     "assemble/models/assembly/scene.step",
     "assemble/models/assembly/scene.glb",
 ]
 """The receipt's outputs of a build of every lamp part: the made parts' STEP roles, the product STEP and GLB the
 assemble stage wrote with the viewer's page and the report the core rendered, in the plan's order, then each other
-part's STEP in its kernel's folder, the evidence it built, then each part's features document in its kernel's folder,
-then the scene STEP and GLB in the assemble stage's folder, the stage's evidence."""
+part's STEP in its kernel's folder, the evidence it built, then each part's features document and GLB in its kernel's
+folder, then the scene STEP and GLB in the assemble stage's folder, the stage's evidence."""
 ASSEMBLED = {
     "productStep": "product-step",
     "sceneStep": "scene-step",
@@ -416,7 +417,9 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
         "assemble/models/assembly/scene.glb": assembled_of("sceneGlb"),
     }
     features = {
-        f"kernel/cadquery/parts/{pn}/features.json": f"features of {pn}".encode() for pn in LAMP_PARTS
+        f"kernel/cadquery/parts/{pn}/{name}": f"{key} of {pn}".encode()
+        for pn in LAMP_PARTS
+        for key, name in (("features", "features.json"), ("glb", "part.glb"))
     }
     assert [row["sha256"] for row in receipt["outputs"]] == [
         hashlib.sha256({**products, **features}.get(row["role"], step_of(row["subject"]))).hexdigest()

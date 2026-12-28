@@ -56,6 +56,13 @@ class CheckResultMeasured(ContractModel):
     The quantity's name, as a requirement's quantity names it, such as mass
     """
     value: float
+    """
+    The value as a float, as the report shows it
+    """
+    exact: Annotated[str | None, Field(max_length=2048, pattern="^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$")] = None
+    """
+    The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value
+    """
     unit: quantity_schema.Units
 
 
