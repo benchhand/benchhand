@@ -38,6 +38,20 @@ def _gate(args: argparse.Namespace) -> int:
     return gate.exit_code(results)
 
 
+def _check_config(args: argparse.Namespace) -> int:
+    """Run the gate's two items that run no command: the trusted commands are configured, and the tag names a
+    configured candidate with its metadata. Any result but a pass exits 1."""
+    try:
+        config = tomllib.loads(args.config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        print(f"release-gate: {args.config}: {err}", file=sys.stderr)
+        return 1
+    results = [gate.check_commands_configured(config), gate.check_candidate(config, args.tag)]
+    for result in results:
+        print(f"{result.id} {result.status} {result.evidence}")
+    return 0 if all(result.status == gate.PASS for result in results) else 1
+
+
 def _tag(args: argparse.Namespace) -> int:
     """Print the tag's kind and versions as `key=value` lines, the form GITHUB_OUTPUT reads."""
     try:
@@ -262,6 +276,13 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--commands-only", action="store_true", help="skip the tracker and sign-off items (CI)")
     run.add_argument("--tag", help="the tag the run is for: rc/vX.Y.Z-rc.N or vX.Y.Z")
     run.set_defaults(handler=_gate)
+
+    configured = commands.add_parser(
+        "check-config", help="the trusted commands and the tag's candidate are configured; runs no command"
+    )
+    configured.add_argument("tag", help="rc/vX.Y.Z-rc.N or vX.Y.Z")
+    configured.add_argument("--config", type=Path, default=gate.CONFIG)
+    configured.set_defaults(handler=_check_config)
 
     tag = commands.add_parser("tag", help="print a release tag's kind and versions")
     tag.add_argument("name")

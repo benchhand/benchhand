@@ -128,12 +128,6 @@ def test_no_release_step_can_run_for_a_stable_tag() -> None:
     assert "provenance" not in JOBS
 
 
-def test_a_candidate_is_built_only_after_the_golden_sheets_pass_veraPDF() -> None:  # noqa: N802 - the tool's own name
-    assert "task verapdf" in script(JOBS["verapdf"]).splitlines()
-    assert JOBS["verapdf"]["needs"] == "validate"
-    assert "verapdf" in JOBS["build"]["needs"]
-
-
 def test_the_release_job_checks_the_tag_is_a_candidates_before_its_first_lookup() -> None:
     draft = lines(step(RELEASE, "draft")["run"])
     kind = next(i for i, line in enumerate(draft) if "python3 -m release_gate tag" in line)
@@ -292,7 +286,7 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
     assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
-# The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
+# The workflows that check out code for a release tag, and the two that a candidate run used to call.
 CANDIDATE_RUN = ["release-candidate.yml", "release.yml", "ci.yml", "release-gate.yml"]
 
 
@@ -308,25 +302,8 @@ def test_no_checkout_takes_its_commit_from_an_input_or_a_job_output(name: str) -
             assert "inputs." not in line and "outputs." not in line, f"{name}: {line}"
 
 
-def test_the_release_gate_call_receives_the_validated_tag_and_ci_is_called_with_no_inputs() -> None:
-    assert workflow("ci.yml")[True]["workflow_call"] is None
-    assert "with" not in JOBS["ci"]
-    assert JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
-
-
-def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
-    # GitHub checks a called workflow's grants before any job starts, so a job that never runs on a tag push (the
-    # nightly check, a selector's merge-queue read) still needs its scopes on the call.
-    granted = JOBS["ci"]["permissions"]
-    enough = {"read": ("read", "write"), "write": ("write",)}
-    for name, job in workflow("ci.yml")["jobs"].items():
-        for scope, level in (job.get("permissions") or {}).items():
-            assert granted.get(scope) in enough[level], f"{name}: {scope}"
-
-
 BUILDING_JOBS = [
     ("release-candidate.yml", "validate"),
-    ("release-candidate.yml", "verapdf"),
     ("release-candidate.yml", "build"),
     ("release-candidate.yml", "smoke"),
     ("release-candidate.yml", "release"),
@@ -596,6 +573,46 @@ def output(tmp_path: Path) -> str:
 
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq, which every runner has")
+
+
+# The merge-queue check in validate, run against the fake API: ci.yml has no push trigger, so a successful merge_group
+# run of it at the tagged commit is the evidence that main's CI ran there.
+MERGE_QUEUE_RUNS = (
+    f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs"
+    f"?event=merge_group&head_sha={RUN_SHA}&status=success&per_page=1"
+)
+
+
+@needs_jq
+@pytest.mark.parametrize("name", ["release-candidate.yml", "release.yml"])
+@pytest.mark.parametrize(
+    ("total_count", "passes"),
+    [(0, False), (None, False), ("", False), (1, True)],
+    ids=["zero", "null", "empty", "one"],
+)
+def test_a_tag_run_needs_a_green_merge_queue_run_of_ci_at_the_tagged_commit(
+    name: str, total_count: int | str | None, passes: bool, tmp_path: Path
+) -> None:
+    named = [
+        s
+        for s in steps(workflow(name)["jobs"]["validate"])
+        if s.get("name") == "The tagged commit passed the merge queue"
+    ]
+    assert len(named) == 1, f"{name}: no validate step 'The tagged commit passed the merge queue'"
+    queue = named[0]
+    bin_dir = install_fake_gh(
+        tmp_path, {"patched": False, "routes": {MERGE_QUEUE_RUNS: {"total_count": total_count}}, "after": {}}
+    )
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "GH_TOKEN": "token",
+    }
+    done = run_step(queue["run"], env, tmp_path)
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    if not passes:
+        assert f"::error::no successful ci.yml merge_group run was found for {RUN_SHA}" in done.stdout
 
 
 # --- the draft release-please made is adopted; the job never creates a release ---
@@ -1036,8 +1053,7 @@ def test_nothing_is_published_unless_a_passed_candidate_has_the_stable_tags_tree
     assert provenance["if"] == "github.event_name == 'push'"
     assert STABLE_RELEASE["needs"] == ["validate", "provenance", "smoke"]
     assert STABLE_RELEASE["if"] == PUBLISH_IF
-    assert STABLE_JOBS["build"]["needs"] == ["validate", "release-gate"]
-    assert STABLE_JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
+    assert STABLE_JOBS["build"]["needs"] == ["validate"]
 
 
 # The build: the workspace, then each PyPI project of its own from its folder, on a tree with a package of every

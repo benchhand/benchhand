@@ -954,6 +954,19 @@ def test_the_tag_command_prints_the_workflow_outputs(capsys: pytest.CaptureFixtu
     assert main(["tag", "v0.3"]) == 1
 
 
+def test_check_config_passes_a_configured_candidate_and_fails_one_that_is_not(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The two items of the gate that run no command: the release workflows' validate jobs call them on every tag.
+    assert main(["check-config", "rc/v0.3.0-rc.9"]) == 0
+    rows = [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
+    assert rows == [["commands-configured", "pass"], ["candidate", "pass"]]
+    for tag in ("rc/v0.3.0-rc.10", "v0.3.0"):
+        assert main(["check-config", tag]) == 1, tag
+        assert ["candidate", "fail"] in [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
+    assert main(["check-config", "v0.3"]) == 1
+
+
 def test_the_module_runs_as_a_script() -> None:
     done = subprocess.run(
         [sys.executable, "-m", "release_gate", "tag", "v0.3.0"],
