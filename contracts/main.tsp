@@ -71,3 +71,4 @@ import "./store/main.tsp";
 import "./tool/main.tsp";
 import "./validation/main.tsp";
 import "./version/main.tsp";
+import "./viewer/main.tsp";

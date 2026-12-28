@@ -1362,6 +1362,7 @@ One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carr
 | `occurrence` | `KernelInstancePath` | yes | The occurrence's instance path; an occurrence at the top of a model has its id alone |
 | `pn` | `KernelPartNumber` | yes |  |
 | `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
+| `role` | `GlbRole = make\|buy\|existing\|context\|tooling\|construction` | no | What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it |
 
 ### `KernelBuildAssembleInput.outputs`
 

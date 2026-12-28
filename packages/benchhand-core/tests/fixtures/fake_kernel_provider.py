@@ -17,7 +17,8 @@ and lists each under its role, except a part whose parameters hold ``fail = true
 ``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). Each build record holds the part's ``parameters`` as they
 arrived, so a test reads their JSON types. An ``assemble`` stage reads each geometry file once and fails with
 ``kernel.geometry_mismatch`` unless its sha256 is the one named, then writes each model's four files, whose text is
-``<output> of <model>``, at the request's destinations and lists each under its role. It reads no other geometry:
+``<output> of <model>``, and a scene GLB of the scene tree it was sent, each occurrence marked
+(``viewer/glb_support.py``), at the request's destinations and lists each under its role. It reads no other geometry:
 what a test checks is that the request reached it as the host built it. The provider's name is its first argument,
 ``kernel-build123d`` when it has none.
 Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
@@ -61,6 +62,9 @@ from benchhand_provider import (
     Provider,
     ProviderOptions,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the host's tests, for viewer.glb_support
+from viewer.glb_support import leaves_of, pack, scene_document  # noqa: E402
 
 KERNEL = {"name": "build123d", "version": "0.13.0"}
 MEASURED_BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
@@ -356,14 +360,18 @@ _ASSEMBLE_COVERAGE = {
 }
 
 
-def assembled_text(key: str, model: str) -> bytes:
-    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text, and for the product GLB
-    a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that text, so the build
-    renders its viewer page. With ``assemble-short-bin`` the GLB's binary chunk declares more bytes than it holds,
-    its outer length still the file's own."""
+def assembled_text(key: str, model: str, scene: dict[str, Any]) -> bytes:
+    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text; for the scene GLB the
+    GLB of the tree ``scene``, each occurrence marked as the kernel marks it, so the build renders its viewer page from
+    it; and for the product GLB a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that
+    text. With ``assemble-short-bin`` each GLB's binary chunk declares more bytes than it holds, its outer length
+    still the file's own."""
     text = f"{key} of {model}\n"
-    if key != "productGlb":
+    if key not in ("productGlb", "sceneGlb"):
         return text.encode()
+    if key == "sceneGlb":
+        document, blob = scene_document(leaves_of(scene))
+        return pack(document, blob, declared=len(blob) + 64 if WRONG == "assemble-short-bin" else None)
     blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
     document = {
         "asset": {"version": "2.0"},
@@ -402,10 +410,11 @@ def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:
                 reason = f"kernel.geometry_mismatch: {part['pn']}'s {kind} isn't the bytes named"
                 return HookResultBase(coverage=Coverage(status=Status.fail, reason=reason), artifacts=[])
     models, artifacts = [], []
+    scenes = {tree["model"]: tree["scene"] for tree in stage["trees"]}
     for outputs in stage["outputs"]:
         files = []
         for key, role, media in _ASSEMBLED:
-            data = assembled_text(key, outputs["model"])
+            data = assembled_text(key, outputs["model"], scenes[outputs["model"]])
             written = (
                 b"replaced " + data if key == "productStep" and WRONG == "assemble-stale-sha256" else data
             )

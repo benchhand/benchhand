@@ -355,3 +355,40 @@ rot = { axis = [0, 0, 1], deg = 90 }
 """
     [instance] = scene(tmp_path, text).instances
     assert instance.placement == pytest.approx((0, -1, 0, 10, 1, 0, 0, 5, 0, 0, 1, 0, 0, 0, 0, 1))
+
+
+VIEWER_ROLES = """
+[occurrence.arm]
+pn = "LMP-0001"
+
+[occurrence.screw]
+pn = "LMP-0005"
+
+[occurrence.desk]
+pn = "LMP-0003"
+
+[occurrence.jig]
+pn = "LMP-0011"
+role = "tooling"
+
+[occurrence.ghost]
+pn = "LMP-0001"
+role = "context"
+"""
+
+
+def test_each_leaf_carries_what_it_is_to_a_viewer(tmp_path: Path) -> None:
+    """A shipped occurrence is its part's supply, an existing part is existing whatever its role, and any other
+    occurrence is its role: the leaf's ``role`` is what the GLB mark of ``viewer/glb-extras`` holds."""
+    built = scene(tmp_path, VIEWER_ROLES)
+    assert [(each.occurrence, getattr(each.role, "value", None)) for each in leaves(built.tree.scene)] == [
+        ("arm", "make"),
+        ("screw", "buy"),
+        ("desk", "existing"),
+        ("jig", "tooling"),
+        ("ghost", "context"),
+    ]
+    assert [(each.occurrence, getattr(each.role, "value", None)) for each in leaves(built.tree.product)] == [
+        ("arm", "make"),
+        ("screw", "buy"),
+    ]

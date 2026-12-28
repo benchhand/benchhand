@@ -403,6 +403,12 @@ def test_a_placement_is_sixteen_numbers() -> None:
     ]
 
 
+def test_a_leaf_role_is_one_of_the_roles_a_viewer_knows() -> None:
+    leaf = {**TREE_LEAF, "role": "buy"}
+    assert _paths(_def("ExportTreeLeaf"), leaf) == []
+    assert [where for where, _ in _paths(_def("ExportTreeLeaf"), {**leaf, "role": "product"})] == ["/role"]
+
+
 def _node(key: str, *children: dict[str, Any]) -> dict[str, Any]:
     return {"key": key, "label": key.title(), "hidden": False, "children": list(children)}
 

@@ -3,8 +3,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The page script of a build's viewer/index.html (design-v8.7 §10, M4.2). benchhand-core inlines this bundle and the
-// product GLB into one file, so the page opens from file:// with no request: the GLB is read from the page itself,
-// never fetched. Each occurrence in the GLB gets a checkbox that shows or hides it. When the build has assembly
+// scene GLB into one file, so the page opens from file:// with no request: the GLB is read from the page itself,
+// never fetched. Each occurrence in the GLB gets a checkbox that shows or hides it, and each role it holds (Make,
+// Buy, Existing, Context, ...) a switch and an "Only" button (src/roles.ts, M6.3a). A part selector, or `#part=<PN>`,
+// shows one part number alone in the scene, every occurrence of it where the scene places it, beside its check rows,
+// which the page holds as report.json's analyses. It shows the scene's geometry of the part, not the part's own built
+// files. Every action a reader takes goes through one transition, which keeps the URL, the selector, the check panel,
+// the switches and the canvas in step, so no control says what the canvas doesn't show. When the build has assembly
 // steps (M4.10), the page holds them too, as report.json's steps, and a step control shows the scene at step n: the
 // occurrences steps 1 to n have put in place, on top of those no step moves.
 
@@ -24,20 +29,56 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { ReportStep } from "../../shared/contracts/report/report";
+import { type GLTFParser, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { ReportAnalysisCase, ReportStep } from "../../shared/contracts/report/report";
+import type { GlbOccurrenceMark } from "../../shared/contracts/viewer/glb-extras";
+import {
+  choosePart,
+  type Entry,
+  isolate,
+  occurrenceMark,
+  partNumbers,
+  partOfHash,
+  ROLES,
+  reset,
+  roleLabel,
+  roleOn,
+  rolesPresent,
+  setOwn,
+  setRole,
+  shows,
+  startState,
+  type ViewState,
+} from "./roles";
 
-interface Part {
+interface Part extends Entry {
   readonly label: string;
-  readonly occurrence: string;
-  readonly hidden: boolean;
   readonly object: Object3D;
 }
 
 /** What the page lets a reader (and a test) see of its state. */
 interface ViewerHandle {
-  readonly parts: () => ReadonlyArray<{ label: string; occurrence: string; visible: boolean }>;
+  readonly parts: () => ReadonlyArray<{
+    label: string;
+    occurrence: string;
+    pn: string;
+    role: string;
+    visible: boolean;
+  }>;
   readonly canvas: () => string;
+}
+
+/** The check rows of a part, as report.json holds them: one load case's strength and stiffness results. */
+type CheckRows = Pick<ReportAnalysisCase, "part" | "load_case" | "strength" | "stiffness">;
+
+/** What the page shows: the parts, what a reader chose, which parts the assembly step has put in place, and the
+ * check rows of each part. */
+interface View {
+  readonly parts: Part[];
+  readonly state: ViewState;
+  readonly placed: boolean[];
+  readonly rows: ReadonlyArray<CheckRows>;
+  readonly draw: () => void;
 }
 
 declare global {
@@ -75,17 +116,75 @@ function stepsOf(): ReportStep[] {
   return text === "" ? [] : (JSON.parse(text) as ReportStep[]);
 }
 
-/** The occurrences of the product: nodes the kernel marked `occurrence`, shown unless it marked them hidden. */
-function occurrences(root: Object3D): Part[] {
+/** The check rows the page holds, one for each load case of the report: none when the page holds none. */
+function checksOf(): CheckRows[] {
+  const text = (element("product-checks").textContent ?? "").trim();
+  return text === "" ? [] : (JSON.parse(text) as CheckRows[]);
+}
+
+/**
+ * The occurrences of the scene: nodes the kernel marked `occurrence`, each with the role and the `hidden` flag of its
+ * mark. The mark is read from the glTF node's own definition, as the host checks it (benchhand_core.viewer.marks),
+ * never from `userData`, where three.js merges a scene's and a mesh's extras too (PR #1443 review r2).
+ */
+function occurrences(root: Object3D, parser: GLTFParser): Part[] {
+  const nodes: unknown = parser.json.nodes;
   const found: Part[] = [];
   root.traverse((object) => {
-    const mark = object.userData?.benchhand as { kind?: string; hidden?: boolean; occurrence?: string } | undefined;
-    if (mark?.kind !== "occurrence") return;
-    object.visible = mark.hidden !== true;
-    const label = (object.userData.name as string | undefined) ?? object.name;
-    found.push({ label, occurrence: mark.occurrence ?? label, hidden: mark.hidden === true, object });
+    const index = parser.associations.get(object)?.nodes;
+    if (index === undefined || !Array.isArray(nodes)) return;
+    const mark = nodeMark(nodes[index]);
+    if (mark === undefined) return;
+    found.push({ ...mark, label: object.name, object });
   });
   return found;
+}
+
+/** The occurrence mark in the `extras.benchhand` of a glTF node definition, or undefined when it holds none. */
+function nodeMark(node: unknown): GlbOccurrenceMark | undefined {
+  if (typeof node !== "object" || node === null || !("extras" in node)) return undefined;
+  const extras = node.extras;
+  if (typeof extras !== "object" || extras === null || !("benchhand" in extras)) return undefined;
+  return occurrenceMark(extras.benchhand);
+}
+
+/** Put each part's object, and its switch in the list, as the view says. */
+function refresh(view: View): void {
+  const boxes = document.querySelectorAll<HTMLInputElement>("#parts input");
+  view.parts.forEach((part, index) => {
+    const alone = view.state.part !== undefined;
+    part.object.visible = shows(view.state, index) && (alone || view.placed[index]);
+    boxes[index].checked = part.object.visible;
+  });
+  for (const box of document.querySelectorAll<HTMLInputElement>("#roles input")) {
+    const role = ROLES.find((found) => found === box.dataset.role);
+    box.checked = role !== undefined && roleOn(view.state, role);
+  }
+  view.draw();
+}
+
+/** `#part=<PN>` in the URL while a part is open, and no fragment otherwise. */
+function syncHash(pn: string | undefined): void {
+  const want = pn === undefined ? "" : `#part=${encodeURIComponent(pn)}`;
+  if (location.hash === want) return;
+  history.replaceState(null, "", want === "" ? location.pathname + location.search : want);
+}
+
+/**
+ * Every change a reader makes: `change` updates the state, then the URL, the part selector, the part's check panel,
+ * the switches and the canvas are each put in step with it, in one place.
+ */
+function transition(view: View, change: (state: ViewState) => void): void {
+  change(view.state);
+  const pn = view.state.part;
+  syncHash(pn);
+  const chooser = element<HTMLSelectElement>("part-select");
+  if (pn !== undefined && ![...chooser.options].some((option) => option.value === pn)) {
+    chooser.append(new Option(`${pn} (not in this scene)`, pn));
+  }
+  chooser.value = pn ?? "";
+  showChecks(view, pn);
+  refresh(view);
 }
 
 /**
@@ -113,23 +212,21 @@ function stepLabel(steps: ReadonlyArray<ReportStep>, count: number): string {
 }
 
 /** The step control: a slider over 0 to the last step, which starts at the last, so the product shows whole. */
-function stepControl(steps: ReadonlyArray<ReportStep>, parts: Part[], draw: () => void): void {
+function stepControl(steps: ReadonlyArray<ReportStep>, view: View): void {
   if (steps.length === 0) return;
   element("steps").hidden = false;
   const slider = element<HTMLInputElement>("step");
   const label = element("step-label");
-  const boxes = [...document.querySelectorAll<HTMLInputElement>("#parts input")];
   slider.max = String(steps.length);
   slider.value = String(steps.length);
   const show = (): void => {
     const count = Number(slider.value);
     const state = inPlace(steps, count);
-    parts.forEach((part, index) => {
-      part.object.visible = !part.hidden && (state.get(part.occurrence) ?? true);
-      boxes[index].checked = part.object.visible;
+    view.parts.forEach((part, index) => {
+      view.placed[index] = state.get(part.occurrence) ?? true;
     });
     label.textContent = stepLabel(steps, count);
-    draw();
+    refresh(view);
   };
   slider.addEventListener("input", show);
   show();
@@ -156,22 +253,97 @@ function frame(scene: Scene, camera: PerspectiveCamera, controls: OrbitControls)
   controls.update();
 }
 
-function listParts(parts: Part[], draw: () => void): void {
+function listParts(view: View): void {
   const list = element<HTMLUListElement>("parts");
-  for (const part of parts) {
+  view.parts.forEach((part, index) => {
     const item = document.createElement("li");
     const label = document.createElement("label");
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.checked = part.object.visible;
-    box.addEventListener("change", () => {
-      part.object.visible = box.checked;
-      draw();
-    });
+    box.addEventListener("change", () => transition(view, (state) => setOwn(state, index, box.checked)));
     label.append(box, ` ${part.label}`);
     item.append(label);
     list.append(item);
+  });
+}
+
+function button(text: string, onClick: () => void): HTMLButtonElement {
+  const found = document.createElement("button");
+  found.type = "button";
+  found.textContent = text;
+  found.addEventListener("click", onClick);
+  return found;
+}
+
+/** The role filter: for each role the scene holds, a switch that shows or hides it and a button that isolates it. */
+function roleControls(view: View): void {
+  const list = element<HTMLUListElement>("roles");
+  for (const { role, count } of rolesPresent(view.parts)) {
+    const item = document.createElement("li");
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.role = role;
+    box.addEventListener("change", () => transition(view, (state) => setRole(state, role, box.checked)));
+    label.append(box, ` ${roleLabel(role)}`);
+    const only = button("Only", () => transition(view, (state) => isolate(state, role)));
+    only.dataset.isolate = role;
+    only.setAttribute("aria-label", `Show only ${roleLabel(role)}`);
+    const total = document.createElement("span");
+    total.className = "count";
+    total.textContent = `(${count})`;
+    item.append(label, total, only);
+    list.append(item);
   }
+  list.append(button("Show all", () => transition(view, reset)));
+}
+
+/**
+ * The part view's panel: where the scene places `pn`, and its check rows in the table. The panel is hidden when no
+ * part is open.
+ */
+function showChecks(view: View, pn: string | undefined): void {
+  const panel = element("part-checks");
+  panel.hidden = pn === undefined;
+  const body = element("part-checks-table").querySelector("tbody");
+  if (body === null || pn === undefined) return;
+  body.replaceChildren();
+  const placed = view.parts.filter((part) => part.pn === pn).length;
+  element("part-where").textContent =
+    placed === 0
+      ? `${pn} isn't in this scene, so nothing is shown.`
+      : `${pn} in the scene: ${placed} ${placed === 1 ? "occurrence" : "occurrences"}, each where the assembly places it.`;
+  const mine = view.rows.filter((row) => row.part === pn);
+  for (const row of mine) {
+    for (const result of [row.strength, row.stiffness]) {
+      const line = document.createElement("tr");
+      for (const text of [row.load_case, result.check, result.status, result.message]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        line.append(cell);
+      }
+      body.append(line);
+    }
+  }
+  element("part-checks-status").textContent =
+    mine.length === 0 ? `The report holds no check rows for ${pn}.` : `Check rows of ${pn}.`;
+}
+
+/**
+ * The part selector, over the part numbers the scene places, and `#part=<PN>`: one part number alone in the scene,
+ * with its check rows beside it. A part number the scene doesn't hold shows nothing and says so, so a mistyped link
+ * never shows the whole product as if it were that part.
+ */
+function partControl(view: View): void {
+  const chooser = element<HTMLSelectElement>("part-select");
+  for (const pn of partNumbers(view.parts)) chooser.append(new Option(pn, pn));
+  chooser.addEventListener("change", () =>
+    transition(view, (state) => choosePart(state, chooser.value === "" ? undefined : chooser.value)),
+  );
+  window.addEventListener("hashchange", () =>
+    transition(view, (state) => choosePart(state, partOfHash(location.hash))),
+  );
+  transition(view, (state) => choosePart(state, partOfHash(location.hash)));
 }
 
 function say(text: string): void {
@@ -215,15 +387,24 @@ function start(): void {
     (gltf) => {
       restyle(gltf.scene);
       scene.add(gltf.scene);
-      const parts = occurrences(gltf.scene);
-      listParts(parts, draw);
-      stepControl(stepsOf(), parts, draw);
+      const parts = occurrences(gltf.scene, gltf.parser);
+      const view: View = { parts, state: startState(parts), placed: parts.map(() => true), rows: checksOf(), draw };
+      listParts(view);
+      roleControls(view);
+      stepControl(stepsOf(), view);
+      partControl(view);
       say(parts.length === 0 ? "This product has no parts to show." : `${parts.length} parts.`);
       frame(scene, camera, controls);
       draw();
       window.benchhandViewer = {
         parts: () =>
-          parts.map((part) => ({ label: part.label, occurrence: part.occurrence, visible: part.object.visible })),
+          parts.map((part) => ({
+            label: part.label,
+            occurrence: part.occurrence,
+            pn: part.pn,
+            role: part.role,
+            visible: part.object.visible,
+          })),
         canvas: () => {
           draw();
           return renderer.domElement.toDataURL();
