@@ -181,7 +181,9 @@ def test_write_viewer_puts_the_page_and_the_glb_in_the_build_tree(tmp_path: Path
     assert (tmp_path / "viewer" / "product.glb").read_bytes() == glb
     page = (tmp_path / INDEX_PATH).read_text(encoding="utf-8")
     assert page == render_viewer(glb)
-    assert page.count("<script") == 4  # the GLB, the steps and the check rows (none here) and the page's script
+    assert (
+        page.count("<script") == 4
+    )  # the GLB, the steps and the check rows (none here) and the page's script
 
 
 def test_the_written_page_carries_the_full_three_js_licence(tmp_path: Path) -> None:
@@ -250,10 +252,13 @@ def _lamp_scene(*, existing_hidden: bool = False) -> list[Leaf]:
     gives its leaf, and the existing part starting hidden when ``existing_hidden``."""
     built = load_scene(STEPS_FIXTURE, "assembly")
     assert isinstance(built, Built), built
-    return [
-        Leaf(leaf.pn, leaf.occurrence, leaf.role.value, existing_hidden and leaf.role.value == "existing")
-        for leaf in _scene_leaves(built.tree.scene)
-    ]
+    found = []
+    for leaf in _scene_leaves(built.tree.scene):
+        assert leaf.role is not None
+        found.append(
+            Leaf(leaf.pn, leaf.occurrence, leaf.role.value, existing_hidden and leaf.role.value == "existing")
+        )
+    return found
 
 
 def _scene_leaves(node: ExportTreeNode) -> list[ExportTreeLeaf]:
@@ -274,7 +279,7 @@ def _lamp_steps() -> tuple[list[Leaf], list[ReportStep]]:
 
 
 @pytest.fixture(scope="module")
-def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[Leaf]]:
     """The viewer of a lamp-fdm-steps scene under a path with spaces, stepped from 0 to its last step through its
     slider.
 
@@ -289,7 +294,7 @@ def stepped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], l
 
 @needs_browser
 def test_the_viewer_at_step_n_shows_the_parts_steps_1_to_n_installed_on_top_of_those_with_no_step(
-    stepped: tuple[dict[str, Any], list[tuple[str, str]]],
+    stepped: tuple[dict[str, Any], list[Leaf]],
 ) -> None:
     opened, leaves = stepped
     every = [leaf.path for leaf in leaves]
@@ -372,7 +377,11 @@ def test_isolating_buy_shows_the_three_bought_parts_only(roled: dict[str, Any]) 
     assert roled["errors"] == []
     assert roled["roles"]["roles"] == ["make", "buy", "existing"]
     assert roled["roles"]["isolated"]["buy"]["shown"] == ["LMP-0008", "LMP-0009", "LMP-0010"]
-    assert roled["roles"]["isolated"]["buy"]["switches"] == [["make", False], ["buy", True], ["existing", False]]
+    assert roled["roles"]["isolated"]["buy"]["switches"] == [
+        ["make", False],
+        ["buy", True],
+        ["existing", False],
+    ]
     assert roled["roles"]["isolated"]["make"]["shown"] == ["LMP-0001", "LMP-0004"]
     assert roled["roles"]["isolated"]["existing"]["shown"] == ["LMP-0003"]
 
@@ -437,8 +446,8 @@ def test_the_page_holds_the_check_rows_of_the_report_and_sizes_itself_with_them(
     glb = product_glb(_lamp_scene())
     page = render_viewer(glb, (), HEAD_ROWS)
     data = page.partition('<script id="product-checks" type="application/json">')[2].partition("</script>")[0]
-    assert [(row["part"], row["strength"]["status"], row["stiffness"]["message"]) for row in json.loads(data)] == [
-        ("LMP-0004", "pass", "not built")
-    ]
+    assert [
+        (row["part"], row["strength"]["status"], row["stiffness"]["message"]) for row in json.loads(data)
+    ] == [("LMP-0004", "pass", "not built")]
     assert "solve" not in json.loads(data)[0]
     assert len(page.encode("utf-8")) == viewer_size(glb, (), HEAD_ROWS)

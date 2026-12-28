@@ -166,7 +166,9 @@ def _checks(analyses: Sequence[ReportAnalysisCase]) -> str:
     """The check rows of each part as the report holds them: each load case's part, id, and the matched result of its
     strength and stiffness checks, in the report's order. Its solve and its picture stay in the report."""
     keep = {"part", "load_case", "strength", "stiffness"}
-    return _json([each.model_dump(mode="json", by_alias=True, exclude_none=True, include=keep) for each in analyses])
+    return _json(
+        [each.model_dump(mode="json", by_alias=True, exclude_none=True, include=keep) for each in analyses]
+    )
 
 
 def _page(glb: str, steps: str, checks: str) -> str:

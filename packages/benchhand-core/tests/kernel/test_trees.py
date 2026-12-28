@@ -110,7 +110,9 @@ KIT_GROUP = node(
 def test_the_product_tree_holds_the_built_subassembly_and_the_kit_and_no_context_or_tool() -> None:
     tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP)
 
-    assert tree.model_dump(mode="json", exclude_none=True)["product"] == node("product", "lamp", [PRODUCT_BASE, KIT_GROUP])
+    assert tree.model_dump(mode="json", exclude_none=True)["product"] == node(
+        "product", "lamp", [PRODUCT_BASE, KIT_GROUP]
+    )
 
 
 def test_the_scene_tree_holds_the_product_then_context_then_tooling() -> None:
@@ -167,16 +169,19 @@ def test_a_jointed_assembly_s_scene_holds_no_joint_pose_envelope_finding_or_cons
         }
     ]
 
-    scene = assembly_tree("lamp", Assembly.model_validate(record), PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)[
-        "scene"
-    ]
+    scene = assembly_tree("lamp", Assembly.model_validate(record), PARTS_FOR_LAMP).model_dump(
+        mode="json", exclude_none=True
+    )["scene"]
 
     assert [(child["key"], child["label"]) for child in scene["children"]] == [
         ("group-product", "[Product]"),
         ("group-context", "[Context]"),
         ("group-tooling", "[Tooling]"),
     ]
-    assert scene == assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)["scene"]
+    assert (
+        scene
+        == assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json", exclude_none=True)["scene"]
+    )
 
 
 @pytest.mark.parametrize(

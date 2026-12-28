@@ -106,7 +106,9 @@ def _check_cover(job: Mapping[str, Any]) -> None:
         if "role" not in leaf
     )
     if roleless:
-        raise TreeRefused(f"the leaves {', '.join(roleless[:5])} have no role, which the viewer reads from the GLB")
+        raise TreeRefused(
+            f"the leaves {', '.join(roleless[:5])} have no role, which the viewer reads from the GLB"
+        )
     models = [tree["model"] for tree in job["trees"]]
     if models != [each["model"] for each in job["outputs"]]:
         raise TreeRefused("the outputs don't name the trees' models in the trees' order")

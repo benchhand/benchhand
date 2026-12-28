@@ -15,7 +15,13 @@ from benchhand_contracts.models.viewer.glb_extras_schema import GlbMark
 from pydantic import ValidationError
 
 SCHEMA = "https://benchhand.dev/contracts/viewer/glb-extras.schema.json"
-OCCURRENCE = {"kind": "occurrence", "pn": "LMP-0008", "occurrence": "base-bushing", "role": "buy", "hidden": False}
+OCCURRENCE = {
+    "kind": "occurrence",
+    "pn": "LMP-0008",
+    "occurrence": "base-bushing",
+    "role": "buy",
+    "hidden": False,
+}
 MARKS = [
     {"kind": "group", "key": "product", "hidden": False},
     OCCURRENCE,

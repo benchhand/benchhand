@@ -120,7 +120,9 @@ def _mark(model: type[GlbGroupMark] | type[GlbOccurrenceMark], **fields: Any) ->
     try:
         return {"benchhand": model.model_validate(fields).model_dump(mode="json", by_alias=True)}
     except ValidationError as error:
-        problems = "; ".join(f"{'.'.join(str(at) for at in each['loc'])}: {each['msg']}" for each in error.errors())
+        problems = "; ".join(
+            f"{'.'.join(str(at) for at in each['loc'])}: {each['msg']}" for each in error.errors()
+        )
         raise glb.GlbError(f"the {fields['kind']} node's mark is refused: {problems}") from None
 
 
