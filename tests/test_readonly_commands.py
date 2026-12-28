@@ -45,7 +45,7 @@ def test_the_table_lists_each_command_of_fr_049() -> None:
     assert {" ".join(words) for words in READ_ONLY_COMMANDS} == FR_049
 
 
-V8_KEPT = {"diff", "versions", "machine list", "machine show"}
+V8_KEPT = {"diff", "versions", "verify", "machine list", "machine show"}
 """The read-only commands design-v8.7 §13 keeps on a v8 project, written out (``verify`` arrives with M4.7)."""
 
 
