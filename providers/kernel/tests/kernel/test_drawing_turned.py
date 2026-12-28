@@ -166,4 +166,5 @@ def test_a_spindle_sheet_is_byte_identical_across_two_runs(
     spn_0001: Built, drawn: dict[str, Any], tmp_path: Path
 ) -> None:
     again = draw(tmp_path, PN, spn_0001, TABLE, defaults=DEFAULTS, title_block=TITLE_BLOCK)
+    assert [drawn["coverage"]["status"], again["coverage"]["status"]] == ["pass", "pass"]
     assert json.dumps(again["output"], sort_keys=True) == json.dumps(drawn["output"], sort_keys=True)
