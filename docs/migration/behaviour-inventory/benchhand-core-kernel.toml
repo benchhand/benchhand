@@ -32,6 +32,12 @@ bead = "M3.7"
 reason = "new v8 test module, which writes its provider manifests with api/provider_discovery/support.py: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"
 
 [[module]]
+path = "packages/benchhand-core/tests/kernel/test_build_sheet_process.py"
+disposition = "port"
+bead = "M3.7"
+reason = "new v8 test module, which writes its provider manifests through test_build_process.py's kernel stand-in: the sheet plugin's two cad-app/unfold rounds on sheet-flatmat in a build, its cut files and its checks, bound to the bytes the build published (M4.16a, bhn-hdcaj.37)"
+
+[[module]]
 path = "packages/benchhand-core/tests/kernel/test_build_infill.py"
 disposition = "port"
 bead = "M3.7"
