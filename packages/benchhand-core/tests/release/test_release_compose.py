@@ -14,9 +14,12 @@ points at an empty folder, so git reads no signing key of the machine's user and
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
+import os
 import shutil
+import tracemalloc
 import zipfile
 from collections.abc import Callable
 from html.parser import HTMLParser
@@ -32,6 +35,7 @@ from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import build_ref
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import find_store, project_store_dir
+from benchhand_core.release import archive as archiving
 from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.compose import Composed, compose
 from benchhand_core.release.pending import pending_ref
@@ -337,3 +341,88 @@ def test_an_exports_folder_that_is_a_link_is_refused_and_nothing_is_written_thro
     assert _code(found) == "release.exports_unusable"
     assert list(outside.iterdir()) == []
     assert not [name for name in repo_of(project).references if name.startswith("refs/tags/release/")]
+
+
+def test_an_executable_source_file_save_captured_is_composed_with_the_zip_s_mode_0644(tmp_path: Path) -> None:
+    """PR #1426 review r1, P2: save captures an executable file as an executable blob, and the payload plans it, so
+    compose takes it as source; its zip entry keeps the specified mode 0644."""
+    script = "parts/LMP-0001/model.py"
+    project, version = built(tmp_path, edit=lambda folder: (folder / script).chmod(0o755))
+    version_tree = repo_of(project).revparse_single(f"refs/tags/v{version}").peel(pygit2.Commit).tree
+    assert version_tree[f"{FOLDER}/{script}"].filemode == pygit2.enums.FileMode.BLOB_EXECUTABLE
+    approved(project, version)
+
+    found = composed(project, version)
+
+    with zipfile.ZipFile(project.folder / found.zip) as archive:
+        info = archive.getinfo(f"source/{script}")
+        held = archive.read(info)
+    assert info.external_attr >> 16 == 0o100644
+    assert held == (project.folder / script).read_bytes()
+
+
+def test_a_rerun_removes_the_temporary_zip_files_a_killed_compose_left_and_nothing_else(
+    lamp: tuple[World, str],
+) -> None:
+    """PR #1426 review r1, P2: a kill while the zip is written leaves ``exports/.release-<hex>.zip.tmp``. The next
+    compose, under the project lock, removes each such regular file, and leaves a user's file and a link of that
+    name as they are."""
+    project, version = lamp
+    approved(project, version)
+    folder = project.folder / "exports"
+    folder.mkdir()
+    abandoned = folder / ".release-0123456789abcdef.zip.tmp"
+    abandoned.write_bytes(b"half a zip")
+    users = folder / ".release-notes.zip.tmp"
+    users.write_bytes(b"the user's own file\n")
+    link = folder / ".release-fedcba9876543210.zip.tmp"
+    link.symlink_to(users)
+
+    found = composed(project, version)
+
+    assert not abandoned.exists()
+    assert users.read_bytes() == b"the user's own file\n" and link.is_symlink()
+    assert sorted(path.name for path in folder.iterdir()) == sorted(
+        [Path(found.zip).name, users.name, link.name]
+    )
+
+
+def test_a_file_at_the_zip_s_name_is_read_no_further_than_the_new_zip_s_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1426 review r1, P2: a name that something holds already is compared within the new zip's size, so a large
+    file there is a conflict without being read to its end."""
+    entry = ("a.txt", lambda: b"the entry\n")
+    first = archiving.publish_zip(tmp_path, "stem", [entry])
+    held = tmp_path / "exports" / first.name
+    size = held.stat().st_size
+    held.write_bytes(held.read_bytes() + b"\0" * (8 << 20))
+    read: list[int] = []
+    reading = os.read
+
+    def counted(fd: int, count: int) -> bytes:
+        chunk = reading(fd, count)
+        read.append(len(chunk))
+        return chunk
+
+    monkeypatch.setattr(archiving.os, "read", counted)
+
+    with pytest.raises(archiving.ZipConflict):
+        archiving.publish_zip(tmp_path, "stem", [entry])
+
+    # the new zip's own digest, and at most its size plus one of the file there
+    assert sum(read) <= 2 * (size + 1)
+
+
+def test_the_zip_holds_one_entry_s_bytes_at_a_time(tmp_path: Path) -> None:
+    """PR #1426 review r1, P2: each entry's bytes are loaded only as the zip writes it and dropped after, so the
+    peak memory of a zip of eight 4 MiB entries stays under two entries."""
+    size = 4 << 20
+    entries = [(f"entry-{each}.bin", functools.partial(os.urandom, size)) for each in range(8)]
+    tracemalloc.start()
+    try:
+        archiving.publish_zip(tmp_path, "stem", entries)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * size

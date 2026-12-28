@@ -11,14 +11,17 @@ Under the project lock, also run on its own after a crash:
    commit and that holds ``approval.json`` and ``manifest.json``, each read against its schema and the manifest held
    to the approval (its digest and its entries). No pending ref is ``release.not_approved``, and nothing is written,
    ``exports/`` included; with the release tag in place it is ``release.released``.
-2. **The recheck.** The version name and its tombstone, as ``release.prepare`` reads them. A release tag that holds
-   this very approval finishes the release: the pending ref is deleted, as an open does (kill table, last row), and
-   nothing is composed again. One that holds another is ``release.released``. The version's commit and its build ref
+2. **The recheck.** The version name and its tombstone, as ``release.prepare`` reads them. A release tag that targets
+   the approved build and holds this very approval (:func:`~benchhand_core.release.pending.issued_release`) finishes
+   the release: its B2 runs again, then the pending ref is deleted, as an open does (kill table, last row), and
+   nothing is composed again. A failed B2 is ``store.sync_failed``, and the pending ref stays. One that holds another is ``release.released``. The version's commit and its build ref
    must still be the approved ones, else ``release.stale``.
 3. **The payload.** Each planned entry is read from the build tree or ``<C>/large/`` by its role
-   (:func:`~benchhand_core.kernel.attach.attached_output`), or from the version's tree for ``source/``, and held to
-   the planned sha256 and size. A missing or different one is ``release.missing_output`` naming it, and nothing is
-   written. ``manifest.json`` is the pending commit's bytes, copied byte for byte.
+   (:func:`~benchhand_core.kernel.attach.attached_output`), or from the version's tree for ``source/``, a regular or
+   executable blob as a save captures it, and held to the planned sha256 and size. Each is read as the zip writes it
+   and dropped after, so one entry's bytes are held at a time. A missing or different one is
+   ``release.missing_output`` naming it, and no zip is left. ``manifest.json`` is the pending commit's bytes, copied
+   byte for byte.
 4. **The zip** (:mod:`~benchhand_core.release.archive`): deterministic, linked create-only to
    ``exports/<project>-<pfx><semver>-<sha8>.zip``. ``<project>`` is the last segment of the project path the version's
    manifest records, ``project`` for a project at its repository's root. A name that holds other bytes is
@@ -32,6 +35,7 @@ kill tests."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 from dataclasses import dataclass
@@ -49,14 +53,20 @@ from benchhand_core.freecad.document_input import project_name
 from benchhand_core.kernel.attach import AttachedBuild, attached_output, attached_receipt
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.refs import RefMovedError, RefSyncError, delete_ref
+from benchhand_core.project.refs import RefMovedError, RefSyncError, delete_ref, sync_ref
 from benchhand_core.project.store import Store
 from benchhand_core.project.versions import VersionTag
 from benchhand_core.record.finding import error, warning
-from benchhand_core.release.archive import EXPORTS, ZipConflict, publish_zip
+from benchhand_core.release.archive import EXPORTS, Entry, ZipConflict, publish_zip
 from benchhand_core.release.payload import SOURCE_PREFIX, entry_role
-from benchhand_core.release.pending import APPROVAL_FILE, approval_bytes, pending_ref, release_tag
-from benchhand_core.release.tag import SignFailed, Tagged, held_message, tag_message, tag_release
+from benchhand_core.release.pending import (
+    APPROVAL_FILE,
+    approval_bytes,
+    issued_release,
+    pending_ref,
+    release_tag,
+)
+from benchhand_core.release.tag import SignFailed, Tagged, tag_message, tag_release
 from benchhand_core.release.view import RECORD_UNREADABLE, version_tree
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
@@ -82,6 +92,7 @@ STALE = "release.stale"
 SYNC_FAILED = "store.sync_failed"
 MANIFEST_FILE = "manifest.json"
 _RECORD_CAP = 64 * 1024 * 1024
+_SOURCE_MODES = (pygit2.enums.FileMode.BLOB, pygit2.enums.FileMode.BLOB_EXECUTABLE)
 _UNNAMED = "project"
 
 
@@ -205,7 +216,7 @@ def _source(tree: pygit2.Tree, path: str) -> bytes | None:
         entry = tree[path]
     except (KeyError, ValueError):
         return None
-    if not isinstance(entry, pygit2.Blob) or entry.filemode != pygit2.enums.FileMode.BLOB:
+    if not isinstance(entry, pygit2.Blob) or entry.filemode not in _SOURCE_MODES:
         return None
     return entry.data if entry.size <= OUTPUT_MAX_BYTES else None
 
@@ -230,18 +241,23 @@ def _entry(
 
 def _entries(
     store: Store, opened: Opened, build: AttachedBuild, tree: pygit2.Tree, pending: _Pending
-) -> list[tuple[str, bytes]]:
-    entries = [(each.path, _entry(store, opened, build, tree, each)) for each in pending.approval.payload]
-    return [*entries, (MANIFEST_FILE, pending.manifest_bytes)]
+) -> list[Entry]:
+    """Each zip entry and the call that reads and checks its bytes as the zip writes it."""
+    entries: list[Entry] = [
+        (each.path, functools.partial(_entry, store, opened, build, tree, each))
+        for each in pending.approval.payload
+    ]
+    return [*entries, (MANIFEST_FILE, lambda: pending.manifest_bytes)]
 
 
 def _issued(store: Store, ref: str, pending: _Pending, version: str) -> Composed | None:
     """The release tag ``ref`` that holds this very approval, once the pending ref is deleted; None with no tag."""
     if store.repo.references.get(ref) is None:
         return None
-    held = held_message(store.repo, ref, pygit2.Oid(hex=pending.approval.build_commit))
-    if held is None or held["approval"] != pending.raw:
+    held = issued_release(store.repo, ref, pending.raw)
+    if held is None:
         raise _stop(RELEASED, f"{version} is released already, from another approval: {ref} exists", version)
+    sync_ref(store, ref, published=True)  # the run that wrote the tag may have died before its B2
     delete_ref(store, pending.ref, pending.commit)
     target = store.repo.references[ref].target
     tag = store.repo.get(target)
@@ -255,7 +271,7 @@ def _stem(pending: _Pending, tag: VersionTag) -> str:
     return f"{project_name(pending.manifest.manifest.project) or _UNNAMED}-{tag.name}"
 
 
-def _publish(opened: Opened, pending: _Pending, tag: VersionTag, entries: list[tuple[str, bytes]]) -> Any:
+def _publish(opened: Opened, pending: _Pending, tag: VersionTag, entries: list[Entry]) -> Any:
     version = tag.version
     try:
         return publish_zip(opened.folder, _stem(pending, tag), entries)

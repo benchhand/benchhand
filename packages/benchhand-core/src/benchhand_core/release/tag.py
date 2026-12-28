@@ -9,20 +9,25 @@ The tag object targets the build commit. Its message is one line, the RFC 8785 b
 ``ReleaseTagMessage``: the stored ``approval.json`` and the zip's name and sha256. The approval in it is the very
 object of ``approval.json``, so its canonical bytes are that file's.
 
-- **Signed** when system git and ``user.signingkey`` are there: ``git -c core.fsync=objects,reference tag -s
-  --cleanup=verbatim -F <message> <name> <build>``, through the one bounded runner, within :data:`SIGN_LIMITS`.
-  On any outcome the tag is looked up: one that holds this message is the commit point, and B2 follows. With no
-  tag the call is :class:`SignFailed`, and nothing falls back to an unsigned tag.
+- **Signed** when system git and ``user.signingkey`` are there. The ``user.*`` and ``gpg.*`` settings git reads for
+  this repository are read once, within :data:`CONFIG_LIMITS`. Git then signs in a scratch repository whose objects
+  fall back to this one's, given those settings as ``-c``: ``git tag -s --cleanup=verbatim -F <message> <name>
+  <build>``, through the one bounded runner, within :data:`SIGN_LIMITS`. The signing git never has this repository's
+  refs, so a git that outlives a killed compose can't tag a release (PR #1426 review r1, P0). On any outcome the
+  scratch tag is looked up. One that holds this message and targets the build is copied to this object database,
+  and compose, under the project lock, creates the release ref create-only: B1, the ref, B2. With no such tag the
+  call is :class:`SignFailed`, and nothing falls back to an unsigned tag.
 - **Unsigned**, with the warning ``release.unsigned``, only when git isn't installed or ``user.signingkey`` isn't
   set: the tag object is written to the object database, then B1, the create-only ref and B2.
 
-A lookup of ``user.signingkey`` that git can't answer, such as one past its time, is :class:`SignFailed` too: it
-can't tell a key from none, so it never reads as unsigned."""
+A configuration read that git can't answer, such as one past its time, is :class:`SignFailed` too: it can't tell a
+key from none, so it never reads as unsigned."""
 
 from __future__ import annotations
 
 import json
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,7 +40,6 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.refs import (
     RELEASE_TAG_MESSAGE_CAP,
     create_ref,
-    sync_objects,
     sync_ref,
     write_release_tag,
 )
@@ -62,12 +66,14 @@ __all__ = [
 TAG_FORMAT = "benchhand.release-tag/1"
 SIGN_LIMITS = ProbeLimits(timeout_s=120.0, max_output_bytes=64 * 1024)
 """``git tag -s``: 120 s, because gpg may ask for a passphrase, and 64 KiB of output (design-v8.7 §12)."""
-KEY_LIMITS = ProbeLimits(timeout_s=5.0, max_output_bytes=4 * 1024)
-"""``git config --get user.signingkey``, a read of git's configuration."""
+CONFIG_LIMITS = ProbeLimits(timeout_s=5.0, max_output_bytes=64 * 1024)
+"""``git config -z --get-regexp`` of the signing settings, a read of git's configuration."""
+_SIGNING_SETTINGS = r"^(user|gpg)\."
+_SIGNING_KEY = "user.signingkey"
 MESSAGE_CAP = RELEASE_TAG_MESSAGE_CAP
 """The most a release tag object's message holds: its approval lists every payload entry and waiver."""
 _TAGGER = ("benchhand", "benchhand@localhost")
-_NO_VALUE = 1  # git config --get's status when the key isn't set
+_NO_VALUE = 1  # git config's status when no setting matches
 
 
 class SignFailed(Exception):
@@ -124,47 +130,100 @@ def _first_line(repo: pygit2.Repository, ref: str, build: pygit2.Oid | None) -> 
     return tag.message.split("\n", 1)[0]
 
 
-def _signing_key(store: Store) -> bool:
-    """Whether ``user.signingkey`` is set where git reads it for this repository; False with no git installed."""
+Setting = tuple[str, str | None]
+
+
+def _signing_settings(store: Store) -> list[Setting] | None:
+    """Each ``user.*`` and ``gpg.*`` setting git reads for this repository, in its order, a setting with no value
+    as None; None with no git installed."""
     try:
-        found = run_system_git(store, ["config", "--get", "user.signingkey"], KEY_LIMITS)
+        found = run_system_git(store, ["config", "-z", "--get-regexp", _SIGNING_SETTINGS], CONFIG_LIMITS)
     except SystemGitUnavailable as unavailable:
         if unavailable.reason is UnavailableReason.not_installed:
-            return False
+            return None
         raise SignFailed(unavailable.reason.value) from None
     except SystemGitFailed as failed:
         if failed.status == _NO_VALUE:
-            return False
+            return []
         raise SignFailed(str(failed)) from None
-    return bool(found.strip())
+    settings: list[Setting] = []
+    for record in found.decode("utf-8", "surrogateescape").split("\0"):
+        if record:
+            key, newline, value = record.partition("\n")
+            settings.append((key, value if newline else None))
+    return settings
 
 
-def _ours(store: Store, ref: str, build: pygit2.Oid, message: bytes) -> pygit2.Oid | None:
-    first = _first_line(store.repo, ref, build)
+def _has_key(settings: Sequence[Setting]) -> bool:
+    """Whether the last ``user.signingkey`` of ``settings`` names a key."""
+    keys = [value for key, value in settings if key == _SIGNING_KEY]
+    return bool(keys and keys[-1] and keys[-1].strip())
+
+
+def _overrides(settings: Sequence[Setting]) -> list[str]:
+    return [arg for key, value in settings for arg in ("-c", key if value is None else f"{key}={value}")]
+
+
+def _ours(repo: pygit2.Repository, ref: str, build: pygit2.Oid, message: bytes) -> pygit2.Oid | None:
+    first = _first_line(repo, ref, build)
     if first is None or (first + "\n").encode() != message:
         return None
-    target = store.repo.references[ref].target
+    target = repo.references[ref].target
     return target if isinstance(target, pygit2.Oid) else None
 
 
-def _signed(store: Store, ref: str, build: pygit2.Oid, message: bytes) -> Tagged:
+@dataclass(frozen=True)
+class _Scratch:
+    """The signing git's repository: bare, with no refs but the tag it writes, and objects that fall back to the
+    store's, so the build commit resolves."""
+
+    git_dir: Path
+    workdir: Path
+
+
+def _scratch(store: Store, folder: Path) -> _Scratch:
+    git_dir = folder / "signer.git"
+    pygit2.init_repository(str(git_dir), bare=True)
+    (git_dir / "objects" / "info" / "alternates").write_text(f"{store.common_dir / 'objects'}\n")
+    return _Scratch(git_dir, folder)
+
+
+def _prepared(
+    store: Store, scratch: _Scratch, name: str, build: pygit2.Oid, message: bytes
+) -> pygit2.Oid | None:
+    """The scratch tag ``name`` when it holds ``message`` and targets ``build``, copied byte for byte to the store's
+    object database; None with no such tag."""
+    try:
+        repo = pygit2.Repository(str(scratch.git_dir))
+    except pygit2.GitError:
+        return None
+    found = _ours(repo, f"refs/tags/{name}", build, message)
+    if found is None:
+        return None
+    kind, data = repo.odb.read(found)
+    copied = store.repo.odb.write(kind, data)
+    return copied if copied == found else None
+
+
+def _signed(store: Store, ref: str, build: pygit2.Oid, message: bytes, settings: Sequence[Setting]) -> Tagged:
     name = ref.removeprefix("refs/tags/")
     failure: SystemGitError | None = None
-    with tempfile.TemporaryDirectory(prefix="benchhand-release-tag-") as scratch:
-        path = Path(scratch) / "message"
+    with tempfile.TemporaryDirectory(prefix="benchhand-release-tag-") as folder:
+        scratch = _scratch(store, Path(folder))
+        path = Path(folder) / "message"
         path.write_bytes(message)
-        args = ["-c", "core.fsync=objects,reference", "tag", "-s", "--cleanup=verbatim", "-F", str(path)]
+        args = [*_overrides(settings), "tag", "-s", "--cleanup=verbatim", "-F", str(path), name, str(build)]
         try:
-            run_system_git(store, [*args, name, str(build)], SIGN_LIMITS)
+            run_system_git(scratch, args, SIGN_LIMITS)
         except SystemGitError as error:
             failure = error
-    found = _ours(store, ref, build, message)  # git may have written the tag before it ended
-    if found is None:
+        # git may have written the tag before it ended
+        prepared = _prepared(store, scratch, name, build, message)
+    if prepared is None:
         reason = "git wrote no release tag" if failure is None else str(failure)
         raise SignFailed(reason)
-    sync_objects(store, [found])
-    sync_ref(store, ref, published=True)
-    return Tagged(ref, found, signed=True)
+    create_ref(store, ref, prepared, publishes=True)
+    return Tagged(ref, prepared, signed=True)
 
 
 def _unsigned(store: Store, ref: str, build: pygit2.Oid, message: bytes) -> Tagged:
@@ -179,7 +238,7 @@ def tag_release(store: Store, ref: str, build: pygit2.Oid, message: bytes) -> Ta
     """Create the release tag ``ref`` on the build commit ``build`` with ``message`` (the module's rules). A tag
     there already that holds this message is taken as it is, after B2. Raises :class:`SignFailed`, and
     ``pygit2.AlreadyExistsError`` when the ref holds another tag."""
-    found = _ours(store, ref, build, message)
+    found = _ours(store.repo, ref, build, message)
     if found is not None:
         sync_ref(store, ref, published=True)
         kind = store.repo.get(found)
@@ -187,6 +246,7 @@ def tag_release(store: Store, ref: str, build: pygit2.Oid, message: bytes) -> Ta
         return Tagged(ref, found, signed=signed)
     if store.repo.references.get(ref) is not None:
         raise pygit2.AlreadyExistsError(f"{ref} holds another release")
-    if _signing_key(store):
-        return _signed(store, ref, build, message)
+    settings = _signing_settings(store)
+    if settings is not None and _has_key(settings):
+        return _signed(store, ref, build, message, settings)
     return _unsigned(store, ref, build, message)

@@ -10,20 +10,26 @@ bytes. An open, under the project lock, settles each one:
 
 - its version has no release tag, ``refs/tags/release/<pfx><semver>``: it reports ``release.interrupted``, a
   warning whose message names the next step, ``release.compose(<semver>)``, and writes nothing;
-- the release tag exists and its message holds this very approval, the last row of the kill table: the release is
-  issued, so the open deletes the pending ref by a matching delete, then B2, and reports nothing;
-- the release tag exists and holds another approval: it is left as it is, since no compose can finish it.
+- the release tag exists, targets the approved build commit and its message holds this very approval
+  (:func:`issued_release`, compose's check too), the last row of the kill table: the release is issued, so the open
+  runs the tag's B2 again and then deletes the pending ref by a matching delete, then B2, and reports nothing. A tag
+  whose B2 fails keeps the pending ref, with the warning ``store.sync_failed``, since the tag may not be on disk yet
+  (PR #1426 review r1, P0);
+- the release tag exists and holds another approval, or targets another commit: it is left as it is, since no
+  compose can finish it.
 
 The pending commit, and the manifest bytes in it, are never written by an open."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from typing import Any
 
 import pygit2
 from benchhand_contracts import Finding
 
-from benchhand_core.project.refs import REF_ROOT, RefMovedError, RefSyncError, delete_ref
+from benchhand_core.project.refs import REF_ROOT, RefMovedError, RefSyncError, delete_ref, sync_ref
 from benchhand_core.project.store import Store
 from benchhand_core.project.versions import saved_versions
 from benchhand_core.record.finding import warning
@@ -33,6 +39,7 @@ __all__ = [
     "INTERRUPTED",
     "PENDING",
     "approval_bytes",
+    "issued_release",
     "pending_ref",
     "release_tag",
     "settle_releases",
@@ -93,37 +100,68 @@ def _interrupted(version: str) -> Finding:
     return warning(INTERRUPTED, ".", message, subject=version)
 
 
+def issued_release(repo: pygit2.Repository, tag: str, approval: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The message document of the release tag ``tag`` when it targets the build commit ``approval`` names and holds
+    this very ``approval``, else None: the one check an open and ``release.compose`` settle a release by."""
+    build = approval.get("build_commit")
+    try:
+        commit = pygit2.Oid(hex=build) if isinstance(build, str) else None
+    except ValueError:
+        return None
+    held = None if commit is None else held_message(repo, tag, commit)
+    return held if held is not None and held["approval"] == approval else None
+
+
 def _issued(repo: pygit2.Repository, ref: str, tag: str) -> pygit2.Oid | None:
     """The pending commit of ``ref`` when the release tag ``tag`` holds its very approval, else None."""
     target = repo.references[ref].target
     if not isinstance(target, pygit2.Oid):
         return None
-    held, stored = held_message(repo, tag), approval_bytes(repo, target)
-    if held is None or stored is None:
+    stored = approval_bytes(repo, target)
+    if stored is None:
         return None
     try:
-        return target if json.loads(stored) == held["approval"] else None
+        approval = json.loads(stored)
     except ValueError:
         return None
+    issued = isinstance(approval, dict) and issued_release(repo, tag, approval) is not None
+    return target if issued else None
+
+
+def _sync_failed(ref: str, version: str, failed: RefSyncError, what: str) -> Finding:
+    message = f"{ref} {what} and couldn't be synced to disk ({failed.strerror})"
+    return warning("store.sync_failed", ".", message, subject=version)
+
+
+def _settle(store: Store, ref: str, tag: str, version: str) -> Finding | None:
+    """Delete the pending ref ``ref`` of an issued release, after the release tag ``tag``'s B2; the finding of a
+    failed sync."""
+    commit = _issued(store.repo, ref, tag)
+    if commit is None:
+        return None
+    try:
+        sync_ref(store, tag, published=True)
+    except RefSyncError as failed:
+        return _sync_failed(tag, version, failed, "is the issued release, so its pending ref stays,")
+    try:
+        delete_ref(store, ref, commit)
+    except RefMovedError:
+        return None
+    except RefSyncError as failed:
+        return _sync_failed(ref, version, failed, "was deleted")
+    return None
 
 
 def settle_releases(store: Store, project_id: str, project_path: str) -> list[Finding]:
     """Settle each pending release of the project under the project lock (the module's rules): the findings to
-    report, each ``release.interrupted`` and any failed B2 of a delete."""
+    report, each ``release.interrupted`` and any failed B2."""
     repo = store.repo
     found: list[Finding] = []
     for ref, version, tag in _pending(repo, project_id, project_path):
         if tag is None or repo.references.get(tag) is None:
             found.append(_interrupted(version))
             continue
-        commit = _issued(repo, ref, tag)
-        if commit is None:
-            continue
-        try:
-            delete_ref(store, ref, commit)
-        except RefMovedError:
-            continue
-        except RefSyncError as failed:
-            message = f"{ref} was deleted and the deletion couldn't be synced to disk ({failed.strerror})"
-            found.append(warning("store.sync_failed", ".", message, subject=version))
+        failed = _settle(store, ref, tag, version)
+        if failed is not None:
+            found.append(failed)
     return found

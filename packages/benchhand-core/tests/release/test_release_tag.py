@@ -13,21 +13,27 @@ project afresh, with no cleanup between. On main, ``benchhand_core.release.compo
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
 
+import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_core.env.probe import ProbeLimits
+from benchhand_core.project import refs
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release import compose as composing
+from benchhand_core.release import pending as pending_release
 from benchhand_core.release import tag as tagging
 from benchhand_core.release.approve import approve
 from benchhand_core.release.compose import compose
@@ -213,21 +219,15 @@ def test_a_zip_name_that_holds_other_bytes_is_a_conflict_and_is_left_as_it_is(
     assert _release_tags(project) == []
 
 
-def _stub_git(folder: Path, key: Path) -> Path:
-    """A ``git`` that names ``key`` as the signing key and, asked to tag, sleeps past any bound; anything else runs
-    the real git."""
+def _stub_git(folder: Path) -> Path:
+    """A ``git`` that, asked to tag, sleeps past any bound; anything else, the read of the signing key that
+    :func:`_ssh_signing` sets included, runs the real git."""
     real = shutil.which("git")
     assert real is not None
     folder.mkdir()
     stub = folder / "git"
-    stub.write_text(
-        "#!/bin/sh\n"
-        'case " $* " in\n'
-        f'  *" config --get user.signingkey "*) echo "{key}"; exit 0 ;;\n'
-        '  *" tag "*) sleep 30; exit 0 ;;\n'
-        "esac\n"
-        f'exec "{real}" "$@"\n'
-    )
+    lines = ["#!/bin/sh", 'case " $* " in', '  *" tag "*) sleep 30; exit 0 ;;', "esac", f'exec "{real}" "$@"']
+    stub.write_text("\n".join(lines) + "\n")
     stub.chmod(0o755)
     return folder
 
@@ -260,7 +260,7 @@ def test_a_signing_git_that_times_out_leaves_the_pending_release_for_a_rerun(
     signers = _ssh_signing(project, tmp_path)
     monkeypatch.setattr(tagging, "SIGN_LIMITS", ProbeLimits(timeout_s=1.0, max_output_bytes=64 * 1024))
     path = os.environ["PATH"]
-    monkeypatch.setenv("PATH", f"{_stub_git(tmp_path / 'stub', tmp_path / 'signing key')}{os.pathsep}{path}")
+    monkeypatch.setenv("PATH", f"{_stub_git(tmp_path / 'stub')}{os.pathsep}{path}")
 
     started = time.monotonic()
     failed = compose(project.open(), version)
@@ -302,3 +302,180 @@ def test_with_no_git_on_the_path_the_release_tag_is_unsigned_with_its_warning(
 
     assert not found.signed and [each.code for each in found.findings] == ["release.unsigned"]
     assert _release_tags(project) == [found.release_tag]
+
+
+def _held_git(folder: Path, gate: Path) -> Path:
+    """A ``git`` that, asked to tag while ``gate/hold`` exists, writes ``gate/ready`` and waits for ``gate/go`` before
+    it runs the real git, then writes ``gate/done``; anything else runs the real git. It is a child of compose that
+    outlives it, as a signing git started in its own session does."""
+    real = shutil.which("git")
+    assert real is not None
+    folder.mkdir()
+    stub = folder / "git"
+    stub.write_text(
+        "#!/bin/sh\n"
+        f'gate="{gate}"\n'
+        'case " $* " in\n'
+        '  *" tag "*)\n'
+        '    if [ -e "$gate/hold" ]; then\n'
+        '      touch "$gate/ready"\n'
+        '      while [ ! -e "$gate/go" ]; do sleep 0.05; done\n'
+        f'      "{real}" "$@"; status=$?\n'
+        '      touch "$gate/done"\n'
+        '      exit "$status"\n'
+        "    fi ;;\n"
+        "esac\n"
+        f'exec "{real}" "$@"\n'
+    )
+    stub.chmod(0o755)
+    return folder
+
+
+def _wait_for(path: Path, pid: int | None = None) -> None:
+    deadline = time.monotonic() + _WAIT_SECONDS
+    while not path.exists():
+        if pid is not None:
+            done, _ = os.waitpid(pid, os.WNOHANG)
+            assert not done, f"compose ended before {path.name}"
+        assert time.monotonic() < deadline, f"{path.name} never appeared"
+        time.sleep(_POLL_SECONDS)
+
+
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen for a signing key")
+def test_a_signing_git_that_outlives_its_killed_compose_never_tags_the_older_approval(
+    lamp: tuple[World, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1426 review r1, P0: compose is killed while its signing git waits, before it writes a tag, and a newer
+    approval replaces the pending one. When the old signer then finishes, no release tag appears, since the signer
+    never has the release ref; the newer approval composes and is tagged, and both zips stay, only the newer one
+    tagged."""
+    project, version = lamp
+    approved(project, version, quote="Release it")
+    _ssh_signing(project, tmp_path)
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    (gate / "hold").touch()
+    monkeypatch.setenv("PATH", f"{_held_git(tmp_path / 'held', gate)}{os.pathsep}{os.environ['PATH']}")
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    opened = project.open()
+    pid = os.fork()
+    if pid == 0:  # the child: compose, and leave without any of pytest's cleanup
+        try:
+            compose(opened, version)
+        finally:
+            os._exit(0)
+    _wait_for(gate / "ready", pid)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    older = exports(project)
+    assert len(older) == 1
+
+    (gate / "hold").unlink()
+    newer = approved(project, version, quote="Release it, with the new words")
+    (gate / "go").touch()
+    _wait_for(gate / "done")
+
+    assert _release_tags(project) == []
+    found = composed(project, version)
+    assert found.signed
+    assert _release_tags(project) == [found.release_tag]
+    message = tag_message(project, found.release_tag)
+    assert message.approval == newer.approval
+    now = exports(project)
+    assert set(older) < set(now) and len(now) == 2
+    assert message.zip.name not in older and now[message.zip.name] == message.zip.sha256
+
+
+@pytest.mark.parametrize("recovery", ["open", "compose"])
+def test_a_release_tag_whose_sync_fails_keeps_the_pending_ref_until_its_sync_succeeds(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch, recovery: str
+) -> None:
+    """PR #1426 review r1, P0: B2 fails only for the release tag. Compose gives ``store.sync_failed`` with the tag and
+    the pending ref both in place; while the fault stays, neither an open nor a direct compose deletes the pending
+    ref. Once the sync succeeds, each recovery syncs the release tag before it deletes the pending ref."""
+    project, version = lamp
+    stored = approved(project, version)
+    events: list[tuple[str, str]] = []
+    fault = {"on": True}
+    synced, synced_found = refs.sync_file, refs._sync_ref_file
+
+    def failing(path: Path) -> None:
+        events.append(("sync", path.as_posix()))
+        if fault["on"] and _RELEASES in path.as_posix():
+            raise OSError(5, "Input/output error")
+
+    def sync_file(path: Path) -> None:
+        failing(path)
+        synced(path)
+
+    def sync_found(fd: int, path: Path) -> None:  # sync_ref's B2 again on a ref it finds in place
+        failing(path)
+        synced_found(fd, path)
+
+    def recorded(deleted: Callable[..., None]) -> Callable[..., None]:
+        def delete_ref(store: object, name: str, old: pygit2.Oid) -> None:
+            events.append(("delete", name))
+            deleted(store, name, old)
+
+        return delete_ref
+
+    monkeypatch.setattr(refs, "sync_file", sync_file)
+    monkeypatch.setattr(refs, "_sync_ref_file", sync_found)
+    monkeypatch.setattr(composing, "delete_ref", recorded(composing.delete_ref))
+    monkeypatch.setattr(pending_release, "delete_ref", recorded(pending_release.delete_ref))
+    tag = f"{_RELEASES}v{version}"
+
+    assert _code(compose(project.open(), version)) == "store.sync_failed"
+    assert _release_tags(project) == [tag]
+    assert repo_of(project).references.get(stored.ref) is not None
+    opened = project.open()
+    assert "store.sync_failed" in [each.code for each in opened.findings]
+    assert _code(compose(opened, version)) == "store.sync_failed"
+    assert repo_of(project).references.get(stored.ref) is not None
+    assert ("delete", stored.ref) not in events
+
+    fault["on"] = False
+    events.clear()
+    if recovery == "open":
+        assert _codes(project) == []
+    else:
+        # the open taken while the fault was on, so compose recovers it alone
+        found = compose(opened, version)
+        assert isinstance(found, composing.Composed) and found.release_tag == tag, found
+
+    assert repo_of(project).references.get(stored.ref) is None
+    tag_syncs = [at for at, event in enumerate(events) if event[0] == "sync" and _RELEASES in event[1]]
+    deleted = events.index(("delete", stored.ref))
+    assert tag_syncs and tag_syncs[0] < deleted
+
+
+def test_a_release_tag_with_the_approval_on_another_commit_never_settles_the_pending_release(
+    lamp: tuple[World, str],
+) -> None:
+    """PR #1426 review r1, P2: an open settles a pending release only by compose's own check, a release tag that
+    targets the approved build commit and holds this approval. A tag with that very message on the version commit
+    instead is left as it is, the pending ref stays, and compose names the release released."""
+    project, version = lamp
+    stored = approved(project, version)
+    repo = repo_of(project)
+    stored_bytes = pending_release.approval_bytes(repo, stored.commit)
+    assert stored_bytes is not None
+    raw = json.loads(stored_bytes)
+    message = tagging.tag_message(raw, "lamp-fdm-retagged.zip", "0" * 64)
+    version_commit = pygit2.Oid(hex=stored.approval.version_commit)
+    assert str(version_commit) != stored.approval.build_commit
+    repo.create_tag(
+        f"release/v{version}",
+        version_commit,
+        pygit2.enums.ObjectType.COMMIT,
+        pygit2.Signature("someone", "someone@example.com"),
+        message.decode(),
+    )
+
+    assert _codes(project) == []
+
+    assert str(repo_of(project).references[stored.ref].target) == str(stored.commit)
+    assert _code(compose(project.open(), version)) == "release.released"
+    assert repo_of(project).references.get(stored.ref) is not None
