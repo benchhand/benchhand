@@ -47,7 +47,15 @@ from benchhand_core.process.run import plugin_outputs
 from benchhand_core.project.capture import glob_matches
 from benchhand_core.project.checks.links import part_of, placed_parts
 
-__all__ = ["SOURCE_PREFIX", "UNPLANNED_ENTRY", "Payload", "Unplanned", "mates_with", "plan_payload"]
+__all__ = [
+    "SOURCE_PREFIX",
+    "UNPLANNED_ENTRY",
+    "Payload",
+    "Unplanned",
+    "entry_role",
+    "mates_with",
+    "plan_payload",
+]
 
 UNPLANNED_ENTRY = "release.unplanned_entry"
 SOURCE_PREFIX = "source/"
@@ -126,6 +134,17 @@ def _entry_of(role: str, shipped: frozenset[str]) -> str | None:
     if role.startswith("step/") and role.endswith(".step"):
         return role if role[len("step/") : -len(".step")] in shipped else None
     return None
+
+
+_ROLES = {entry: role for role, entry in _RENAMED.items()}
+
+
+def entry_role(path: str) -> str | None:
+    """The build-tree role a zip entry ``path`` of the payload is read from, the inverse of the module's mapping, or
+    None for a ``source/`` entry, which comes from the version's tree (bead bhn-hdcaj.6, M4.6)."""
+    if path.startswith(SOURCE_PREFIX):
+        return None
+    return _ROLES.get(path, path)
 
 
 def _needed(

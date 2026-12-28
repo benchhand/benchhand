@@ -118,6 +118,7 @@ __all__ = [
     "attach",
     "attached_build",
     "attached_output",
+    "attached_receipt",
     "build_ref",
     "failed_refs",
 ]
@@ -601,6 +602,35 @@ def attached_build(
 def _attached(
     store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
 ) -> AttachedBuild:
+    commit, receipt = _attached_receipt(store, project_id, version_commit, planned)
+    repo = store.repo
+    large = _open_large(store, project_id)
+    try:
+        outputs = {
+            row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
+        }
+    finally:
+        if large is not None:
+            os.close(large)
+    return AttachedBuild(commit.id, receipt, outputs)
+
+
+def attached_receipt(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild | Finding:
+    """The build ``<P>/builds/<version_commit>`` names, checked as :func:`attached_build` checks it but for the
+    bytes of each output, which the returned build lists none of: its ref, commit, parent, receipt, checks and tree
+    inventory. A reader that names a missing output itself, such as ``release.compose``, reads each one with
+    :func:`attached_output`, which holds it to its receipt row (bead bhn-hdcaj.6, M4.6). Nothing is written."""
+    try:
+        commit, receipt = _attached_receipt(store, project_id, version_commit, ())
+    except _Invalid as invalid:
+        message = f"the build of {version_commit} isn't whole: {invalid}"
+        return error(WRONG_VERSION, RECEIPT_FILE, message, subject=str(version_commit))
+    return AttachedBuild(commit.id, receipt, {})
+
+
+def _attached_receipt(
+    store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
+) -> tuple[pygit2.Commit, Mapping[str, Any]]:
     repo = store.repo
     reference = repo.references.get(build_ref(project_id, version_commit))
     if reference is None:
@@ -616,15 +646,7 @@ def _attached(
     receipt = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
     _check_sizes(receipt["outputs"])
     _check_inventory(repo, commit.tree, receipt["outputs"])
-    large = _open_large(store, project_id)
-    try:
-        outputs = {
-            row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
-        }
-    finally:
-        if large is not None:
-            os.close(large)
-    return AttachedBuild(target, receipt, outputs)
+    return commit, receipt
 
 
 def _committed_receipt(

@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The finding codes of the release: the gate view, ``requirements_met``, waivers and the stored approval (design-v8.7
-§§2, 5 Release, 10; bead bhn-hdcaj.5, M4.5)."""
+"""The finding codes of the release: the gate view, ``requirements_met``, waivers, the stored approval, the zip and
+the release tag (design-v8.7 §§2, 5 Release, 10, 12; beads bhn-hdcaj.5 and bhn-hdcaj.6, M4.5 and M4.6)."""
 
 from __future__ import annotations
 
@@ -14,15 +14,21 @@ CODES: Mapping[str, str] = {
     "output.reuse_unbound": "a part row of the kept build's receipt names a key that the version's source doesn't recompute to, so outputs_present fails and the build's reused outputs aren't credited",
     "release.approval_missing": "a release approval has a blank by or quote, or a channel other than chat or app, so it approves nothing and nothing is written",
     "release.blocked": "a release check pair fails, or a waivable pair has no waiver, so the release can't be approved",
+    "release.exports_unusable": "the project's exports/ folder is a link or can't be written, so no zip is written through it and nothing is tagged",
     "release.interrupted": "an approved release has a pending ref and no release tag yet, so its zip isn't composed; the next step is release.compose",
+    "release.missing_output": "a planned zip entry isn't in the kept build, its large files or the version's tree with the bytes the approval planned, so the release isn't composed",
     "release.no_project": "a release tool call names no open project, so there is no version to prepare or approve",
+    "release.not_approved": "the version has no stored approval (no pending release ref), so there is nothing to compose and exports/ gains no file",
     "release.not_built": "the version has no whole kept build, so there is nothing to release",
     "release.record_unreadable": "the version's manifest, save checks, requirements or source, or its build's receipt or checks, can't be read, so no gate view is formed",
     "release.released": "the version's release tag exists, so it isn't approved again",
+    "release.sign_failed": "git couldn't sign the release tag, or couldn't say whether a signing key is set, and no release tag is there, so the approval stays pending for a rerun of release.compose",
     "release.stale": "the gate view the user approved isn't the view now, so the approval is refused with the fresh digest",
     "release.unplanned_entry": "a handover zip entry the version needs has no planned role in its build, so it can't ship",
+    "release.unsigned": "the release tag isn't signed, because git isn't installed or user.signingkey isn't set",
     "release.version_deleted": "a tombstone holds the version's tag, so it can't be released",
     "release.version_unknown": "the project saved no version of that name, so there is nothing to release",
+    "release.zip_conflict": "the zip's name in exports/ holds other bytes than the zip composed now, so it is left as it is and nothing is tagged",
     "requirement.no_must": "the project has no must requirement, so requirements_met has nothing to judge and the release registry declares it not applicable",
     "requirement.not_measured": "a must requirement names no quantity, or one no check establishes, so nothing measures it; its author's met is only an assertion",
     "requirement.not_met": "a must requirement's verified_by pair fails, or measured a value outside its limit, so the requirement is measured and not met",

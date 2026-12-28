@@ -342,6 +342,8 @@ ignore_names = [
   "pytest_terminal_summary",       # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
   "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py, packages/benchhand-core/tests/conftest.py)
   "model_config",                  # read by pydantic
+  "create_system",                 # read by zipfile when it writes an entry's header (benchhand_core/release/archive.py)
+  "handle_starttag",               # called by html.parser for each start tag (tests/release/test_release_compose.py)
   "__getattr__",                   # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
   "__signature__",                 # read by inspect.signature: the options of a generated read-only command (benchhand/cli/readonly.py)
   "__annotations__",               # read by typing.get_type_hints: the same

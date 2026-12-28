@@ -1,0 +1,21 @@
+...@../../classes
+direction: right
+
+"release_compose": {
+  class: document
+  label: "compose  «document»"
+  shape: sql_table
+  "version": "string" { constraint: "req" }
+}
+"release_compose__ReleaseComposePayload": {
+  class: owned
+  label: "ReleaseComposePayload  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "release_tag": "string" { constraint: "req" }
+  "tag_object": "CommitId" { constraint: "req" }
+  "zip": "string" { constraint: "req" }
+  "zip_sha256": "Sha256" { constraint: "req" }
+  "signed": "boolean" { constraint: "req" }
+}
+

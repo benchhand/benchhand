@@ -44,7 +44,7 @@ const AREAS = [
   { dir: "project", title: "Project", intro: "The arguments and payloads of `project.questions`, `project.record_profile` and `project.check_profile`: the project-start questions, the recorded profile and its check." },
   { dir: "store", title: "Store", intro: "The records benchhand keeps in the git repository beside the project: the worktree's location of its project." },
   { dir: "server", title: "Server", intro: "The arguments and payloads of `project.open` and `contracts.describe`: the session's project, and a published schema or the accepted values of one of its fields." },
-  { dir: "release", title: "Release", intro: "The arguments and payloads of `release.prepare` and `release.approve`: the gate view and its digest, and the stored approval." },
+  { dir: "release", title: "Release", intro: "The arguments and payloads of `release.prepare`, `release.approve` and `release.compose`: the gate view and its digest, the stored approval, and the issued zip and release tag." },
   { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts`, `version.seal` and `version.verify`: a sealed version's parts, the seal that writes it, and the check that re-hashes its bundles." },
   { dir: "kernel", title: "Kernel", intro: "The `kernel` settings table of `benchhand.toml`: the limits of the build kernel interface." },
   { dir: "model", title: "Model", intro: "The payload of `model.diff`, the version diff result: one row per part in either version, with its shared, A-only and B-only volumes, the budget in force and whether the diff is complete." },
