@@ -28,8 +28,9 @@ Bead bhn-hdcaj.21. Design-v8.7 §§2, 10 and 22, owner decisions O26 and O27. M4
 - a credited build's `cad.document` passes, with the scope sentence;
 - a stub export that relabels `head` gives `fail` with `fcstd.tree_mismatch`, naming `head` and `head moved`;
 - a host with no supported FreeCAD plans no role, sends nothing, and reads `unknown` with `fcstd.freecad_missing`;
-- the Label collision reads `fail` with `fcstd.label_collision`, and a build of some parts `check.not_run`;
-- the FCStd removed after the receipt and before attach: attach records the build under `build-failed/` with `build.evidence_missing`, and a retry attaches the document with its digest (heavy tier).
+- the Label collision reads `fail` with `fcstd.label_collision`, and a build of some parts `check.not_run`.
+
+`packages/benchhand-core/tests/kernel/test_attach.py` (heavy tier): the FCStd removed after the receipt and before attach. Attach records the build under `build-failed/` with `build.evidence_missing`, and a retry attaches the document with its digest.
 
 `packages/benchhand-core/tests/api/provider_environments/test_launches.py`, `freecad_unserved`:
 

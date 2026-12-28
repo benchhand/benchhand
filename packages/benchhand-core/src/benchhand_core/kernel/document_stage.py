@@ -116,12 +116,6 @@ _SCOPE: Final = (
     "FreeCAD both writes and reads the document, so its readback checks the document's structure, not its solids "
     "against the STEP files, and the document holds no TechDraw page"
 )
-# The status and the reason ``cad.document`` takes from the finding that left a build with no document; any other
-# finding gives ``unknown`` with its own code.
-_VERDICTS: Final = {
-    LABEL_COLLISION: (CheckResultStatus.fail, LABEL_COLLISION),
-    DOCUMENT_MISMATCH: (CheckResultStatus.fail, TREE_MISMATCH),
-}
 
 
 class DocumentExport(Protocol):
@@ -262,18 +256,24 @@ def freecad_missing(why: str) -> Finding:
 
 def document_result(role: str | None, found: Finding | None) -> CheckResult:
     """The ``cad.document`` result of a build: ``pass`` for the credited document at ``role`` when ``found`` is None,
-    else what the finding that left the build with no credited document gives (:data:`_VERDICTS`)."""
+    ``fail`` for a tree that isn't the expected one (``fcstd.tree_mismatch``) or a Label collision, else ``unknown``
+    with the code of the finding that left the build with no credited document."""
     if found is None:
-        status, reason = CheckResultStatus.pass_, None
-        said = f"{role} reads back as the tree of its scene"
-    else:
-        status, reason = _VERDICTS.get(found.code, (CheckResultStatus.unknown, found.code))
-        said = found.message
+        return _document_check(CheckResultStatus.pass_, f"{role} reads back as the tree of its scene")
+    if found.code == DOCUMENT_MISMATCH:
+        return _document_check(CheckResultStatus.fail, found.message, code=TREE_MISMATCH)
+    if found.code == LABEL_COLLISION:
+        return _document_check(CheckResultStatus.fail, found.message, code=LABEL_COLLISION)
+    return _document_check(CheckResultStatus.unknown, found.message, code=found.code)
+
+
+def _document_check(status: CheckResultStatus, said: str, code: str | None = None) -> CheckResult:
+    """One ``cad.document`` result on the project, whose message ends with what the check covers."""
     return CheckResult(
         milestone=CheckResultMilestone.build,
         check=CAD_DOCUMENT,
         subject=_SUBJECT,
         status=status,
-        reason=reason,
+        reason=code,
         message=f"{said}. {_SCOPE}"[:_MESSAGE_MAX],
     )

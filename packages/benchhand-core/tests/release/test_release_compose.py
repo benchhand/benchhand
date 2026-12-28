@@ -42,8 +42,8 @@ from benchhand_core.release.compose import Composed, compose
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT, git
-from kernel.test_attach import _attached, _build
-from kernel.test_build_document import DOCUMENT, FakeFreeCAD, whole_build
+from kernel.test_attach import _attached, _build, whole_build
+from kernel.test_build_document import DOCUMENT, FakeFreeCAD
 from kernel.test_build_imported import _imported_part_toml, _step_bytes
 from kernel.test_build_lock import Launching
 from project.save_support import World, saved, world
