@@ -54,7 +54,16 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import glb, mesh, print_bodies, print_readback, print_shapes, rotation, threemf
+from benchhand_kernel import (
+    glb,
+    mesh,
+    print_bodies,
+    print_bound,
+    print_readback,
+    print_shapes,
+    rotation,
+    threemf,
+)
 from benchhand_kernel.inspection import Parts, Refusal, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
@@ -188,7 +197,8 @@ def _turn_of(pn: str, declared: Mapping[str, Any]) -> rotation.Matrix:
 def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expected:
     """What the part's print files must hold, from the request's STEP and not from the files: the rotation as the
     export writes it, at six decimals, each shell of the B-rep and its reference mesh, vouched for by the export's own
-    mesh of the STEP (``print_readback.vouched``), and the deflection the part is meshed at."""
+    mesh of the STEP (``print_readback.vouched``) where that mesh is held to it at every point (``print_bound``), and the
+    deflection the part is meshed at."""
     import numpy  # noqa: PLC0415
 
     deflection = glb.deflection_mm(shape)
@@ -198,7 +208,13 @@ def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expec
     return print_readback.Expected(
         rotation.rounded(turn),
         bodies,
-        print_readback.vouched(bodies, print_shapes.references(shape, deflection), own, deflection),
+        print_readback.vouched(
+            bodies,
+            print_shapes.references(shape, deflection),
+            own,
+            deflection,
+            bounds=print_bound.doubts(shape, deflection),
+        ),
         deflection,
     )
 

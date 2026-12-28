@@ -43,6 +43,7 @@ from benchhand_kernel import (
     glb,
     mesh,
     print_bodies,
+    print_bound,
     print_readback,
     print_shapes,
     readback,
@@ -501,35 +502,27 @@ def test_a_pair_the_bounded_comparison_cant_judge_is_unknown_with_not_compared_a
     assert (result.status.value, result.reason) == ("unknown", "readback.not_compared")
 
 
-FILLETED = {
-    (60.0, 0.8): "unknown",
-    (60.0, 1.0): "pass",
-    (60.0, 1.2): "pass",
-    (75.0, 0.8): "unknown",
-    (75.0, 1.0): "unknown",
-    (75.0, 1.2): "pass",
-    (90.0, 0.8): "unknown",
-    (90.0, 1.0): "unknown",
-    (90.0, 1.2): "unknown",
-}
-"""Each cylinder 60 to 90 mm across with a 0.8 to 1.2 mm top fillet, and its readback. The reference mesh of each
-lies past its budget from the fillet's torus, by 0.056 to 0.108 mm, so the readback measures that face on the B-rep.
-The export's own mesh lies up to 0.21 mm from it, so where it fails the reach at any of its triangles on the torus
-(0.136 mm past the Ø60 mm cylinder's 0.8 mm fillet's, on a few the sample missed, bhn-iradr) the
-readback is unknown: a reference fine enough to see that made those false fails (M3.20, Known gaps)."""
+FILLETED = [(diameter, fillet) for diameter in (60.0, 75.0, 90.0) for fillet in (0.8, 1.0, 1.2)]
+"""Cylinders 60 to 90 mm across with a 0.8 to 1.2 mm top fillet. The reference mesh of each lies past its budget
+from the fillet's torus, by 0.056 to 0.108 mm, so the readback measures that face on the B-rep. The export's own
+mesh lies up to 0.25 mm from the torus by the bound (``print_bound``), past the reach on most of them, and how far
+depends on the host's mesher: macOS arm64 meshes the Ø60 mm cylinder's 0.8 mm fillet otherwise than Linux x86_64.
+So each reads back as a pass or as unknown, and never as a fail: a reference fine enough to see that made those
+false fails (M3.20, Known gaps). Where the bound can't hold the mesh, the readback is unknown, never a pass."""
 
 
 @needs_oracle
-@pytest.mark.parametrize("case", sorted(FILLETED))
+@pytest.mark.parametrize("case", FILLETED)
 def test_a_filleted_cylinder_reads_back_as_a_pass_or_unknown_and_never_a_false_fail(
     case: tuple[float, float], exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
 ) -> None:
-    _, _, result = exporter(filleted_cylinder(*case))
+    shape = filleted_cylinder(*case)
+    _, _, result = exporter(shape)
     (found,) = result["output"]["readback"]
-    status = FILLETED[case]
-    assert found == (
-        PASS if status == "pass" else {**PASS, "status": status, "reason": "readback.not_compared"}
-    )
+    unknown = {**PASS, "status": "unknown", "reason": "readback.not_compared"}
+    assert found in (PASS, unknown)
+    if any(each.doubt is not None for each in expected(shape).references):
+        assert found == unknown
 
 
 @needs_oracle
@@ -552,15 +545,16 @@ def lamp_head() -> Any:
     return step.read_shape(LAMP_HEAD)[1]
 
 
-def test_the_vouch_sees_lmp_0004s_rim_torus_where_the_exports_own_mesh_lies_past_the_reach() -> None:
-    """The export's own mesh of the rim torus lies 0.170 mm from it at a few of its thousands of triangles, past the
-    0.155 mm reach, and a sample of 600 points a side misses them (bhn-iradr). The vouch screens every triangle of a
-    face measured on the B-rep, so it sees them and doesn't vouch for the reference. It meshes the lamp's head
-    twice and measures thousands of OCCT distances, 4 to 12 s: a kernel-suite test, never a PR's."""
+def test_the_vouch_doesnt_vouch_for_lmp_0004_whose_shade_the_bound_cant_hold() -> None:
+    """The shade of the lamp's head is B-spline and revolution faces, 16,000 triangles of its mesh, which no cheap
+    bound holds within the reach of the B-rep at every point, and the rim torus's own mesh lies 0.170 mm from it, past
+    the 0.155 mm reach, where a sample of 600 points a side misses it (bhn-iradr). The bound names the first such
+    face before it bounds any, so the vouch doesn't vouch for the reference and doesn't compare the mesh at all. It
+    meshes the lamp's head twice, about 3 s: a kernel-suite test, never a PR's."""
     (reference,) = expected(lamp_head(), None).references
-    assert reference.doubt is not None
-    assert reference.doubt.startswith(
-        "the export's own mesh of the STEP fails its comparison: a point of it lies 0.170 mm from the STEP's shell"
+    assert reference.doubt == (
+        "the export's own mesh of the STEP can't be held within reach of it everywhere: face 3 of the STEP's shell "
+        "is a BSplineSurface, which the bound doesn't close for"
     )
 
 
@@ -568,8 +562,8 @@ def test_the_vouch_sees_lmp_0004s_rim_torus_where_the_exports_own_mesh_lies_past
 def test_lmp_0004s_files_at_its_2_4_mm_wall_read_unknown_with_not_compared_and_never_a_pass(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
-    """The files the export writes of the lamp's head hold its own mesh, which lies past the reach on the rim torus,
-    so the readback can't tell them from a wrong pair: unknown with ``readback.not_compared``, never a pass. The
+    """The files the export writes of the lamp's head hold its own mesh, which the bound can't hold within the reach
+    of the shade's faces, so the readback can't tell them from a wrong pair: unknown with ``readback.not_compared``, never a pass. The
     export and its readback take about 10 s: a kernel-suite test, never a PR's."""
     _, _, result = exporter(lamp_head(), None)
     assert result["output"]["readback"] == [{**PASS, "status": "unknown", "reason": "readback.not_compared"}]
@@ -769,10 +763,9 @@ def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_nev
     vertices, triangles = export.tessellate(shape)
     corners = numpy.zeros((max(len(mesh.read_stl(stl)[1]), len(triangles)), 3, 3))
     monkeypatch.setattr(
-        print_shapes,
-        "MAX_WORK",
-        print_shapes._work(print_shapes.Pair(bodies[0], references[0], corners), own=True),
+        print_shapes, "MAX_WORK", print_shapes._work(print_shapes.Pair(bodies[0], references[0], corners))
     )
+    bounds = print_bound.doubts(shape, deflection)
     split = list(vertices)
     thirds = [third for each in triangles for third in _thirds(split, each)]
     for own, status in (
@@ -780,7 +773,7 @@ def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_nev
         ((split, thirds), {**PASS, "status": "unknown", "reason": "readback.not_compared"}),
     ):
         arrays = (numpy.array(own[0], dtype=float), numpy.array(own[1], dtype=int))
-        vouched = print_readback.vouched(bodies, references, arrays, deflection)
+        vouched = print_readback.vouched(bodies, references, arrays, deflection, bounds=bounds)
         stated = print_readback.Expected(rotation.rounded(matrix(TURNED)), bodies, vouched, deflection)
         assert print_readback.read_back(PN, stl, package, stated) == status
 

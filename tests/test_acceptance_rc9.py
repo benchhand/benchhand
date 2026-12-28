@@ -23,13 +23,17 @@ from pathlib import Path
 
 import pytest
 from _rc_candidate import build_candidate
-from _rc_m3 import Consumed, check_m3, run_m3, solver_on_path
+from _rc_m3 import Consumed, check_m3, lib3mf_missing, run_m3, solver_on_path
 from _rc_wheels import ROOT, UV
 
 LAMP_FDM_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
 SHADE_WALL = Consumed("LMP-0004", ("parameters",), "shade_wall", 3.0)
 """LMP-0004's shade wall, 2.4 mm in the fixture: a parameter its model reads, so its part key changes."""
 LAMP_ALL = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+UNBOUNDED = frozenset({"LMP-0004"})
+"""The parts whose fresh readback is `unknown` with `readback.not_compared` where lib3mf reads the files, at either
+shade wall: the shade's B-spline and revolution faces are past what the readback can bound the export's own mesh on
+(bhn-iradr). The 2.4 mm build A and the 3.0 mm build C both build LMP-0004; build B reuses it."""
 TRAVEL = {"quantity": "travel", "unit": "deg", "value": 45}
 """j-003's travel each side of nominal: the lamp head's 45 deg range, which nothing meets (M3.12b)."""
 
@@ -48,7 +52,7 @@ def test_the_installed_server_builds_a_saved_lamp_reuses_its_parts_and_misses_an
 
     run = run_m3(candidate, tmp_path / "user", LAMP_FDM_FEA, SHADE_WALL)
 
-    check_m3(run)
+    check_m3(run, {"A": UNBOUNDED, "C": UNBOUNDED})
     a, b, c = (run.builds[name] for name in ("A", "B", "C"))
     assert (a.version, b.version, c.version) == ("0.1.0", "0.1.1", "0.1.2")
     for build in (a, b, c):
@@ -61,6 +65,13 @@ def test_the_installed_server_builds_a_saved_lamp_reuses_its_parts_and_misses_an
         }
         assert sorted(build.results("fea.strength")) == ["LMP-0001/head"]
     assert c.rows()["LMP-0004"]["source"] == "built"
+    fresh = ("unknown", "readback.oracle_missing" if lib3mf_missing() else "readback.not_compared")
+    head = [build.results("fdm.print_readback")["LMP-0004"] for build in (a, b, c)]
+    assert [(row["status"], row.get("reason")) for row in head] == [
+        fresh,
+        ("unknown", "check.not_run"),
+        fresh,
+    ]
     reused = {"LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010"} | (
         {"LMP-0001"} if solver_on_path(run.env) else set()
     )

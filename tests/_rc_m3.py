@@ -33,7 +33,9 @@ never on prose:
    other keyed part is reused. A part with a load case has no key on a host without gmsh and ccx, whose probe keys
    its solves, so it is built in every build;
 5. in every build: each built FDM part's `fdm.print_readback` passes, or is `unknown` with `readback.oracle_missing`
-   on a host without lib3mf, or with `readback.not_compared` for a part in `NOT_VOUCHED`, and a reused part's `fdm.*` results are `unknown` with `check.not_run` or
+   on a host without lib3mf; a part the caller names for that build (`check_m3`'s `not_compared`) is `unknown` with
+   `readback.not_compared` where lib3mf reads its files, as the readback can't bound its mesh (bhn-iradr); a reused
+   part's `fdm.*` results are `unknown` with `check.not_run` or
    `not_applicable`, as its plugin isn't run (bhn-lykus); each joint's `joint_sweep` gives one result per side, a
    fixed one `not_applicable`, and a pass only with its measured travel; each load case's `fea.strength` is never
    `pass`, and with no gmsh and ccx on the host both `fea.*` results are `unknown` with `fea.solver_missing`, else
@@ -54,6 +56,7 @@ import shutil
 import sys
 import time
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -76,10 +79,6 @@ BUILD_S = 3600
 BUILDS = ("A", "B", "C")
 SPEC = "spec.md"
 PRINT_FILES = ("3mf", "stl")
-NOT_VOUCHED = frozenset({"LMP-0004"})
-"""The FDM parts whose print readback is `unknown` with `readback.not_compared` where lib3mf reads the files: the
-export's own mesh of LMP-0004's rim torus lies past the reach, so no file of it can be told from a wrong one
-(bhn-iradr)."""
 PRODUCT_ROLES = (
     "step/product.step",
     "assemble/models/assembly/scene.step",
@@ -347,8 +346,9 @@ def run_m3(candidate: Candidate, root: Path, source: Path, edit: Consumed | None
 # The checks
 
 
-def check_m3(run: M3Run) -> None:
-    """Every check of the module docstring's steps."""
+def check_m3(run: M3Run, not_compared: Mapping[str, frozenset[str]] | None = None) -> None:
+    """Every check of the module docstring's steps. ``not_compared`` names, by build, the parts whose fresh
+    ``fdm.print_readback`` is ``unknown`` with ``readback.not_compared`` where lib3mf reads the files (step 5)."""
     names = {tool["name"] for tool in run.tools}
     assert M3_TOOLS <= names, sorted(M3_TOOLS - names)
     assert run.payload("project.open")
@@ -358,7 +358,7 @@ def check_m3(run: M3Run) -> None:
     for name in BUILDS:
         build = run.builds[name]
         _check_job(run, build)
-        _check_readback(run, build)
+        _check_readback(run, build, (not_compared or {}).get(name, frozenset()))
         _check_sweep(run, build)
         _check_analysis(run, build)
         assert build.results("cad.document")["project"]["status"] != "pass"
@@ -449,8 +449,9 @@ def check_reused_artifacts(first: Build, later: Build) -> None:
             assert (given[role]["sha256"], given[role]["size"]) == (each["sha256"], each["size"]), (pn, role)
 
 
-def _check_readback(run: M3Run, build: Build) -> None:
-    """Step 5: each built FDM part's print files read back. A part reused from the part cache isn't run through its
+def _check_readback(run: M3Run, build: Build, not_compared: frozenset[str]) -> None:
+    """Step 5: each built FDM part's print files read back; one in ``not_compared`` is ``unknown`` with
+    ``readback.not_compared`` where lib3mf reads them. A part reused from the part cache isn't run through its
     plugin yet (bhn-lykus): each of its `fdm.*` results is `unknown` with `check.not_run`, or `not_applicable`, never a
     pass or a fail."""
     found = build.results("fdm.print_readback")
@@ -462,7 +463,7 @@ def _check_readback(run: M3Run, build: Build) -> None:
         if pn in reused:
             continue
         wanted = (
-            ("unknown", "readback.not_compared") if pn in NOT_VOUCHED and not lib3mf_missing() else expected
+            ("unknown", "readback.not_compared") if pn in not_compared and not lib3mf_missing() else expected
         )
         assert (row["status"], row.get("reason")) == wanted, (pn, row)
         assert sorted(row["report"]["files"]) == list(PRINT_FILES), (pn, row["report"])
