@@ -405,13 +405,19 @@ class _Replay:
             return _unrun(pn, f"{what} no measurements of its process plugin")
         if row is None:
             return _unrun(pn, f"{what} no {request.key} measurement ({request.operation})")
-        if row.request != _described(request, self.densities.get(pn)):
+        if _typed(row.request) != _typed(_described(request, self.densities.get(pn))):
             return _unrun(
                 pn, f"{what} its {request.key} measurement for another request than this build asks"
             )
         if request.key == PRINT_MEASURE and not _same_files(row, reused.printed, pn):
             return _unrun(pn, f"{what} a print readback of other files than the ones it gave")
         return dict(row.value)
+
+
+def _typed(value: Any) -> str:
+    """``value`` as JSON that keeps each value's type, so ``false`` isn't ``0`` and ``1`` isn't ``1.0``, as they are
+    to Python's ``==``."""
+    return json.dumps(value, sort_keys=True, allow_nan=False)
 
 
 def _same_files(row: PartCacheMeasurement, printed: Mapping[str, bytes], pn: str) -> bool:

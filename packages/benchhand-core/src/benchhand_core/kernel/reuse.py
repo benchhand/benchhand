@@ -274,6 +274,8 @@ class Reused:
     files: Mapping[str, VerifiedArtifact]
     paths: Mapping[str, str]
     process: PartCacheProcess | None = None
+    process_sha256: str | None = None
+    """The sha256 of the entry's ``process.json`` the lookup verified, which ``process`` was read from."""
 
 
 def _inputs(
@@ -562,7 +564,7 @@ def place(job: Job, out_dir: Path, request: KernelPartRequest, hit: Hit) -> Reus
         name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
-    return Reused(hit.entry.key, files, paths, hit.process)
+    return Reused(hit.entry.key, files, paths, hit.process, hit.entry.process_sha256 if hit.process else None)
 
 
 def source_changed(

@@ -345,7 +345,7 @@ def _payloads(folder: int, entry: PartCacheEntry) -> Hit:
     outputs = tuple((row, _read_as(folder, row.path, row.sha256, row.size)) for row in entry.outputs)
     process = None
     if entry.process_sha256 is not None:
-        process = _process_of(entry, _read_as(folder, PROCESS_FILE, entry.process_sha256, None))
+        process = _process_of(entry, _read_as(folder, PROCESS_FILE, entry.process_sha256, None, ENTRY_CAP))
     return Hit(entry, outputs, measurements, process)
 
 
@@ -361,6 +361,9 @@ def _process_of(entry: PartCacheEntry, data: bytes) -> PartCacheProcess:
     found = PartCacheProcess.model_validate_json(data, strict=True)
     if found.pn != entry.pn or found.plugin not in (entry.key_document.processes or {}):
         raise _Damaged(f"its {PROCESS_FILE} isn't of its part and its part's process plugin")
+    keys = [each.key for each in found.measurements]
+    if len(set(keys)) != len(keys):
+        raise _Damaged(f"its {PROCESS_FILE} holds two measurements of one key")
     return found
 
 
@@ -474,8 +477,10 @@ def _check_file(found: os.stat_result, relative: str, size: int | None, cap: int
         raise _Damaged(f"{relative} is over {cap} bytes")
 
 
-def _read_as(folder: int, relative: str, sha256: str, size: int | None) -> bytes:
-    data = _read(folder, relative, size, OUTPUT_CAP)
+def _read_as(folder: int, relative: str, sha256: str, size: int | None, cap: int = OUTPUT_CAP) -> bytes:
+    """The bytes of ``relative`` in the open ``folder``, at most ``cap`` of them, else ``_Damaged`` when they aren't
+    the ``sha256`` (and the ``size``, when given) its entry records."""
+    data = _read(folder, relative, size, cap)
     if hashlib.sha256(data).hexdigest() != sha256:
         raise _Damaged(f"{relative} isn't the bytes its entry records")
     return data
@@ -601,8 +606,8 @@ def _write_entry(folder: int, temporary: Path, entry: PartCacheEntry, result: Ke
 
 def _place(root: int, temporary: str, entry: PartCacheEntry, document: PartKeyDocument) -> str:
     """Rename ``temporary`` to the folder of ``entry``'s key in the open ``root``, under the store lock, never over
-    anything there. A sound entry there is kept: as it is when it holds ``entry``'s output digests and
-    measurements, else marked not reusable (``conflict``). An unreusable one is kept, and a damaged one replaced."""
+    anything there. A sound entry there is kept: as it is when it holds ``entry``'s output digests, measurements
+    and process results, else marked not reusable (``conflict``). An unreusable one is kept, and a damaged one replaced."""
     key = entry.key
     if _published(root, temporary, key):
         return "stored"
@@ -623,10 +628,10 @@ def _place(root: int, temporary: str, entry: PartCacheEntry, document: PartKeyDo
     return "replaced"
 
 
-def _results(entry: PartCacheEntry) -> tuple[dict[str, str], str]:
+def _results(entry: PartCacheEntry) -> tuple[dict[str, str], str, str | None]:
     """What two builds of one key must share for either's entry to stand in for the other's: the sha256 of each
-    output, by role, and of the measurements."""
-    return {row.role: row.sha256 for row in entry.outputs}, entry.measurements_sha256
+    output, by role, of the measurements, and of ``process.json``, the process checks' results."""
+    return {row.role: row.sha256 for row in entry.outputs}, entry.measurements_sha256, entry.process_sha256
 
 
 def _mark_unreusable(root: int, entry: PartCacheEntry, other: PartCacheEntry) -> None:

@@ -304,7 +304,7 @@ from benchhand_core.kernel.scene import Refused as SceneRefused
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
-from benchhand_core.process.fdm.readback import held
+from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_roles
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
@@ -433,6 +433,8 @@ class _Rows:
     the product files where they are published, the scene files where the stage wrote them."""
     assembly_error: Finding | None = None
     """The error that stopped the ``assemble`` stage, or a file of it changed since it was verified."""
+    late_changed: tuple[str, ...] = ()
+    """Each role the recheck before the receipt found removed or replaced since the outputs were measured."""
     reuse: PartReuse | None = None
     """What the build reuses and stores parts with, or None when it reuses nothing."""
     parts: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -1327,7 +1329,12 @@ def _record_reused(
     if document.processes:  # its plugin runs again over the entry's measurements and print files
         files = {reused.paths[role]: reused.files[role].data for role in plugin_roles(document)}
         built.rerun[pn] = ReusedProcess(producer, reused.process, files)
-    built.parts[pn] = {
+    built.parts[pn] = _reused_row(pn, reused, document, producer)
+
+
+def _reused_row(pn: str, reused: Reused, document: PartKeyDocument, producer: str) -> dict[str, Any]:
+    """The receipt's row of ``pn`` reused from its entry, naming the ``process.json`` it verified when it has one."""
+    row = {
         "pn": pn,
         "source": "reused",
         "key": reused.key,
@@ -1335,6 +1342,9 @@ def _record_reused(
         "entry": producer,
         "measurements_sha256": reused.files[RECORD_ROLE].sha256,
     }
+    if reused.process_sha256 is not None:
+        row["process_sha256"] = reused.process_sha256
+    return row
 
 
 def _solves_of(hit: Hit, document: PartKeyDocument) -> list[AnalysisReport] | None:
@@ -2062,22 +2072,38 @@ def _late_withdrawn(
     job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
 ) -> tuple[CheckResult, ...] | Finding:
     """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
-    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and ``checks.json``
-    rewritten to match, so neither it nor the build's own checks hold a motion pass from a scene the build no longer
-    vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill before the
-    rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
-    if changed is None or not built.motion:
+    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and so each
+    ``fdm.print_readback`` pass of a part whose print file the recheck found changed (PR #1429 review r1, P0), and
+    ``checks.json`` rewritten to match, so neither it nor the build's own checks hold a motion or a readback pass
+    from files the build no longer vouches for. The build has withheld its receipt by then, so no receipt names the
+    first bytes; a kill before the rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite
+    can't be made."""
+    if changed is None:
         return results
-    why = (
-        f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
-        "over is credited"
-    )
-    found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
+    found = tuple(_late_result(each, built, changed) for each in results)
+    if found == results:
+        return results
     data = _checks_bytes(job, found, built.declared)
     if isinstance(data, Finding):
         return data
     written = replace_in_job(job, CHECKS_FILE, data)
     return written if isinstance(written, Finding) else found
+
+
+def _late_result(result: CheckResult, built: _Rows, changed: Finding) -> CheckResult:
+    """``result`` as :func:`_late_withdrawn` leaves it once the recheck found ``changed``."""
+    if result.check == motion.CHECK and built.motion:
+        why = (
+            f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
+            "over is credited"
+        )
+        return _withdrawn(result, why)
+    if result.check != PRINT_READBACK or result.status is not CheckResultStatus.pass_:
+        return result
+    lost = [role for role in print_roles(result.subject) if role in built.late_changed]
+    if not lost:
+        return result
+    return _withdrawn(result, f"{lost[0]} was removed or replaced after the build measured it"[:_MESSAGE_MAX])
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
@@ -2466,6 +2492,7 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
+        built.late_changed = tuple(changed)
         first = next((role for role in changed if role in built.assembled), changed[0])
         message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
         return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)

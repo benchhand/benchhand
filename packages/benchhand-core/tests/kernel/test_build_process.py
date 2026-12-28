@@ -49,6 +49,7 @@ from benchhand_core.machines.snapshot import SNAPSHOT_DIR, read_snapshot
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.job import Job
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
@@ -974,6 +975,13 @@ def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_it
     receipt = _json(done.job.folder / "receipt.json")
     entries = {row["pn"]: row.get("entry") for row in receipt["parts"]}
     assert {row["source"] for row in receipt["parts"]} == {"reused"}
+    processed = {  # the process bytes each reused part's checks ran again over, of a part a plugin serves
+        row["pn"]: row.get("process_sha256")
+        == _json(_cache(project) / row["key"] / "entry.json").get("process_sha256")
+        for row in receipt["parts"]
+        if "process_sha256" in row
+    }
+    assert processed == dict.fromkeys(MADE, True)
     assert [hook for *_, hook in kernel.requests if hook in {"kernel/export", "kernel/inspect"}] == []
     listed = {row["role"]: row for row in receipt["outputs"]}
     for role in PRINTS:
@@ -985,6 +993,77 @@ def test_a_second_build_with_every_part_reused_publishes_each_print_file_from_it
     assert {_fdm(done)[("fdm.print_readback", pn)] for pn in MADE} == {("pass", None)}
     assert not [each for each in done.findings if each.code == "build.process_unrun"]
     assert _credit(project, done) is None
+
+
+def test_a_print_file_of_a_reused_part_removed_before_the_receipt_withdraws_its_readback_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second build reuses every part; just after it writes ``checks.json``, LMP-0004's STL is removed. The build
+    publishes no receipt, and LMP-0004's ``fdm.print_readback`` reads ``unknown`` with ``build.output_changed`` in
+    both ``checks.json`` and the build's own checks, never the pass it read over the first bytes; LMP-0001's stays a
+    pass (PR #1429 review r1, P0)."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp")).version
+    _built(project, version, ProcessFake(), keys=Accessor())
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (job.folder / "print" / "LMP-0004.stl").unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    assert done.failed
+    assert [each.code for each in done.errors] == ["build.output_changed"]
+    assert not (done.job.folder / "receipt.json").exists()
+    checks = {(each.check, each.subject): (each.status.value, each.reason) for each in done.checks}
+    for found in (_fdm(done), checks):
+        assert found[("fdm.print_readback", "LMP-0004")] == ("unknown", "build.output_changed")
+        assert found[("fdm.print_readback", "LMP-0001")] == ("pass", None)
+
+
+def test_two_jobs_that_miss_one_key_with_other_process_results_mark_the_entry_not_reusable(
+    tmp_path: Path,
+) -> None:
+    """Job B misses LMP-0004's key, and job A misses it too and stores its entry first. Both export the same print
+    files and measure the same, but A's readback passes where B's fails ``3mf.unit``, so only ``process.json``
+    differs: B's store marks A's entry not reusable (``cache.store_conflict``), and a third build builds the part
+    again rather than credit A's disputed pass (PR #1429 review r1, P0)."""
+    project = world(tmp_path, lamp=True)
+    first = saved(project.save("version 0.1.0", version="0.1.0")).version
+    flow = project.folder / "flow.toml"
+    text = flow.read_text()
+    assert text.count("tolerance_pct = 10") == 1
+    flow.write_text(text.replace("tolerance_pct = 10", "tolerance_pct = 15"))  # outside LMP-0004's key
+    second = saved(project.save("version 0.2.0", version="0.2.0")).version
+    failing = {"pn": "LMP-0004", "status": "fail", "failures": [{"field": "3mf.unit", "message": "inches"}]}
+    jobs: list[BuildDone] = []
+    started: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "dispatched(LMP-0004)" and not started:
+            started.append(point)
+            jobs.append(_built(project, first, ProcessFake(), ["LMP-0004"], Accessor()))  # A runs to its end
+
+    with fault_hook(during):
+        b = _built(project, second, ProcessFake(readback={"LMP-0004": failing}), ["LMP-0004"], Accessor())
+
+    (a,) = jobs
+    assert _fdm(a)[("fdm.print_readback", "LMP-0004")] == ("pass", None)
+    assert _fdm(b)[("fdm.print_readback", "LMP-0004")][0] == "fail"
+    (key,) = {row["key"] for done in (a, b) for row in _json(done.job.folder / "receipt.json")["parts"]}
+    entry = _json(_cache(project) / key / "entry.json")
+    assert entry["made_by"]["job"] == a.job_id
+    assert entry["reusable"] is False
+    assert [each.subject for each in b.findings if each.code == "cache.store_conflict"] == ["LMP-0004"]
+    kernel = ProcessFake()
+    third = _built(project, second, kernel, ["LMP-0004"], Accessor())
+    assert [row["source"] for row in _json(third.job.folder / "receipt.json")["parts"]] == ["built"]
+    assert "kernel/export" in {hook for *_, hook in kernel.requests}
 
 
 PASSING = {
@@ -1111,6 +1190,69 @@ def test_an_entry_whose_process_measurements_were_altered_is_never_reused(tmp_pa
     damaged = [each.path for each in done.findings if each.code == "cache.entry_damaged"]
     assert damaged == [f"part-cache/{key}"]
     assert _fdm(done) == _fdm(first)
+
+
+def _resealed(folder: Path, edit: Callable[[dict[str, Any]], None]) -> None:
+    """Rewrite the entry's ``process.json`` with ``edit`` and record the new bytes' sha256 in its ``entry.json``,
+    so the lookup's digest check passes and only the record's own rules judge it."""
+    process = folder / "process.json"
+    document = _json(process)
+    edit(document)
+    process.write_text(json.dumps(document, sort_keys=True, separators=(",", ":")))
+    entry = _json(folder / "entry.json")
+    entry["process_sha256"] = hashlib.sha256(process.read_bytes()).hexdigest()
+    (folder / "entry.json").write_text(json.dumps(entry))
+
+
+def _measurement(document: dict[str, Any], key: str) -> dict[str, Any]:
+    return next(each for each in document["measurements"] if each["key"] == key)
+
+
+def test_an_entry_whose_process_record_measures_one_key_twice_is_never_reused(tmp_path: Path) -> None:
+    """A ``process.json`` that its entry's digest vouches for but that holds a second ``wall`` measurement, of
+    another value, damages the entry: the part is built and measured again, never credited from whichever comes
+    first (PR #1429 review r1, P2)."""
+    project, version = _passing(tmp_path)
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    key, folder = _entry_files(project, first, "LMP-0001")
+
+    def twice(document: dict[str, Any]) -> None:
+        wall = _measurement(document, "wall")
+        document["measurements"].insert(0, wall | {"value": wall["value"] | {"sampled_min_mm": 0.1}})
+
+    _resealed(folder, twice)
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    rows = {row["pn"]: row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]}
+    assert rows["LMP-0001"] == "built"
+    damaged = [each.path for each in done.findings if each.code == "cache.entry_damaged"]
+    assert damaged == [f"part-cache/{key}"]
+    assert _fdm(done) == _fdm(first)
+
+
+def test_a_reused_measurement_counts_only_for_a_request_of_the_same_json_types(tmp_path: Path) -> None:
+    """An entry's ``mass`` measurement asked with the density ``true`` doesn't answer a request with the density
+    ``1.0``, though Python's ``==`` calls them equal: the reused part says its entry measured another request, and
+    nothing is credited from it (PR #1429 review r1, P2)."""
+    project = world(tmp_path, lamp=True)
+    materials = project.folder / "materials.toml"
+    text = materials.read_text()
+    assert text.count("density_g_cm3 = 1.27") == 1
+    materials.write_text(text.replace("density_g_cm3 = 1.27", "density_g_cm3 = 1.0"))
+    version = saved(project.save("the lamp, of density 1")).version
+    first = _built(project, version, ProcessFake(), keys=Accessor())
+    key, folder = _entry_files(project, first, "LMP-0001")
+    assert _measurement(_json(folder / "process.json"), "mass")["request"]["density_g_cm3"] == 1.0
+    _resealed(folder, lambda document: _measurement(document, "mass")["request"].update(density_g_cm3=True))
+
+    done = _built(project, version, ProcessFake(), keys=Accessor())
+
+    assert {row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]} == {"reused"}
+    assert (
+        f"LMP-0001 was reused from part-cache/{key}, whose entry holds its mass measurement for another request "
+        "than this build asks, so the plugin's checks that need it read unknown"
+    ) in _unrun(done, "LMP-0001")
 
 
 def test_an_entry_whose_stored_print_file_was_altered_is_never_reused(tmp_path: Path) -> None:
