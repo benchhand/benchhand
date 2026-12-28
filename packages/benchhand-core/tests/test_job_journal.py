@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -569,6 +570,65 @@ def test_a_commit_interrupted_at_the_hold_limit_rolls_back_as_busy(
     assert not has_row(project, "job000000001")
     assert journal.available
     assert_writer_free(project)
+
+
+class LateLookConnection(sqlite3.Connection):
+    """A connection on a fully fake clock that makes SQLite's one look after a COMMIT ended its transaction
+    land past the hold's deadline, and records that it did. The progress handler the journal registers for
+    the COMMIT is wrapped, so the real handler answers; the clock moves only when the transaction has ended."""
+
+    now = 0.0
+    looks: list[bool]  # `in_transaction` at each look the COMMIT's handler got
+
+    def set_progress_handler(self, progress_handler: Any, n: int) -> None:
+        if progress_handler is None or n != 1:  # the hold's earlier, coarser handler and its removal
+            super().set_progress_handler(progress_handler, n)
+            return
+
+        def looked() -> int:
+            in_transaction = self.in_transaction
+            self.looks.append(in_transaction)
+            if not in_transaction:
+                LateLookConnection.now += 3600.0  # past every deadline, as a paused runner's clock would be
+            return int(progress_handler())
+
+        super().set_progress_handler(looked, n)
+
+
+def test_a_commit_that_reached_the_file_as_the_hold_limit_passed_commits_and_the_reread_confirms_it(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-ewm0h: SQLite looks at the progress handler once more after a COMMIT ended its transaction, and on
+    a loaded machine the hold limit can pass by then. The clock here is fake and moves only at that late look,
+    so no pause of the runner changes the outcome. The commit that reached the file isn't reported as
+    interrupted: the start commits and its reread confirms it."""
+    LateLookConnection.now = 0.0
+    LateLookConnection.looks = []
+    monkeypatch.setattr(journal_module, "time", SimpleNamespace(monotonic=lambda: LateLookConnection.now))
+
+    class Database(ConnectionOf):
+        def connect(self, wait_ms: int) -> sqlite3.Connection:
+            JobsDatabaseFile(self.project).connect(wait_ms).close()
+            path = self.project / ".benchhand" / "jobs.sqlite"
+            connection = sqlite3.connect(
+                path, timeout=wait_ms / 1000, isolation_level=None, factory=LateLookConnection
+            )
+            self.opened.append(connection)
+            return connection
+
+    journal = JobJournal(Database(project))
+    journal.open()
+    entry = queued()
+    with journal.start() as start:
+        start.insert_queued(entry)
+    looks = LateLookConnection.looks
+    assert True in looks  # the COMMIT was looked at while it still held its transaction
+    # SQLite called the handler after the COMMIT ended the transaction: the trigger fired
+    assert looks[-1] is False, looks
+    assert LateLookConnection.now >= 3600.0
+    assert journal.confirm_queued(entry.job_id, entry.owner) == entry
+    assert journal.available
+    journal.close()
 
 
 def assert_writer_free(project: Path) -> None:
