@@ -92,6 +92,7 @@ def serve(
 OPEN_JOIN_SECONDS = 10.0
 """How long ``serve`` waits, once it stops, for the browser launcher it started with ``--open``."""
 
+
 def _open_browser(url: str) -> None:
     if not webbrowser.open(url):
         typer.echo(f"{COMMAND}: no browser could be opened; open {url} yourself", err=True)
