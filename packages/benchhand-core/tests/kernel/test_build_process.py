@@ -847,9 +847,31 @@ def test_a_part_with_a_distinct_manufactured_state_is_checked_and_printed_from_i
     assert found[("fdm.print_readback", "LMP-0001")] == ("pass", None)
     credited = {row["role"] for row in _json(done.job.folder / "receipt.json")["outputs"]}
     assert {"print/LMP-0001.3mf", "print/LMP-0001.stl"} <= credited
+    assert "kernel/cadquery/parts/LMP-0001/manufacture.step" in credited  # what its checks were judged from
     ((_, _, stage),) = kernel.assembles
     (installed,) = [each for each in stage.geometry if each.pn == "LMP-0001"]
     assert Path(installed.step.path) == parts / "LMP-0001" / "part.step"
+
+
+def test_a_manufacturing_step_replaced_before_the_measurement_fails_its_part(tmp_path: Path) -> None:
+    """LMP-0001's process checks are judged from its manufacturing STEP, which is replaced as the assembly is sent,
+    before the outputs are measured: the part fails with ``build.output_changed``, so none of its checks passes."""
+    project, version = _project(
+        tmp_path, H2D_TOML, {"parts/LMP-0001/part.toml": ('model = "model.py"\n', MANUFACTURED)}
+    )
+
+    def replace(job: Path) -> None:
+        (job / "kernel" / "cadquery" / "parts" / "LMP-0001" / "manufacture.step").write_bytes(
+            b"not the kernel's\n"
+        )
+
+    done = _run(project, version, ProcessFake(at_assemble=replace))
+
+    assert isinstance(done, BuildDone)
+    (row,) = [each for each in done.rows if each["pn"] == "LMP-0001"]
+    assert (row["state"], row["error"]["code"]) == ("failed", "build.output_changed")
+    assert "manufacturing STEP" in row["error"]["message"]
+    assert "pass" not in {status for (_, pn), (status, _) in _fdm(done).items() if pn == "LMP-0001"}
 
 
 def test_a_part_printed_in_a_distinct_manufactured_state_is_never_credited_by_its_installed_state_s_witnesses(

@@ -402,6 +402,62 @@ def test_the_tonnage_rule_of_a_brake_with_a_capacity_gets_its_result(tmp_path: P
     assert found.basis is not None and found.basis.value == "machine"
 
 
+@pytest.mark.parametrize(
+    ("force", "status"),
+    [
+        pytest.param(401.0, "fail", id="over the capacity"),
+        pytest.param(400.0000004, "pass", id="within the wire's rounding"),
+        pytest.param(400.000001, "fail", id="a full rounding increment over"),
+    ],
+)
+def test_a_force_over_the_brakes_capacity_fails_other_rules_whatever_flatmat_lists(
+    tmp_path: Path, force: float, status: str
+) -> None:
+    """``bracket-coupon``'s press brake, with flatmat's catalogue die, holds 400 kN. A reply whose first bend needs
+    401 kN and that lists no ``DFM_TONNAGE`` still fails ``sheet.other_rules``: the force it reports is over the
+    capacity. One over it by no more than half the output's 6-decimal rounding increment isn't; one a whole
+    increment over is, since the provider's rounding can't lift a force that far."""
+
+    def heavy(unfolded: dict[str, Any]) -> None:
+        unfolded["output"]["check"]["bends"][0]["forceKn"] = force
+
+    found = results("bracket-coupon", tmp_path, measure=altered("bracket-coupon", heavy))["other_rules"]
+    assert found.status.value == status
+    if status == "fail":
+        assert f"BRK-0001 is {force:.6f}".rstrip("0").rstrip(".") in found.message
+        assert "kN, over the press brake's 400 kN, though flatmat lists no DFM_TONNAGE" in found.message
+
+
+def test_a_check_block_of_another_material_than_the_one_asked_credits_no_sheet_check(tmp_path: Path) -> None:
+    """The request's check block names ``dc01``. A reply whose block judged by ``aluminum`` instead contradicts the
+    request, so its unfold isn't verified and no sheet check passes, ``sheet.bend_relief`` among them, which the
+    reply's silence would otherwise pass."""
+    assert results("bracket-coupon", tmp_path / "asked")["bend_relief"].status.value == "pass"
+
+    def aluminum(unfolded: dict[str, Any]) -> None:
+        unfolded["output"]["check"]["material"] = "aluminum"
+
+    found = results("bracket-coupon", tmp_path / "other", measure=altered("bracket-coupon", aluminum))
+    assert {each.status.value for each in found.values()} == {"unknown"}
+    assert (found["unfold"].reason, found["bend_relief"].reason) == ("unfold.unproven", "unfold.unproven")
+    assert "judges by aluminum, not the dc01 the request named" in found["unfold"].message
+
+
+def test_a_check_block_the_request_didn_t_ask_for_credits_no_sheet_check() -> None:
+    """A part with no sheet material is sent no check block. A reply that holds one anyway isn't the answer to that
+    request, so no sheet check passes on it."""
+    held = sheet_support.recorded()
+    part = part_of("sheet-bracket")
+    measured = {
+        "probe": reply_of(held["probes"]["BRK-0001.step"]),
+        "unfold": reply_of(held["unfolds"]["bracket-coupon"]),
+    }
+    found = SheetPlugin().check(part, None, machine_of(CASES["bracket-coupon"]), measured)
+    assert {each.status.value for each in found} == {"unknown"}
+    (unfold,) = [each for each in found if each.check == "sheet.unfold"]
+    assert "but the request asked for no check" in (unfold.message or "")
+
+
 def test_a_brake_without_max_force_kn_leaves_other_rules_unknown_naming_the_field(tmp_path: Path) -> None:
     found = results("bracket-no-force", tmp_path)["other_rules"]
     assert (found.status.value, found.reason) == ("unknown", "limit.missing")
@@ -643,6 +699,34 @@ def test_a_second_round_that_also_answers_the_probe_keeps_the_first_rounds(tmp_p
     found, done, plan = ran("bracket-coupon", tmp_path, measure=measure)
     assert found["unfold"].status.value != "pass"
     assert found["k_factor"].status.value != "pass"
+    assert done.outputs == ()
+    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
+    assert outputs_present(sheet, tmp_path).report == {
+        "missing": ["cut/BRK-0001.dxf", "cut/BRK-0001.bends.json"]
+    }
+
+
+def test_a_probe_reply_with_a_check_block_is_used_for_nothing(tmp_path: Path) -> None:
+    """The probe asks for no check. A reply that holds the recorded check block anyway isn't the answer to that
+    request: the plugin dispatches no second unfold, so no K is chosen, no cut file is made and no sheet check passes,
+    though the second reply, had it been asked for, is the recorded one."""
+    inner = measure_with("bracket-coupon")
+    asked: list[str] = []
+
+    def measure(part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        asked.extend(request.key for request in requests)
+        found = copy.deepcopy(dict(inner(part, requests)))
+        if "probe" in found:
+            found["probe"]["output"]["check"] = copy.deepcopy(
+                sheet_support.recorded()["unfolds"]["bracket-coupon"]["reply"]["output"]["check"]
+            )
+        return found
+
+    found, done, plan = ran("bracket-coupon", tmp_path, measure=measure)
+    assert asked == ["probe"]
+    assert "pass" not in {each.status.value for each in found.values()}
+    assert found["unfold"].reason == "unfold.unproven"
+    assert "check block, which the probe didn't ask for" in found["unfold"].message
     assert done.outputs == ()
     sheet = tuple(output for output in plan.outputs if output.process == "sheet")
     assert outputs_present(sheet, tmp_path).report == {

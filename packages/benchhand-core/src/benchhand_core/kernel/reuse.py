@@ -39,8 +39,8 @@ entry then holds those files too: the build stores a part its plugin serves once
 file it planned for it (:func:`plugin_roles`), and a hit publishes them at their roles in the build tree, each
 naming the entry as its producer. The entry also holds the measurements the plugin's run made of the part
 (``process.json``, ``StoredWith.process``), and a hit gives them back (``Reused.process``), so the build runs the
-plugin's checks again over a reused part with no kernel (:func:`~benchhand_core.kernel.process_stage.rerun_stage`). A part of the ``sheet`` process has no key, as no sheet
-provider runs in a build. A part with a
+plugin's checks again over a reused part with no kernel (:func:`~benchhand_core.kernel.process_stage.rerun_stage`). A part of the ``sheet`` process has no key, as the build keys no
+``sheet-flatmat`` environment, so its unfolds run in every build. A part with a
 ``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
 then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
 gives them back, so no solver runs for it. Its solves are made from the record the build pinned, so a key whose load

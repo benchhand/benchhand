@@ -52,6 +52,19 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   resolved material, the machine and the part's infill suggestion, when the analysis gave one
   (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published create-only, its sha256 and size kept
   as the print files' are. The build publishes it after the static analysis, which the suggestion reads.
+- **Cut files.** The sheet plugin's two rounds of ``cad-app/unfold`` (:mod:`~benchhand_core.process.sheet.unfold`) go
+  to ``sheet-flatmat``, each in a new folder ``process/<pn>/<n>/``, over the build's own copy of the part's verified
+  STEP, ``process/<pn>/<pn>.step``, outside every provider's folder: the STEP its kernel wrote, read once within
+  ``sheet-flatmat``'s cap and published create-only only when its sha256 is the verified one, else
+  ``build.process_unrun`` and no unfold is sent. The DXF is
+  written there as ``<pn>.dxf``. The plugin's measurement is the hook's result as it reads it: its coverage and its
+  output, which the host checked (:mod:`~benchhand_core.providers.unfold`). A request the host didn't send for an
+  outdated provider is ``unknown`` with ``sheet.provider_outdated``, so the plugin says so; any other call that gave
+  no result gives the plugin nothing for that key. The plugin's ``cut/<PN>.dxf`` is the DXF of the unfold its
+  request names by the measurement's key, kept only from a ``pass`` that lists it as the verified ``dxf`` artifact
+  at its destination, and the receipt names ``sheet-flatmat`` as its producer; ``cut/<PN>.bends.json`` is the
+  plugin's own document. A ``sheet.unfold`` pass counts only while both cut roles hold the bytes the run published
+  (:func:`~benchhand_core.process.sheet.plugin.held`).
 
 A part reused from the part cache is run through its plugin again, over what its entry gave, the lookup having
 verified each file by its sha256 (:func:`rerun_stage`): the measurements the build that stored it ran for the plugin
@@ -108,11 +121,16 @@ from benchhand_core.process.fdm.readback import (
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.registry import ProcessRegistry, resolved_material
 from benchhand_core.process.run import BuildContext, DispatchPlan, run_processes
+from benchhand_core.process.sheet.plugin import held as cut_held
+from benchhand_core.process.sheet.unfold import OPERATION as UNFOLD_OPERATION
+from benchhand_core.process.sheet.unfold import PROVIDER as SHEET_PROVIDER
 from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, publish_in_job
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
-from benchhand_core.providers.calls import FAIL, PASS, HookOutcome, failed
+from benchhand_core.providers.calls import FAIL, PASS, UNKNOWN, HookOutcome, failed
+from benchhand_core.providers.unfold import PROVIDER_OUTDATED
 from benchhand_core.record.finding import error, warning
+from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "PRINT_KERNEL",
@@ -136,6 +154,8 @@ PROCESS_OUT = "process"
 PROCESS_UNRUN = "build.process_unrun"
 _INSPECT_HOOK = "kernel/inspect"
 _EXPORT_HOOK = "kernel/export"
+_UNFOLD_HOOK = "cad-app/unfold"
+_DXF = "dxf"
 _EXPORT = "export"
 _FDM = "fdm"
 _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"})
@@ -143,6 +163,8 @@ _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"}
 _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
 _EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
 _MESSAGE_MAX = 4000
+_UNFOLD_STEP_MAX = 256 * 1024**2
+"""The most bytes of a STEP copied for an unfold: ``sheet-flatmat``'s own cap on the STEP it reads."""
 PRINT_KERNEL = KernelName.build123d
 """The kernel whose provider exports and reads back the print files: the only environment with lib3mf and trimesh."""
 
@@ -300,7 +322,7 @@ def run_stage(
     )
     producers = {role: name for role, name in stage.producers.items() if role in run.published}
     findings = _once((*stage.findings, *run.findings))
-    results = tuple(held(each, run.published) for each in run.results)
+    results = tuple(cut_held(held(each, run.published), run.published) for each in run.results)
     data = {
         role: kept[role]
         for role, (sha256, _) in run.published.items()
@@ -349,7 +371,7 @@ def rerun_stage(
     replay = _Replay(reused, given.densities)
     context = BuildContext(replay.measure, replay.produce, given.machines, given.materials)
     run = run_processes(registry, parts, context, Path(), plan, publish=replay.publish)
-    results = tuple(held(each, run.published) for each in run.results)
+    results = tuple(cut_held(held(each, run.published), run.published) for each in run.results)
     return ProcessRun(results, run.unplanned, findings=_once((*replay.findings, *run.findings)))
 
 
@@ -503,6 +525,10 @@ class _Stage:
     pairs: dict[str, _Pair] = field(default_factory=dict)
     kept: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """Each measurement the kernel gave, by part number, with the request it answered, as its entry stores it."""
+    dxfs: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    """The verified DXF of each passing unfold, by part number and the measurement's key."""
+    copies: dict[str, Path | Finding] = field(default_factory=dict)
+    """The build's copy of each sheet part's verified STEP its unfolds read, or why there is none, by part number."""
 
     def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
         found: dict[str, Any] = {}
@@ -519,6 +545,8 @@ class _Stage:
 
     def produce(self, part: Part, request: OutputRequest) -> bytes | Finding:
         """The kept bytes of the format ``request`` asks for from the part's exported pair, or why there are none."""
+        if request.provider == SHEET_PROVIDER:
+            return self._cut(part.pn, request)
         pair = self.pairs.get(part.pn)
         fmt = str(request.arguments.get("format"))
         if (
@@ -536,6 +564,45 @@ class _Stage:
         if isinstance(data, bytes):
             self.producers[request.role] = pair.provider
         return data
+
+    def _cut(self, pn: str, request: OutputRequest) -> bytes | Finding:
+        """The verified DXF of the unfold ``request`` names by its measurement's key, or why there is none."""
+        asked = request.arguments
+        data = None
+        if request.operation == UNFOLD_OPERATION and asked.get("artifact") == _DXF:
+            data = self.dxfs.get((pn, str(asked.get("measurement"))))
+        if data is None:
+            return _unrun(pn, f"the output {request.role} isn't the verified DXF of an unfold the build ran")
+        self.producers[request.role] = SHEET_PROVIDER
+        return data
+
+    def _unfolded(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding:
+        """One ``cad-app/unfold`` request on ``sheet-flatmat`` of the build's own copy of the part's verified STEP,
+        with its DXF written in a new folder: the result as the sheet plugin reads it, with the DXF kept from a pass,
+        or why there is none."""
+        step = self._step_copy(pn)
+        if isinstance(step, Finding):
+            return step
+        folder = self._folder(pn)
+        if isinstance(folder, Finding):
+            return folder
+        asked = {**request.arguments, "step": str(step), _DXF: str(folder / f"{pn}.dxf")}
+        outcome = self.kernel.request(SHEET_PROVIDER, folder, asked, _UNFOLD_HOOK)
+        found, dxf = _unfold_result(pn, request.key, outcome)
+        if dxf is not None:
+            self.dxfs[(pn, request.key)] = dxf
+        return found
+
+    def _step_copy(self, pn: str) -> Path | Finding:
+        """The build's copy of the part's verified STEP that each of its unfolds reads, ``process/<pn>/<pn>.step``,
+        outside every provider's folder: the STEP its kernel wrote, read once within :data:`_UNFOLD_STEP_MAX`
+        and published create-only only when its sha256 is the verified one, so no unfold reads other bytes. Made
+        once for the part; why there is none, for every round, when the read or the digest doesn't hold."""
+        made = self.copies.get(pn)
+        if made is None:
+            made = _verified_copy(self.job, pn, self.given.geometry[pn][1])
+            self.copies[pn] = made
+        return made
 
     def _folder(self, pn: str) -> Path | Finding:
         """A new folder for the next request of ``pn``: ``process/<pn>/<n>/``."""
@@ -555,6 +622,8 @@ class _Stage:
     def _measured(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding | None:
         """The part's one entry of the reply to ``request``, or the finding that says why there is none; None for a
         print pair that isn't both kept, whose files' findings are their roles'."""
+        if request.provider == SHEET_PROVIDER and request.operation == UNFOLD_OPERATION:
+            return self._unfolded(pn, request)
         if request.provider is None and request.operation == _EXPORT:
             return self._paired(pn, request)
         if request.provider is not None or request.operation not in _MEASURED:
@@ -648,6 +717,52 @@ class _Stage:
 def _unrun(pn: str, why: str) -> Finding:
     message = f"{why}, so the plugin's checks that need it read unknown"
     return error(PROCESS_UNRUN, PROCESS_OUT, message[:_MESSAGE_MAX], subject=pn)
+
+
+def _verified_copy(job: Job, pn: str, files: PartFiles) -> Path | Finding:
+    """``process/<pn>/<pn>.step``, published create-only from one bounded read of ``files.step`` whose sha256 is
+    ``files.step_sha256``; ``build.process_unrun`` when the read fails or its bytes aren't the verified STEP, and
+    the refusal of the publish."""
+    try:
+        data = read_regular(files.step, _UNFOLD_STEP_MAX)
+    except OSError as refused:
+        return _unrun(pn, f"the verified STEP of {pn} can't be read for its unfold: {refused}")
+    if hashlib.sha256(data).hexdigest() != files.step_sha256:
+        return _unrun(
+            pn, f"{files.step.name} isn't the verified STEP its kernel gave any more, so it isn't unfolded"
+        )
+    role = f"{PROCESS_OUT}/{pn}/{pn}.step"
+    try:
+        return publish_in_job(job, role, data)
+    except FileExistsError:
+        return _unrun(pn, f"{role} already holds an entry, so the STEP isn't copied there to be unfolded")
+
+
+def _unfold_result(
+    pn: str, key: str, outcome: HookOutcome | ProviderFailure
+) -> tuple[dict[str, Any] | Finding, bytes | None]:
+    """An unfold's result as the sheet plugin reads it, ``{"coverage", "output"?}``, and the DXF of a pass that
+    lists it as its verified ``dxf`` artifact at ``<pn>.dxf``, else None. A request the host didn't send to an
+    outdated provider is unknown with ``sheet.provider_outdated``; any other failed call is the finding that says
+    why it gave nothing."""
+    hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
+    failure = hooked.failure
+    if failure is not None and failure.code == PROVIDER_OUTDATED:
+        return {"coverage": {"status": UNKNOWN, "reason": PROVIDER_OUTDATED}}, None
+    if failure is not None:
+        why = f"the measurement {key}, cad-app/unfold of {SHEET_PROVIDER}, gave no result: {failure.message}"
+        return _unrun(pn, why), None
+    coverage: dict[str, Any] = {"status": hooked.coverage}
+    if hooked.reason:
+        coverage["reason"] = hooked.reason
+    found: dict[str, Any] = {"coverage": coverage}
+    output = (hooked.result or {}).get("output")
+    if output is not None:
+        found["output"] = output
+    dxf = next(
+        (each.data for each in hooked.artifacts if (each.name, each.role) == (f"{pn}.dxf", _DXF)), None
+    )
+    return found, dxf if hooked.coverage == PASS else None
 
 
 def _failure_only(pn: str, readback: list[Any]) -> list[Any] | None:
