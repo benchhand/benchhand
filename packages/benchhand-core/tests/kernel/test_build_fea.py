@@ -32,6 +32,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_core.checks.fea import LABEL, results
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.kernel.fea_stage import solved_sha256
@@ -931,6 +932,40 @@ def test_a_published_step_replaced_after_the_last_solve_leaves_neither_check_mea
     )
     assert isinstance(done, BuildDone), done
     assert [(row["state"], row["error"]["code"]) for row in done.rows] == [("failed", "build.output_changed")]
+    _unmeasured({each.check: each for each in done.checks if each.subject == SUBJECT}, "build.output_changed")
+
+
+def test_a_published_step_removed_after_checks_json_withdraws_both_fea_results_of_its_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-802iz: every result is withdrawn through the one map of the files it was judged from, so the FEA
+    results of a part whose STEP is removed just after ``checks.json`` is written read ``unknown`` with
+    ``build.output_changed`` in both ``checks.json`` and the build's own checks, never the pass solved from it."""
+    project, version = beam(tmp_path)
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (job.folder / "step" / "BEAM-0001.step").unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+    done = build_version(
+        project.open(), BeamKernel(), BuildCall(version, new_ulid()), solver=FakeSolver(CONVERGING)
+    )
+
+    assert isinstance(done, BuildDone), done
+    assert "build.output_changed" in [each.code for each in done.errors]
+    written = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    found = {each["check"]: each for each in written if each["subject"] == SUBJECT}
+    for name in ("fea.strength", "fea.stiffness"):
+        assert (found[name]["status"], found[name].get("reason"), found[name].get("measured")) == (
+            "unknown",
+            "build.output_changed",
+            None,
+        )
     _unmeasured({each.check: each for each in done.checks if each.subject == SUBJECT}, "build.output_changed")
 
 
