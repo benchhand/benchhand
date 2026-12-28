@@ -134,7 +134,17 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802  (http.server's name)
         self._refuse_method()
 
-    do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_POST
+    def do_PUT(self) -> None:  # noqa: N802  (http.server's name)
+        self._refuse_method()
+
+    def do_PATCH(self) -> None:  # noqa: N802  (http.server's name)
+        self._refuse_method()
+
+    def do_DELETE(self) -> None:  # noqa: N802  (http.server's name)
+        self._refuse_method()
+
+    def do_OPTIONS(self) -> None:  # noqa: N802  (http.server's name)
+        self._refuse_method()
 
     def _refuse_method(self) -> None:
         """The read API's 405 for a method it doesn't take; any other path is the server's 501 as before."""
