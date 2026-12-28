@@ -69,7 +69,7 @@ def test_the_installed_server_builds_a_saved_lamp_reuses_its_parts_and_misses_an
     head = [build.results("fdm.print_readback")["LMP-0004"] for build in (a, b, c)]
     assert [(row["status"], row.get("reason")) for row in head] == [
         fresh,
-        ("unknown", "check.not_run"),
+        fresh,
         fresh,
     ]
     reused = {"LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010"} | (
