@@ -34,7 +34,8 @@ surely beyond reach fails it.
 
 The export's own mesh of the STEP misses its deflection on such a fillet too, by up to four times it. A file is that
 mesh to the files' precision, so ``print_readback.vouched`` holds the mesh, unrounded, to the bare reach at the same
-points: a shell where it fails, or that it can't be compared on, can't tell a correct file from a wrong one, and is
+points, and ``print_bound`` holds it to the shell at every point, both ways (bhn-iradr): a shell where it fails, or
+that it can't be compared or bounded on, can't tell a correct file from a wrong one, and is
 ``NotCompared``, never a fail and never a pass.
 
 A turn of a part about an axis it is symmetric about, such as a cylinder about its own, gives the same points, so it

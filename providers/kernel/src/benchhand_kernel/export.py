@@ -54,7 +54,16 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import glb, mesh, print_bodies, print_readback, print_shapes, rotation, threemf
+from benchhand_kernel import (
+    glb,
+    mesh,
+    print_bodies,
+    print_bound,
+    print_readback,
+    print_shapes,
+    rotation,
+    threemf,
+)
 from benchhand_kernel.inspection import Parts, Refusal, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
@@ -72,7 +81,7 @@ def role_of(fmt: str) -> str:
 NO_ARTIFACTS = "no mesh file was written: the host did not negotiate the artifacts feature"
 STL_HEADER = b"benchhand-kernel binary STL".ljust(mesh.STL_HEADER_BYTES, b"\0")
 """The header of every STL this provider writes: fixed, and not starting with ``solid``, which an ASCII STL does."""
-VERTEX_DECIMALS = 6
+VERTEX_DECIMALS = glb.VERTEX_DECIMALS
 """Two corners of a face's mesh that agree to this many decimals are one vertex, as the 3MF's six decimals take them."""
 
 Vertex = tuple[float, float, float]
@@ -91,11 +100,6 @@ class Written:
     report: mesh.MeshReport
 
 
-def _rounded(point: Vertex) -> Vertex:
-    x, y, z = (round(value, VERTEX_DECIMALS) + 0.0 for value in point)
-    return (x, y, z)
-
-
 def tessellate(shape: Any) -> Mesh:
     """The mesh of ``shape`` in mm as indexed triangles, wound outward. The faces are meshed serially at the
     deflection of the part's GLB, so one shape gives one mesh; corners that agree to ``VERTEX_DECIMALS`` decimals are
@@ -109,7 +113,7 @@ def tessellate(shape: Any) -> Mesh:
             raise glb.no_triangle(number, glb.deflection_mm(shape))
         points, local = meshed
         slot = []
-        for point in map(_rounded, points):
+        for point in map(glb.rounded_mm, points):
             if point not in index:
                 index[point] = len(vertices)
                 vertices.append(point)
@@ -188,7 +192,8 @@ def _turn_of(pn: str, declared: Mapping[str, Any]) -> rotation.Matrix:
 def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expected:
     """What the part's print files must hold, from the request's STEP and not from the files: the rotation as the
     export writes it, at six decimals, each shell of the B-rep and its reference mesh, vouched for by the export's own
-    mesh of the STEP (``print_readback.vouched``), and the deflection the part is meshed at."""
+    mesh of the STEP (``print_readback.vouched``) where that mesh is held to it at every point (``print_bound``), and the
+    deflection the part is meshed at."""
     import numpy  # noqa: PLC0415
 
     deflection = glb.deflection_mm(shape)
@@ -198,7 +203,13 @@ def readback_expected(shape: Any, turn: rotation.Matrix) -> print_readback.Expec
     return print_readback.Expected(
         rotation.rounded(turn),
         bodies,
-        print_readback.vouched(bodies, print_shapes.references(shape, deflection), own, deflection),
+        print_readback.vouched(
+            bodies,
+            print_shapes.references(shape, deflection),
+            own,
+            deflection,
+            bounds=print_bound.doubts(shape, deflection),
+        ),
         deflection,
     )
 

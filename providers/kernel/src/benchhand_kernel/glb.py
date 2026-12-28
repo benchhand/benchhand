@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -300,6 +300,17 @@ def _to_gltf(point: Any) -> tuple[float, float, float]:
 def _to_mm(point: Any) -> tuple[float, float, float]:
     """A point in mm, in the part's own frame."""
     return (point.X(), point.Y(), point.Z())
+
+
+VERTEX_DECIMALS = 6
+"""The decimals the print files hold a corner to: two corners of a face's mesh that agree to them are one vertex, as
+the 3MF's six decimals take them."""
+
+
+def rounded_mm(point: Sequence[float]) -> tuple[float, float, float]:
+    """A corner in mm as the print files write it, to ``VERTEX_DECIMALS`` decimals, with no negative zero."""
+    x, y, z = (round(value, VERTEX_DECIMALS) + 0.0 for value in point)
+    return (x, y, z)
 
 
 def face_triangles(
