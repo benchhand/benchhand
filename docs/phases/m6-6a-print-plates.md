@@ -36,6 +36,10 @@ Fail-on-old was run with the new and changed tests copied into a worktree of ori
 | The layout: margin, gap, order, rows, plates, materials, orientation, 64 items | `packages/benchhand-core/tests/process/test_fdm_plates.py` | fails (no module `plates`) |
 | `model.build` lays the lamp's plates out through the real tools | `packages/benchhand-core/tests/api/test_build_tools.py::test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_tools` (the receipt lists `print/plates/h2d-1.3mf` and `.step`) | fails (no plate rows) |
 
+## Verified on a real record
+
+A copy of `tests/fixtures/lamp-fdm` was saved with the H2D library entry the tests use and built twice through the real host. The kernels and provider wheels were built from this branch, and the build went through `build_version` with `Plates`. Both builds give `print/plates/h2d-1.3mf` and `.step`, with LMP-0001 and LMP-0004 on one plate. `outputs_present` passes with 17 planned outputs. Both parts' `fdm.print_readback` say the plate reads back as laid out. LMP-0001 passes. LMP-0004 stays `unknown` with `readback.not_compared` from its own print files, as on origin/main. The second build reuses both parts and writes the same bytes: sha256 `e82583d2…` for the 3MF and `3af3d48b…` for the STEP. Without a machine in the library, the same build lays out no plate. It gives `build.plates_unrun`, and neither part's readback passes.
+
 ## Departures
 
 - **"Planned before dispatch" means before the plate request.** A plate's roles can't be known before the parts are built, as the record declares no part size. So the stage plans them once it has the parts' bounds, and before it asks for any plate. A plate the build then doesn't publish is `output.missing`. When the layout can't be made at all, for example with no machine or no bounds, no role is planned. Every part's `fdm.print_readback` then keeps no pass, and a `build.plates_unrun` warning says why.
