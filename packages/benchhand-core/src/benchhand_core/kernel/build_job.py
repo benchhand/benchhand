@@ -2823,7 +2823,8 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
     published |= _process_published(built)
     documents |= built.sheets.roles  # a sheet counts only as the PDF this build painted there
     published |= built.sheets.published
-    documents |= {each.role for each in built.plates.planned}  # a plate counts only as the files published here
+    # a plate counts only as the files this build published there
+    documents |= {each.role for each in built.plates.planned}
     published |= built.plates.published
     if built.lock is not None:
         published[ENV_LOCK_ROLE] = built.lock
