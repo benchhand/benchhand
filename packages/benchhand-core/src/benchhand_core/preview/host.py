@@ -18,6 +18,9 @@ not on the whole request.
 - ``GET /v/<version>/<role>`` is the output ``role`` of that version's kept build, its exact bytes, once read again
   and held to its receipt row. The role must be one its receipt lists, exactly, after percent-decoding, so a path
   with ``..``, an absolute path or a link names nothing that is served.
+- ``GET /api/...`` is the read API (:mod:`~benchhand_core.preview.api`): JSON bodies of ``contracts/serve/`` over the
+  saved versions, their kept builds and the record. Each answer of it is JSON, an error as ``serve/error``'s body, and
+  a method other than ``GET`` and ``HEAD`` is its 405. It writes nothing and takes no project lock.
 - Everything else, and a file that doesn't hold or can't be read, is 404 with a line of text that says why. A
   request target that isn't a path, one that doesn't start with ``/`` or that can't be split, is 400. ``HEAD``
   answers as ``GET`` with no body; any other method is the server's 501.
@@ -39,6 +42,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 from benchhand_contracts import Finding
 
+from benchhand_core.preview.api import API_PREFIX, answer, method_not_allowed
+from benchhand_core.preview.api_reply import Reply
 from benchhand_core.preview.kept import ATTACHED, KeptBuild, KeptBuilds, SavedVersion
 from benchhand_core.project.open import Opened, Refused, inspect_project
 from benchhand_core.record.finding import error
@@ -126,31 +131,51 @@ class _Handler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802  (http.server's name)
         self._respond(head=True)
 
+    def do_POST(self) -> None:  # noqa: N802  (http.server's name)
+        self._refuse_method()
+
+    do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_POST
+
+    def _refuse_method(self) -> None:
+        """The read API's 405 for a method it doesn't take; any other path is the server's 501 as before."""
+        if urlsplit(self.path).path.startswith(API_PREFIX):
+            self._send(method_not_allowed(self.command), head=False)
+        else:
+            self.send_error(HTTPStatus.NOT_IMPLEMENTED, f"Unsupported method ({self.command!r})")
+
     def _respond(self, *, head: bool) -> None:
-        status, body, kind = _answered(self.kept, self.path)
-        self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
+        self._send(_answered(self.kept, self.path), head=head)
+
+    def _send(self, reply: Reply, *, head: bool) -> None:
+        self.send_response(reply.status)
+        self.send_header("Content-Type", reply.kind)
+        self.send_header("Content-Length", str(len(reply.body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if reply.allow is not None:
+            self.send_header("Allow", reply.allow)
         self.end_headers()
         if not head:
-            self.wfile.write(body)
+            self.wfile.write(reply.body)
 
 
-def _answered(kept: KeptBuilds, target: str) -> tuple[int, bytes, str]:
+def _answered(kept: KeptBuilds, target: str) -> Reply:
     """The answer to the request target ``target``: 400 for one that isn't a path, and 404 for a file that can't be
-    read, so a request never closes the connection with no answer (PR #1407 review r1, P2)."""
+    read, so a request never closes the connection with no answer (PR #1407 review r1, P2). ``/api/`` is the read
+    API's, which answers in JSON."""
     try:
-        path = urlsplit(target).path if target.startswith("/") else None
+        parts = urlsplit(target) if target.startswith("/") else None
     except ValueError:
-        path = None
-    if path is None:
-        return HTTPStatus.BAD_REQUEST, b"the request target isn't a path that starts with /\n", _TEXT
+        parts = None
+    if parts is None:
+        return Reply(HTTPStatus.BAD_REQUEST, b"the request target isn't a path that starts with /\n", _TEXT)
+    if parts.path.startswith(API_PREFIX):
+        return answer(kept, parts.path, parts.query)
     try:
-        return _answer(kept, path)
+        status, body, kind = _answer(kept, parts.path)
     except OSError as failure:
-        return _not_found(f"the file can't be read: {failure.strerror or failure}")
+        status, body, kind = _not_found(f"the file can't be read: {failure.strerror or failure}")
+    return Reply(status, body, kind)
 
 
 def _answer(kept: KeptBuilds, path: str) -> tuple[int, bytes, str]:

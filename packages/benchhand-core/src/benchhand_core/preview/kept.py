@@ -125,6 +125,14 @@ class KeptBuilds:
         assert build.held is not None  # a kept build is attached or held
         return read_held_output(self.opened.folder, build.held, role, READ_MAX_BYTES)
 
+    def store(self) -> Store | Finding:
+        """The repository of the project's folder, opened again; the finding when it is in none any more."""
+        return self._store()
+
+    def tags(self, store: Store) -> list[VersionTag]:
+        """The project's saved versions, newest first by semantic version, as the index lists them."""
+        return self._tags(store)
+
     def _store(self) -> Store | Finding:
         found = find_store(self.opened.folder)
         if found is None:

@@ -39,6 +39,7 @@ __all__ = [
     "PDF_PATH",
     "RenderedReport",
     "ReportRefusedError",
+    "bom_csv",
     "build_report",
     "render_report",
     "report_compiler",
@@ -120,7 +121,8 @@ def _pdf(report: BuildReport) -> bytes:
     return output
 
 
-def _bom(report: BuildReport) -> bytes:
+def bom_csv(report: BuildReport) -> bytes:
+    """The bytes of ``report/bom.csv`` for ``report``: its BOM rows under :data:`BOM_COLUMNS`."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(BOM_COLUMNS)
@@ -156,7 +158,7 @@ def render_report(
         JSON_PATH: text.encode("utf-8"),
         INDEX_PATH: _page(text, images or {}),
         PDF_PATH: _pdf(report),
-        BOM_PATH: _bom(report),
+        BOM_PATH: bom_csv(report),
     }
     if report.steps:
         rendered[ASSEMBLY_PATH] = render_guide(report)
