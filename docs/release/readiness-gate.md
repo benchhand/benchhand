@@ -16,6 +16,8 @@ PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-on
 
 A failed item and an item that could not run together exit 1.
 
+Each command item and owner scenario that ran writes its whole stdout and stderr, with its argv and exit code, to `<run folder>/<item id>.log`. The run folder is new for each run, under `TMPDIR`, and the row's evidence ends with `log <path>`. The row itself still shows only the exit code and the last three lines of output. A log that can't be written is named in the row as `log not written: <error>`, and the item's status stands.
+
 The gate checks stable tags as well as candidates. A `vX.Y.Z` tag starts `release.yml`, whose `release-gate` job runs the gate's command items for that tag before anything is built ([candidates](candidates.md#stable-releases)).
 
 ## Items
