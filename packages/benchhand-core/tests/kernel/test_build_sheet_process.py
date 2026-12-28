@@ -62,9 +62,13 @@ def _dxf_of(round_: str) -> bytes:
 
 @dataclass
 class SheetFake(ProcessFake):
-    """:class:`ProcessFake` with ``sheet-flatmat``'s ``cad-app/unfold``, answering each round with its recorded reply.
-    ``unfold`` may replace the second round's outcome, and ``at_unfold`` runs on the job directory as the second
-    round returns. ``read`` holds the bytes of the STEP each round named, as it read them."""
+    """:class:`ProcessFake` with ``sheet-flatmat``'s ``cad-app/unfold``, answering each round with its recorded reply
+    of ``case``, and writing ``dxf`` as the second round's DXF when given. ``unfold`` may replace the second round's
+    outcome, and ``at_unfold`` runs on the job directory as the second round returns. ``read`` holds the bytes of the
+    STEP each round named, as it read them."""
+
+    case: str = "bracket-fixture-brake"
+    dxf: bytes | None = None
 
     unfold: Callable[[], HookOutcome | ProviderFailure] | None = None
     at_unfold: Callable[[Path], None] | None = None
@@ -80,11 +84,11 @@ class SheetFake(ProcessFake):
         found = recorded()
         given = {key: value for key, value in asked.items() if key not in {"step", "dxf"}}
         probe = given == found["probes"][f"{PN}.step"]["input"]
-        held = found["probes"][f"{PN}.step"] if probe else found["unfolds"]["bracket-fixture-brake"]
+        held = found["probes"][f"{PN}.step"] if probe else found["unfolds"][self.case]
         assert given == held["input"]  # the plugin's request, as the provider was recorded answering it
         if not probe and self.unfold is not None:
             return self.unfold()
-        data = _dxf_of("probe" if probe else "unfold")
+        data = _dxf_of("probe") if probe else self.dxf or _dxf_of("unfold")
         Path(asked["dxf"]).write_bytes(data)
         sha256 = hashlib.sha256(data).hexdigest()
         dxf = VerifiedArtifact(f"{PN}.dxf", "image/vnd.dxf", "dxf", len(data), sha256, data)
