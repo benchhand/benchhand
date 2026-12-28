@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import build123d as bd
@@ -46,6 +47,7 @@ from benchhand_kernel.drawing.annotations import (
 from benchhand_kernel.drawing.checks import check_sheet
 from benchhand_kernel.drawing.detail import DetailView
 from benchhand_kernel.drawing.findings import (
+    LAYOUT_UNPLACED,
     OVER_BUDGET,
     POLICY,
     SHEET_TOO_SMALL,
@@ -53,6 +55,7 @@ from benchhand_kernel.drawing.findings import (
     DrawingRefused,
     refused,
 )
+from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import (
@@ -76,7 +79,7 @@ from benchhand_kernel.drawing.primitives import (
     text_at,
 )
 from benchhand_kernel.drawing.resolve import resolve_features
-from benchhand_kernel.drawing.resolved import Feature
+from benchhand_kernel.drawing.resolved import Feature, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
@@ -97,6 +100,9 @@ SHEETS = {
     "A0": (1189.0, 841.0),
 }
 """ISO 216, landscape."""
+AUTO = "auto"
+AUTO_SCALES = ("5:1", "2:1", "1:1", "1:2", "1:5", "1:10")
+"""The ISO 5455 scales ``scale = "auto"`` tries, the largest first (design-v8.7 §10, M4.15)."""
 FILING_MARGIN, MARGIN = 20.0, 10.0  # ISO 5457
 BORDER_MM = 0.7
 VIEW_GAP_MM = 32.0
@@ -149,36 +155,41 @@ def _scale(text: str) -> float:
     return factor
 
 
-def _sheet_intent(
-    drawing: ProjectPartDrawing, defaults: ProjectProductDrawing
-) -> tuple[str, float, list[str]]:
-    """The stated scale, as text and as a factor, and the sheet sizes to try, the smallest first."""
+def _sheet_intent(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> tuple[str, list[str]]:
+    """The stated scale as text, or ``auto``, and the sheet sizes to try: the smallest first for a stated scale, and
+    in the order they are listed for ``auto``, which tries every scale on one size before the next."""
     own, default = drawing.sheet, defaults.default_sheet
     scale = _text(own.scale) if own and own.scale else (_text(default.scale) if default.scale else "auto")
     orientation = (
         _text(own.orientation) if own and own.orientation else _text(default.orientation or "landscape")
     )
-    if scale == "auto":
-        raise refused(UNSUPPORTED, "scale auto: the sheet draws a stated scale until M4.15")
     if orientation != "landscape":
         raise refused(UNSUPPORTED, f"orientation {orientation}: the sheet draws landscape sheets only")
     sizes = [_text(s) for s in (own.sizes if own and own.sizes else default.sizes)]
     for size in sizes:
         if size not in SHEETS:
             raise refused(UNSUPPORTED, f"sheet size {size}: the sheet draws ISO A sizes only")
-    smallest = sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
-    return scale, _scale(scale), smallest
+    if scale == AUTO:
+        return scale, list(dict.fromkeys(sizes))
+    _scale(scale)  # bounded before any view is drawn
+    return scale, sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
 
 
-def _view_scales(drawing: ProjectPartDrawing, scale: float) -> None:
-    """A view's own scale must be the sheet's: the sheet draws every view at one scale."""
+def _view_scales(drawing: ProjectPartDrawing, scale: float | None) -> None:
+    """A view's own scale must be the sheet's: the sheet draws every view at one scale. On an ``auto`` sheet, whose
+    ``scale`` is None until it is chosen, a view states none."""
     for view in drawing.views or ():
         if view.scale is None or detail.is_detail(view):
             continue  # a detail view is drawn at its own scale, which detail_draw.plan_details bounds
         own = _text(view.scale)
-        if own == "auto":
+        if own == AUTO:
             raise refused(
                 UNSUPPORTED, f"view {view.id}: scale auto: the sheet draws every view at its own scale"
+            )
+        if scale is None:
+            raise refused(
+                UNSUPPORTED,
+                f"view {view.id}: scale {own}: an auto sheet draws every view at the scale it chooses",
             )
         if abs(_scale(own) - scale) > 1e-12 * scale:
             raise refused(
@@ -389,6 +400,8 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
 
 def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
     lines = [("notes", "Dimensions in mm."), *(("notes", note) for note in annotations.notes)]
+    if annotations.texture_open is not None:
+        lines.append(("texture", TEXTURE_OPEN_NOTE))
     if annotations.edges is not None:
         lines.append(("edges", annotations.edges.text))
     top = bottom - len(lines) * (TEXT_MM + 2.0)
@@ -468,29 +481,38 @@ def _laid_out(
     return every, details, placed, chosen, painted
 
 
-def compose(
-    shape: bd.Shape,
-    features_entry: Mapping[str, Any],
-    drawing: ProjectPartDrawing,
-    defaults: ProjectProductDrawing,
-    title: Title,
-) -> Sheet:
-    """The sheet on the smallest of the sheet sizes that holds the views, the annotations and the notes, before its
-    checks run. ``DrawingRefused`` from the stage that refused it."""
-    if drawing.coordinate_frame is not None:
-        raise refused(
-            UNSUPPORTED, "coordinate_frame: the sheet draws the principal view with the model's +z up"
-        )
-    _budget(drawing)
-    refuse_unhonoured(drawing, defaults)
-    scale_text, scale, sizes = _sheet_intent(drawing, defaults)
-    _view_scales(drawing, scale)
-    features = resolve_features(shape, features_entry, named_features(drawing))
-    annotations = annotations_from_record(drawing, features)
-    tolerance = general_tolerance(drawing, defaults)
-    projection = _text(defaults.projection)
-    ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
-    placed = _placed_views(shape, plan_views(ordinary, features, projection), scale)
+@dataclass(frozen=True)
+class _Part:
+    """What every layout of one sheet draws from: the part's shape, its table, resolved features, annotation model
+    and planned views, and the title block's part, tolerance and projection."""
+
+    shape: bd.Shape
+    drawing: ProjectPartDrawing
+    features: dict[str, Feature]
+    annotations: Annotations
+    plans: list[ViewPlan]
+    title: Title
+    tolerance: str
+    projection: str
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """The views and annotations laid out at one scale, at the origin, and the box round them."""
+
+    scale: str
+    every: dict[str, View]
+    details: detail_layout.Details
+    arranged: list[SectionView]
+    chosen: list[Place]
+    extent: Box
+
+
+def _layout(part: _Part, scale_text: str) -> _Layout:
+    """Every view drawn at ``scale_text``, its annotations placed, its details and sections arranged."""
+    scale = _scale(scale_text)
+    shape, drawing, features, annotations = part.shape, part.drawing, part.features, part.annotations
+    placed = _placed_views(shape, part.plans, scale)
     targets = leader_targets(annotations)
     detail_draw.rim_budget(drawing, placed, features, targets)  # before the part is probed
     drawn, sections = _drawn(shape, drawing, features, placed, scale)
@@ -500,43 +522,141 @@ def compose(
     local = detail_draw.with_rims(shape, placed, features, targets)
     every, details, arranged, chosen, painted = _laid_out(annotations, features, local, drawn, sections)
     extent = _extent(every.values(), painted)
-    extent = extent.union(section_extent(arranged, ())) if arranged else extent
-    fields = title_block_fields(title, _text(drawing.type), tolerance, scale_text)
+    around = section_extent(arranged, ()) if arranged else None
+    extent = extent.union(around) if around is not None else extent
+    return _Layout(scale_text, every, details, arranged, chosen, extent)
+
+
+def _on_sheet(part: _Part, layout: _Layout, size: str) -> Sheet | None:
+    """The sheet of ``size`` with ``layout`` centred in its drawing area, or None when the area doesn't hold it."""
+    title, annotations, features, projection = part.title, part.annotations, part.features, part.projection
+    fields = title_block_fields(title, _text(part.drawing.type), part.tolerance, layout.scale)
+    (width, height, frame, area, block, cells), furniture, extra = _furniture(
+        size, fields, projection, annotations
+    )
+    extent = layout.extent
+    if not _holds(area, frame, block, extent, extra):
+        return None
+    shift = Point(
+        round((area.x0 + area.x1 - extent.x0 - extent.x1) / 2, 3),
+        round((area.y0 + area.y1 - extent.y0 - extent.y1) / 2, 3),
+    )
+    views = {k: v.moved(shift) for k, v in layout.every.items()}
+    sections = [section.moved(shift) for section in layout.arranged]
+    laid = lay_out(annotations, detail.ordinary(views), features, layout.chosen)
+    laid.extend(layout.details.lay_out(views, annotations, features))
+    marks = section_marks(sections, views)
+    left = MAX_ITEMS - len(laid.primitives) - len(marks) - len(extra) - len(furniture)
+    return _sheet_budget(Sheet(
+        title.pn, size, width, height, layout.scale, projection, frame, area, block, views,
+        laid.primitives + marks + section_fills(sections, left) + extra, furniture, laid.dimensions,
+        laid.frames, fields, cells, title.date, features, part.drawing, annotations, sections,
+    ))  # fmt: skip
+
+
+def _may_fit(part: _Part, size: str, scale: float) -> bool:
+    """Whether each view alone, as the box round the part's corners at ``scale``, fits the drawing area of ``size``:
+    a scale at which one doesn't is skipped before any view is drawn at it."""
+    width, height = SHEETS[size]
+    room = (width - FILING_MARGIN - MARGIN - 2 * AREA_MARGIN, height - 2 * MARGIN - 2 * AREA_MARGIN)
+    box = part.shape.bounding_box()
+    corners = [
+        (x, y, z)
+        for x in (box.min.X, box.max.X)
+        for y in (box.min.Y, box.max.Y)
+        for z in (box.min.Z, box.max.Z)
+    ]
+    for plan in part.plans:
+        across = [dot(corner, plan.right) for corner in corners]
+        along = [dot(corner, plan.up) for corner in corners]
+        if (max(across) - min(across)) * scale > room[0] or (max(along) - min(along)) * scale > room[1]:
+            return False
+    return True
+
+
+def _auto(part: _Part, sizes: list[str]) -> Sheet:
+    """The sheet at the largest of ISO 5455's scales from 5:1 to 1:10 that the first listed size holds, then the
+    next size's; ``drawing.sheet_too_small`` when none does. A scale at which an annotation can't be placed
+    (``drawing.layout_unplaced``) is one the layout doesn't fit at, and the refusal names the first such."""
+    layouts: dict[str, _Layout | None] = {}
+    unplaced: tuple[str, str] | None = None
     for size in sizes:
-        (width, height, frame, area, block, cells), furniture, extra = _furniture(
-            size, fields, projection, annotations
+        for text in AUTO_SCALES:
+            if not _may_fit(part, size, _scale(text)):
+                continue
+            if text not in layouts:
+                layouts[text], why = _placed_layout(part, text)
+                unplaced = unplaced or why
+            layout = layouts[text]
+            sheet = _on_sheet(part, layout, size) if layout is not None else None
+            if sheet is not None:
+                return sheet
+    message = (
+        f"no sheet of {', '.join(sizes)} holds the views and annotations at any scale from "
+        f"{AUTO_SCALES[0]} to {AUTO_SCALES[-1]}"
+    )
+    if unplaced is not None:
+        message += f"; at {unplaced[0]}, {unplaced[1]}"
+    raise refused(SHEET_TOO_SMALL, message)
+
+
+def _placed_layout(part: _Part, scale_text: str) -> tuple[_Layout | None, tuple[str, str] | None]:
+    """The layout at ``scale_text``, or None with the scale and the placer's message when an annotation can't be
+    placed at it; any other refusal stands."""
+    try:
+        return _layout(part, scale_text), None
+    except DrawingRefused as refusal:
+        if any(each.code != LAYOUT_UNPLACED for each in refusal.findings):
+            raise
+        return None, (scale_text, refusal.findings[0].message)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a sheet is asked to draw: the part's ``[drawing]`` table, ``benchhand.toml``'s defaults, and the fit of
+    each feature a fit interface names on the part (``fits``)."""
+
+    drawing: ProjectPartDrawing
+    defaults: ProjectProductDrawing
+    fits: Sequence[Fit] = ()
+
+
+def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, title: Title) -> Sheet:
+    """The sheet on the smallest of the sheet sizes that holds the views, the annotations and the notes, at its
+    stated scale or the one ``auto`` chooses, each size on a feature that one of ``fits`` names followed by its fit,
+    before its checks run. ``DrawingRefused`` from the stage that refused it."""
+    drawing, defaults, fits = asked.drawing, asked.defaults, asked.fits
+    if drawing.coordinate_frame is not None:
+        raise refused(
+            UNSUPPORTED, "coordinate_frame: the sheet draws the principal view with the model's +z up"
         )
-        if not _holds(area, frame, block, extent, extra):
-            continue
-        shift = Point(
-            round((area.x0 + area.x1 - extent.x0 - extent.x1) / 2, 3),
-            round((area.y0 + area.y1 - extent.y0 - extent.y1) / 2, 3),
-        )
-        views = {k: v.moved(shift) for k, v in every.items()}
-        sections = [section.moved(shift) for section in arranged]
-        laid = lay_out(annotations, detail.ordinary(views), features, chosen)
-        laid.extend(details.lay_out(views, annotations, features))
-        marks = section_marks(sections, views)
-        left = MAX_ITEMS - len(laid.primitives) - len(marks) - len(extra) - len(furniture)
-        return _sheet_budget(Sheet(
-            title.pn, size, width, height, scale_text, projection, frame, area, block, views,
-            laid.primitives + marks + section_fills(sections, left) + extra, furniture, laid.dimensions,
-            laid.frames, fields, cells, title.date, features, drawing, annotations, sections,
-        ))  # fmt: skip
+    _budget(drawing)
+    refuse_unhonoured(drawing, defaults, frozenset(fit.feature for fit in fits))
+    scale_text, sizes = _sheet_intent(drawing, defaults)
+    _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
+    features = resolve_features(shape, features_entry, named_features(drawing))
+    annotations = annotations_from_record(drawing, features, fits)
+    projection = _text(defaults.projection)
+    ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
+    plans = plan_views(ordinary, features, projection)
+    tolerance = general_tolerance(drawing, defaults)
+    part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection)
+    if scale_text == AUTO:
+        return _auto(part, sizes)
+    layout = _layout(part, scale_text)
+    for size in sizes:
+        sheet = _on_sheet(part, layout, size)
+        if sheet is not None:
+            return sheet
+    extent = layout.extent
     message = f"no sheet of {', '.join(sizes)} holds the views and annotations ({extent.width:.0f} x {extent.height:.0f} mm)"
     raise refused(SHEET_TOO_SMALL, message)
 
 
-def draw_sheet(
-    shape: bd.Shape,
-    features_entry: Mapping[str, Any],
-    drawing: ProjectPartDrawing,
-    defaults: ProjectProductDrawing,
-    title: Title,
-) -> Sheet:
+def draw_sheet(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, title: Title) -> Sheet:
     """The checked sheet of one part: stages 1 to 7 of the spike's pipeline. ``DrawingRefused`` names every finding
     of the first stage that refused it."""
-    sheet = compose(shape, features_entry, drawing, defaults, title)
+    sheet = compose(shape, features_entry, asked, title)
     findings = check_sheet(sheet)
     if findings:
         raise DrawingRefused(findings)

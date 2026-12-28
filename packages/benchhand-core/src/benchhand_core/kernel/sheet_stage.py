@@ -34,13 +34,21 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   ``check.not_run``. At the measurement, a ``pass`` whose role no longer holds the published bytes, or whose part's
   STEP or features document isn't verified any more, becomes ``unknown`` with ``build.output_changed``
   (:func:`credited`); so does one whose evidence the recheck after ``checks.json`` finds removed or replaced
-  (:func:`uncredited`)."""
+  (:func:`uncredited`).
+- **Auto scale, open texture and fit text** (M4.15). Each fit interface's end on the part sends the class of its
+  side or its stated limits (:mod:`benchhand_core.checks.fits`), which the kernel draws after the size. A sheet
+  painted from a table whose general surface texture is ``open`` reads ``unknown`` with ``drawing.texture_open``,
+  naming the record's reason, which a release waives (O11); its PDF is published as a passed sheet's is. Each stated
+  limit the sheet draws gets ``drawing.limit_source`` on ``<PN>/<IF-nnn>``: ``pass`` with its source, ``unknown``
+  with ``drawing.limit_unconfirmed`` and the reason when the source isn't known, and ``unknown`` with
+  ``check.not_run`` when no sheet was painted. A sheet whose credit is withdrawn withdraws its limits' too.
+  The report names the scale and whether ``auto`` chose it."""
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -51,7 +59,7 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultMilestone,
     CheckResultStatus,
 )
-from benchhand_contracts.models.project.interfaces_schema import InterfacesFile, ProjectInterface
+from benchhand_contracts.models.project.interfaces_schema import InterfacesFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelDrawSheetInput,
@@ -61,7 +69,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from pydantic import ValidationError
 
-from benchhand_core.checks.expected import Record, made_parts
+from benchhand_core.checks import fits
+from benchhand_core.checks.expected import Record, made_parts, part_of
 from benchhand_core.checks.matching import CHECK_NOT_RUN
 from benchhand_core.checks.outputs import Measured, PlannedOutput
 from benchhand_core.drawing import SheetRefusedError, paint_sheet
@@ -90,6 +99,7 @@ __all__ = [
     "sheet_of",
     "sheet_role",
     "uncredited",
+    "uncredited_limit",
 ]
 
 CHECK = "drawing.sheet"
@@ -98,12 +108,11 @@ SHEET_KERNEL = KernelName.build123d
 SHEETS_OUT = "sheets"
 """The folder of the sheets' requests in the job directory, one new folder per part below it."""
 UNSUPPORTED = "drawing.unsupported"
+TEXTURE_OPEN = "drawing.texture_open"
+LIMIT_UNCONFIRMED = "drawing.limit_unconfirmed"
 REQUEST_INVALID = "build.request_invalid"
 OUTPUT_CHANGED = "build.output_changed"
 PATH_REFUSED = "build.path_refused"
-SIZE_OPERATIONS = frozenset({"diameter", "radius", "width", "thickness", "length", "plane_separation"})
-"""The dimension operations that state a size, the ones a fit's text would follow (design-v8.7 §10): the drawing
-provider's own set (``benchhand_kernel.drawing.intent.SIZE_OPERATIONS``)."""
 _OPERATION = "draw_sheet"
 _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
 _MESSAGE_MAX = 4000
@@ -164,6 +173,10 @@ class SheetRun:
     published: dict[str, tuple[str, int]] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     served: set[str] = field(default_factory=set)
+    limits: dict[str, list[fits.SideFit]] = field(default_factory=dict)
+    """The stated limits each planned sheet draws, by part number: one ``drawing.limit_source`` subject each."""
+    limit_results: dict[str, CheckResult] = field(default_factory=dict)
+    """The result of each ``drawing.limit_source`` subject, ``<PN>/<IF-nnn>``."""
 
     @property
     def ran(self) -> bool:
@@ -191,6 +204,7 @@ def plan_sheets(
     settings, materials = product
     defaults = settings.drawing if settings is not None else None
     dumped = None if defaults is None else defaults.model_dump(mode="json", by_alias=True, exclude_none=True)
+    record = replace(record, interfaces=interfaces.model.root if interfaces.model is not None else {})
     run = SheetRun()
     for pn, part in made_parts(record.parts):
         if part.drawing is None:
@@ -199,13 +213,16 @@ def plan_sheets(
         if why is not None or dumped is None:
             run.results[pn] = why or _no_defaults(pn)
             continue
+        stated = _fits(pn, part, record)
         run.planned[pn] = {
             "operation": _OPERATION,
             "pn": pn,
             "drawing": part.drawing.model_dump(mode="json", by_alias=True, exclude_none=True),
             "defaults": dumped,
             "title_block": _title(part, materials, version),
+            **({"fits": [each.request() for each in stated]} if stated else {}),
         }
+        run.limits[pn] = list(fits.drawn_limits(stated, fits.sized_features(part)))
     return run
 
 
@@ -235,7 +252,7 @@ def _unplanned(
     """Why ``pn``'s sheet can't be planned from its version's ``interfaces``, or None when it can."""
     if interfaces.model is None:
         return _interfaces_invalid(pn, part, record, interfaces)
-    return _unsupported(pn, part, record, interfaces.model.root)
+    return _unsupported(pn, part, record)
 
 
 def _interfaces_invalid(
@@ -271,7 +288,7 @@ def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str]
             occ = end.get("occ") if isinstance(end, Mapping) else None
             if not isinstance(occ, str):
                 return None
-            part = _part_of(occ, record)
+            part = part_of(record, occ)
             if part is None:
                 return None
             named.add(part)
@@ -279,26 +296,23 @@ def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str]
 
 
 def _sized(part: PartFile) -> bool:
-    dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
-    return any(_operation(each) in SIZE_OPERATIONS for each in dimensions)
+    return bool(fits.sized_features(part))
 
 
-def _unsupported(
-    pn: str, part: PartFile, record: Record, interfaces: Mapping[str, ProjectInterface]
-) -> CheckResult | None:
+def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
     """``drawing.unsupported`` when a size dimension of the part's table falls on a feature that a ``fit`` interface
-    names on this part with neither a designation nor limits for its end, else None."""
-    unstated = _unstated_fits(pn, record, interfaces)
+    names with nothing stated for this part's side, or on an end whose occurrence resolves to no part, else None."""
+    _, held = fits.part_fits(pn, record.interfaces, lambda occ: part_of(record, occ))
     dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
     for dimension in dimensions:
-        if _operation(dimension) not in SIZE_OPERATIONS:
+        if _operation(dimension) not in fits.SIZE_OPERATIONS:
             continue
         for feature in dimension.features:
-            if feature in unstated:
-                interface = unstated[feature]
+            if feature in held:
+                interface, why = held[feature]
                 message = (
                     f"{pn}: the sheet isn't drawn: the size dimension {dimension.id} falls on {feature}, which the "
-                    f"fit interface {interface} names, and that fit states neither an ISO 286 designation nor limits"
+                    f"fit interface {interface} names, and {why}"
                 )
                 report = {"interface": interface, "dimension": dimension.id, "feature": feature}
                 return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
@@ -310,42 +324,9 @@ def _operation(dimension: Any) -> str:
     return str(getattr(operation, "value", operation))
 
 
-def _unstated_fits(pn: str, record: Record, interfaces: Mapping[str, ProjectInterface]) -> dict[str, str]:
-    """Each feature of part ``pn`` that a ``fit`` interface names with no nonblank designation and no limits for
-    that end, with the first such interface's id, in id order. An end whose ``occ`` resolves to no part, as every
-    one does when the assembly is invalid, may name ``pn``, so its feature counts too (PR #1406 delta review, P0)."""
-    found: dict[str, str] = {}
-    for interface_id, interface in sorted(interfaces.items()):
-        if _kind(interface) != "fit":
-            continue
-        for side, end in (("a", interface.a), ("b", interface.b)):
-            if _part_of(end.occ, record) in (pn, None) and not _stated(interface, side):
-                found.setdefault(end.feature, interface_id)
-    return found
-
-
-def _kind(interface: ProjectInterface) -> str:
-    return str(getattr(interface.kind, "value", interface.kind))
-
-
-def _stated(interface: ProjectInterface, side: str) -> bool:
-    """Whether the fit states what the ``side`` end is drawn to: a designation with a character other than space,
-    or that end's limits."""
-    fit = interface.fit
-    if fit is None:
-        return False
-    if fit.designation is not None and fit.designation.strip():
-        return True
-    return fit.limits is not None and getattr(fit.limits, side) is not None
-
-
-def _part_of(occ: str, record: Record) -> str | None:
-    """The part an interface end names: its occurrence's part, or the part of that number."""
-    placed = (record.assembly.occurrence or {}) if record.assembly is not None else {}
-    occurrence = placed.get(occ)
-    if occurrence is not None:
-        return getattr(occurrence, "pn", None)
-    return occ if occ in record.parts else None
+def _fits(pn: str, part: PartFile, record: Record) -> list[fits.SideFit]:
+    stated, _ = fits.part_fits(pn, record.interfaces, lambda occ: part_of(record, occ))
+    return stated
 
 
 def draw_sheets(
@@ -366,6 +347,51 @@ def draw_sheets(
             run.results[pn] = _result(pn, CheckResultStatus.unknown, CHECK_NOT_RUN, message, {})
             continue
         _draw_one(sheets, run, job, (pn, source))
+    for pn in sorted(run.planned):
+        for fit in run.limits.get(pn, ()):
+            run.limit_results[fits.limit_subject(pn, fit.interface)] = _limit_result(run, pn, fit)
+
+
+def _limit_result(run: SheetRun, pn: str, fit: fits.SideFit) -> CheckResult:
+    """``pass`` for limits with a known source on a sheet this build painted, ``unknown`` with
+    ``drawing.limit_unconfirmed`` and the reason for one whose source isn't known, and ``unknown`` with
+    ``check.not_run`` when no sheet was painted to draw them."""
+    subject = fits.limit_subject(pn, fit.interface)
+    limits = fit.limits
+    assert limits is not None  # a drawn limit is a stated one
+    report = {
+        "interface": fit.interface,
+        "feature": fit.feature,
+        "size_mm": limits.size_mm,
+        "lower_mm": limits.lower_mm,
+        "upper_mm": limits.upper_mm,
+    }
+    if sheet_role(pn) not in run.published:
+        message = f"{subject}: {sheet_role(pn)} isn't painted, so its limits on {fit.feature} aren't drawn"
+        return _limit(subject, CheckResultStatus.unknown, CHECK_NOT_RUN, message, report)
+    known, source = fit.source
+    if known:
+        message = f"{subject}: the limits of {fit.feature} are drawn with their source: {source}"
+        return _limit(
+            subject, CheckResultStatus.pass_, None, message[:_MESSAGE_MAX], report | {"source": source}
+        )
+    message = f"{subject}: the limits of {fit.feature} are drawn as unconfirmed, as their source isn't known: {source}"
+    report |= {"reason": source}
+    return _limit(subject, CheckResultStatus.unknown, LIMIT_UNCONFIRMED, message[:_MESSAGE_MAX], report)
+
+
+def _limit(
+    subject: str, status: CheckResultStatus, code: str | None, message: str, report: Mapping[str, Any]
+) -> CheckResult:
+    return CheckResult(
+        milestone=CheckResultMilestone.build,
+        check=fits.LIMIT_CHECK,
+        subject=subject,
+        status=status,
+        reason=code,
+        message=message,
+        report=dict(report),
+    )
 
 
 def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPart]) -> None:
@@ -461,6 +487,16 @@ def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf:
         f"{pn}: {role} is painted on {page.get('size')} at {sheet.get('scale')}, with sheet.json attached"
     )
     report = {"role": role, "sha256": sha256, "size": page.get("size"), "scale": sheet.get("scale")}
+    scale = (run.planned[pn]["drawing"].get("sheet") or {}).get("scale") or run.planned[pn]["defaults"].get(
+        "default_sheet", {}
+    ).get("scale", "auto")
+    report["scale_chosen_by"] = "auto" if scale == "auto" else "table"
+    texture = run.planned[pn]["drawing"].get("surface_texture") or {}
+    if "open" in texture:
+        message = f'{message}; its surface texture is open, drawn as "Surface texture: not specified": {texture["open"]}'
+        report["texture_open"] = texture["open"]
+        run.results[pn] = _result(pn, CheckResultStatus.unknown, TEXTURE_OPEN, message[:_MESSAGE_MAX], report)
+        return
     run.results[pn] = _result(pn, CheckResultStatus.pass_, None, message, report)
 
 
@@ -500,17 +536,21 @@ def credited(run: SheetRun, measured: Sequence[Measured], kept: Collection[str])
     the build doesn't hold, or that was drawn from evidence it doesn't hold."""
     found = {each.output.role: each.found for each in measured}
     results: list[CheckResult] = []
+    lost: dict[str, str] = {}
     for pn, result in sorted(run.results.items()):
         role = sheet_role(pn)
         row = found.get(role)
         held = row is not None and (row.get("sha256"), row.get("size")) == run.published.get(role)
-        if result.status is CheckResultStatus.pass_ and not held:
-            why = f"{pn}: {role} isn't the file the build painted any more"
-            result = uncredited(pn, f"{why}, so its sheet isn't credited")
-        elif result.status is CheckResultStatus.pass_ and pn not in kept:
-            why = f"{pn}: its STEP or features document isn't the verified file the sheet was drawn from any more"
-            result = uncredited(pn, f"{why}, so its sheet isn't credited")
-        results.append(result)
+        if role in run.published and not held:
+            lost[pn] = f"{pn}: {role} isn't the file the build painted any more"
+        elif role in run.published and pn not in kept:
+            lost[pn] = (
+                f"{pn}: its STEP or features document isn't the verified file the sheet was drawn from any more"
+            )
+        results.append(uncredited(pn, f"{lost[pn]}, so its sheet isn't credited") if pn in lost else result)
+    for subject, result in sorted(run.limit_results.items()):
+        pn = subject.partition("/")[0]
+        results.append(uncredited_limit(subject, lost[pn]) if pn in lost else result)
     return results
 
 
@@ -519,6 +559,13 @@ def uncredited(pn: str, why: str) -> CheckResult:
     return _result(
         pn, CheckResultStatus.unknown, OUTPUT_CHANGED, why[:_MESSAGE_MAX], {"role": sheet_role(pn)}
     )
+
+
+def uncredited_limit(subject: str, why: str) -> CheckResult:
+    """The ``drawing.limit_source`` result on ``subject`` ``unknown`` with ``build.output_changed``: the sheet that
+    draws its limits isn't credited, for ``why``."""
+    message = f"{why}, so the limits it draws aren't credited"
+    return _limit(subject, CheckResultStatus.unknown, OUTPUT_CHANGED, message[:_MESSAGE_MAX], {})
 
 
 def sheet_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSheet:

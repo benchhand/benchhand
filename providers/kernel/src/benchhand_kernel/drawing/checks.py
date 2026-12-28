@@ -45,6 +45,7 @@ from benchhand_kernel.drawing.extension import (
     leaders,
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
+from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_line, distance_to_segment
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
@@ -555,6 +556,10 @@ def _note_findings(sheet: Sheet) -> list[Finding]:
     edges = [text.partition(". ")[2] for text in _texts(sheet, "edges", "note")]
     if model.edges is not None and edges != [model.edges.text]:
         message = f"edges: the sheet doesn't paint {model.edges.text!r}"
+        findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    texture = [text.partition(". ")[2] for text in _texts(sheet, "texture", "note")]
+    if model.texture_open is not None and texture != [TEXTURE_OPEN_NOTE]:
+        message = f"surface_texture: open: the sheet doesn't paint the general note {TEXTURE_OPEN_NOTE!r}"
         findings.append(Finding(CHARACTERISTIC_MISSING, message))
     return findings
 

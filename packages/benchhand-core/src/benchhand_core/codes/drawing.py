@@ -5,7 +5,8 @@
 """The finding codes of drawing: the part sheets of the kernel provider's draw_sheet (design-v8.7 §10 Part sheets, M4.11),
 and the core's painter of them (``benchhand_core.drawing``, M4.12a), whose ``sheet.*`` codes the core emits, and which
 holds a list to the kernel's overlap policy too, so it emits ``overlap.annotation``, ``overlap.line`` and ``overlap.view``. The build emits ``drawing.unsupported`` too,
-for a part whose sheet it plans none of before dispatch (M4.12).
+for a part whose sheet it plans none of before dispatch (M4.12), and ``drawing.texture_open`` and
+``drawing.limit_unconfirmed`` for a sheet it painted with an open texture or unconfirmed limits (M4.15).
 The section codes are M4.13's.
 
 The summaries were written from the messages at the emission sites, and no owner has reviewed them."""
@@ -19,10 +20,14 @@ CODES: Mapping[str, str] = {
     "detail.label": "a detail view on a part sheet has no label reading its letter and scale, one that reads another letter or scale than the view has or isn't painted beside its view, or shares its letter with another detail or a section view, or its record states no scale",
     "drawing.characteristic_missing": "a part sheet's painted list leaves out a [drawing] dimension or tolerance, drops its value or tolerance, or paints it on another feature, so the sheet is refused",
     "drawing.feature_unknown": "a [drawing] feature id names no feature of the part's features.json, or no face of the part's STEP holds its witness points, so the sheet is refused",
+    "drawing.fit_mismatch": "a fit interface states limits whose size isn't the size measured on the part's STEP, so the part sheet is refused rather than paint a fit the geometry doesn't have",
     "drawing.layout_unplaced": "the part sheet's automatic placer finds no placement for an annotation that passes the overlap lint, so the sheet is refused",
+    "drawing.limit_unconfirmed": "a part sheet draws a fit's stated limits whose source isn't known, beside the word unconfirmed, so their drawing.limit_source result is unknown until a release waives it",
+    "drawing.no_stated_limit": "no part sheet of the version draws a fit's stated limits, so the check registry declares drawing.limit_source, which a flow.toml list names, not applicable to the project: there is no limit whose source to check, and it needs no waiver",
     "drawing.over_budget": "a part sheet's request or drawing passes one of the sheet's bounds: views, annotations, sampled edge points, cut faces, painted items, view SVG bytes, the reply's bytes or scale, so the sheet is refused",
     "drawing.section_undefined": "a section view's cutting plane isn't fixed by its through references and normal_axis: they lie in no one plane, name no axis, or leave it free, a normal_axis names other than one reference, or no view of the sheet shows the plane edge-on, so the sheet is refused",
     "drawing.sheet_too_small": "none of the part sheet's sheet sizes holds its views and annotations, so the sheet is refused",
+    "drawing.texture_open": "a part sheet is painted with the general note \"Surface texture: not specified\", as its [drawing] table's surface texture is open, so its drawing.sheet result is unknown, naming the record's reason, until a release waives it",
     "drawing.tolerance_invalid": "a [drawing] tolerance frame is invalid GD&T: a datum on a form tolerance, none on another, a datum label that datum_features doesn't declare, or a tolerance on a basic dimension",
     "drawing.unsupported": "a [drawing] table asks for a view, field or feature the part-sheet layer doesn't draw, or names two views by one id, so the sheet is refused; or the build plans no sheet, because a size dimension falls on a feature a fit interface names with neither a designation nor limits, or benchhand.toml has no [drawing] table",
     "extension.angle": "an extension line on a part sheet isn't square to its dimension line",
@@ -66,7 +71,9 @@ UNEMITTED: frozenset[str] = frozenset(
         "detail.label",
         "drawing.characteristic_missing",
         "drawing.feature_unknown",
+        "drawing.fit_mismatch",
         "drawing.layout_unplaced",
+        "drawing.no_stated_limit",
         "drawing.over_budget",
         "drawing.section_undefined",
         "drawing.sheet_too_small",

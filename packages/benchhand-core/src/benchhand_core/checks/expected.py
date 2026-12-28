@@ -21,7 +21,8 @@ and, when no made part declares a load case, each one a list names on :data:`PRO
 build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
 joints still expects each one. ``drawing.sheet`` is expanded per made part with a ``[drawing]`` table, on its part
-number (design-v8.7 §10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
+number (design-v8.7 §10), and ``drawing.limit_source`` per stated limit such a sheet draws, on ``<PN>/<IF-nnn>``
+(C-10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
 on ``<case>/<joint>`` (design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it
 stands on :data:`PROJECT`; so does a listed ``joint_sweep`` or ``mount`` of a record with no joint, or no mount. With
@@ -46,13 +47,17 @@ from typing import Literal
 from benchhand_contracts.models.process.check_result_schema import CheckResultMilestone
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint, ProjectJointType
 from benchhand_contracts.models.project.flow_schema import FlowFile
+from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
+
+from benchhand_core.checks import fits
 
 __all__ = [
     "CORE",
     "DEFERRED",
     "FEA_NO_LOAD_CASE",
     "JOINT_FIXED",
+    "NO_STATED_LIMIT",
     "OUTPUTS_PRESENT",
     "PROJECT",
     "SWEEP_SIDES",
@@ -68,6 +73,7 @@ __all__ = [
     "hold_subject",
     "load_case_subject",
     "names",
+    "part_of",
     "sweep_subject",
     "made_parts",
 ]
@@ -81,6 +87,9 @@ JOINT_FIXED = "joint.fixed"
 # names them and no made part declares a ``[[load_case]]``: FEA is per load case, so there is nothing to analyse
 # (design-v8.7 §2 Expected set, §6 Static analysis).
 FEA_NO_LOAD_CASE = "fea.no_load_case"
+# The reason the registry declares ``drawing.limit_source`` inapplicable to the project when a list names it and no
+# sheet draws a fit's stated limits: there is no limit whose source to check (design-v8.7 §10, C-10).
+NO_STATED_LIMIT = "drawing.no_stated_limit"
 # The two sides of a swept joint's ``nominal``, in the order the kernel gives them.
 SWEEP_SIDES = ("low", "high")
 
@@ -89,11 +98,22 @@ Parts = Mapping[str, PartFile]
 
 @dataclass(frozen=True)
 class Record:
-    """The loaded record a build plans from: its ``parts`` by part number and its merged ``assembly``, None when the
-    project has no assembly file."""
+    """The loaded record a build plans from: its ``parts`` by part number, its merged ``assembly``, None when the
+    project has no assembly file, and its ``interfaces`` by id, none when its ``interfaces.toml`` is absent or
+    breaks its contract."""
 
     parts: Parts
     assembly: AssemblyFile | None
+    interfaces: Mapping[str, ProjectInterface] = field(default_factory=dict)
+
+
+def part_of(record: Record, occ: str) -> str | None:
+    """The part an interface end names: its occurrence's part, or the part of that number, else None."""
+    placed = (record.assembly.occurrence or {}) if record.assembly is not None else {}
+    occurrence = placed.get(occ)
+    if occurrence is not None:
+        return getattr(occurrence, "pn", None)
+    return occ if occ in record.parts else None
 
 
 # What a process plugin expects of one made part, by its part number, before dispatch: its check ids (design-v8.7
@@ -208,6 +228,27 @@ def _placed_solids(record: Record) -> bool:
     return len(placed) >= 2
 
 
+def _limit_subjects(record: Record) -> list[str]:
+    """``drawing.limit_source`` subjects: ``<PN>/<IF-nnn>`` for each stated limit a sheet of a made part draws
+    (design-v8.7 §10, C-10), in part-number and interface order."""
+    found = []
+    for pn, part in made_parts(record.parts):
+        if part.drawing is None:
+            continue
+        stated, _ = fits.part_fits(pn, record.interfaces, lambda occ: part_of(record, occ))
+        found += [
+            fits.limit_subject(pn, each.interface)
+            for each in fits.drawn_limits(stated, fits.sized_features(part))
+        ]
+    return found
+
+
+def _limit_inapplicable(record: Record, subject: str) -> str | None:
+    """The pair a list adds on PROJECT stands only when no sheet draws a stated limit, so there is no source to
+    check. A limit's ``<PN>/<IF-nnn>`` holds a slash, so it is never PROJECT."""
+    return NO_STATED_LIMIT if subject == PROJECT else None
+
+
 def _sheet_subjects(record: Record) -> list[str]:
     """``drawing.sheet`` subjects: each made part whose ``part.toml`` has a ``[drawing]`` table, in part-number order
     (design-v8.7 §10 Part sheets, M4.12)."""
@@ -303,7 +344,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount", subjects=_mount_subjects),
     Deferred("drawing.sheet", subjects=_sheet_subjects),
-    Deferred("drawing.limit_source"),
+    Deferred(fits.LIMIT_CHECK, subjects=_limit_subjects, inapplicable=_limit_inapplicable),
     Deferred("fea.strength", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("fea.stiffness", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("motion.hold", subjects=_hold_subjects),

@@ -191,6 +191,7 @@ from benchhand_core.checks import mount as mounting
 from benchhand_core.checks import sweep as sweeping
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
+from benchhand_core.checks.fits import LIMIT_CHECK
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
@@ -310,6 +311,7 @@ from benchhand_core.kernel.sheet_stage import (
     plan_sheets,
     sheet_role,
     uncredited,
+    uncredited_limit,
 )
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
@@ -2044,7 +2046,7 @@ def _finish(
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
     if built.sheets.ran:
-        expected = expected.built(SHEET_CHECK)
+        expected = expected.built(SHEET_CHECK).built(LIMIT_CHECK)
     _documents(call, built, expected, swept)
     _lock(built)
     extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
@@ -2199,11 +2201,16 @@ def _late_sheets(built: _Rows, results: tuple[CheckResult, ...]) -> tuple[CheckR
         return results
     evidence = _sheet_evidence(built)
     found: list[CheckResult] = []
+    drawn = {pn for pn in built.sheets.planned if sheet_role(pn) in built.sheets.published}
     for each in results:
-        lost = sorted(evidence.get(each.subject, set()) & changed) if each.check == SHEET_CHECK else []
-        if lost and each.status is CheckResultStatus.pass_:
-            why = f"{each.subject}: {lost[0]} was removed or replaced after the build measured it"
+        pn = each.subject.partition("/")[0] if each.check == LIMIT_CHECK else each.subject
+        sheet = each.check in (SHEET_CHECK, LIMIT_CHECK) and pn in drawn
+        lost = sorted(evidence.get(pn, set()) & changed) if sheet else []
+        why = f"{pn}: {lost[0]} was removed or replaced after the build measured it" if lost else ""
+        if lost and each.check == SHEET_CHECK:
             each = uncredited(each.subject, f"{why}, so its sheet isn't credited")
+        elif lost:
+            each = uncredited_limit(each.subject, why)
         found.append(each)
     return tuple(found)
 
@@ -2374,7 +2381,14 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
         return
     fea = _made_fea(built)
     checks = match(
-        expected, [*swept, *_credited_process(built), *fea, *built.sheets.results.values()]
+        expected,
+        [
+            *swept,
+            *_credited_process(built),
+            *fea,
+            *built.sheets.results.values(),
+            *built.sheets.limit_results.values(),
+        ],
     ).results
     source = _report_source(built)
     inputs = DocumentInputs(
@@ -2671,7 +2685,7 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
 def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
     interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
-    return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
+    return Record(parts, loaded.assembly.model, interfaces), loaded.flow.model, interfaces
 
 
 def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] | Finding:
