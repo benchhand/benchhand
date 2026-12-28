@@ -175,7 +175,8 @@ def _ours(repo: pygit2.Repository, ref: str, build: pygit2.Oid, message: bytes) 
 @dataclass(frozen=True)
 class _Scratch:
     """The signing git's repository: bare, with no refs but the tag it writes, and objects that fall back to the
-    store's, so the build commit resolves."""
+    store's, so the build commit resolves. Its work tree is the store's, so a relative signing key path resolves as it
+    does for the owner's own git."""
 
     git_dir: Path
     workdir: Path
@@ -185,7 +186,7 @@ def _scratch(store: Store, folder: Path) -> _Scratch:
     git_dir = folder / "signer.git"
     pygit2.init_repository(str(git_dir), bare=True)
     (git_dir / "objects" / "info" / "alternates").write_text(f"{store.common_dir / 'objects'}\n")
-    return _Scratch(git_dir, folder)
+    return _Scratch(git_dir, store.workdir)
 
 
 def _prepared(

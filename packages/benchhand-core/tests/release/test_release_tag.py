@@ -232,13 +232,14 @@ def _stub_git(folder: Path) -> Path:
     return folder
 
 
-def _ssh_signing(project: World, tmp_path: Path) -> Path:
-    """An SSH signing key in the repository's own configuration, and the allowed-signers file that verifies it."""
+def _ssh_signing(project: World, tmp_path: Path, *, relative: bool = False) -> Path:
+    """An SSH signing key in the repository's own configuration, and the allowed-signers file that verifies it; with
+    ``relative`` the configured key path is relative to the work tree."""
     key = tmp_path / "signing key"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "owner", "-f", str(key)], check=True)
     for name, value in (
         ("gpg.format", "ssh"),
-        ("user.signingkey", str(key)),
+        ("user.signingkey", os.path.relpath(key, project.root) if relative else str(key)),
         ("user.name", "The owner"),
         ("user.email", "owner@example.com"),
     ):
@@ -285,6 +286,27 @@ def test_a_signing_git_that_times_out_leaves_the_pending_release_for_a_rerun(
     assert verified.returncode == 0, verified.stderr
     assert hashlib.sha256((project.folder / found.zip).read_bytes()).hexdigest() == found.zip_sha256
     assert repo_of(project).references.get(stored.ref) is None
+
+
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen for a signing key")
+def test_a_signing_key_path_relative_to_the_work_tree_signs_the_release_tag(
+    lamp: tuple[World, str], tmp_path: Path
+) -> None:
+    """PR #1426 delta review, P2: the signing git runs against a scratch git dir, but in the project's work tree, so a
+    ``user.signingkey`` that is relative to the checkout resolves as it does for the owner's own ``git tag -s``."""
+    project, version = lamp
+    approved(project, version)
+    signers = _ssh_signing(project, tmp_path, relative=True)
+
+    found = composed(project, version)
+
+    assert found.signed and found.findings == ()
+    verified = subprocess.run(
+        ["git", "-C", str(project.root), "-c", f"gpg.ssh.allowedSignersFile={signers}", "verify-tag",
+         found.release_tag.removeprefix("refs/tags/")],
+        capture_output=True, check=False,
+    )  # fmt: skip
+    assert verified.returncode == 0, verified.stderr
 
 
 def test_with_no_git_on_the_path_the_release_tag_is_unsigned_with_its_warning(

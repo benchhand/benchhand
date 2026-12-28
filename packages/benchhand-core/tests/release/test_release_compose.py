@@ -361,29 +361,28 @@ def test_an_executable_source_file_save_captured_is_composed_with_the_zip_s_mode
     assert held == (project.folder / script).read_bytes()
 
 
-def test_a_rerun_removes_the_temporary_zip_files_a_killed_compose_left_and_nothing_else(
+def test_a_file_named_like_a_temporary_zip_that_compose_did_not_make_survives_a_compose(
     lamp: tuple[World, str],
 ) -> None:
-    """PR #1426 review r1, P2: a kill while the zip is written leaves ``exports/.release-<hex>.zip.tmp``. The next
-    compose, under the project lock, removes each such regular file, and leaves a user's file and a link of that
-    name as they are."""
+    """PR #1426 delta review, P0: compose removes only the temporary file its own run made. A file or link in
+    ``exports/`` named ``.release-<hex>.zip.tmp`` that it didn't make, which may be the user's, keeps its bytes."""
     project, version = lamp
     approved(project, version)
     folder = project.folder / "exports"
     folder.mkdir()
-    abandoned = folder / ".release-0123456789abcdef.zip.tmp"
-    abandoned.write_bytes(b"half a zip")
-    users = folder / ".release-notes.zip.tmp"
+    users = folder / ".release-0123456789abcdef.zip.tmp"
     users.write_bytes(b"the user's own file\n")
+    other = folder / ".release-notes.zip.tmp"
+    other.write_bytes(b"more of the user's own\n")
     link = folder / ".release-fedcba9876543210.zip.tmp"
-    link.symlink_to(users)
+    link.symlink_to(other)
 
     found = composed(project, version)
 
-    assert not abandoned.exists()
-    assert users.read_bytes() == b"the user's own file\n" and link.is_symlink()
+    assert users.read_bytes() == b"the user's own file\n"
+    assert other.read_bytes() == b"more of the user's own\n" and link.is_symlink()
     assert sorted(path.name for path in folder.iterdir()) == sorted(
-        [Path(found.zip).name, users.name, link.name]
+        [Path(found.zip).name, users.name, other.name, link.name]
     )
 
 

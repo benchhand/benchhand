@@ -21,7 +21,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
-import re
 import secrets
 import stat
 import sys
@@ -47,7 +46,6 @@ _LEVEL_ATTRIBUTE = "compress_level" if sys.version_info >= (3, 13) else "_compre
 _CHUNK = 1 << 20
 _NEW = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-_TEMPORARY = re.compile(r"\.release-[0-9a-f]{16}\.zip\.tmp")
 
 Entry = tuple[str, Callable[[], bytes]]
 """A zip entry: its path, and the call that loads its bytes, which raises to stop the zip."""
@@ -123,17 +121,6 @@ def _existing_sha256(folder: int, name: str, size: int) -> str | None:
         os.close(fd)
 
 
-def _remove_abandoned(folder: int) -> None:
-    """Remove each regular temporary file a killed compose left in ``folder``; the project lock keeps any other
-    compose of the project from writing one now."""
-    for name in os.listdir(folder):
-        if not _TEMPORARY.fullmatch(name):
-            continue
-        with contextlib.suppress(FileNotFoundError):
-            if stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
-                os.unlink(name, dir_fd=folder)
-
-
 def _temporary(folder: int, entries: Iterable[Entry]) -> tuple[str, str, int]:
     """A synced temporary file in ``folder`` holding the zip of ``entries``: its name, sha256 and size."""
     name = f".release-{secrets.token_hex(8)}.zip.tmp"
@@ -162,7 +149,6 @@ def publish_zip(project: Path, stem: str, entries: Iterable[Entry]) -> Published
     if folder is None:  # create=True makes it
         raise FileNotFoundError(f"{EXPORTS}/ can't be made")
     try:
-        _remove_abandoned(folder)
         temporary, sha256, size = _temporary(folder, entries)
         name = f"{stem}-{sha256[:8]}.zip"
         try:
