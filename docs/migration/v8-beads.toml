@@ -445,3 +445,8 @@ ledger = "bhn-jathi"
 id = "bhn-ni4ib.27"
 title = "M3.R: reconcile and gate, the M3 gate's release candidate rc.9 and its owner scenario"
 ledger = "bhn-ni4ib.27"
+
+[[bead]]
+id = "bhn-bn3w.9.18"
+title = "M6.6a: print-bed layouts in the release, print/plates/<machine>-<n>.3mf and .step, each read back"
+ledger = "bhn-bn3w.9.18"

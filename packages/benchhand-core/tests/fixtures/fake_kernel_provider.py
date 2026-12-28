@@ -11,7 +11,9 @@ and a model with its build item) whose model metadata, says ``<format> of <pn>``
 ``api.kernel_support.mesh_bytes`` builds the same files apart from it, so a test compares the published bytes. A
 ``mass_props`` of a tool works until the host cancels it. A build job's process plugins (M3.7e) get a whole answer:
 an ``inspect``, ``wall_thickness`` or ``mass_props`` whose ``outDir`` is in the job's ``process/`` folder measures each
-part it names at ``MEASURED_BOX``, with a sampled wall of ``WALL_MM`` and a mass from the part's density. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
+part it names at ``MEASURED_BOX``, with a sampled wall of ``WALL_MM`` and a mass from the part's density, and so does an ``inspect`` in
+its ``plates/`` folder (M6.6a); an export's ``plates`` each get two files, ``<format> of <name>``, and a readback
+that passes. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
 ``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). Each build record holds the part's ``parameters`` as they
@@ -200,7 +202,9 @@ def _part_values(asked: dict[str, Any]) -> list[dict[str, Any]]:
 def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
     operation = params.input["operation"]
-    if operation in {"inspect", "wall_thickness", "mass_props"} and "process" in Path(ctx.out_dir).parts:
+    folders = Path(ctx.out_dir).parts
+    measured = "process" in folders or (operation == "inspect" and "plates" in folders)
+    if operation in {"inspect", "wall_thickness", "mass_props"} and measured:
         output = {"operation": operation, "kernel": KERNEL, "values": {"parts": _part_values(params.input)}}
         return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
     if operation == "mass_props":  # works until it is cancelled: the host's call budget ends it
@@ -247,8 +251,26 @@ def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
             }
         )
         checks.append({"pn": output["pn"], "format": output["format"], "closed": True, "outward": True})
-    result = {"kernel": KERNEL, "files": files, "checks": checks}
+    result: dict[str, Any] = {"kernel": KERNEL, "files": files, "checks": checks}
+    if params.input.get("plates"):
+        result["plates"] = [_plate(plate, ctx, artifacts) for plate in params.input["plates"]]
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=result)
+
+
+def _plate(plate: dict[str, Any], ctx: Context, artifacts: list[Any]) -> dict[str, Any]:
+    """A plate's two files, whose text is ``<format> of <name>``, written and listed, and a readback that passes."""
+    files = []
+    for output in plate["outputs"]:
+        data = f"{output['format']} of {plate['name']}".encode()
+        name = Path(output["path"]).relative_to(ctx.out_dir).as_posix()
+        artifacts.append(
+            ctx.write_artifact(name, data, f"model/{output['format']}", f"plate-{output['format']}")
+        )
+        digest = hashlib.sha256(data).hexdigest()
+        files.append(
+            {"format": output["format"], "path": output["path"], "sha256": digest, "bytes": len(data)}
+        )
+    return {"name": plate["name"], "files": files, "readback": {"status": "pass", "failures": []}}
 
 
 def topopt_features(pn: str) -> bytes:
