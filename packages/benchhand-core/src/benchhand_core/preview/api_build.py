@@ -86,7 +86,7 @@ def output(saved: Saved, build: AttachedBuild, role: str) -> bytes:
     ``serve.read_failed`` when the bytes aren't the receipt row's."""
     if role not in build.outputs:
         message = f"the kept build of version {saved.version} lists no {role}"
-        raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, message, saved.version)
+        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, saved.version)
     data = attached_output(saved.store, saved.project_id, build, role, RECORD_MAX_BYTES)
     if isinstance(data, Finding):
         raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, [data])
@@ -105,7 +105,7 @@ def bom(saved: Saved) -> Reply:
     rows = _bom_rows(saved, output(saved, build, JSON_PATH))
     if bom_csv(rows) != output(saved, build, BOM_PATH):
         message = f"the report/bom.csv of version {saved.version} isn't the BOM of its report/report.json"
-        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
     dumped = [row.model_dump(**_DUMP) for row in rows]
     body = {"version": saved.version, "build_commit": str(build.commit), "rows": dumped}
     return json_reply(ServeBom.model_validate(body))
@@ -117,7 +117,7 @@ def _bom_rows(saved: Saved, data: bytes) -> list[ReportBomRow]:
     document = json.loads(data)
     if not isinstance(document, dict) or "bom" not in document:
         message = f"the report/report.json of version {saved.version} holds no bom"
-        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
     return _BOM_ROWS.validate_python(document["bom"])
 
 

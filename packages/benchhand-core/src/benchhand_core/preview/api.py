@@ -109,7 +109,7 @@ def _route(kept: KeptBuilds, path: str, query: str) -> Reply:
     handler, version, rest = _resolve(segments)
     asked = _asked_version(query)
     if version is not None and asked is not None:
-        raise ApiError.of(
+        raise ApiError.api_refusal(
             HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the version is in the path, so no ?version= is taken"
         )
     return handler(Call(kept, version if version is not None else asked, rest))
@@ -117,11 +117,11 @@ def _route(kept: KeptBuilds, path: str, query: str) -> Reply:
 
 def _segments(path: str) -> list[str]:
     if not path.startswith(API_PREFIX):
-        raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, "no such route")
+        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, "no such route")
     try:
         return [unquote(each, errors="strict") for each in path.removeprefix(API_PREFIX).split("/")]
     except UnicodeDecodeError:
-        raise ApiError.of(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the path isn't UTF-8 once decoded") from None
+        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the path isn't UTF-8 once decoded") from None
 
 
 def _asked_version(query: str) -> str | None:
@@ -129,12 +129,12 @@ def _asked_version(query: str) -> str | None:
     try:
         arguments = parse_qs(query, keep_blank_values=True, strict_parsing=bool(query), errors="strict")
     except UnicodeDecodeError:
-        raise ApiError.of(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't UTF-8 once decoded") from None
+        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't UTF-8 once decoded") from None
     except ValueError:
-        raise ApiError.of(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't name=value pairs") from None
+        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the query isn't name=value pairs") from None
     if set(arguments) - {"version"} or len(arguments.get("version", ())) > 1:
         message = "the read API takes one argument, version, once"
-        raise ApiError.of(HTTPStatus.BAD_REQUEST, BAD_REQUEST, message)
+        raise ApiError.api_refusal(HTTPStatus.BAD_REQUEST, BAD_REQUEST, message)
     return arguments["version"][0] if "version" in arguments else None
 
 
@@ -151,7 +151,7 @@ def _resolve(segments: list[str]) -> tuple[Handler, str | None, tuple[str, ...]]
         return _BY_VERSION[head], tail[0], ()
     if head == "files" and len(tail) > 1 and tail[0]:
         return _file, tail[0], tail[1:]
-    raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, "no such route")
+    raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, "no such route")
 
 
 def _saved(route: Callable[[Saved], Reply]) -> Handler:

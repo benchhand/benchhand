@@ -83,7 +83,7 @@ def _walk(repo: pygit2.Repository, root: pygit2.Tree, version: str) -> list[tupl
 
 
 def _too_large(message: str) -> ApiError:
-    return ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message)
+    return ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message)
 
 
 def _visit(
@@ -118,11 +118,11 @@ def file_bytes(saved: Saved, segments: tuple[str, ...]) -> Reply:
     size = object_header(saved.store.repo, entry.id)[1]
     if size > FILE_MAX_BYTES:
         message = f"{path} holds {size} bytes, over the {FILE_MAX_BYTES} the file route gives"
-        raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path)
+        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path)
     kind = mimetypes.guess_type(path, strict=True)[0] or _OCTETS
     return Reply(HTTPStatus.OK, entry.data, kind)
 
 
 def _absent(saved: Saved, path: str) -> ApiError:
     message = f"version {saved.version} holds no served file {path!r}"
-    return ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path[:200] or None)
+    return ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path[:200] or None)

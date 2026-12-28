@@ -67,10 +67,10 @@ def open_saved(kept: KeptBuilds, name: str | None) -> Saved:
         raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, [store])
     tags = kept.tags(store)
     if not tags:
-        raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, "the project has no saved version")
+        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, "the project has no saved version")
     tag = tags[0] if name is None else next((each for each in tags if each.version == name), None)
     if tag is None or tag.commit is None:
-        raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_FOUND, f"the project saved no version {name}", name)
+        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, f"the project saved no version {name}", name)
     return _read(kept, store, tag, tag.commit)
 
 
@@ -78,7 +78,7 @@ def _read(kept: KeptBuilds, store: Store, tag: VersionTag, commit: pygit2.Oid) -
     manifest = read_manifest(store.repo, commit, tag.folder)
     if manifest is None:
         message = f"the manifest of version {tag.version} can't be read"
-        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version)
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version)
     try:
         tree = store.repo[commit].peel(pygit2.Tree)
         prefix = tree_prefix(tag.folder).rstrip("/")
@@ -86,7 +86,7 @@ def _read(kept: KeptBuilds, store: Store, tag: VersionTag, commit: pygit2.Oid) -
             tree = store.repo[tree[prefix].id].peel(pygit2.Tree)
     except (KeyError, ValueError, pygit2.GitError):
         message = f"the tree of version {tag.version} holds no project folder"
-        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version) from None
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version) from None
     return Saved(store, kept.opened.project_id, tag, commit, manifest, tree)
 
 
@@ -100,7 +100,7 @@ def attached(saved: Saved) -> AttachedBuild:
     found = find_attached(saved)
     if isinstance(found, Finding):
         message = f"version {saved.version} has no kept build: {found.message}"
-        raise ApiError.of(HTTPStatus.NOT_FOUND, NOT_BUILT, message, saved.version)
+        raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_BUILT, message, saved.version)
     return found
 
 
@@ -110,7 +110,7 @@ def build_file(saved: Saved, build: AttachedBuild, name: str) -> bytes:
     data = read_blob(tree, name, cap=RECORD_MAX_BYTES)
     if isinstance(data, Refused):
         message = f"the build of version {saved.version} has no readable {name}: {data.finding.message}"
-        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
     return data
 
 
@@ -125,5 +125,5 @@ def build_checks(saved: Saved, build: AttachedBuild) -> BuildChecks:
     checks = BuildChecks.model_validate(document)
     if checks.version_commit != str(saved.commit):
         message = f"the checks of the build of version {saved.version} name another version commit"
-        raise ApiError.of(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
     return checks

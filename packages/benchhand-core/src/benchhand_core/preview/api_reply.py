@@ -63,7 +63,7 @@ class ApiError(Exception):
         self.findings = list(findings)
 
     @classmethod
-    def of(cls, status: HTTPStatus, code: str, message: str, subject: str | None = None) -> ApiError:
+    def api_refusal(cls, status: HTTPStatus, code: str, message: str, subject: str | None = None) -> ApiError:
         """The refusal with one finding, ``code``, saying ``message``."""
         return cls(status, [error(code, ".", message, subject=subject)])
 
