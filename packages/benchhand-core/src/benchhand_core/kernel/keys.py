@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -85,6 +85,19 @@ class InputCheck(Protocol):
 
     def check_inputs(self) -> ProviderFailure | None:
         """None while every input discovery read holds the same bytes, else the refusal."""
+        ...
+
+
+@runtime_checkable
+class LockCheck(Protocol):
+    """The host's lock check, as ``ProviderHost.check_locks`` serves it: the refusal of the first lock of the
+    providers named that no longer holds the bytes its manifest's sha256 names, else None. An accessor that serves
+    it is asked before a part is looked up in the part cache, for each provider the part's key names, so a part
+    stored under a key resolved from a lock since changed or removed is neither reused nor stored again under it
+    (bead bhn-qmn20)."""
+
+    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+        """None while the lock of each of ``names`` holds the bytes it named, else the refusal."""
         ...
 
 
@@ -191,6 +204,19 @@ def reuse_unkeyed(runtime: Runtime) -> Finding | None:
         subject=runtime.provider,
         message=f"{runtime.provider}: the host has no environment key that covers its code, so nothing it built "
         "is reused and each of its parts is built again",
+    )
+
+
+def lock_unkeyed(provider: str, failure: ProviderFailure) -> Finding:
+    """The finding a build reports once for ``provider`` when its lock no longer holds the bytes the key of its
+    stored results was resolved from (``LockCheck``): no part keyed by it is reused or stored under that key, and
+    each is built again."""
+    return Finding(
+        code=REUSE_UNKEYED,
+        severity=Severity.info,
+        subject=provider,
+        message=f"{provider}: {failure.message}, so nothing stored under its environment key is reused or stored, "
+        "and each of its parts is built again",
     )
 
 

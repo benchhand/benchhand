@@ -120,6 +120,7 @@ from benchhand.cli.read_commands import RETIRED_ON_V8, V8_READ_ONLY_COMMANDS
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.server.caller import CallingClient, new_session_id
 from benchhand.server.jobs_port import BUILD_TOOL, ChainBuilds, ServerRuntime, SessionHosts, SessionJobs
+from benchhand.server.warm import warm_host
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
 if TYPE_CHECKING:
@@ -465,6 +466,16 @@ class Edge:
             return self.provider_roots()
         host = self.runtime.hosts(root)
         return () if host is None else host.input_roots.provider
+
+    def start_bound_host(self) -> None:
+        """Make the provider host of the project the session is bound to now, for a server whose session was bound
+        after start, so its warm-up starts when the project binds and not at the next call that asks for the host
+        (bead bhn-qmn20). A start host, a session still unbound and a command have nothing to make. A host that
+        can't be made is logged, and the next call that asks for it makes it again."""
+        binding = self.session.binding()
+        if self.providers is not None or self.runtime is None or binding is None:
+            return
+        self.runtime.hosts.make_at_bind(binding.root)
 
     def provider_authority(
         self, tool: str | None = None, surface: Surface = Surface.cli, arguments: bytes | None = None
@@ -865,10 +876,32 @@ def build_edge(
         bound_limits=bound_limits,
         **_server_fields(server, given, host),
     )
-    if server and runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
-        runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
-        runtime.builds.roots_of = edge.provider_roots_of  # each build has its own project's provider roots
+    if server and runtime is not None:
+        _wire_server_runtime(edge, runtime)
     return edge
+
+
+def _wire_server_runtime(edge: Edge, runtime: ServerRuntime) -> None:
+    """Give a server's runtime what it needs of the edge, which exists only now: the chain and the provider roots of
+    the builds an open queues, and the warm-up of each project host it makes (bead bhn-qmn20)."""
+    if BUILD_TOOL in edge.registry.view(Surface.mcp):
+        runtime.builds.chain = edge.chain  # with model.build off, an open dispatches nothing
+        runtime.builds.roots_of = edge.provider_roots_of  # each build has its own project's provider roots
+    runtime.hosts.warm = _bound_warm(edge)
+
+
+def _bound_warm(edge: Edge) -> Callable[[ProviderHost, Path], None]:
+    """What starts the warm-up of the host of a project bound after start: ``warm_host`` over the files that host
+    builds from, opened as a call on the bound project (bead bhn-qmn20). The host was made from the project's own
+    binding snapshot, so the warm-up runs on its limits."""
+
+    def warm(host: ProviderHost, root: Path) -> None:
+        context = replace(
+            edge.context(Surface.mcp), project_root=root, provider_roots=host.input_roots.provider
+        )
+        warm_host(host, ToolReport(context))
+
+    return warm
 
 
 def _settle_bindings(
@@ -916,7 +949,12 @@ def _runtime(
         bound = limits.bound(root)
         return _provider_host(bound.loaded, replace(roots, project=root), host, bound.limits, limits.cli)
 
-    return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
+    def bound_root() -> Path | None:
+        binding = session.binding()
+        return None if binding is None else binding.root
+
+    hosts = SessionHosts(make_host, bound_root)
+    return ServerRuntime(SessionJobs(session, open_service), hosts, ChainBuilds())
 
 
 def _runtime_inputs(

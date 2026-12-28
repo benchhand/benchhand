@@ -312,6 +312,9 @@ def _builds_a_box(candidate: Candidate, project: Path, env: dict[str, str], cach
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+ENVIRONMENT_MARKER = "benchhand-environment.json"
+"""The marker a finished environment holds (``providers/environments/store.py``, ``MARKER_FILE``): a build or
+warm-up the server's exit cut short leaves a ``<key>.partial-<random>`` folder without it."""
 
 
 def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -403,23 +406,32 @@ def test_an_installed_candidate_sweeps_every_joint_of_lamp_fdm_on_the_real_kerne
         assert swept[side]["report"]["left_out"] == []
         assert swept[side]["report"]["samples"] >= 46, "fewer poses than one per degree of the 45 deg travel"
     # The parts are CadQuery models, built by kernel-cadquery; the sweep ran where python-fcl is, in build123d's own.
+    # The server also warms every runnable provider's environment once the project binds (spec 014 FR-003), so the
+    # cache holds those as well: only the finished environments that hold a kernel are the build's, one per kernel,
+    # shared with the warm-up.
     records = sorted((job / "kernel" / "cadquery" / "parts").glob("*/build.json"))
     assert [path.parent.name for path in records] == LAMP_PARTS
     assert {json.loads(path.read_bytes())["kernel"]["name"] for path in records} == {"cadquery"}
     assert [path.name for path in (job / "kernel").iterdir()] == ["cadquery"]
     environments = {
-        env.name: {path.name for path in env.glob("lib/python*/site-packages/*.dist-info")}
-        for env in (_cache(tmp_path) / "envs").iterdir()
-        if env.is_dir()
+        marker.parent.name: {
+            path.name for path in marker.parent.glob("lib/python*/site-packages/*.dist-info")
+        }
+        for marker in (_cache(tmp_path) / "envs").glob(f"*/{ENVIRONMENT_MARKER}")
     }
-    assert sorted(
-        (
-            "cadquery-2.8.0.dist-info" in names,
-            "build123d-0.14.0.dist-info" in names,
-            "python_fcl-0.7.0.11.dist-info" in names,
+    kernels = [
+        flags
+        for flags in (
+            (
+                "cadquery-2.8.0.dist-info" in names,
+                "build123d-0.14.0.dist-info" in names,
+                "python_fcl-0.7.0.11.dist-info" in names,
+            )
+            for names in environments.values()
         )
-        for names in environments.values()
-    ) == [(False, True, True), (True, False, False)], environments
+        if any(flags)
+    ]
+    assert sorted(kernels) == [(False, True, True), (True, False, False)], environments
 
 
 def _cache(tmp_path: Path) -> Path:

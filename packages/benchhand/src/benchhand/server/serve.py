@@ -28,16 +28,15 @@ then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
 - **Warm-up.** At start, a server whose project is bound (``--project``) starts spec 010's warm-up of the host's
   runnable provider selection on a thread of its own and never waits for it: ``initialize`` and every call that needs
   no provider answer while it runs. With no project, or no runnable provider selected, nothing warms (FR-003,
-  FR-054).
+  FR-054). A project bound after start, by ``project.open`` or the root discovery, has its host made as it binds
+  and starts the same warm-up on the limits of its own binding snapshot (bead bhn-qmn20).
 - **Project.** Without ``--project`` the session starts unbound, and the root discovery of
   ``benchhand.server.session`` binds a client root or the working directory: after ``initialized`` it asks a
   client that advertised ``roots`` for them, again on ``notifications/roots/list_changed`` while unbound, and a
   tool call waits for it, never past its deadline (FR-026). Each call runs as a call of its client's profile, so
   ``project.open`` reports that client's sandbox state (FR-008, FR-029).
 
-Not built here, each with its bead: the warm-up of a project bound after start, whose host is made on first use
-(``bhn-8c6eo`` with the binding snapshot); the binding snapshot, so a project bound after start keeps the configuration
-and limits of the start (``bhn-8c6eo``); the call budgets,
+Not built here, each with its bead: the call budgets,
 so calls run one at a time and none waits in a bounded queue (``bhn-l4na2``); resources and prompts (``bhn-726en``, ``bhn-5xset``); and ``--http`` (``bhn-soroj``).
 
 No module here imports a tool body (FR-014): the server reaches a body only through the edge's registry and chain."""
@@ -57,9 +56,7 @@ import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
-from benchhand_core.middleware import InputOutsideRoots, LimitsRefused, ServerSession, Surface, ToolReport
-from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.startup_warm import warm_runnable
+from benchhand_core.middleware import LimitsRefused, ServerSession, Surface, ToolReport
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
@@ -81,6 +78,7 @@ from benchhand.server.caller import CallingClient
 from benchhand.server.lifecycle import Lifecycle
 from benchhand.server.session import ClientProfile, RootsDiscovery
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
+from benchhand.server.warm import warm_host
 
 __all__ = ["listed_tools", "serve"]
 
@@ -148,21 +146,28 @@ class _Handlers:
 
     async def initialized(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Fix the discovery deadline at the client's ``initialized``, and ask a client that advertised ``roots``
-        for them, outside any tool call (FR-009, FR-026)."""
+        for them, outside any tool call (FR-009, FR-026). Either way the project bound then has its provider host
+        made, so its warm-up starts at the bind and not at the first tool call (bead bhn-qmn20): a client that can't be
+        asked binds the working directory at once."""
         profile = ClientProfile.of(ctx.session)
         self._discovery.start(profile)
         if profile.advertises_roots:
             await self._discovery.ask(ctx.session)
+        await anyio.to_thread.run_sync(self._edge.start_bound_host)
 
     async def roots_changed(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Ask again for the roots of a client whose roots changed, while nothing is bound (FR-026)."""
         if ClientProfile.of(ctx.session).advertises_roots:
             await self._discovery.ask(ctx.session)
+            await anyio.to_thread.run_sync(self._edge.start_bound_host)
 
     async def list_tools(
         self, ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        self._discovery.start(ClientProfile.of(ctx.session))
+        profile = ClientProfile.of(ctx.session)
+        self._discovery.start(profile)
+        if not profile.advertises_roots:  # its first request bound the working directory: start its warm-up
+            await anyio.to_thread.run_sync(self._edge.start_bound_host)
         return ListToolsResult(tools=[tool.model_copy(deep=True) for tool in self._tools])
 
     async def call_tool(
@@ -200,7 +205,10 @@ class _Handlers:
             provider_roots=self._edge.provider_roots_of(root),
         )
         with self._client.calling(profile):
-            return self._edge.chain.call(name, raw, context)
+            envelope = self._edge.chain.call(name, raw, context)
+        if root is None:
+            self._edge.start_bound_host()  # a call that bound the session, ``project.open``, starts its warm-up
+        return envelope
 
 
 def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002
@@ -258,20 +266,11 @@ def _request_bound(edge: Edge) -> Callable[[], int]:
 
 
 def _warm(edge: Edge) -> None:
-    """Start the warm-up of the start host's runnable provider selection, as ``env.warm`` does; with no host,
-    nothing warms. A warm-up that can't start, because a file it builds from changed or lies outside the allowed roots,
-    is logged and leaves the server as it is: no call depends on it (FR-003). The log names the finding's code and
-    its fixed message, never a resolved path."""
+    """Start the warm-up of the start host's runnable provider selection (``warm_host``); with no host, nothing
+    warms."""
     if edge.providers is None:
         return
-    try:
-        warm_runnable(edge.providers, ToolReport(edge.context(Surface.mcp)))
-    except ProviderFailure as failure:
-        log.warning("the provider warm-up didn't start: %s (%s)", failure.code, failure.message)
-    except InputOutsideRoots as refused:
-        log.warning(
-            "the provider warm-up didn't start: %s (%s)", refused.finding.code, refused.finding.message
-        )
+    warm_host(edge.providers, ToolReport(edge.context(Surface.mcp)))
 
 
 def _new_server(handlers: _Handlers) -> Server[Any]:
