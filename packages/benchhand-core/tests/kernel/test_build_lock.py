@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelJointSweepInput,
     KernelName,
 )
+from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.kernel.process_stage import Processes
@@ -49,7 +50,8 @@ from benchhand_core.providers.environments.key import (
     LaunchedEnvironment,
     ResolvedDistribution,
 )
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import Finding, error
+from benchhand_core.report import JSON_PATH, PDF_PATH
 from project.save_support import World, saved, world
 
 from kernel.test_build_process import ProcessFake
@@ -545,3 +547,75 @@ def test_the_lock_names_the_providers_that_ran_and_no_other(lamp: tuple[World, s
         "# provider: kernel-build123d",
         "# provider: kernel-cadquery",
     ]
+
+
+def _unlink_fresh_glb(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove a fresh part's GLB, which no plan names, just after the build publishes ``checks.json``."""
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (glb,) = (job.folder / "kernel").rglob("parts/LMP-0004/part.glb")
+            glb.unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+
+def test_a_lost_glb_and_a_pdf_that_cant_be_put_again_leave_outputs_present_failing_and_naming_the_pdf(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 delta review, P0: a fresh part's GLB is removed after ``checks.json``, which withdraws the results
+    judged from it, so the report is rendered again, but its PDF can't be put. The first PDF was retired, so
+    ``outputs_present`` can't go on saying every planned output is present with that PDF's digest: it fails with
+    ``output.missing`` naming the PDF, in ``checks.json``."""
+    project, version, _ = lamp
+    replace_file = build_documents.replace_in_job
+    jobs: list[Any] = []
+
+    def refusing(job: Any, relative: str, data: bytes) -> Any:
+        jobs.append(job)
+        if relative == PDF_PATH:
+            return error("build.path_refused", relative, f"{relative} can't be put")
+        return replace_file(job, relative, data)
+
+    monkeypatch.setattr(build_documents, "replace_in_job", refusing)
+    _unlink_fresh_glb(monkeypatch)
+    kernel = Launching()
+    call = BuildCall(version, new_ulid(), None, processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel))
+
+    done = build_version(project.open(), kernel, call, Accessor())
+
+    assert isinstance(done, Finding)
+    assert (done.code, done.path) == ("build.path_refused", PDF_PATH)
+    folder = jobs[0].folder
+    present = _present_of(folder)
+    assert (present["status"], present["reason"]) == ("fail", "output.missing")
+    assert PDF_PATH in present["report"]["missing"]
+    assert not (folder / PDF_PATH).exists()
+    assert not (folder / "receipt.json").exists()
+
+
+def test_a_report_put_again_after_a_late_loss_is_credited_with_its_new_digests(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 delta review, P0: every file put again keeps its credit in ``outputs_present``, with the digest of
+    the bytes now on disk, not the first render's."""
+    project, version, _ = lamp
+    _unlink_fresh_glb(monkeypatch)
+
+    done = _build(project, version)
+
+    assert not (done.job.folder / "receipt.json").exists()
+    present = _present(done)
+    assert present["status"] == "pass"
+    held = {row["role"]: row["sha256"] for row in present["report"]["outputs"]}
+    on_disk = {role: hashlib.sha256((done.job.folder / role).read_bytes()).hexdigest() for role in held}
+    assert JSON_PATH in held
+    assert held == on_disk
+
+
+def _present_of(folder: Path) -> dict[str, Any]:
+    checks = _json(folder / "checks.json")["checks"]
+    return next(each for each in checks if each["check"] == "outputs_present")

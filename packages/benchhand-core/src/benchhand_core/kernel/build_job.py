@@ -177,6 +177,7 @@ import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -259,6 +260,7 @@ from benchhand_core.kernel.build_documents import (
     Documents,
     publish_documents,
     republish_documents,
+    retire_documents,
 )
 from benchhand_core.kernel.build_lock import Launches, LockSources, environment_of, publish_lock
 from benchhand_core.kernel.build_stage import (
@@ -2413,7 +2415,7 @@ def _finish(
     stopped = _settled(call, built, (expected, measured, data))
     if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
         return stopped
-    present = _late_present(built, expected, plan, measured)
+    present = partial(_late_present, built, expected, plan, measured)
     results = _late_withdrawn(job, built, (matched.results, present), _late_change(stopped, before, built))
     if isinstance(results, Finding):
         return results
@@ -2464,19 +2466,21 @@ def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) 
 def _late_withdrawn(
     job: Job,
     built: _Rows,
-    checked: tuple[tuple[CheckResult, ...], CheckResult | None],
+    checked: tuple[tuple[CheckResult, ...], _Present],
     changed: Finding | None,
 ) -> tuple[CheckResult, ...] | Finding:
     """The ``checked`` results, or, when the recheck after ``checks.json`` found an output removed or replaced, or
     ``changed`` names one (PR #1271 delta review, P0), each result judged from a file it found so, but a failure or a
     declared exemption (:func:`_late_result`), unknown with
     ``build.output_changed`` and no ``measured`` (:func:`_judged_from`, bead bhn-802iz), ``outputs_present`` as
-    ``checked`` gives it again with each planned role found so counted as missing (PR #1406 delta review, P0), and
-    ``checks.json`` rewritten to match, then the report the build published (bead bhn-vuawl,
-    :func:`_late_documents`), so none of them holds a pass from files the build no longer vouches for. The build has
-    withheld its receipt by then, so no receipt names the first bytes; a kill before the rewrite leaves them, with
-    no receipt. ``build.path_refused`` when a rewrite can't be made, or the refusal of a report that can't be
-    rendered again."""
+    ``present`` gives it again with each planned role found so counted as missing (PR #1406 delta review, P0), and
+    ``checks.json`` rewritten to match, so none of them holds a pass from files the build no longer vouches for. The
+    build has withheld its receipt by then, so no receipt names the first bytes. The report the build published
+    (bead bhn-vuawl) is retired first, whole, then rendered again, and only then is the corrected ``checks.json``
+    written, with ``outputs_present`` following what is on disk: a report file that wasn't put again counts as
+    missing and a file that was carries its new digest (PR #1489 delta review, P0). A kill before the rewrite leaves
+    the first ``checks.json`` and no report. ``build.path_refused`` when a rewrite can't be made, or the refusal of
+    a report that can't be rendered again, after ``checks.json`` says so."""
     results, present = checked
     lost = _late_lost(built, changed)
     found = results
@@ -2485,9 +2489,11 @@ def _late_withdrawn(
         found = tuple(
             _late_result(each, judged.get((each.check, each.subject), frozenset()), lost) for each in results
         )
-    if present is not None:
-        key = (present.check, present.subject)
-        found = tuple(present if (each.check, each.subject) == key else each for each in found)
+    rewrite = _late_rewrite(built, found)
+    outcome = None if rewrite is None else _late_documents(built, rewrite)
+    gone = () if rewrite is None else sorted(set(rewrite[1]).difference(outcome.published if outcome else ()))
+    fresh = outcome.published if outcome is not None else {}
+    found = _with_present(found, present((gone, fresh)))
     if found == results:
         return results
     data = _checks_bytes(job, found, built.declared)
@@ -2496,25 +2502,58 @@ def _late_withdrawn(
     written = replace_in_job(job, CHECKS_FILE, data)
     if isinstance(written, Finding):
         return written
-    rewritten = _late_documents(built, found)
-    return rewritten if isinstance(rewritten, Finding) else found
+    return outcome.error if outcome is not None and outcome.error is not None else found
+
+
+_Rewritten = tuple[Sequence[str], Mapping[str, tuple[str, int]]]
+_Present = Callable[[_Rewritten], CheckResult | None]
+"""``outputs_present`` as the late recheck leaves it, given the report roles the rewrite took away and didn't put
+again, and the sha256 and size of each it put: None when it is as measured."""
+
+
+def _with_present(results: tuple[CheckResult, ...], present: CheckResult | None) -> tuple[CheckResult, ...]:
+    """``results`` with ``present`` in place of the ``outputs_present`` they hold, when there is one."""
+    if present is None:
+        return results
+    key = (present.check, present.subject)
+    return tuple(present if (each.check, each.subject) == key else each for each in results)
 
 
 def _late_present(
-    built: _Rows, expected: ExpectedSet, plan: Sequence[PlannedOutput], measured: Sequence[Measured]
+    built: _Rows,
+    expected: ExpectedSet,
+    plan: Sequence[PlannedOutput],
+    measured: Sequence[Measured],
+    rewritten: _Rewritten = ((), {}),
 ) -> CheckResult | None:
-    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced
-    counted as missing, as ``expected`` settles it, or None when it found none of them."""
-    changed = _lost_roles(built)
+    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced, and
+    each of the ``gone`` report roles the rewrite took away and didn't put again, counted as missing, as ``expected``
+    settles it, each role in ``fresh`` with the sha256 and size it was put again with, or None when none of them
+    changes it."""
+    gone, new = rewritten
+    changed = _lost_roles(built).union(gone)
     taken = measured[: len(plan)]
-    if not changed.intersection(each.output.role for each in taken):
+    roles = {each.output.role for each in taken}
+    if not changed.intersection(roles) and not set(new).intersection(roles):
         return None
-    lost = [Measured(each.output, None) if each.output.role in changed else each for each in taken]
+    lost = [_late_measured(each, changed, new) for each in taken]
     present = outputs_present(plan, None, built.process.unplanned, measured=lost)
     key = (present.check, present.subject)
     return next(
         (each for each in match(expected, [present]).results if (each.check, each.subject) == key), None
     )
+
+
+def _late_measured(each: Measured, changed: frozenset[str], fresh: Mapping[str, tuple[str, int]]) -> Measured:
+    """``each`` as the late recheck leaves it: not found when its role is in ``changed``, with the digest and size
+    it was put again with when it is in ``fresh``."""
+    role = each.output.role
+    if role in changed:
+        return Measured(each.output, None)
+    if role in fresh and each.found is not None:
+        digest, size = fresh[role]
+        return replace(each, found={**each.found, "sha256": digest, "size": size})
+    return each
 
 
 def _late_lost(built: _Rows, changed: Finding | None) -> tuple[str, ...]:
@@ -2656,11 +2695,11 @@ def _late_result(result: CheckResult, judged: frozenset[str], lost: Sequence[str
     return _withdrawn(result, f"{why}, so nothing judged from it is credited"[:_MESSAGE_MAX])
 
 
-def _late_documents(built: _Rows, results: Sequence[CheckResult]) -> Finding | None:
-    """Render the report and the viewer this build published again from ``results`` once the late recheck withdrew a
-    result they hold (bead bhn-vuawl), and put each file in place of the one published, but those the recheck or the
-    measurement found another writer's: the build has no receipt, so none credits the first bytes. None when nothing
-    they hold changed, or the refusal of the render or of a file's rewrite."""
+def _late_rewrite(built: _Rows, results: Sequence[CheckResult]) -> tuple[DocumentInputs, list[str]] | None:
+    """The inputs the report this build published is rendered again from, with the corrected checks, and the roles it
+    is put again at, once the late recheck withdrew a result they hold (bead bhn-vuawl): every file the build
+    published but those the recheck or the measurement found another writer's, the build having no receipt to credit
+    the first bytes. None when nothing they hold changed."""
     inputs = built.document_inputs
     if inputs is None or not built.documents.published:
         return None
@@ -2670,16 +2709,24 @@ def _late_documents(built: _Rows, results: Sequence[CheckResult]) -> Finding | N
         return None
     stopped = built.documents.error
     foreign = _lost_roles(built) | ({stopped.path} if stopped is not None else set())
-    roles = [role for role in built.documents.published if role not in foreign]
-    rewritten = republish_documents(built.job, replace(inputs, checks=checks), roles)
-    if isinstance(rewritten, Finding):
-        return rewritten
-    built.document_inputs = replace(inputs, checks=checks)
-    published = {
-        role: held for role, held in built.documents.published.items() if role not in roles
-    } | rewritten
-    built.documents = Documents(published, built.documents.error, built.documents.roles)
-    return None
+    return replace(inputs, checks=checks), [role for role in built.documents.published if role not in foreign]
+
+
+def _late_documents(built: _Rows, rewrite: tuple[DocumentInputs, list[str]]) -> Documents:
+    """Retire the files at the roles of ``rewrite``, whole, then render the report and the viewer again from its
+    checks and put each file in place of the one published: what was put, and the first refusal, which leaves no
+    file of the old report (:func:`retire_documents`). A role the retirement couldn't remove is not put."""
+    inputs, roles = rewrite
+    retired = retire_documents(built.job, roles)
+    if retired is not None:
+        rewritten = Documents(error=retired, roles=tuple(roles))
+    else:
+        rewritten = republish_documents(built.job, inputs, roles)
+    kept = {role: held for role, held in built.documents.published.items() if role not in roles}
+    built.documents = Documents({**kept, **rewritten.published}, built.documents.error, built.documents.roles)
+    if rewritten.error is None:
+        built.document_inputs = inputs
+    return rewritten
 
 
 def _kept(built: _Rows) -> frozenset[str]:

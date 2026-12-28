@@ -820,6 +820,36 @@ def test_a_report_whose_pdf_cant_be_put_again_after_a_late_loss_leaves_no_file_o
     assert not (folder / "receipt.json").exists()
 
 
+def test_a_kill_while_the_report_is_rendered_again_leaves_no_report_showing_the_withdrawn_document_pass(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1489 delta review, P0: the FCStd is removed after ``checks.json``, and the build is killed while the
+    report is rendered again. The first report is retired before that render starts, so no file of it stays at
+    ``report.json``, ``report/index.html`` or ``report.pdf`` to show the ``cad.document`` pass the build withdrew:
+    at worst the build has no report."""
+    project, version, _ = lamp
+    _after_checks(monkeypatch, _removed)
+    render = build_documents._rendered  # noqa: SLF001
+    jobs: list[Any] = []
+
+    def killed(job: Any, inputs: Any) -> Any:
+        jobs.append(job)
+        if len(jobs) == 2:
+            raise KeyboardInterrupt
+        return render(job, inputs)
+
+    monkeypatch.setattr(build_documents, "_rendered", killed)
+
+    with pytest.raises(KeyboardInterrupt):
+        build_version(
+            project.open(), MeasuringKernel(), BuildCall(version, new_ulid(), document=FakeFreeCAD())
+        )
+
+    assert len(jobs) == 2
+    assert [role for role in (JSON_PATH, INDEX_PATH, PDF_PATH) if (jobs[0].folder / role).exists()] == []
+    assert not (jobs[0].folder / "receipt.json").exists()
+
+
 def test_a_document_changed_after_it_was_published_fails_the_build_and_stays_as_it_is(
     lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
 ) -> None:
