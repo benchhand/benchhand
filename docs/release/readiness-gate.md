@@ -60,7 +60,7 @@ The release workflows check that the tag still points at the commit they validat
 - It runs on `ubuntu-latest` with `contents: read`, no secrets, no environment and no cache.
 - It installs the Go that `mise.toml` pins (`jdx/mise-action`, locked, no cache), because `acceptance-eval-smoke` builds `tools/celcheck`. A runner without that Go makes the fuzz replay fail and the `rules compile` CLI tests error, and `--refuse-skips` forbids skipping them.
 - A pull request that changes the workflow, `tools/release/**`, `tests/test_release_*.py` or `tests/test_acceptance_*.py` runs it, with no tag, so a change to the gate is tested before it merges.
-- No release workflow calls it. `release-candidate.yml` and `release.yml` run no tests.
+- No release workflow calls it, and `release-candidate.yml` and `release.yml` run no tests. Their `validate` jobs run only the two items that run no command (the trusted commands, and the tag's candidate with its phase summary and acceptance command) as `python -m release_gate check-config <tag>`, which exits 1 on any result but a pass.
 
 ## Pinned commands
 
@@ -89,7 +89,7 @@ A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a c
 | `gate-m2` | `uv run --locked pytest -m m2_gate -p no:cacheprovider` | The M2 gate of rc.6, rc.7 and rc.8, `tests/test_gate_m2.py`, from installed wheels on a copy of the same `gate-test` record: rc.6's flow. The part field it changes is the first number of the first made part's `[parameters]`, else that part's `title`. Without `BENCHHAND_GATE_TEST` it fails as "not run". |
 | `gate-m3` | `uv run --locked pytest -m m3_gate -p no:cacheprovider` | rc.9's M3 gate, `tests/test_gate_m3.py`, from the release tooling's wheels on a copy of the same `gate-test` record: rc.9's flow. The input it changes for the cache miss is the first number of the first made FDM part's `[parameters]`, else a `note` in that part's `[hints.fdm]`. The source folder's digests are the same after. Without `BENCHHAND_GATE_TEST` it fails as "not run". |
 
-The full test suite isn't a command item: CI and the merge queue run all of `ci.yml` on every commit of `main`.
+The full test suite isn't a command item. The merge queue runs its planned checks of `ci.yml` on every commit of `main`. It skips the heavy tier (`provider-conformance` among it), which runs nightly and on a pull request labelled `ci:heavy`. A tag no longer runs the heavy tier.
 
 The acceptance tests of rc.1 to rc.6 carry the `wheel` marker as well as their candidate's marker. The default `pytest` run skips them, and `task test-wheel` and the CI `wheels` job run them on every pull request. A change that breaks one of those acceptances therefore fails before any tag. rc.9's `rc9` is not a `wheel` test: it builds every provider environment and three lamp builds, which outlasts the wheels job, so only the release gate and the macOS workflow run it.
 

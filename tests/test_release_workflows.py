@@ -585,9 +585,13 @@ MERGE_QUEUE_RUNS = (
 
 @needs_jq
 @pytest.mark.parametrize("name", ["release-candidate.yml", "release.yml"])
-@pytest.mark.parametrize(("total_count", "passes"), [(0, False), (1, True)])
+@pytest.mark.parametrize(
+    ("total_count", "passes"),
+    [(0, False), (None, False), ("", False), (1, True)],
+    ids=["zero", "null", "empty", "one"],
+)
 def test_a_tag_run_needs_a_green_merge_queue_run_of_ci_at_the_tagged_commit(
-    name: str, total_count: int, passes: bool, tmp_path: Path
+    name: str, total_count: int | str | None, passes: bool, tmp_path: Path
 ) -> None:
     named = [
         s
@@ -608,8 +612,7 @@ def test_a_tag_run_needs_a_green_merge_queue_run_of_ci_at_the_tagged_commit(
     done = run_step(queue["run"], env, tmp_path)
     assert (done.returncode == 0) == passes, done.stdout + done.stderr
     if not passes:
-        assert f"::error::{RUN_SHA}" in done.stdout
-        assert "merge queue" in done.stdout
+        assert f"::error::no successful ci.yml merge_group run was found for {RUN_SHA}" in done.stdout
 
 
 # --- the draft release-please made is adopted; the job never creates a release ---
@@ -1050,6 +1053,7 @@ def test_nothing_is_published_unless_a_passed_candidate_has_the_stable_tags_tree
     assert provenance["if"] == "github.event_name == 'push'"
     assert STABLE_RELEASE["needs"] == ["validate", "provenance", "smoke"]
     assert STABLE_RELEASE["if"] == PUBLISH_IF
+    assert STABLE_JOBS["build"]["needs"] == ["validate"]
 
 
 # The build: the workspace, then each PyPI project of its own from its folder, on a tree with a package of every

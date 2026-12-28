@@ -11,8 +11,8 @@
 # This workflow runs no tests. Pull request CI and the merge queue (ci.yml) test every commit of main, and
 # `task release-gate` is the lead's local milestone gate before a cut; neither is a step here.
 #
-# A push of `vX.Y.Z` runs: validate (parse the tag, require the commit on main and the tag on it, and a green
-# merge-queue run of ci.yml at the commit) -> build and smoke (release-candidate.yml's jobs, step for step, at X.Y.Z)
+# A push of `vX.Y.Z` runs: validate (parse the tag, require the commit on main and the tag on it, the tag's release
+# configuration and a successful merge-queue run of ci.yml at the commit) -> build and smoke (release-candidate.yml's jobs, step for step, at X.Y.Z)
 # and, beside them, provenance (release-provenance.yml: a candidate rc/vX.Y.Z-rc.N with the stable tag's tree
 # passed its release-candidate.yml push run) -> release (check the inventory, attest, create the draft, attach every
 # asset, check the tag ruleset and the uploaded digests, publish) -> pypi (upload the published wheels and sdists that
@@ -123,6 +123,13 @@ jobs:
           fi
           echo "${parsed}" | tee -a "${GITHUB_OUTPUT}"
           echo "publish=${publish}" | tee -a "${GITHUB_OUTPUT}"
+      # The gate's two items that run no command: the trusted commands are configured, and the tag names a configured
+      # candidate with its phase summary and acceptance command. This is not the gate and runs no test.
+      - name: The tag's release configuration is complete
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          PYTHONPATH: tools/release
+        run: python3 -m release_gate check-config "${TAG}"
       - name: The tag points at the event's commit
         if: github.event_name == 'push'
         env:
@@ -141,8 +148,8 @@ jobs:
         run: |
           set -euo pipefail
           count="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${GITHUB_SHA}&status=success&per_page=1" --jq .total_count)"
-          if [ "${count}" -lt 1 ]; then
-            echo "::error::${GITHUB_SHA} did not land through the merge queue with a green ci; tag a commit that the merge queue merged to main"
+          if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::no successful ci.yml merge_group run was found for ${GITHUB_SHA} (count: ${count:-none}); tag a commit the merge queue merged to main with a green ci run"
             exit 1
           fi
 
