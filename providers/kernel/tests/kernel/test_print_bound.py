@@ -14,7 +14,8 @@ lies within its budget, a shell with no face measured on the B-rep, which the sa
 whose triangles fold over in the face's parameters; and to faces whose surface or edges it can't bound, which it
 names before bounding any. B-spline surfaces, rational or not, and surfaces of revolution of a B-spline or a circular
 profile are held by bounds from their control nets, and a node moved off one is seen; the work is estimated before any,
-and a part past it is unbounded at once (bhn-l0vrv). The trim is held by direction and whole interval: two filled squares over an annulus's hole
+and a part past it is unbounded at once (bhn-l0vrv). A B-spline whose curvature squares to nothing in floats, and one
+whose trim's curves run past its knots, are unbounded. The trim is held by direction and whole interval: two filled squares over an annulus's hole
 and a disk's polygon over a sliver of its circle are unbounded. And it holds the triangles the files hold: a spike
 whose sides the 3MF's decimals drop isn't vouched for."""
 
@@ -451,6 +452,84 @@ def test_an_edge_polygon_over_a_sliver_of_its_circle_leaves_a_disk_unbounded() -
     (edge,) = glb.sub_shapes(face, "Edge")
     polygon_on(edge, mesh, [0, 1, 2, 0], [0.0, 0.001, 0.002, 0.003])
     with pytest.raises(print_bound.Unbounded, match="whole interval"):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+def bspline_patch(columns: list[tuple[float, float]], span: float) -> Any:
+    """The B-spline surface quadratic in ``u``, over 0 to ``span``, and linear in ``v``, over 0 to 1, whose poles are
+    ``(x, v, z)`` for each ``(x, z)`` of ``columns`` and ``v`` 0 and 1: one Bezier patch."""
+    from OCP.Geom import Geom_BSplineSurface  # noqa: PLC0415
+    from OCP.OCP.collections import Array1_double, Array1_int, Array2_gp_Pnt  # noqa: PLC0415
+
+    poles = Array2_gp_Pnt(1, len(columns), 1, 2)
+    for row, (x, z) in enumerate(columns, start=1):
+        for column in (1, 2):
+            poles.SetValue(row, column, gp_Pnt(x, column - 1, z))
+
+    def array(kind: Any, values: list[Any]) -> Any:
+        made = kind(1, len(values))
+        for number, value in enumerate(values, start=1):
+            made.SetValue(number, value)
+        return made
+
+    return Geom_BSplineSurface(
+        poles,
+        array(Array1_double, [0.0, span]),
+        array(Array1_double, [0.0, 1.0]),
+        array(Array1_int, [3, 3]),
+        array(Array1_int, [2, 2]),
+        2,
+        1,
+    )
+
+
+def meshed_on(face: Any, uv: list[tuple[float, float]], triangles: list[tuple[int, int, int]]) -> None:
+    """``face`` with a triangulation of nodes at parameters ``uv``, each at its surface's point there, and
+    ``triangles``, from 0; each edge's polygon joins the nodes nearest its curve's ends, each moved into the nodes'
+    box, at the ends of its interval."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve2d  # noqa: PLC0415
+
+    mesh = meshed_by_hand(face, uv, triangles)
+    surface = BRepAdaptor_Surface(face)
+    for number, (u, v) in enumerate(uv, start=1):
+        mesh.SetNode(number, surface.Value(u, v))
+    low = [min(each[axis] for each in uv) for axis in (0, 1)]
+    high = [max(each[axis] for each in uv) for axis in (0, 1)]
+    for edge in glb.sub_shapes(face, "Edge"):
+        curve = BRepAdaptor_Curve2d(TopoDS.Edge(edge), face)
+        ends = [curve.FirstParameter(), curve.LastParameter()]
+        nodes = []
+        for end in ends:
+            at = [
+                min(max(value, low[axis]), high[axis]) for axis, value in enumerate(curve.Value(end).Coord())
+            ]
+            nodes.append(min(range(len(uv)), key=lambda n, at=at: math.dist(uv[n], at)))
+        polygon_on(edge, mesh, nodes, ends)
+
+
+def test_a_b_spline_whose_curvature_squares_to_nothing_in_floats_leaves_its_face_unbounded() -> None:
+    """The quadratic patch ``S(u, v) = (10 t, v, 2 t²)``, ``t = u / 1e83``, meshed as two triangles joining its four
+    corners (the review's case): ``|S_uu| = 4e-166``, whose square underflows to 0 in floats, though its curving term
+    over the patch is 0.5 mm, and its middle lies 0.49 mm from the mesh, past the 0.155 mm reach. The derivatives'
+    sizes are taken without squaring them, and the face is unbounded."""
+    face = BRepBuilderAPI_MakeFace(bspline_patch([(0.0, 0.0), (5.0, 0.0), (10.0, 2.0)], 1e83), 1e-7).Face()
+    meshed_on(face, [(0.0, 0.0), (1e83, 0.0), (1e83, 1.0), (0.0, 1.0)], [(0, 1, 2), (0, 2, 3)])
+    with pytest.raises(print_bound.Unbounded, match="lies up to 0.50"):
+        print_bound.face_bound(face, SPHERE_REACH_MM)
+
+
+def test_a_trim_whose_curves_run_past_a_b_splines_knots_leaves_its_face_unbounded() -> None:
+    """The patch ``S(u, v) = (0.001 u, v, 0.001 u²)`` with knots over ``[0, 1]²``, trimmed by curves around ``[0,
+    21] × [0, 1]`` and meshed only over ``[0, 1]²`` (the review's case), each edge's polygon over its curve's whole
+    interval: the bounds on its derivatives, which hold over the knots, charged the trim 0.045 mm, though past them
+    the surface rises to 0.441 mm and the mesh ends at 0.001 mm. The trim's curves must lie where the bounds hold, and
+    the face is unbounded."""
+    surface = bspline_patch([(0.0, 0.0), (0.0005, 0.0), (0.001, 0.001)], 1.0)
+    face = BRepBuilderAPI_MakeFace(surface, 0.0, 21.0, 0.0, 1.0, 1e-7).Face()
+    meshed_on(face, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], [(0, 1, 2), (0, 2, 3)])
+    with pytest.raises(
+        print_bound.Unbounded, match="curve on it runs past the range its surface's bounds hold"
+    ):
         print_bound.face_bound(face, SPHERE_REACH_MM)
 
 
