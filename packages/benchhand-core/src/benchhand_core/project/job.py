@@ -669,6 +669,26 @@ def _unlink_own(folder: int, name: str) -> None:
         pass
 
 
+def remove_in_job(job: Job, relative: str) -> Finding | None:
+    """Remove the file at ``relative``, a ``/``-separated path below the job directory, that the job published
+    there, each folder on the way opened from the one above it with no link followed, then the folder synced. Only
+    for a file no receipt credits whose bytes no longer hold, such as a failed build's report the late recheck
+    withdrew a result of. None once nothing is there, or ``build.path_refused`` as :func:`publish_in_job` gives it."""
+    *folders, name = relative.split("/")
+    try:
+        fd = _folder_below(job, folders, relative)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        _unlink_own(fd, _entry_name(name, relative))
+        os.fsync(fd)
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(fd)
+    return None
+
+
 def _source_folder(job: int) -> int:
     os.mkdir(SOURCE_DIR, 0o755, dir_fd=job)
     return os.open(SOURCE_DIR, _FOLDER, dir_fd=job)

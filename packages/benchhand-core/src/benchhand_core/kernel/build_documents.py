@@ -29,8 +29,8 @@ and the rest isn't published. Any of these errors fails the build, which then ha
 at its role. A build that ends with no receipt leaves the files it published where they are: no unlink can tell its
 own file from an edit another writer made in place since, and with no receipt nothing credits them. Once the late
 recheck withdrew a result the report holds, though, :func:`republish_documents` renders both again from the
-corrected results and puts each file this build published in place of its first bytes (bead bhn-vuawl), so a
-failed build's report shows no pass the build withdrew."""
+corrected results, removes each file this build published and puts the new one in its place (bead bhn-vuawl), so a
+failed build's report shows no pass the build withdrew, and a refusal on the way leaves no file of the old set."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, GUIDE_ROLE, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.field_image import FieldImage
 from benchhand_core.kernel.scene import Built
-from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, replace_in_job
+from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, remove_in_job, replace_in_job
 from benchhand_core.record.finding import error
 from benchhand_core.report import JSON_PATH, BuildOutcome, ReportRefusedError, build_report, render_report
 from benchhand_core.report.build import ReportSource
@@ -129,11 +129,15 @@ def republish_documents(
 ) -> dict[str, tuple[str, int]] | Finding:
     """Render the viewer and the report of ``inputs`` again and put each file at one of ``roles`` in place of the one
     this build published there (bead bhn-vuawl): for a build with no receipt whose results changed since, so no
-    file credits a result the build withdrew. The sha256 and size of each file put, by role, or the refusal of the
-    render or of a file, after which the files before it hold the new bytes and the rest the old."""
+    file credits a result the build withdrew. Every file at ``roles`` is removed before any is put, so the set is
+    never part old, part new: a refused render, a refused file or a kill leaves the files put so far and none of the
+    old (PR #1489 review r1, P0). The sha256 and size of each file put, by role, or the first refusal."""
     rendered = _rendered(job, inputs)
+    removed = _removed(job, roles)
     if isinstance(rendered, Finding):
         return rendered
+    if removed is not None:
+        return removed
     published: dict[str, tuple[str, int]] = {}
     for role in roles:
         data = rendered.get(role)
@@ -144,6 +148,12 @@ def republish_documents(
             return written
         published[role] = (hashlib.sha256(data).hexdigest(), len(data))
     return published
+
+
+def _removed(job: Job, roles: Sequence[str]) -> Finding | None:
+    """Remove the file this build published at each of ``roles``: None, or the first refusal, after trying each."""
+    refused = [found for role in roles if (found := remove_in_job(job, role)) is not None]
+    return refused[0] if refused else None
 
 
 def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:

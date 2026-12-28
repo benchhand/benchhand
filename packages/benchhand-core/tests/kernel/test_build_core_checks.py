@@ -486,8 +486,8 @@ def test_a_step_removed_after_checks_json_is_published_withdraws_every_core_pass
     lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review r1 of PR #1440: the recheck before the receipt finds LMP-0004's published STEP removed and withholds
-    the receipt, but ``checks.json`` and the build's own checks kept the core passes judged from it. The seam is
-    ``test_build_motion``'s."""
+    the receipt, but ``checks.json`` and the build's own checks kept the core passes judged from it. LMP-0004's
+    ``mass_target`` failure stays the failure it is (PR #1489 review r1, P0). The seam is ``test_build_motion``'s."""
     _after_checks(monkeypatch, lambda folder: (folder / "step" / "LMP-0004.step").unlink())
 
     done = _build(*lamp, MeasuringKernel(features=_features(**ALL_FEATURES)))
@@ -497,12 +497,12 @@ def test_a_step_removed_after_checks_json_is_published_withdraws_every_core_pass
     changed = ("unknown", "build.output_changed")
     dependent = [
         ("readback", "LMP-0004"),
-        ("mass_target", "LMP-0004"),
         ("features_present", "project"),
         *(("no_interference", pair) for pair in LAMP_PAIRS),
     ]
     for surface in _surfaces(done):
         assert {key: surface[key] for key in dependent} == dict.fromkeys(dependent, changed)
+        assert surface[("mass_target", "LMP-0004")] == ("fail", None)
         assert surface[("readback", "LMP-0001")] == ("pass", None), "a part whose files stand keeps its pass"
     assert [each.name for each in done.job.folder.iterdir() if each.name.endswith(".tmp")] == []
 
@@ -540,7 +540,8 @@ def test_a_build_that_already_failed_withdraws_the_passes_of_a_part_whose_step_i
     lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #1440 delta review, P0: LMP-0001 fails, so no receipt is due and no recheck of the parts' files ran;
-    LMP-0004's passes stood after its published STEP was removed."""
+    LMP-0004's passes stood after its published STEP was removed. Its ``mass_target`` failure stays one (PR #1489
+    review r1, P0)."""
     _after_checks(monkeypatch, lambda folder: (folder / "step" / "LMP-0004.step").unlink())
 
     done = _build(*lamp, MeasuringKernel(failing={"LMP-0001"}, features=_features(**ALL_FEATURES)))
@@ -549,7 +550,7 @@ def test_a_build_that_already_failed_withdraws_the_passes_of_a_part_whose_step_i
     changed = ("unknown", "build.output_changed")
     for surface in _surfaces(done):
         assert surface[("readback", "LMP-0004")] == changed
-        assert surface[("mass_target", "LMP-0004")] == changed
+        assert surface[("mass_target", "LMP-0004")] == ("fail", None)
 
 
 # a part reused from the part cache
