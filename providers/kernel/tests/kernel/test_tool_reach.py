@@ -30,7 +30,9 @@ import pytest
 from _builds import SUITE
 from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, KernelToolReachInput
 from benchhand_kernel import inspection, measure, reach
+from OCP.Bnd import Bnd_Box
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from test_inspect import IDENTITY, World, box
@@ -163,6 +165,22 @@ def test_with_the_bracket_removed_every_interval_is_clear(socket_run: dict[str, 
 
     assert (found["status"], found["measured"]) == ("pass", 50.0)
     assert found["intervals"] == [{"from": 0.0, "to": 50.0, "status": "clear", "obstacles": []}]
+
+
+def test_a_screw_head_that_meets_its_seat_at_the_engaged_pose_is_no_obstacle_of_its_own_tool(
+    socket_run: dict[str, Any],
+) -> None:
+    """The head's underside lies on the cover's top face at the engaged pose, z 24, so the screw touches its seat there
+    (bead bhn-r8r). ``unblocked/0`` has the cover, the receiving part, and the screw in place, and the screw alone is
+    its unit: the touch is the operated part's own, so the reach passes."""
+    head, seat = Bnd_Box(), Bnd_Box()
+    BRepBndLib.Add_s(_cylinder(20, 0, 24, 2.8, 3), head)
+    BRepBndLib.Add_s(blocked_socket()[COVER], seat)
+    assert head.CornerMin().Z() == pytest.approx(seat.CornerMax().Z())
+
+    found = socket_run["reaches"]["unblocked/0"]
+
+    assert (found["status"], found["measured"]) == ("pass", 50.0)
 
 
 def test_a_joint_shifted_by_5_mm_moves_the_placed_box_by_5_mm(socket_run: dict[str, Any]) -> None:
