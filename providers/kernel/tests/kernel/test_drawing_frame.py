@@ -35,6 +35,7 @@ from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
+from benchhand_kernel.drawing.primitives import Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -490,13 +491,15 @@ BASE_PLATE: dict[str, Any] = {
         {"id": "section_profile", "kind": "section", "through": "seat"},
         {"id": "underside", "kind": "orthographic", "opposite": "plan"},
     ],
+    "features": {"cavity_inner_wall": {"size": "general"}, "clip_pocket": {"size": "general"}},
     "dimensions": [{"id": "seat_diameter", "operation": "diameter", "features": ["seat"]}],
     "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
     "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
 }
 """LMP-0001's block with its frame and views, its datums B and C named by their features, as the layer draws no axis
-or clocking datum yet, and the one dimension of the seat's size it places on these views."""
+or clocking datum yet, the one dimension of the seat's size it places on these views, and two of the block's general
+sizes, on whole bores that the sheet adds the diameters of: the cavity's inner wall and the clip pocket."""
 
 
 def _slot_corners(part: Any) -> list[tuple[float, float]]:
@@ -522,13 +525,18 @@ def _farthest(view: Any, corners: list[tuple[float, float]], sense: float) -> fl
     )
 
 
+@pytest.fixture(scope="module")
+def base_plate(shapes: dict[str, Any]) -> Sheet:
+    return _compose(shapes, "LMP-0001", BASE_PLATE)
+
+
 def test_the_base_plate_s_plan_is_seen_down_its_frame_s_z_with_the_mount_slots_on_the_right(
-    shapes: dict[str, Any],
+    shapes: dict[str, Any], base_plate: Sheet
 ) -> None:
     """The frame's x points toward the slots, at -x of the model, so the plan draws them right of the seat and the
     view opposite it, from below, draws them left of it: every corner of the slots lies on an edge the view draws
     there, and the mirrored drawing would miss them by over 10 mm."""
-    sheet = _compose(shapes, "LMP-0001", BASE_PLATE)
+    sheet = base_plate
     assert check_sheet(sheet) == []
     plan, underside = sheet.views["plan"], sheet.views["underside"]
     assert (plan.plan.beside, plan.plan.up, plan.plan.right) == (
@@ -561,6 +569,7 @@ HEAD: dict[str, Any] = {
         {"id": "side", "kind": "orthographic", "along_axis": "seat", "toward": "knuckle_seating_face"},
         {"id": "underside", "kind": "orthographic", "opposite": "plan"},
     ],
+    "features": {"seat_counterbore": {"size": "general"}, "socket_boss": {"size": "general"}},
     "dimensions": [
         {
             "id": "knuckle_width",
@@ -573,15 +582,21 @@ HEAD: dict[str, Any] = {
     "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
 }
 """LMP-0004's block with its frame and views, datums B and C named by their features. The head's z is taken along the
-insert hole, which shares the cap's axis: the cap's two faces are split by a groove, so the resolver refuses it."""
+insert hole, which shares the cap's axis: the cap's two faces are split by a groove, so the resolver refuses it. Two of
+the block's general sizes are kept, on a whole bore and a whole shaft: the seat's counterbore and the socket boss."""
+
+
+@pytest.fixture(scope="module")
+def head(shapes: dict[str, Any]) -> Sheet:
+    """About 9 s, over the 5 s budget: it draws the real housing's four views and its section, which is the case.
+    It runs in the kernel suites (``provider-conformance``), never on a pull request."""
+    return _compose(shapes, "LMP-0004", HEAD)
 
 
 def test_the_head_is_seen_along_its_cap_from_the_cap_top_and_along_its_seat_from_the_knuckle(
-    shapes: dict[str, Any],
+    head: Sheet,
 ) -> None:
-    """About 9 s, over the 5 s budget: it draws the real housing's four views and its section, which is the case.
-    It runs in the kernel suites (``provider-conformance``), never on a pull request."""
-    sheet = _compose(shapes, "LMP-0004", HEAD)
+    sheet = head
     assert check_sheet(sheet) == []
     plans = {name: view.plan for name, view in sheet.views.items()}
     assert {name: (p.direction, p.up, p.beside) for name, p in plans.items()} == {
@@ -594,20 +609,82 @@ def test_the_head_is_seen_along_its_cap_from_the_cap_top_and_along_its_seat_from
     assert section.parent == "plan"
 
 
+def _painted_values(sheet: Sheet, owner: str) -> list[str]:
+    return [
+        p.text for p in sheet.annotations if isinstance(p, Text) and p.role == "value" and p.owner == owner
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pn", "added"),
+    [
+        ("LMP-0001", {"cavity_inner_wall_diameter": "\u230028", "clip_pocket_diameter": "\u230014"}),
+        ("LMP-0004", {"seat_counterbore_diameter": "\u230010", "socket_boss_diameter": "\u230025"}),
+    ],
+)
+def test_the_general_sizes_of_the_lamp_s_whole_bores_and_shafts_are_drawn_as_their_diameters(
+    base_plate: Sheet, head: Sheet, pn: str, added: dict[str, str]
+) -> None:
+    """No dimension of the trimmed tables sizes these four features: the sheet adds each one's diameter, paints it on
+    the real part, and passes every check."""
+    sheet = {"LMP-0001": base_plate, "LMP-0004": head}[pn]
+    assert check_sheet(sheet) == []
+    assert {d.id: _painted_values(sheet, d.id) for d in sheet.model.dimensions if d.id in added} == {
+        name: [text] for name, text in added.items()
+    }
+
+
 def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(shapes: dict[str, Any]) -> None:
-    """Verbatim, neither block is refused for its frame or its views any longer. What is left: sizes no dimension
-    gives, interface sizes no fit states, axis and clocking datums, profiles and a note's reference (Known gaps of
+    """Verbatim, neither block is refused for its frame or its views any longer, nor for a general size on a whole
+    bore or shaft, whose diameter the sheet adds. What is left: the other sizes no dimension gives, interface sizes no
+    fit states, axis and clocking datums, profiles and a note's reference (Known gaps of
     docs/phases/m4-15b-lamp-sheets.md)."""
     left: dict[str, list[str]] = {}
-    sizes: dict[str, int] = {}
+    sizes: dict[str, list[str]] = {}
     for pn in ("LMP-0001", "LMP-0004"):
         with pytest.raises(DrawingRefused) as refusal:
             _compose(shapes, pn, REFERENCE_BLOCKS[pn])
         assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
         general = [f.message for f in refusal.value.findings if "size general" in f.message]
-        sizes[pn] = len(general)
+        sizes[pn] = sorted(message.split(":")[0].removeprefix("feature ") for message in general)
         left[pn] = [f.message for f in refusal.value.findings if "size general" not in f.message]
-    assert sizes == {"LMP-0001": 15, "LMP-0004": 22}, "the general sizes Known gaps lists"
+    assert sizes == {
+        "LMP-0001": [
+            "bed_chamfer",
+            "boss_chamfer",
+            "boss_root_round",
+            "boss_top",
+            "cavity_flanks",
+            "engraving",
+            "foot_recesses",
+            "mount_counterbores",
+            "mount_slots",
+            "seat_chamfer",
+            "top_round",
+        ],
+        "LMP-0004": [
+            "bore_entry_chamfers",
+            "boss_face",
+            "cable_entry_floor",
+            "cable_run",
+            "cap",
+            "cap_ceiling",
+            "cap_roll",
+            "counterbore_floor",
+            "flute_lower_ends",
+            "flute_upper_ends",
+            "grip_flutes",
+            "knuckle_far_face",
+            "knuckle_lower_flat",
+            "knuckle_round",
+            "knuckle_rounds",
+            "knuckle_seating_face",
+            "knuckle_upper_flat",
+            "neck",
+            "neck_end",
+            "rim_round",
+        ],
+    }, "the general sizes Known gaps lists"
     assert left == {
         "LMP-0001": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "

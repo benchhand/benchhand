@@ -440,7 +440,8 @@ def test_a_sheet_is_byte_identical_across_two_runs(pn: str, brk_0001: Built, tmp
             [
                 (
                     "drawing.unsupported",
-                    "feature notch_back_fillet: size general: no [drawing] dimension gives its size, so the sheet can't paint it",
+                    "feature notch_back_fillet: size general: no [drawing] dimension gives its size, and it is no whole "
+                    "bore or shaft whose diameter the sheet adds, so the sheet can't paint it",
                 ),
                 (
                     "drawing.unsupported",
