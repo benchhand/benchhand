@@ -622,9 +622,11 @@ def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
 
 # --- doctor --warm (spec 009, FR-024, FR-058, FR-070; bead bhn-mol-rk7c.1) ---------------------------------------
 
-FAILING_UV = (
-    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\necho "no index" >&2\nexit 1\n'
+GATED_FAILING_UV = (
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\n'
+    'read -r _ < "$UV_GATE"\necho "no index" >&2\nexit 1\n'
 )
+"""A ``uv`` whose build fails, but only once the test writes a line to the fifo ``UV_GATE`` names."""
 PROVIDER = """name = "alpha"
 version = "1.0.0"
 kinds = ["solver"]
@@ -807,9 +809,15 @@ def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exi
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The gate of spec 010 (SC-006) needs the two times apart: the call returns once the warm-up runs, and the
-    command then waits for the warm-up and says when it ended. A build that failed is shown and exits 1."""
+    command then waits for the warm-up and says when it ended. A build that failed is shown and exits 1. The fake
+    ``uv`` fails only once the first response is printed, so that response always shows the build running."""
+    gate = tmp_path / "uv-gate"
+    os.mkfifo(gate)
+    # Held read-write, so neither end's open blocks, and a line written before the fake uv opens it still waits.
+    held = os.open(gate, os.O_RDWR)
+    monkeypatch.setenv("UV_GATE", str(gate))
     uv = machine / "uv"
-    uv.write_text(FAILING_UV, encoding="utf-8")
+    uv.write_text(GATED_FAILING_UV, encoding="utf-8")
     uv.chmod(0o755)
     (user_config_dir / "alpha").mkdir()
     (user_config_dir / "alpha" / "benchhand-provider.toml").write_text(PROVIDER, encoding="utf-8")
@@ -818,8 +826,18 @@ def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exi
     )
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     monkeypatch.chdir(project)
+    wait_warm = ProviderHost.wait_warm
 
-    code, out, _err = _run(["doctor", "--warm"], capsys)
+    def release_after_the_first_response(host: ProviderHost, timeout: float) -> bool:
+        os.write(held, b"go\n")
+        return wait_warm(host, timeout)
+
+    monkeypatch.setattr(ProviderHost, "wait_warm", release_after_the_first_response)
+
+    try:
+        code, out, _err = _run(["doctor", "--warm"], capsys)
+    finally:
+        os.close(held)
 
     lines = out.splitlines()
     assert code == 1
