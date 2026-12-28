@@ -1,0 +1,19 @@
+...@../../classes
+direction: right
+
+"store_live_job_pin": {
+  class: document
+  label: "live-job-pin  «document»"
+  shape: sql_table
+  "format": "const benchhand.live-job-pin/1" { constraint: "req" }
+  "job": "Ulid" { constraint: "req" }
+  "owner": "job-owner" { constraint: "req" }
+  "large": "Sha256[0..10000]" { constraint: "req" }
+}
+"stub__store_job_owner": {
+  class: stub
+  label: "job-owner\n(store/job-owner)"
+  link: "../job-owner/job-owner.svg"
+}
+
+"store_live_job_pin"."owner" -> "stub__store_job_owner": "owner [1]" { class: association }

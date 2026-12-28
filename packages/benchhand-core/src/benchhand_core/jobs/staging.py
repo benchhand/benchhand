@@ -42,6 +42,7 @@ import os
 import shutil
 import socket
 import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -213,6 +214,13 @@ def _holds_receipt(job: int) -> bool:
 def _judged_owner(owner: dict[str, object] | None, *, locked: bool) -> StagingJudgement:
     if owner is None:
         return StagingJudgement(StagingState.stale if locked else StagingState.unknown)
+    return judge_owner_record(owner)
+
+
+def judge_owner_record(owner: Mapping[str, object]) -> StagingJudgement:
+    """The judgement of a `store/job-owner` record's process, by rules 4 and 5 of the module's order: `unverifiable`
+    for an owner of another host or with no start identity, `running` while it runs, else `stale`. A live-job pin's
+    owner is judged by the same rules (`project/pins.py`)."""
     pid, start, host = owner["pid"], owner["start_time"], owner["host"]
     if host != socket.gethostname() or start == _UNKNOWN or host == _UNKNOWN:
         return StagingJudgement(StagingState.unverifiable, UnjudgedReason.owner_unverifiable)

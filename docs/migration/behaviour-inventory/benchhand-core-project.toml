@@ -41,3 +41,9 @@ reason = "record.write_exploration through the chain (bhn-bn3w.9.28, M6.10b): cr
 path = "packages/benchhand-core/tests/project/test_exploration_write_kills.py"
 disposition = "keep"
 reason = "record.write_exploration killed at its pause points in a real process (bhn-bn3w.9.28, M6.10b): a create's number kept for its retry, a round plan finished by resume or abort, an abort that keeps a file the plan never published, and a moved round never recreated (C-17)"
+
+[[module]]
+path = "packages/benchhand-core/tests/project/test_gc.py"
+disposition = "keep"
+bead = "M5.2"
+reason = "benchhand gc's collection of <C>/large/ and <C>/pins/ (bhn-dvcjf.2, C-07): a live-job pin from another worktree keeps an old file, a gone owner's pin is removed, a young or second-linked file is kept, an unreadable root deletes nothing, a second open keeps a live job's directory, recovered slots and a pending release survive every sweep, and the ported KT/storage/test_collect.py:181,215,435 cases"
