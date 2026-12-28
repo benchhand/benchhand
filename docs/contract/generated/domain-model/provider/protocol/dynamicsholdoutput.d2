@@ -1,27 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__SolverGroupMap": {
-  class: aggregate
-  label: "SolverGroupMap"
-  "provider_protocol__SolverGroupMap": {
-    class: owned
-    label: "SolverGroupMap  «type»"
-    shape: sql_table
-    "meshSha256": "Sha256" { constraint: "req" }
-    "groups": "SolverGroup[1..128]" { constraint: "req" }
-  }
-  "provider_protocol__SolverGroup": {
-    class: owned
-    label: "SolverGroup  «type»"
-    shape: sql_table
-    "id": "SolverGroupId" { constraint: "req" }
-    "role": "SolverGroupRole = held|loaded|keep" { constraint: "req" }
-    "feature": "SolverFeatureId" { constraint: "req" }
-    "nodes": "SolverMeshId[]" { constraint: "req" }
-    "elements": "SolverMeshId[]" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__DynamicsHoldOutput": {
   class: aggregate
   label: "DynamicsHoldOutput"
@@ -59,14 +38,6 @@ direction: right
     "outDir": "AbsPath" { constraint: "req" }
     "input": "CliRunInput" { constraint: "req" }
   }
-}
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
 }
 "provider_protocol__CancelParams": {
   class: owned
@@ -111,7 +82,45 @@ direction: right
   "error": "string"
   "seconds": "number"
 }
+"provider_protocol__KernelSweepRun": {
+  class: owned
+  label: "KernelSweepRun  «type»"
+  shape: sql_table
+  "joint": "KernelSlug" { constraint: "req" }
+  "side": "KernelSweepSide = low|high" { constraint: "req" }
+  "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+  "deflection_mm": "number" { constraint: "req" }
+  "samples": "integer" { constraint: "req" }
+  "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+}
+"provider_protocol__SolverDensityOutput": {
+  class: owned
+  label: "SolverDensityOutput  «type»"
+  shape: sql_table
+  "converged": "boolean" { constraint: "req" }
+  "code": "SolverDensityCode = topopt.not_converged|topopt.no_support|…"
+  "iterations": "integer"
+  "compliance": "number[0..200]"
+  "achievedVolumeFraction": "number"
+  "elements": "integer"
+  "libraryVersion": "string" { constraint: "req" }
+}
+"provider_protocol__SolverRenderOutput": {
+  class: owned
+  label: "SolverRenderOutput  «type»"
+  shape: sql_table
+  "solvedSha256": "Sha256" { constraint: "req" }
+  "scaleFactor": "number" { constraint: "req" }
+  "caption": "string[4]" { constraint: "req" }
+  "width": "integer" { constraint: "req" }
+  "height": "integer" { constraint: "req" }
+}
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit"
+  link: "./solversolveoutput.svg"
+}
 
-"aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroupMap"."groups" -> "aggregate__provider_protocol__SolverGroupMap"."provider_protocol__SolverGroup": "groups [1..128]" { class: composition }
+"provider_protocol__KernelSweepRun"."left_out" -> "stub__provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
 "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsHoldOutput"."drift" -> "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsDrift": "drift [1..64]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

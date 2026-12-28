@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.26.0",
+      note: """
+        `provider/protocol.schema.json` 2.26.0 gives `KernelExportInput` the optional `plates` and `KernelExportOutput` the optional `plates` (design-v8.8 §14 M6.6a; bead `bhn-bn3w.9.18`): a `KernelExportPlate` names a print plate, `<machine>-<n>`, its bed, its material, its `KernelPlateItem`s, each a part's own published 3MF and where on the bed the low corner of its turned bounding box goes, and a 3MF and a STEP destination. The provider writes the plate's 3MF from each item's 3MF mesh and the STEP from each part's shape, and gives a `KernelPlateResult` with both files and a `KernelPlateReadback`: lib3mf reads the plate back, each item's triangles held against its part's 3MF under the item's transform and inside the bed, and the kernel reads the STEP back. `formats` and `outputs` may be empty, for a request of plates alone.
+        Migration note: a request that 2.25.0 accepted still validates and means what it did. A provider that predates `plates` refuses a request that carries them, as the model is closed, and one that asks no format, as it then writes nothing.
+        """,
+    },
+    #{
       version: "2.25.0",
       note: """
         `provider/protocol.schema.json` 2.25.0 gives `ExportTreeLeaf` the optional `role` (bead `bhn-bn3w.9.9`; design-v8.8 M6.3a): what the occurrence is to a viewer, a `viewer/glb-extras` `GlbRole`. The `assemble` stage writes it into the mark of the GLB node of the occurrence, and refuses a leaf without one with `kernel.tree_refused`. `kernel/inspect` doesn't read it.
@@ -294,7 +301,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.25.0")
+@extension("x-version", "2.26.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

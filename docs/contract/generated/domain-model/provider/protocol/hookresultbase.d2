@@ -60,36 +60,6 @@ direction: right
     "features": "FeatureName[]" { constraint: "req" }
   }
 }
-"aggregate__provider_protocol__KernelExportInput": {
-  class: aggregate
-  label: "KernelExportInput"
-  "provider_protocol__KernelExportInput": {
-    class: owned
-    label: "KernelExportInput  «type»"
-    shape: sql_table
-    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
-    "parts": "object[1..5000]" { constraint: "req" }
-    "formats": "KernelExportFormat = stl|3mf[1..2]" { constraint: "req" }
-    "outputs": "object[1..10000]" { constraint: "req" }
-  }
-  "provider_protocol__KernelExportInput__parts": {
-    class: owned
-    label: "KernelExportInput.parts  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "colour": "string"
-    "material": "string"
-    "rotation": "ProjectRotation"
-  }
-  "provider_protocol__KernelExportInput__outputs": {
-    class: owned
-    label: "KernelExportInput.outputs  «type»"
-    shape: sql_table
-    "pn": "KernelPartNumber" { constraint: "req" }
-    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
-    "path": "KernelAbsPath" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__SolverMeshOutput": {
   class: aggregate
   label: "SolverMeshOutput"
@@ -120,10 +90,39 @@ direction: right
     "elements": "integer" { constraint: "req" }
   }
 }
-"stub__project_shared__ProjectRotation": {
-  class: stub
-  label: "ProjectRotation\n(project/shared)"
-  link: "../../project/shared/projectrotation.svg"
+"aggregate__provider_protocol__SolverDensityInput": {
+  class: aggregate
+  label: "SolverDensityInput"
+  "provider_protocol__SolverDensityCase": {
+    class: owned
+    label: "SolverDensityCase  «type»"
+    shape: sql_table
+    "id": "string" { constraint: "req" }
+    "held": "SolverGroupId[0..64]" { constraint: "req" }
+    "loads": "SolverDensityLoad[1..64]" { constraint: "req" }
+  }
+  "provider_protocol__SolverDensityLoad": {
+    class: owned
+    label: "SolverDensityLoad  «type»"
+    shape: sql_table
+    "group": "SolverGroupId" { constraint: "req" }
+    "forceN": "SolverVec3" { constraint: "req" }
+  }
+  "provider_protocol__SolverDensityInput": {
+    class: owned
+    label: "SolverDensityInput  «type»"
+    shape: sql_table
+    "mesh": "AbsPath" { constraint: "req" }
+    "meshSha256": "Sha256" { constraint: "req" }
+    "groupMap": "AbsPath" { constraint: "req" }
+    "material": "SolverElasticMaterial" { constraint: "req" }
+    "cases": "SolverDensityCase[1..16]" { constraint: "req" }
+    "keep": "SolverGroupId[0..64]" { constraint: "req" }
+    "volumeFraction": "number" { constraint: "req" }
+    "filterRadiusMm": "number" { constraint: "req" }
+    "maxIterations": "integer" { constraint: "req" }
+    "field": "AbsPath" { constraint: "req" }
+  }
 }
 "stub__provider_freecad_job__JobResult__result": {
   class: stub
@@ -135,21 +134,20 @@ direction: right
   label: "Limits"
   link: "./initializeresult.svg"
 }
-"stub__provider_protocol__PartGeometry": {
+"stub__provider_protocol__SolverElasticMaterial": {
   class: stub
-  label: "PartGeometry"
-  link: "./kerneltoolreachinput.svg"
+  label: "SolverElasticMaterial"
+  link: "./solverelasticmaterial.svg"
 }
 
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase" -> "stub__provider_freecad_job__JobResult__result": { class: inheritance }
+"aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase"."loads" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityLoad": "loads [1..64]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."coverage" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Coverage": "coverage [1]" { class: composition }
 "aggregate__provider_protocol__HookResultBase"."provider_protocol__HookResultBase"."artifacts" -> "aggregate__provider_protocol__HookResultBase"."provider_protocol__Artifact": "artifacts [0..*]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."host" -> "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams__host": "host [1]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."capabilities" -> "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams__capabilities": "capabilities [1]" { class: composition }
 "aggregate__provider_protocol__InitializeParams"."provider_protocol__InitializeParams"."limits" -> "stub__provider_protocol__Limits": "limits [1]" { class: composition }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."parts" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts": "parts [1..5000]" { class: composition }
-"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."outputs" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__outputs": "outputs [1..10000]" { class: composition }
 "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."groups" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverGroupCount": "groups [1..128]" { class: composition }
 "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshOutput"."quality" -> "aggregate__provider_protocol__SolverMeshOutput"."provider_protocol__SolverMeshQuality": "quality [0..1]" { class: composition }
+"aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."material" -> "stub__provider_protocol__SolverElasticMaterial": "material [1]" { class: composition }
+"aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityInput"."cases" -> "aggregate__provider_protocol__SolverDensityInput"."provider_protocol__SolverDensityCase": "cases [1..16]" { class: composition }
