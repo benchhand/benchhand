@@ -11,7 +11,8 @@ runnable tool of its family with its seed arguments on the copy, and ``recheck.v
 the debug entry, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives; a
 call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today the
 ``env`` family (``env.doctor``), the ``flow`` family (``flow.guide``), the ``project`` family (``project.open``),
-the ``recheck`` family and the ``version`` family run."""
+the ``recheck`` family, the ``serve`` family (``serve.start``, ``serve.status`` and ``serve.stop``, bead bhn-bwoeb)
+and the ``version`` family run."""
 
 from __future__ import annotations
 
@@ -50,10 +51,10 @@ from test_f06_tree_damage import (
 
 pytestmark = pytest.mark.fuzz
 
-GIT_FAMILIES = ["env", "flow", "project", "recheck", "version"]
+GIT_FAMILIES = ["env", "flow", "project", "recheck", "serve", "version"]
 """The families whose tools read or write git, by their specs: the descriptors carry no git flag. ``project.open``
 finds the folder's repository and records its location under the repository's refs, and ``flow.guide`` reads that
-record."""
+record. ``serve.start``'s host reads the version tags and the build refs."""
 MATRIX_CASES = [f"F7/{state}/{family}" for state in GitState for family in GIT_FAMILIES]
 
 
@@ -86,6 +87,11 @@ design/ on disk, and the no-repository copy too."""
 OPEN_GUIDE = ExpectedOutcome("ok", ())
 """``flow.guide`` in every git state: it reads the bound folder as ``project.open`` would open it, the same
 old-layout refusal before any git read, so it gives the open-project guide with no findings."""
+SERVE_START = ExpectedOutcome("error", ("project.old_layout",))
+"""``serve.start`` in every git state: the inspection of the seeded project, the prototype's layout (C-33), refuses
+before it binds a port or reads git, as F6 finds it whatever is damaged."""
+SERVE_NONE_RUNNING = ExpectedOutcome("ok", ())
+"""``serve.status`` and ``serve.stop`` in every git state: they read no file and find no serve running."""
 V8_VERSION_TOOLS = frozenset(
     {"version.delete", "version.diff", "version.list", "version.restore", "version.save"}
 )
@@ -104,21 +110,25 @@ COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 
 
+FIXED: dict[str, ExpectedOutcome] = {
+    "version.verify": NOT_SEALED,
+    "version.parts": NOT_SEALED,
+    "version.seal": STAGE_UNKNOWN,
+    "project.open": OLD_LAYOUT,
+    "flow.guide": OPEN_GUIDE,
+    "env.doctor": DOCTOR,
+    "serve.start": SERVE_START,
+    "serve.status": SERVE_NONE_RUNNING,
+    "serve.stop": SERVE_NONE_RUNNING,
+    **dict.fromkeys(V8_VERSION_TOOLS, V8_OLD_LAYOUT),
+    **dict.fromkeys(FLOW_MOVES, FLOW_NO_PROJECT),
+}
+"""The tools whose result is the same in every git state; ``recheck``'s depend on the state (:data:`OUTCOMES`)."""
+
+
 def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
-    if tool in ("version.verify", "version.parts"):
-        return NOT_SEALED
-    if tool == "version.seal":
-        return STAGE_UNKNOWN
-    if tool == "project.open":
-        return OLD_LAYOUT
-    if tool in V8_VERSION_TOOLS:
-        return V8_OLD_LAYOUT
-    if tool == "flow.guide":
-        return OPEN_GUIDE
-    if tool in FLOW_MOVES:
-        return FLOW_NO_PROJECT
-    if tool == "env.doctor":
-        return DOCTOR
+    if tool in FIXED:
+        return FIXED[tool]
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]
     if tool == "recheck.stamp":
         return stamp
@@ -175,7 +185,8 @@ def test_the_f07_matrix_crosses_every_git_state_with_every_git_family_and_has_no
         "untracked_design",
         "no_repository",
     ]
-    assert len(MATRIX_CASES) == 35
+    assert len(MATRIX_CASES) == 42
+    assert GIT_FAMILIES == ["env", "flow", "project", "recheck", "serve", "version"]
     assert all(case.split("/")[1] in set(GitState) for case in MATRIX_CASES)
     assert ROUND_BUDGETS["F7", "matrix"] == 0
 
