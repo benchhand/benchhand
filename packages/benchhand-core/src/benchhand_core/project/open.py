@@ -36,7 +36,8 @@ opens of one folder that start before it has an id or a repository settle on one
    worktree goes on without asking, and another worktree or clone asks once for itself.
 4. **Under the store lock** (:func:`~benchhand_core.storage.lock.hold_store_lock`): the worktree id, written on the
    first open, then ``<W>/location``, checked again for ``project.moved``. Only then does ``init`` write
-   ``benchhand.toml``, and the first open create the location.
+   ``benchhand.toml``, then ``flow.toml`` with the shipped check lists when the folder holds none (design-v8.7 §2;
+   bead bhn-uapln), and the first open create the location.
 
 :func:`inspect_project` runs the same checks and writes nothing, for a reader such as ``flow.guide``.
 
@@ -96,12 +97,14 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.jobs.staging import remove_stale_staging
 from benchhand_core.project import store as stores
 from benchhand_core.project.build_queue import build_queue
 from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
+from benchhand_core.project.load import FLOW_FILE
 from benchhand_core.project.onepath import (
     OnePathWrite,
     pending_paths,
@@ -858,6 +861,8 @@ def _open_locked(
     if isinstance(edited, Finding):
         return Refused(edited)
     edit_findings, settings_write = edited
+    if asked.init and examined.project_id is None:
+        edit_findings = (*edit_findings, *_write_flow_lists(examined.folder))
     with _pinned_folder(examined.folder) as pinned:
         changed = _site_changed(store, state, examined, asked, where)
         if changed is not None and _publishes(where):
@@ -1113,6 +1118,30 @@ def _write_settings(
     if not written.written:
         return written.findings[0]
     return written.findings, SettingsWrite(start, sha256_of(goal))
+
+
+def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
+    """An init's ``flow.toml``: the shipped check lists of each milestone (``flow/data/lists.toml``; design-v8.7
+    §2, Checks per milestone, and §22, "``flow.toml``'s shipped ``[build]`` list"), created by a one-path write when
+    the folder holds no ``flow.toml``, so a new project's first build expects ``outputs_present`` and can be
+    attached (bead bhn-uapln). A file already there, the user's own included, is left as it is. A write refused
+    because a file appeared meanwhile is a warning, since the open already wrote the project's id: the file there
+    stays, and the warning names the lists to add."""
+    if os.path.lexists(folder / FLOW_FILE):
+        return ()
+    written = write_one_path(folder, OnePathWrite(FLOW_FILE, None, shipped_lists()))
+    if written.written:
+        return written.findings
+    return tuple(
+        each.model_copy(
+            update={
+                "severity": Severity.warning,
+                "message": f"{each.message}; flow.toml wasn't written, and a build is attached only once "
+                'its [release] checks name "outputs_present"',
+            }
+        )
+        for each in written.findings
+    )
 
 
 def inspect_project(folder: Path) -> Opened | Refused:

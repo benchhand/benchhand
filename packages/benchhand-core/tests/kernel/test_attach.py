@@ -304,6 +304,26 @@ def test_a_build_missing_a_planned_output_is_recorded_as_failed_and_a_retry_atta
     _whole(project, commit)
 
 
+def test_a_build_whose_release_list_leaves_outputs_present_out_is_failed_naming_the_entry_to_add(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-uapln: with outputs_present left out of [release], its result is ``check.excluded``, so nothing
+    shows the build is whole and attach records it as failed. The log's finding is ``check.excluded`` on
+    flow.toml and names the entry to add, not an ``output.missing`` that names no output."""
+    project = world(tmp_path, lamp=True)
+    flow_file = project.folder / "flow.toml"
+    flow_file.write_text(flow_file.read_text().replace('"outputs_present", ', ""))
+    version = saved(project.save("the lamp, outputs_present left out"))
+
+    failed = _attached(project, _build(project, version.version))
+
+    assert failed.outcome == FAILED
+    found = [(each.code, each.path) for each in _log(project, failed.commit).findings]
+    assert found == [("check.excluded", "flow.toml")]
+    message = _log(project, failed.commit).findings[0].message
+    assert '"outputs_present"' in message and "[release]" in message
+
+
 def test_a_report_removed_from_the_job_directory_before_attach_is_never_attached(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:

@@ -101,6 +101,7 @@ def test_a_draft_holds_the_source_under_its_worktree_s_id_and_moves_head_to_it(t
     draft = _commit(folder, drafted.draft)
     assert sorted(_files(draft)) == [
         "benchhand.toml",
+        "flow.toml",
         "lib/helper.py",
         "parts/P-1/model.py",
         "parts/P-1/part.toml",
@@ -261,6 +262,7 @@ def test_a_project_in_a_subfolder_is_drafted_at_its_path_in_the_worktree(tmp_pat
 
     assert sorted(files) == [
         "lamp/benchhand.toml",
+        "lamp/flow.toml",
         "lamp/parts/P-1/model.py",
         "lamp/parts/P-1/part.toml",
         "lamp/spec.md",
@@ -552,7 +554,7 @@ def test_project_files_are_the_project_files_alone_read_without_writing_an_objec
     read = capture.project_files(pygit2.Repository(str(folder)), opened.folder, ".")
 
     assert isinstance(read, capture.ProjectFiles)
-    assert sorted(read.files) == ["benchhand.toml", "parts/P-1/part.toml"]
+    assert sorted(read.files) == ["benchhand.toml", "flow.toml", "parts/P-1/part.toml"]
     assert read.files["parts/P-1/part.toml"] == b'name = "bracket"\n'
     assert _loose_objects(folder) == before
 

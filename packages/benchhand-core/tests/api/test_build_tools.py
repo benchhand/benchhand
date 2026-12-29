@@ -67,7 +67,7 @@ from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 from wait_support import poll
 
-from api.provider_discovery.support import listed, write_manifest
+from api.provider_discovery.support import AbsentFreeCAD, listed, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
 TESTS = Path(__file__).resolve().parents[1]
@@ -149,6 +149,10 @@ def _host(
         roots=[tmp_path / "site"],
         input_roots=roots,
         builder=None if shipped is None else shipped.builder,
+        # The shipped freecad provider serves the document hook wherever a supported FreeCAD is installed, and the
+        # fixture kernel's records carry no solids a document's tree is read from: these builds have no document,
+        # on any host (bead bhn-mwgjv).
+        freecad=AbsentFreeCAD(),
     )
 
 
@@ -301,7 +305,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     # and nor has build123d's, which exports every FDM part's print files whatever kernel built it.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
     assert codes == [
-        ("build.document_refused", "project"),  # a project at the root has no name for its document
+        ("fcstd.freecad_missing", "project"),  # no supported FreeCAD serves the document hook
         ("kernel.reuse_unkeyed", "kernel-cadquery"),
         ("kernel.reuse_unkeyed", "kernel-build123d"),
     ], codes

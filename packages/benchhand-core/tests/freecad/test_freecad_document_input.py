@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
-from benchhand_core.freecad.document_input import document_input, document_role, project_name
+from benchhand_core.freecad.document_input import document_input, document_name, document_role, project_name
 from benchhand_core.project.checks.loaded import load_project
 from repo_support import CHECKOUT
 
@@ -137,3 +138,27 @@ def test_a_placed_part_with_no_verified_step_gives_no_scene() -> None:
 
     assert isinstance(refused, Finding)
     assert (refused.code, refused.path) == ("build.document_refused", "parts/LMP-0009/part.toml")
+
+
+ID = "01KDQ7Y1Z8M0V2R3S4T5W6X7Y8"
+
+
+@pytest.mark.parametrize(
+    ("path", "project", "expected"),
+    [
+        ("lamp-fdm", {"id": ID, "title": "Lamp arm"}, "lamp-fdm"),
+        (".", {"id": ID, "title": "Lamp arm"}, ID),
+        (".", {"title": "  Lamp arm, rev. B!"}, "lamp-arm-rev-b"),
+        (".", {"title": "***"}, None),
+        (".", {}, None),
+    ],
+)
+def test_a_root_project_names_its_document_after_its_id_else_its_title_and_a_subfolder_by_its_name(
+    path: str, project: dict[str, str], expected: str | None
+) -> None:
+    """Lead ruling D12 (bead bhn-mwgjv): at the repository's root the manifest's project path has no name, so the
+    document takes ``[project] id``, else a slug of ``[project] title``; below the root, the path's last segment
+    (design-v8.7 \u00a722). The repository folder's name is never one of them."""
+    settings = BenchhandConfig.model_validate({"project": project})
+    assert document_name(path, settings) == expected
+    assert document_name(".", None) is None

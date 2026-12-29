@@ -13,7 +13,9 @@ neither the scene sent nor the tree it is checked against. The rules:
 - ``project`` is :func:`project_name` of the project path the version's manifest recorded at save
   (``VersionManifest.project``): its last segment, verbatim. So the same version built in two checkouts of other
   folder names plans the same ``cad/<project>.FCStd`` and the same document Label (C-45). A project saved at its
-  repository's root (``.``) records no name, so it has no document, and the build says so;
+  repository's root (``.``), as every init without a repository makes it, takes the ``[project] id`` of the
+  version's ``benchhand.toml``, else a slug of its ``[project] title`` (:func:`document_name`, lead ruling D12 of
+  bead bhn-mwgjv), never the repository folder's name; with neither it has no document, and the build says so;
 - one part for each part number an occurrence places, in part-number order, with its ``title`` and ``supply`` from
   its ``part.toml`` and the STEP the build verified. Its material is the ``materials.toml`` entry its ``material``
   names, with that entry's ``name`` and the part's own ``density_g_cm3`` or else the entry's. A part that names a
@@ -31,11 +33,13 @@ no input. Whether every reference names an entity of the scene is the hook's che
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectRole
 from benchhand_contracts.models.project.materials_schema import MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
@@ -46,7 +50,7 @@ from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.load import MATERIALS_FILE, part_file
 from benchhand_core.record.finding import warning
 
-__all__ = ["DOCUMENT_REFUSED", "document_input", "document_role", "project_name"]
+__all__ = ["DOCUMENT_REFUSED", "document_input", "document_name", "document_role", "project_name"]
 
 DOCUMENT_REFUSED: Final = "build.document_refused"
 DOCUMENT_FOLDER: Final = "cad"
@@ -64,6 +68,34 @@ def project_name(project_path: str) -> str | None:
     if name in _UNNAMED or "\\" in name or any(ord(each) < 0x20 or ord(each) == 0x7F for each in name):
         return None
     return name
+
+
+def document_name(project_path: str, settings: BenchhandConfig | None) -> str | None:
+    """The name of the project's FreeCAD document, ``cad/<name>.FCStd`` and its Label (design-v8.7 §22, C-45, as
+    the lead's ruling D12 of bead bhn-mwgjv amends it): :func:`project_name` of the project path the version's
+    manifest recorded; for a project at its repository's root (``.``), which every init without a repository
+    makes, the ``[project] id`` of the version's ``benchhand.toml``, else a slug of its ``[project] title``. The
+    repository folder's own name is never used, since it differs per clone. None when there is no name."""
+    named = project_name(project_path)
+    if named is not None or project_path not in _ROOT_PATHS:
+        return named
+    project = settings.project if settings is not None else None
+    if project is None:
+        return None
+    if project.id is not None:
+        return project.id
+    return _slug(project.title) if project.title is not None else None
+
+
+_ROOT_PATHS = frozenset({"", "."})
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def _slug(title: str) -> str | None:
+    """``title`` in lower case, each run of other characters than ASCII letters and digits one ``-``, and no ``-`` at
+    either end; None when nothing is left."""
+    slug = _NOT_SLUG.sub("-", title.lower()).strip("-")
+    return slug or None
 
 
 def document_role(project: str) -> str:

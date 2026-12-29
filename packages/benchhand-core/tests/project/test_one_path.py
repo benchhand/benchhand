@@ -1238,13 +1238,20 @@ def test_an_open_reads_benchhand_toml_again_under_the_store_lock(tmp_path: Path,
 
 
 def test_an_init_reports_the_warnings_of_its_benchhand_toml_write(tmp_path: Path) -> None:
-    """An editor writes into benchhand.toml through a descriptor it opened before the init replaced it."""
+    """An editor writes into benchhand.toml through a descriptor it opened before the init replaced it. The init's
+    second write, flow.toml's, installs a new file, which no editor holds."""
     folder = tmp_path / "lamp"
     folder.mkdir()
     (folder / "benchhand.toml").write_bytes(b"# the lamp\n")
     fd = _held(folder / "benchhand.toml")
+    installed: list[str] = []
 
-    with fault_hook(lambda point: _append(fd, b"# a note\n") if point == "installed" else None):
+    def editor(point: str) -> None:
+        if point == "installed" and not installed:
+            installed.append(point)
+            _append(fd, b"# a note\n")
+
+    with fault_hook(editor):
         opened = _opened(open_project(folder, init=True))
 
     [slot] = _slots(folder)

@@ -34,7 +34,9 @@ import pytest
 from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
+from benchhand_core.freecad.locator import FreeCADLocator
 from benchhand_core.providers import host as provider_host
+from benchhand_core.providers.environments.freecad import FreeCADNotFound
 from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
 from benchhand_core.tools import model_build
 from test_server_stdio import LAMP_FDM, REPOSITORY, Client, host
@@ -165,6 +167,15 @@ def _locked(monkeypatch: pytest.MonkeyPatch) -> None:
         return start(manifest, command, **rest)
 
     monkeypatch.setattr(provider_host, "start_provider", started)
+
+
+@pytest.fixture(autouse=True)
+def _no_freecad(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No FreeCAD is found on any test machine. The lamp sits at its repository's root, whose document takes the
+    project's id (bead bhn-mwgjv), and the fixture kernel's records carry no solids a document's tree is read from:
+    a FreeCAD on the machine would plan a document they can't give, and fail the build."""
+    absent = FreeCADNotFound(reason="a test machine without FreeCAD", fix="install a supported FreeCAD")
+    monkeypatch.setattr(FreeCADLocator, "find", lambda _self: absent)
 
 
 @pytest.fixture

@@ -19,6 +19,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.project import open as opening
 from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.store import new_ulid
@@ -69,6 +70,34 @@ def test_init_in_a_folder_with_no_repository_makes_an_unborn_main_and_records_th
     assert (folder / ".git" / "benchhand" / "worktree-id").read_text() == f"{opened.worktree_id}\n"
     assert (folder / ".git" / "benchhand" / f"{opened.project_id}.lock").is_file()
     assert _location(folder, opened.project_id, opened.worktree_id) == {"project_path": "."}
+
+
+def test_a_first_init_writes_flow_toml_with_the_shipped_check_lists(tmp_path: Path) -> None:
+    """Bead bhn-uapln: a new project's flow.toml holds the shipped lists, outputs_present in [release], so its
+    first build expects that check and can be attached (design-v8.7 §2)."""
+    folder = tmp_path / "new"
+    folder.mkdir()
+
+    opened = _opened(open_project(folder, init=True))
+
+    assert (folder / "flow.toml").read_bytes() == shipped_lists()
+    assert "outputs_present" in tomllib.loads((folder / "flow.toml").read_text())["release"]["checks"]
+    assert [each.code for each in opened.findings] == []
+
+
+def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_of_a_project_writes_none(tmp_path: Path) -> None:
+    new = tmp_path / "new"
+    new.mkdir()
+    lamp_folder = lamp(tmp_path / "lamp")
+    own = (lamp_folder / "flow.toml").read_bytes()
+
+    _opened(open_project(lamp_folder, init=True))
+    _opened(open_project(new, init=True))
+    (new / "flow.toml").unlink()
+    _opened(open_project(new, init=True))
+
+    assert (lamp_folder / "flow.toml").read_bytes() == own
+    assert not (new / "flow.toml").exists()
 
 
 def test_init_of_the_lamp_with_no_repository_adds_the_id_and_branch_and_keeps_every_other_byte(
