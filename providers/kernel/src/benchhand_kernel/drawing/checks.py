@@ -125,9 +125,8 @@ def lint_overlaps(sheet: Sheet) -> list[Finding]:
 def check_extension_lines(sheet: Sheet) -> list[Finding]:
     """Each linear dimension's painted extension lines against its painted dimension line (spike bhn-x2k3s,
     defect b)."""
-    return [
-        f for d in sheet.dimensions for f in extension_findings(d, sheet.views[d.view], sheet.annotations)
-    ]
+    drawn = {view.plan.id: view for view in sheet.drawn_views}  # a section view holds a linear dimension too
+    return [f for d in sheet.dimensions for f in extension_findings(d, drawn[d.view], sheet.annotations)]
 
 
 def _painted_frame(painted: Sequence[Primitive], frame_id: str) -> Box | None:
@@ -315,7 +314,7 @@ def _on_its_features(sheet: Sheet, owner: str, features: Sequence[str], measured
             )
             for name in features
         )
-        for view in sheet.views.values()
+        for view in sheet.drawn_views
     )
 
 

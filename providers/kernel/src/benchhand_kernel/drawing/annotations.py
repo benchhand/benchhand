@@ -27,7 +27,8 @@ A radius with ``count`` states the equal radii of every feature it lists once, a
 the sheet draws differently are refused with ``drawing.count_unequal``. A radius with ``centre`` locates its arc's
 centre by one coordinate from each of its two datums' planes, each parallel to the arc's axis and not to each other:
 two ``axis_distance`` dimensions of their own (``centre_id``), and the arc gets centre lines, as a feature of size
-does. A fillet's round, whose centre its tangent faces fix, gets neither.
+does. A fillet's round, whose centre its tangent faces fix, gets neither. A ``depth`` is the distance between two parallel planes
+along their normal; planes that aren't parallel are refused with ``drawing.depth_not_parallel``.
 
 What the layer doesn't draw yet is refused with ``drawing.unsupported``: a stated dimension tolerance, a reference
 dimension, an operation or characteristic it has no rule for, and a position frame on anything but an axis with a
@@ -52,6 +53,7 @@ from benchhand_contracts.models.record.drawing_schema import (
 from benchhand_kernel.drawing import fits as fit_text
 from benchhand_kernel.drawing.findings import (
     COUNT_UNEQUAL,
+    DEPTH_NOT_PARALLEL,
     LOCATION_UNDEFINED,
     TOLERANCE_INVALID,
     UNSUPPORTED,
@@ -64,7 +66,7 @@ from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
 FORM = {"flatness"}
 LOCATION = {"position"}
 DRAWN = FORM | LOCATION
-BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length"}
+BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
 COUNT_SIGN = "x"  # 2x R3: the number of equal radii a count states
@@ -220,6 +222,12 @@ def _between_planes(dimension: DimensionRequest, first: Feature, second: Feature
             UNSUPPORTED, f"dimension {dimension.id}: {_value(dimension.operation)} needs two plane features"
         )
     if abs(abs(dot(first.normal, second.normal)) - 1) > 1e-9:
+        if _value(dimension.operation) == "depth":
+            message = (
+                f"dimension {dimension.id}: depth: {first.id} and {second.id} aren't parallel, so no one distance "
+                "along their normal separates them"
+            )
+            raise refused(DEPTH_NOT_PARALLEL, message)
         raise refused(UNSUPPORTED, f"dimension {dimension.id}: the planes are not parallel")
     delta = tuple(b - a for a, b in zip(first.point, second.point, strict=True))
     return abs(dot(delta, first.normal))

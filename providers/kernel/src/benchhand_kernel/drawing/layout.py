@@ -14,7 +14,9 @@ first, then the tiers or positions in a fixed order, and keeps the first placeme
 line along another, and whose own extension lines or leader pass their checks: a leader of a diameter or a radius
 must end where the view draws an edge of the feature's circle, not only on the circle the feature computes. An
 annotation with no such placement is refused with ``drawing.layout_unplaced``. The placer returns its choices, so
-the sheet is laid out again with the same choices once the views are centred on it. A dimension of presentation
+the sheet is laid out again with the same choices once the views are centred on it. A linear dimension between
+planes that a view sees edge-on but whose normal it draws at a slant, such as a depth between inclined planes, stands
+off the view along the planes' edges, its dimension line along the normal and its value upright (M6.4c). A dimension of presentation
 detail is placed in its detail view by ``detail_layout``; it still makes its feature one of size, whose centre lines
 every view draws, and the circles of the detail views are strokes the placer keeps texts, frames and dimension lines
 off."""
@@ -88,6 +90,16 @@ class LinearPlace:
 
 
 @dataclass(frozen=True)
+class AlignedPlace:
+    """A linear dimension between planes whose normal the view draws at a slant: its extension lines run along the
+    planes' edges toward ``outward``, a unit sheet direction, and its dimension line along the normal."""
+
+    view: str
+    outward: Point
+    tier: int  # 1 is nearest the view
+
+
+@dataclass(frozen=True)
 class LeaderPlace:
     view: str
     angle_deg: float  # the leader's direction from the hole centre, anticlockwise from the sheet's +x
@@ -102,7 +114,7 @@ class SurfacePlace:
     offset: float  # sheet mm the frame or the datum's label stands off beyond the edge
 
 
-Place = LinearPlace | LeaderPlace | SurfacePlace
+Place = LinearPlace | AlignedPlace | LeaderPlace | SurfacePlace
 
 
 @dataclass
@@ -169,22 +181,48 @@ def _value_text(dimension: Dimension, middle: Point, horizontal: bool) -> tuple[
         corner = Point(middle.x - w / 2, middle.y - TEXT_GAP_MM - pad - h)
     else:
         corner = Point(middle.x - TEXT_GAP_MM - pad - h, middle.y - w / 2)
-    text = text_at(dimension.text, TEXT_MM, corner, Tag("value", dimension.id), rotated=not horizontal)
+    return _boxed_value(dimension, corner, pad, rotated=not horizontal)
+
+
+def _slanted_value(dimension: Dimension, middle: Point, outward: Point) -> tuple[Text, list[Primitive]]:
+    """The value of a dimension whose line the view draws at a slant, upright (ISO 129-1's unidirectional reading):
+    centred on the line's middle, beyond it toward ``outward`` by the text gap."""
+    pad = BASIC_PAD_MM if dimension.basic else 0.0
+    w, h = text_size(dimension.text, TEXT_MM)
+    reach = TEXT_GAP_MM + pad + (abs(outward.x) * w + abs(outward.y) * h) / 2
+    centre = middle + outward.scaled(reach)
+    return _boxed_value(dimension, Point(centre.x - w / 2, centre.y - h / 2), pad, rotated=False)
+
+
+def _boxed_value(
+    dimension: Dimension, corner: Point, pad: float, rotated: bool
+) -> tuple[Text, list[Primitive]]:
+    text = text_at(dimension.text, TEXT_MM, corner, Tag("value", dimension.id), rotated=rotated)
     extra: list[Primitive] = []
     if dimension.basic:
         extra.append(Rect(text.box.grown(pad), NARROW_MM, "basic", dimension.id))
     return text, extra
 
 
+def _along(outward: Point) -> Point:
+    """The dimension line's direction, square to ``outward``: the sheet's +x or +y for a side of the view, else the
+    one of the two with a positive x."""
+    if outward.x == 0 or outward.y == 0:
+        return Point(abs(outward.y), abs(outward.x))
+    return Point(-outward.y, outward.x) if outward.y < 0 else Point(outward.y, -outward.x)
+
+
 def linear_dimension(
-    dimension: Dimension, place: LinearPlace, view: View, features: dict[str, Feature]
+    dimension: Dimension, place: LinearPlace | AlignedPlace, view: View, features: dict[str, Feature]
 ) -> Layout:
-    outward = OUTWARD[place.side]
+    slanted = isinstance(place, AlignedPlace)
+    outward = place.outward if isinstance(place, AlignedPlace) else OUTWARD[place.side]
     points = [_feature_point(view, features[f], outward, f == dimension.arc) for f in dimension.features]
-    corners = [Point(view.box.x0, view.box.y0), Point(view.box.x1, view.box.y1)]
+    box = view.box
+    corners = [Point(x, y) for x in (box.x0, box.x1) for y in (box.y0, box.y1)]
     at = max(_dot(c, outward) for c in corners) + FIRST_OFFSET_MM + (place.tier - 1) * TIER_STEP_MM
     extensions = [_extension(fp, outward, at, dimension.id) for fp in points]
-    along = Point(abs(outward.y), abs(outward.x))
+    along = _along(outward)
     ends = sorted(
         (fp.point + outward.scaled(at - _dot(fp.point, outward)) for fp in points),
         key=lambda p: _dot(p, along),
@@ -198,7 +236,11 @@ def linear_dimension(
         reach = along.scaled(ARROW_LENGTH + 2.0)
         dim_line = line(ends[0] - reach, ends[1] + reach, NARROW_MM, Tag("dimension", dimension.id))
         prims += [_arrow(ends[0], along, dimension.id), _arrow(ends[1], along.scaled(-1), dimension.id)]
-    text, extra = _value_text(dimension, (ends[0] + ends[1]).scaled(0.5), outward.x == 0)
+    text, extra = (
+        _slanted_value(dimension, (ends[0] + ends[1]).scaled(0.5), outward)
+        if slanted
+        else _value_text(dimension, (ends[0] + ends[1]).scaled(0.5), outward.x == 0)
+    )
     prims += [dim_line, text, *extra]
     placed = PlacedDimension(
         dimension.id,
@@ -414,12 +456,39 @@ def _measured_side(view: View, dimension: Dimension, features: dict[str, Feature
     return ("above", "below") if side in {"left", "right"} else ("left", "right")
 
 
+def _slant_outwards(view: View, dimension: Dimension, features: dict[str, Feature]) -> tuple[Point, ...]:
+    """The two ways a dimension between planes can stand off ``view`` when the view sees every plane edge-on but
+    draws their normal at a slant: along the planes' edges, each way; none when it doesn't."""
+    planes = [features[name] for name in dimension.features]
+    if not planes or not all(isinstance(p, PlaneFeature) and edge_on(view, p) for p in planes):
+        return ()
+    first = planes[0]
+    assert isinstance(first, PlaneFeature)
+    normal = first.normal
+    across = Point(dot(normal, view.plan.right), -dot(normal, view.plan.up))
+    if _sheet_direction(view, normal) is not None or across.length() < 1 - 1e-9:
+        return ()
+    edge = Point(-across.y, across.x).unit()
+    return (edge, edge.scaled(-1)) if edge.y <= 0 else (edge.scaled(-1), edge)
+
+
+def carries(view: View, dimension: Dimension, features: dict[str, Feature]) -> bool:
+    """Whether ``view`` can hold a linear dimension: it sees each of its planes edge-on and each of its axes
+    end-on, square to the sheet or at a slant."""
+    return _measured_side(view, dimension, features) is not None or bool(
+        _slant_outwards(view, dimension, features)
+    )
+
+
 def _linear_places(
     dimension: Dimension, views: dict[str, View], features: dict[str, Feature]
 ) -> Iterator[Place]:
     for view in views.values():
         sides = _measured_side(view, dimension, features)
         if sides is None:
+            for outward in _slant_outwards(view, dimension, features):
+                for tier in TIERS:
+                    yield AlignedPlace(view.plan.id, outward, tier)
             continue
         for side in _sides(view, list(views.values()), sides):
             for tier in TIERS:
@@ -576,7 +645,7 @@ def _surface_item(frame: ToleranceFrame, feature: PlaneFeature, views: dict[str,
 
 def _linear_item(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> Item:
     def draw(place: Place, placed: dict[str, View]) -> Layout:
-        assert isinstance(place, LinearPlace)
+        assert isinstance(place, LinearPlace | AlignedPlace)
         return linear_dimension(dimension, place, placed[place.view], features)
 
     return Item(f"dimension {dimension.id}", lambda: _linear_places(dimension, views, features), draw)

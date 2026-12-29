@@ -1,0 +1,4 @@
+# bracket-sheet-incline (design-v8.8 §M6.4c): one block with a 30° ramp and a pocket sunk square to it.
+[occurrence.block]
+pn = "BRK-0001"
+role = "product"
