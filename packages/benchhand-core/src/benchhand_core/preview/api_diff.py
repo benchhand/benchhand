@@ -23,8 +23,11 @@ A complete body of two kept builds is cached at ``.benchhand/cache/serve/diff/<b
 again while its sides and its budget are the request's and its rows still account for every part of the two pinned
 manifests once, with their presence and none unknown; its stored ``complete`` is never trusted. A cached file that
 doesn't read, doesn't fit the contract, names other sides or leaves a part out is ignored and replaced, and a cache that can't be written only loses the cache: deleting the
-folder changes nothing else, and the next request computes the same body again. The STEP files go below a request
-root of ``.benchhand/work/kernel/``, removed after the request. Nothing of the record is written and no lock is
+folder changes nothing else, and the next request computes the same body again. The STEP files are read and hashed in
+memory, at most :data:`READ_MAX_BYTES` of them for one request, and a part past that is ``unknown`` with
+``diff.budget_exceeded``. Only the pairs the kernel's partition gets are written, when it runs: below a request root of
+``.benchhand/work/kernel/``, removed after the request, since the provider reads its inputs beneath the project. A
+miss with no budget or no kernel writes nothing in the project. Nothing of the record is written and no lock is
 taken."""
 
 from __future__ import annotations
@@ -63,6 +66,10 @@ _BUDGET: Final = "diff.budget_exceeded"
 _PROVIDER: Final = "diff.provider_failed"
 _REASONS: Final = {"budget": _BUDGET, "provider_failed": _PROVIDER}
 """``model.diff``'s unknown reasons, as the compare's."""
+READ_MAX_BYTES: Final = 256 * 1024 * 1024
+"""The most STEP bytes one compare reads from the two kept builds together, checked against each receipt row's size
+before its read; a part past it is ``unknown`` with ``diff.budget_exceeded``. An estimate: room for a project's
+STEP on both sides, and a bound on the memory and hashing one request takes."""
 
 
 @dataclass(frozen=True)
@@ -148,69 +155,91 @@ def _entities(a: _Side, b: _Side) -> dict[str, Any]:
     return {name: value for name, value in payload.items() if name not in ("from", "to")}
 
 
+@dataclass
+class _Allowance:
+    """What is left of the STEP bytes one compare reads, :data:`READ_MAX_BYTES`, both sides' together."""
+
+    left: int = 0
+
+
+@dataclass(frozen=True)
+class _Read:
+    """A side's STEP of one part: its bytes, None when the build holds none that reads as its receipt lists it, or
+    ``over`` when the compare's read allowance ran out before it."""
+
+    data: bytes | None
+    over: bool = False
+
+
 def _parts(
     kept: KeptBuilds, sides: tuple[_Side, _Side], budget: float, kernel: Kernel | None
 ) -> list[dict[str, Any]]:
+    """One row per part of either manifest. Each part both manifests hold has both sides' STEP read, pair by pair
+    in part-number order, within :data:`READ_MAX_BYTES` together, and hashed in memory; nothing is written for the
+    fast path or for a part with no answer. Only the parts left for the kernel's partition, when one runs, are
+    staged, in a request root below ``.benchhand/work/kernel/`` the provider reads beneath the project, removed at
+    the request's end (bead bhn-5p0q7)."""
     a, b = sides
-    with request_root(ProjectLayout(kept.opened.folder)) as out_dir:
-        steps = _steps(a, out_dir / "a"), _steps(b, out_dir / "b")
-        rows = _presence(sides, steps)
-        both = {pn for pn in steps[0].keys() & steps[1].keys() if pn not in rows}
-        settled, pending = fast_rows(
-            {pn: step for pn, step in steps[0].items() if pn in both and step is not None},
-            {pn: step for pn, step in steps[1].items() if pn in both and step is not None},
-        )
-        rows |= settled
-        if pending:
-            pairs = [(_held(steps[0], pn), _held(steps[1], pn)) for pn in pending]
-            rows |= _partitioned(pairs, budget, kernel, out_dir)
+    first, second = a.saved.manifest.parts.keys(), b.saved.manifest.parts.keys()
+    rows: dict[str, dict[str, Any]] = {pn: {"pn": pn, "state": "removed"} for pn in first - second}
+    rows |= {pn: {"pn": pn, "state": "added"} for pn in second - first}
+    allowance = _Allowance(READ_MAX_BYTES)
+    held: dict[str, tuple[bytes, bytes]] = {}
+    for pn in sorted(first & second):
+        reads = _read(a, pn, allowance), _read(b, pn, allowance)
+        missing = [
+            side for side, read in zip(sides, reads, strict=True) if read.data is None and not read.over
+        ]
+        if missing:
+            rows[pn] = _unknown(pn, _NO_GEOMETRY, _no_geometry(pn, missing[0]))
+        elif reads[0].data is None or reads[1].data is None:
+            message = f"the compare's {READ_MAX_BYTES // 2**20} MiB of STEP ran out before {pn}'s"
+            rows[pn] = _unknown(pn, _BUDGET, message)
+        else:
+            held[pn] = (reads[0].data, reads[1].data)
+    settled, pending = fast_rows(*(_hashed(held, side) for side in (0, 1)))
+    rows |= settled
+    if pending:
+        rows |= _partitioned(kept, {pn: held[pn] for pn in pending}, budget, kernel)
     return [rows[pn] for pn in sorted(rows)]
 
 
-def _held(steps: Mapping[str, PartStep | None], pn: str) -> PartStep:
-    step = steps[pn]
-    assert step is not None  # a pending part has a STEP on both sides
-    return step
-
-
-def _steps(side: _Side, folder: Path) -> dict[str, PartStep | None]:
-    """Each part of the side's manifest and its STEP from the kept build, copied into ``folder``, or None for a part
-    the build holds no STEP of, or that doesn't read as its receipt lists it; every part's is None with no build."""
+def _read(side: _Side, pn: str, allowance: _Allowance) -> _Read:
+    """The side's STEP of ``pn`` from its kept build, read once the receipt's size fits what is left of
+    ``allowance``, which it then takes."""
     build = side.build
     if build is None:
-        return dict.fromkeys(side.saved.manifest.parts)
-    make_dirs(folder)
-    found: dict[str, PartStep | None] = {}
-    for pn in sorted(side.saved.manifest.parts):
-        role = step_role(build.receipt["outputs"], pn)
-        data = (
-            attached_output(side.saved.store, side.saved.project_id, build, role, STEP_CAP) if role else None
-        )
-        if not isinstance(data, bytes):
-            found[pn] = None
-            continue
-        path = folder / f"{pn}.step"
-        path.write_bytes(data)
-        found[pn] = PartStep(pn, path, hashlib.sha256(data).hexdigest(), data_sha256(data))
-    return found
+        return _Read(None)
+    role = step_role(build.receipt["outputs"], pn)
+    sizes = [row["size"] for row in build.receipt["outputs"] if row["role"] == role]
+    if role is None or len(sizes) != 1 or sizes[0] > STEP_CAP:
+        return _Read(None)
+    if sizes[0] > allowance.left:
+        return _Read(None, over=True)
+    data = attached_output(side.saved.store, side.saved.project_id, build, role, STEP_CAP)
+    if not isinstance(data, bytes):
+        return _Read(None)
+    allowance.left -= len(data)
+    return _Read(data)
 
 
-def _presence(
-    sides: tuple[_Side, _Side], steps: tuple[Mapping[str, PartStep | None], Mapping[str, PartStep | None]]
-) -> dict[str, dict[str, Any]]:
-    """The rows that need no geometry comparison: a part one tree holds alone, and a part both hold that one side
-    has no STEP of."""
-    rows: dict[str, dict[str, Any]] = {}
-    for pn in sorted(steps[0].keys() | steps[1].keys()):
-        if pn not in steps[1]:
-            rows[pn] = {"pn": pn, "state": "removed"}
-        elif pn not in steps[0]:
-            rows[pn] = {"pn": pn, "state": "added"}
-        else:
-            missing = [side for side, held in zip(sides, steps, strict=True) if held[pn] is None]
-            if missing:
-                rows[pn] = _unknown(pn, _NO_GEOMETRY, _no_geometry(pn, missing[0]))
-    return rows
+def _hashed(held: Mapping[str, tuple[bytes, bytes]], side: int) -> dict[str, PartStep]:
+    """Each held part's STEP of one side as the fast path compares it, by its hashes; its path is named, not yet
+    written, since only a part left for the kernel is staged."""
+    return {
+        pn: PartStep(pn, Path(f"{pn}.step"), hashlib.sha256(data[side]).hexdigest(), data_sha256(data[side]))
+        for pn, data in held.items()
+    }
+
+
+def _staged(out_dir: Path, pn: str, data: tuple[bytes, bytes]) -> tuple[PartStep, PartStep]:
+    steps = []
+    for name, each in zip(("a", "b"), data, strict=True):
+        path = out_dir / name / f"{pn}.step"
+        make_dirs(path.parent)
+        path.write_bytes(each)
+        steps.append(PartStep(pn, path, hashlib.sha256(each).hexdigest(), data_sha256(each)))
+    return steps[0], steps[1]
 
 
 def _no_geometry(pn: str, side: _Side) -> str:
@@ -221,10 +250,11 @@ def _no_geometry(pn: str, side: _Side) -> str:
 
 
 def _partitioned(
-    pairs: list[tuple[PartStep, PartStep]], budget: float, kernel: Kernel | None, out_dir: Path
+    kept: KeptBuilds, pending: Mapping[str, tuple[bytes, bytes]], budget: float, kernel: Kernel | None
 ) -> dict[str, dict[str, Any]]:
-    """The rows of the parts whose STEP data differ: the kernel's exact partition, run under ``budget``."""
-    pns = [a.pn for a, _ in pairs]
+    """The rows of the parts whose STEP data differ: the kernel's exact partition, run under ``budget``. With no
+    budget or no kernel nothing is staged."""
+    pns = sorted(pending)
     if budget <= 0:
         return {
             pn: _unknown(pn, _BUDGET, f"the 0 s budget ran out before {pn}'s exact partition") for pn in pns
@@ -232,7 +262,9 @@ def _partitioned(
     if kernel is None:
         message = "serve runs with no kernel provider, so {pn}'s exact partition didn't run"
         return {pn: _unknown(pn, _PROVIDER, message.format(pn=pn)) for pn in pns}
-    answer = diffing.partition(kernel.call(), kernel.link, pairs, budget, out_dir)
+    with request_root(ProjectLayout(kept.opened.folder)) as out_dir:
+        pairs = [_staged(out_dir, pn, pending[pn]) for pn in pns]
+        answer = diffing.partition(kernel.call(), kernel.link, pairs, budget, out_dir)
     return {row["pn"]: _compared(row, budget) for row in merged_rows({}, pns, answer.rows)}
 
 
