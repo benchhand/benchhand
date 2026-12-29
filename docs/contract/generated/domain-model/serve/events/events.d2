@@ -82,6 +82,12 @@ direction: right
     shape: sql_table
     "type": "const resync" { constraint: "req" }
   }
+  "serve_events__FeedDegradedEvent": {
+    class: owned
+    label: "FeedDegradedEvent  «type»"
+    shape: sql_table
+    "type": "const feed.degraded" { constraint: "req" }
+  }
 }
 
 "aggregate__serve_events"."serve_events__VersionSavedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
@@ -93,3 +99,4 @@ direction: right
 "aggregate__serve_events"."serve_events__ReleaseComposedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__FlowStageChangedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__ResyncEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__FeedDegradedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }

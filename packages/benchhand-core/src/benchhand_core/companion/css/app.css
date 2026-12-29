@@ -230,6 +230,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .live-dot { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-pill); background: var(--color-nodata); }
 .live-open { background: var(--color-pass); }
 .live-busy { background: var(--color-accent); animation: pulse 0.8s ease-in-out infinite alternate; }
+.live-degraded { background: transparent; border: 2px dashed var(--color-nodata); }
 .live-closed { background: transparent; border: 2px solid var(--color-nodata); }
 .live-replay { background: transparent; border: 2px dashed var(--color-accent); }
 .live-replaying { background: transparent; border: 2px dashed var(--color-accent); animation: pulse 0.8s ease-in-out infinite alternate; }

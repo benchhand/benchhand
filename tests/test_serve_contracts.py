@@ -57,6 +57,7 @@ EVENT_TYPES = [
     "release.composed",
     "flow.stage_changed",
     "resync",
+    "feed.degraded",
 ]
 
 

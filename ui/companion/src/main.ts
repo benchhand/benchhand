@@ -65,8 +65,19 @@ async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
   switch (e.type) {
     case "build.queued":
     case "build.started":
+      // While the server can't read the project's refs it can't tell the end of a build either: show none running.
+      if (state.degraded) break;
       set({ pending: { version: e.version } });
       announce(l.announceBuild(e.version));
+      break;
+    case "build.finished":
+      // The build is over; its attached build, if it is kept, follows, or is read from the record.
+      set({ pending: state.pending?.version === e.version ? null : state.pending });
+      break;
+    case "feed.degraded":
+      set({ degraded: true, pending: null });
+      await reread(rec);
+      announce(l.announceDegraded);
       break;
     case "build.failed":
       set({ pending: null });
@@ -89,11 +100,10 @@ async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
       break;
     case "resync":
       await reread(rec);
+      set({ degraded: false });
       announce(l.resync);
       await drawViewer(true);
       redrawPanel();
-      break;
-    case "build.finished":
       break;
   }
 }

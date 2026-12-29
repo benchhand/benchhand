@@ -25,6 +25,7 @@ const TYPES: readonly ServeEvent["type"][] = [
   "release.composed",
   "flow.stage_changed",
   "resync",
+  "feed.degraded",
 ];
 
 const listeners = new Set<(e: ServeEvent) => void>();

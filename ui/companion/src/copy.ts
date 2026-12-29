@@ -22,6 +22,10 @@ export const copy = {
     label: "Live updates",
     open: "Live",
     closed: "Not connected",
+    degraded: "Live updates unavailable",
+    degradedTip:
+      "The server can't read the project's versions and builds right now, so the page may miss a save or a build. It reads the record again once the server can.",
+    announceDegraded: "Live updates are unavailable, so the record was read again. A build may not show here until they return.",
     closedTip: "The live stream isn't connected. Reload the page to reconnect.",
     connecting: "Connecting",
     follow: "Follow latest",

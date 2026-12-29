@@ -148,6 +148,7 @@ export const eventBody: Parser<ServeEvent> = (x, at) => {
     "release.composed",
     "flow.stage_changed",
     "resync",
+    "feed.degraded",
   )(x.type, `${at}.type`);
   const fields: Record<string, Record<string, Parser<unknown>>> = {
     "version.saved": { version: str },
@@ -159,6 +160,7 @@ export const eventBody: Parser<ServeEvent> = (x, at) => {
     "release.composed": { version: str, tag: str },
     "flow.stage_changed": { from: nullable(str), to: str },
     resync: {},
+    "feed.degraded": {},
   };
   // SAFETY: the type is one of the contract's, and the fields the page reads of it were checked.
   return shape(fields[type] ?? {})(x, at) as unknown as ServeEvent;

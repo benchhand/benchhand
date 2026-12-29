@@ -23,6 +23,7 @@ Relationships in diagram 1:
 | events | inheritance (the source is the parent) | ReleaseComposedEvent | — |
 | events | inheritance (the source is the parent) | FlowStageChangedEvent | — |
 | events | inheritance (the source is the parent) | ResyncEvent | — |
+| events | inheritance (the source is the parent) | FeedDegradedEvent | — |
 
 ## Types
 
@@ -121,3 +122,11 @@ The client reconnected with a Last-Event-ID the stream no longer holds, or the s
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `type` | `const resync` | yes |  |
+
+### `FeedDegradedEvent`
+
+The feed can't read the project's version tags or build refs, so it tells no tag or ref event until it reads them again: the client shows no live updates, shows no build as running, and reads every route again; resync ends it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `type` | `const feed.degraded` | yes |  |

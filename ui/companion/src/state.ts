@@ -53,6 +53,7 @@ export interface State {
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
   connection: Connection;
+  degraded: boolean; // the server can't read the project's tags or refs: no live updates, no build shown as running
 }
 
 /** A change to the state. `versions` announces that the record gained a version. */
@@ -74,6 +75,7 @@ export const state: State = {
   ready: null,
   follow: true,
   connection: "connecting",
+  degraded: false,
 };
 
 /** Write the hash from the state. */

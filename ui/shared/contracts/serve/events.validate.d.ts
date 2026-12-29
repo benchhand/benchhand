@@ -13,3 +13,4 @@ export declare const validateBuildFailedEvent: ValidateFunction;
 export declare const validateReleaseComposedEvent: ValidateFunction;
 export declare const validateFlowStageChangedEvent: ValidateFunction;
 export declare const validateResyncEvent: ValidateFunction;
+export declare const validateFeedDegradedEvent: ValidateFunction;

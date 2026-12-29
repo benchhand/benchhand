@@ -84,6 +84,7 @@ describe("eventBody", () => {
       { type: "release.composed", version: "0.7.0", tag: "v0.7.0" },
       { type: "flow.stage_changed", from: null, to: "develop" },
       { type: "resync" },
+      { type: "feed.degraded" },
     ];
     for (const e of events) expect(eventBody(e, "api/events")).toEqual(e);
   });
