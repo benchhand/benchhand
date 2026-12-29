@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/serve.status.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStatusInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of serve.status, none; its payload is ServeStatus",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ]
+}

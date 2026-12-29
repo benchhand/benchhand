@@ -40,6 +40,7 @@ from benchhand_core.tools.wiring import (
     rules,
     sdk,
     selection,
+    serve,
     version,
     write,
 )
@@ -66,6 +67,7 @@ _AREAS: Final = (
     rules,
     sdk,
     selection,
+    serve,
     version,
     write,
 )

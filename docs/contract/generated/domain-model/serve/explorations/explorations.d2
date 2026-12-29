@@ -1,0 +1,32 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_explorations": {
+  class: aggregate
+  label: "explorations"
+  "serve_explorations__ServeExplorationEntry": {
+    class: owned
+    label: "ServeExplorationEntry  «type»"
+    shape: sql_table
+    "id": "ProjectExplorationId" { constraint: "req" }
+    "path": "string" { constraint: "req" }
+    "file": "exploration" { constraint: "req" }
+    "rounds": "integer" { constraint: "req" }
+    "first_version": "ManifestSemver" { constraint: "req" }
+  }
+  "serve_explorations": {
+    class: document
+    label: "explorations  «document»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "explorations": "ServeExplorationEntry[0..1000]" { constraint: "req" }
+  }
+}
+"stub__project_exploration": {
+  class: stub
+  label: "exploration\n(project/exploration)"
+  link: "../../project/exploration/exploration.svg"
+}
+
+"aggregate__serve_explorations"."serve_explorations__ServeExplorationEntry"."file" -> "stub__project_exploration": "file [1]" { class: association }
+"aggregate__serve_explorations"."serve_explorations"."explorations" -> "aggregate__serve_explorations"."serve_explorations__ServeExplorationEntry": "explorations [0..1000]" { class: composition }

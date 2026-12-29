@@ -56,10 +56,9 @@ from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
 from benchhand_core.project.version_diff import (
     WORKING,
-    MachineChange,
     VersionsDiff,
-    VersionSide,
     Working,
+    diff_payload,
     diff_versions,
     read_working,
 )
@@ -216,7 +215,7 @@ def version_diff_body(directory: Directory) -> ToolBody:
         diff = _live_diff(opened, site, names, directory) if WORKING in names else _diff(site, names, None)
         if isinstance(diff, Finding):
             return _error([diff])
-        return _ok(_diff_payload(diff), diff.findings)
+        return _ok(diff_payload(diff), diff.findings)
 
     return body
 
@@ -252,58 +251,6 @@ def _unsettled(site: PlanSite) -> Finding | None:
     as an error: the folder is mid-plan, and nothing in it is either side of the plan."""
     pending = interrupted(site)
     return None if pending is None else pending.model_copy(update={"severity": Severity.error})
-
-
-def _dumped(reasons: Sequence[Any]) -> list[dict[str, Any]]:
-    return [reason.model_dump(mode="json", exclude_none=True) for reason in reasons]
-
-
-def _diff_payload(diff: VersionsDiff) -> dict[str, Any]:
-    return {
-        "from": _side(diff.first),
-        "to": _side(diff.second),
-        "changes": [
-            _change(
-                {"kind": change.kind, "key": change.key, "field": change.field, "index": change.index},
-                change.op,
-                change.before,
-                change.after,
-                change.reasons,
-            )
-            for change in diff.entities.changes
-        ],
-        "machines": [_machine(change) for change in diff.machines],
-        "reasons": _dumped(diff.reasons),
-        "bump": None if diff.bump is None else diff.bump.value,
-    }
-
-
-def _side(side: VersionSide) -> dict[str, Any]:
-    """One side: its name and, for a saved version, its commit; ``@working`` is no commit."""
-    named: dict[str, Any] = {"version": side.version}
-    if side.commit is not None:
-        named["version_commit"] = str(side.commit)
-    return named
-
-
-def _machine(change: MachineChange) -> dict[str, Any]:
-    named = {"process": change.process, "field": change.field}
-    return _change(named, change.op, change.before, change.after, change.reasons)
-
-
-def _change(
-    named: dict[str, Any], op: str, before: Any, after: Any, reasons: Sequence[Any]
-) -> dict[str, Any]:
-    """One change: what it names, its op, the value each side holds, left out on the side that holds none, and its
-    reasons."""
-    entry = {name: value for name, value in named.items() if value is not None}
-    entry["op"] = op
-    if op != "added":
-        entry["before"] = before
-    if op != "removed":
-        entry["after"] = after
-    entry["reasons"] = _dumped(reasons)
-    return entry
 
 
 # --- version.restore ----------------------------------------------------------------------------------------------

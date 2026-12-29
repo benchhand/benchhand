@@ -261,3 +261,25 @@ def test_serve_refuses_a_project_benchhand_toml_that_isn_t_toml_with_the_open_s_
     assert "takes its default" not in err and "http://" not in out
     assert by_user.returncode == 2, (user_out, user_err)
     assert "settings.parse_error" in user_err
+
+
+def test_ctrl_c_ends_every_event_stream_and_serve_exits_0(
+    tmp_path: Path, runs: list[subprocess.Popen[str]]
+) -> None:
+    """Two open ``/api/events`` streams: SIGINT ends both, each reaching its end, and the process exits 0 (bead
+    bhn-bn3w.9.3)."""
+    run = _serving(["--project", str(_lamp(tmp_path))], _environ(tmp_path), runs)
+    streams = []
+    for _ in range(2):
+        connection = http.client.HTTPConnection("127.0.0.1", run.port, timeout=WAIT_S)
+        connection.request("GET", "/api/events")
+        response = connection.getresponse()
+        assert (response.status, response.getheader("content-type")) == (200, "text/event-stream")
+        assert response.readline() == b": benchhand serve events\n"
+        streams.append(response)
+
+    code, out, err = run.interrupt()
+
+    assert [response.read() for response in streams] == [b"\n", b"\n"]
+    assert (code, out) == (0, "")
+    assert "Traceback" not in err

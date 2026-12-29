@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -451,8 +452,10 @@ class Edge:
     roots are known or unavailable and no root holds a record (spec 014, FR-026); None otherwise."""
 
     def close(self) -> None:
-        """End what the run still holds: the server's job thread and later provider host, then the start's host."""
+        """End what the run still holds: every serve the run started, the server's job thread and later provider host,
+        then the start's host."""
         try:
+            _stop_every_serve()
             if self.runtime is not None:
                 self.runtime.close()
         finally:
@@ -955,6 +958,14 @@ def _runtime(
 
     hosts = SessionHosts(make_host, bound_root)
     return ServerRuntime(SessionJobs(session, open_service), hosts, ChainBuilds())
+
+
+def _stop_every_serve() -> None:
+    """Stop each serve this process runs, when a serve tool or ``--serve`` loaded the module that holds them: a run
+    that never did loads none of it."""
+    serving = sys.modules.get("benchhand_core.preview.running")
+    if serving is not None:
+        serving.stop_all()
 
 
 def _runtime_inputs(
