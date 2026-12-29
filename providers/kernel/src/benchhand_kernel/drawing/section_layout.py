@@ -2,16 +2,27 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Linear dimensions in section views, and a depth that no view of the sheet shows (design-v8.8 §M6.4c; bead
-bhn-bn3w.9.13).
+"""What only a section view holds, and a depth that no view of the sheet shows (design-v8.8 §M6.4c, bead
+bhn-bn3w.9.13; bhn-hdcaj.36 batch F, the slice of M6.4d that the lamp's sheets need).
 
-A ``depth`` goes to a section view only when no orthographic view holds it (``layout.carries``) and a section view
-does: a depth between two parallel planes inclined to the principal views is seen edge-on in the section that cuts
-across them, and nowhere else. Any other linear dimension that only a section holds is ``drawing.unsupported``: a
-section can't yet prove that a circle it draws is the named bore's own rim (PR #1512 review r2, P0). Such depths are
-placed once the sections are arranged, by the same placer and
-the same drawing as every linear dimension, against everything already painted and every view's edges, and are laid
-out again with the same choices once the sheet is centred.
+A section takes three kinds of annotation that no orthographic view holds (``split``):
+
+- **A linear dimension between planes** (a depth, a thickness, a plane separation) that a section sees edge-on, as
+  a depth between planes inclined to the principal views, or a plate's thickness whose faces the plan sees face-on.
+  Its extension lines leave each plane's own trace in the section (``View.traces``), never another face's stroke on
+  the same line. Any other linear dimension that only a section holds, one on an axis, is ``drawing.unsupported``.
+- **A datum indicator on a plane** that a section sees edge-on. Its triangle stands on a segment of the plane's own
+  trace, never on a gap between two segments, where the cut meets no face of the plane (``layout.edge_spans``).
+- **A diameter across the outline**, when its feature's own wall stands in the section on both sides of its axis
+  (``View.walls``, ``layout.wall_sides``): the edges in the cutting plane, which holds the axis, of the kept side's
+  portions of the feature's own cylinder faces, at its radius. A coaxial bore's faces are never the feature's, so its
+  wall never stands for the feature's. A diameter goes across when no orthographic view sees its own rim, or when
+  none holds its leader at the scale tried (``go_across``), and only when it carries nothing on its leader: no frame
+  on its axis and no axis datum. Otherwise it keeps its leader, and its refusal.
+
+They are placed once the sections are arranged, by the same placer and the same drawing as on the other views,
+against everything already painted and every view's edges, and are laid out again with the same choices once the
+sheet is centred. A scoring placer (M6.4d) can rank the same candidates across the views later.
 
 A ``depth`` whose planes no orthographic or section view of the sheet sees edge-on can't be drawn true to its value:
 the sheet draws no auxiliary view yet (after 0.3.0), so it is refused with ``drawing.unsupported``, naming the

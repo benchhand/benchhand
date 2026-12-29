@@ -20,12 +20,14 @@ features are, and the painted list decides whether it is there and attached.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
   radius a leader that ends with its arrow where a view draws the feature's circle and sees the feature's own rim at
-  that tip (not another feature's rim on the same circle) and a shoulder under its value; a radius with ``count``
+  that tip (not another feature's rim on the same circle) and a shoulder under its value, or for a diameter drawn
+  across the outline in a section its two extension lines leaving its feature's own wall there, one on each side of
+  the axis (``View.walls``), never a coaxial bore's; a radius with ``count``
   reads its number of features, as 2x R3, and a radius with ``centre`` has each coordinate of its arc's centre from
   its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
   stroke, on its feature (a runout frame's own leader ending, under its arrow, on the feature's own rim); each datum
-  indicator on its plane, or for an axis datum hanging from its feature's
+  indicator on its plane (in a section, on a segment of the plane's own trace), or for an axis datum hanging from its feature's
   diameter's shoulder, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
   block's values as the request and the record give them. One left out, dropped or moved is
