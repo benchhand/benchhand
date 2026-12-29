@@ -1324,6 +1324,8 @@ def test_auto_takes_the_largest_iso_5455_scale_its_size_holds(brk_0001: Built, t
 def test_on_a4_alone_auto_takes_each_smaller_scale_before_it_is_too_small(
     brk_0001: Built, tmp_path: Path
 ) -> None:
+    """At 1:1 every annotation is placed, the 2 mm base thickness with its value beyond its arrows, as its value is
+    wider than its span, but the sheet doesn't fit A4; at 1:5 the hole's location finds no room."""
     stated = _table("BRK-0001")
     stated["sheet"] = {"sizes": ["A4"], "scale": "2:1"}
     assert [code for code, _ in refusal(draw(tmp_path / "stated", "BRK-0001", brk_0001, stated))] == [
@@ -1332,8 +1334,8 @@ def test_on_a4_alone_auto_takes_each_smaller_scale_before_it_is_too_small(
     assert refusal(draw(tmp_path / "auto", "BRK-0001", brk_0001, _auto("A4"))) == [
         (
             "drawing.sheet_too_small",
-            "no sheet of A4 holds the views and annotations at any scale from 5:1 to 1:10; at 1:1, dimension "
-            "base_thickness: no placement on its views passes the overlap lint",
+            "no sheet of A4 holds the views and annotations at any scale from 5:1 to 1:10; at 1:5, dimension "
+            "hole_location_x: no placement on its views passes the overlap lint",
         )
     ]
 
