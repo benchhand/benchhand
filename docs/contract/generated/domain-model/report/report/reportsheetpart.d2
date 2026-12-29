@@ -25,9 +25,9 @@ direction: right
     class: owned
     label: "ReportSheetFlat  «type»"
     shape: sql_table
-    "thickness_mm": "number" { constraint: "req" }
-    "flat_size_mm": "CadAppUnfoldFlatSize" { constraint: "req" }
-    "flat_area_mm2": "number" { constraint: "req" }
+    "thickness": "number" { constraint: "req" }
+    "flat_size": "CadAppUnfoldFlatSize" { constraint: "req" }
+    "flat_area": "number" { constraint: "req" }
     "bends": "CadAppUnfoldBend[]" { constraint: "req" }
   }
   "report_report__ReportSheetK": {
@@ -73,7 +73,7 @@ direction: right
 
 "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetCheck"."result" -> "stub__process_check_result": "result [1]" { class: association }
 "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."checks" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetCheck": "checks [0..*]" { class: composition }
-"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat"."flat_size_mm" -> "stub__provider_protocol__CadAppUnfoldFlatSize": "flat_size_mm [1]" { class: association }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat"."flat_size" -> "stub__provider_protocol__CadAppUnfoldFlatSize": "flat_size [1]" { class: association }
 "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat"."bends" -> "stub__provider_protocol__CadAppUnfoldBend": "bends [0..*]" { class: association }
 "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."flat" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat": "flat [0..1]" { class: composition }
 "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."k" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetK": "k [0..1]" { class: composition }

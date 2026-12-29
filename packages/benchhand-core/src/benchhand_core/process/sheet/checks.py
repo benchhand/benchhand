@@ -230,9 +230,9 @@ def _flat_report(output: Mapping[str, Any]) -> dict[str, object]:
     """The flat pattern a pass vouches for, for the report: the thickness, the flat size and area, and the bend
     table, as ``cut/<PN>.bends.json`` holds them."""
     return {
-        "thickness_mm": output["thickness"],
-        "flat_size_mm": dict(output["flatSize"]),
-        "flat_area_mm2": output["flatArea"],
+        "thickness": output["thickness"],
+        "flat_size": dict(output["flatSize"]),
+        "flat_area": output["flatArea"],
         "bends": [dict(each) for each in output["bends"]],
     }
 

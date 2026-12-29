@@ -137,7 +137,7 @@ def test_the_report_pdf_holds_the_flat_size_and_the_bend_table(tmp_path: Path) -
 
     flat = report.sheet[0].flat
     assert flat is not None
-    assert (flat.flat_size_mm.x, flat.flat_size_mm.y, flat.flat_area_mm2) == (72.922123, 30.0, 2027.622991)
+    assert (flat.flat_size.x, flat.flat_size.y, flat.flat_area) == (72.922123, 30.0, 2027.622991)
     assert _query(report, "<sheet-flat>", "body") == [
         "Flat pattern: 72.922123 x 30 mm, 2027.622991 mm², from 2 mm sheet, as cut/BRK-0001.dxf and "
         "cut/BRK-0001.bends.json hold it."

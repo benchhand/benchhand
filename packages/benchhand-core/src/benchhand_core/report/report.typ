@@ -163,9 +163,9 @@ runs at either end of a range.
     heading(level: 3, p.part)
     if "flat" in p {
       let f = p.flat
-      let size = str(f.flat_size_mm.x) + " x " + str(f.flat_size_mm.y) + " mm"
+      let size = str(f.flat_size.x) + " x " + str(f.flat_size.y) + " mm"
       let files = "cut/" + p.part + ".dxf and cut/" + p.part + ".bends.json"
-      [#block[Flat pattern: #size, #str(f.flat_area_mm2) mm², from #str(f.thickness_mm) mm sheet, as #files hold it.] <sheet-flat>]
+      [#block[Flat pattern: #size, #str(f.flat_area) mm², from #str(f.thickness) mm sheet, as #files hold it.] <sheet-flat>]
       [#figure(
         table(
           columns: 8,

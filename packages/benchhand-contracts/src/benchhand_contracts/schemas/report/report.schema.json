@@ -311,22 +311,22 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "thickness_mm",
-        "flat_size_mm",
-        "flat_area_mm2",
+        "thickness",
+        "flat_size",
+        "flat_area",
         "bends"
       ],
       "properties": {
-        "thickness_mm": {
+        "thickness": {
           "description": "The sheet thickness flatmat measured, in mm",
           "type": "number",
           "exclusiveMinimum": 0
         },
-        "flat_size_mm": {
+        "flat_size": {
           "description": "The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf",
           "$ref": "../provider/protocol.schema.json#/$defs/CadAppUnfoldFlatSize"
         },
-        "flat_area_mm2": {
+        "flat_area": {
           "description": "The flat pattern's area with its holes taken out, in mm²",
           "type": "number",
           "exclusiveMinimum": 0

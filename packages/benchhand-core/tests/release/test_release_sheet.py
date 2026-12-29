@@ -158,7 +158,7 @@ def test_the_zip_s_report_states_the_flat_size_of_its_dxf(released: Released) ->
     which ezdxf finds in the same DXF in the provider's suite."""
     flat = _report(released.tagged["index.html"]).sheet[0].flat
     assert flat is not None
-    assert (flat.flat_size_mm.x, flat.flat_size_mm.y) == (72.922123, 30.0)
+    assert (flat.flat_size.x, flat.flat_size.y) == (72.922123, 30.0)
 
 
 def _report(page: bytes) -> BuildReport:

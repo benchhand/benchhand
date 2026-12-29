@@ -33,15 +33,15 @@ class ReportSheetFlat(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    thickness_mm: Annotated[float, Field(gt=0.0)]
+    thickness: Annotated[float, Field(gt=0.0)]
     """
     The sheet thickness flatmat measured, in mm
     """
-    flat_size_mm: protocol_schema.CadAppUnfoldFlatSize
+    flat_size: protocol_schema.CadAppUnfoldFlatSize
     """
     The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf
     """
-    flat_area_mm2: Annotated[float, Field(gt=0.0)]
+    flat_area: Annotated[float, Field(gt=0.0)]
     """
     The flat pattern's area with its holes taken out, in mm²
     """

@@ -1396,12 +1396,12 @@ export interface ReportSheetFlat {
   /**
    * The sheet thickness flatmat measured, in mm
    */
-  thickness_mm: number;
-  flat_size_mm: CadAppUnfoldFlatSize;
+  thickness: number;
+  flat_size: CadAppUnfoldFlatSize;
   /**
    * The flat pattern's area with its holes taken out, in mm²
    */
-  flat_area_mm2: number;
+  flat_area: number;
   /**
    * The bend table, one row per bend in flatmat's order
    */
@@ -1514,12 +1514,12 @@ export interface ReportSheetFlat1 {
   /**
    * The sheet thickness flatmat measured, in mm
    */
-  thickness_mm: number;
-  flat_size_mm: CadAppUnfoldFlatSize;
+  thickness: number;
+  flat_size: CadAppUnfoldFlatSize;
   /**
    * The flat pattern's area with its holes taken out, in mm²
    */
-  flat_area_mm2: number;
+  flat_area: number;
   /**
    * The bend table, one row per bend in flatmat's order
    */

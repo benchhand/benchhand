@@ -151,7 +151,7 @@ for (const p of report.sheet) {
   if (p.flat === undefined) add("p", "Flat pattern: none, because sheet.unfold is not a pass.");
   else {
     const f = p.flat;
-    add("p", "Flat pattern: " + f.flat_size_mm.x + " x " + f.flat_size_mm.y + " mm, " + f.flat_area_mm2 + " mm², from " + f.thickness_mm + " mm sheet, as cut/" + p.part + ".dxf and cut/" + p.part + ".bends.json hold it.");
+    add("p", "Flat pattern: " + f.flat_size.x + " x " + f.flat_size.y + " mm, " + f.flat_area + " mm², from " + f.thickness + " mm sheet, as cut/" + p.part + ".dxf and cut/" + p.part + ".bends.json hold it.");
     table(
       ["Bend", "Kind", "Direction", "Angle (deg)", "Inner radius (mm)", "K", "Allowance (mm)", "Deduction (mm)"],
       f.bends.map((b) => [b.id, b.kind, b.direction, b.angle, b.innerRadius, b.kFactor, b.bendAllowance, b.bendDeduction === null ? "undefined" : b.bendDeduction]),

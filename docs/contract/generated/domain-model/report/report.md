@@ -46,7 +46,7 @@ Relationships in diagram 2:
 |---|---|---|---|
 | ReportSheetCheck | association via `result` | check-result (process/check-result) | 1 |
 | ReportSheetPart | composition via `checks` | ReportSheetCheck | 0..* |
-| ReportSheetFlat | association via `flat_size_mm` | CadAppUnfoldFlatSize (provider/protocol) | 1 |
+| ReportSheetFlat | association via `flat_size` | CadAppUnfoldFlatSize (provider/protocol) | 1 |
 | ReportSheetFlat | association via `bends` | CadAppUnfoldBend (provider/protocol) | 0..* |
 | ReportSheetPart | composition via `flat` | ReportSheetFlat | 0..1 |
 | ReportSheetPart | composition via `k` | ReportSheetK | 0..1 |
@@ -241,9 +241,9 @@ A verified flat pattern: what flatmat measured and the bend table it was unfolde
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `thickness_mm` | `number` | yes | The sheet thickness flatmat measured, in mm |
-| `flat_size_mm` | `CadAppUnfoldFlatSize` | yes | The flat pattern's bounding box, in mm: the outline of cut/\<PN>.dxf |
-| `flat_area_mm2` | `number` | yes | The flat pattern's area with its holes taken out, in mm² |
+| `thickness` | `number` | yes | The sheet thickness flatmat measured, in mm |
+| `flat_size` | `CadAppUnfoldFlatSize` | yes | The flat pattern's bounding box, in mm: the outline of cut/\<PN>.dxf |
+| `flat_area` | `number` | yes | The flat pattern's area with its holes taken out, in mm² |
 | `bends` | `CadAppUnfoldBend[]` | yes | The bend table, one row per bend in flatmat's order |
 
 ### `ReportSheetK`

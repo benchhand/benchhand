@@ -183,14 +183,14 @@ union ReportReleaseNeed {
 model ReportSheetFlat {
   /** The sheet thickness flatmat measured, in mm */
   @minValueExclusive(0)
-  thickness_mm: float64;
+  thickness: float64;
 
   /** The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf */
-  flat_size_mm: Provider.Protocol.CadAppUnfoldFlatSize;
+  flat_size: Provider.Protocol.CadAppUnfoldFlatSize;
 
   /** The flat pattern's area with its holes taken out, in mm² */
   @minValueExclusive(0)
-  flat_area_mm2: float64;
+  flat_area: float64;
 
   /** The bend table, one row per bend in flatmat's order */
   bends: Provider.Protocol.CadAppUnfoldBend[];

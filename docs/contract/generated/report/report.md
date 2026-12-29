@@ -230,9 +230,9 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `thickness_mm` | number | yes | The sheet thickness flatmat measured, in mm `exclusiveMinimum: 0` |
-| `flat_size_mm` | [`CadAppUnfoldFlatSize`](../provider/protocol.md#cadappunfoldflatsize) | yes | The flat pattern's bounding box, in mm: the outline of cut/\<PN>.dxf |
-| `flat_area_mm2` | number | yes | The flat pattern's area with its holes taken out, in mm² `exclusiveMinimum: 0` |
+| `thickness` | number | yes | The sheet thickness flatmat measured, in mm `exclusiveMinimum: 0` |
+| `flat_size` | [`CadAppUnfoldFlatSize`](../provider/protocol.md#cadappunfoldflatsize) | yes | The flat pattern's bounding box, in mm: the outline of cut/\<PN>.dxf |
+| `flat_area` | number | yes | The flat pattern's area with its holes taken out, in mm² `exclusiveMinimum: 0` |
 | `bends` | array of [`CadAppUnfoldBend`](../provider/protocol.md#cadappunfoldbend) | yes | The bend table, one row per bend in flatmat's order |
 
 No other properties are allowed.
