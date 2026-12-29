@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -102,6 +102,8 @@ __all__ = [
     "VersionSide",
     "VersionsDiff",
     "Working",
+    "diff_payload",
+    "diff_tags",
     "diff_versions",
     "read_working",
     "saved_snapshot",
@@ -213,6 +215,23 @@ def diff_versions(
             return side
         sides.append(side)
     old, new = sides
+    return _diffed(old, new)
+
+
+def diff_tags(repo: pygit2.Repository, pinned: tuple[VersionTag, VersionTag]) -> VersionsDiff | Finding:
+    """The diff from the first of the saved versions ``pinned`` to the second, each read at the commit its tag
+    peeled to when it was found, so a tag moved since then can't put another commit's documents on a side."""
+    sides: list[_Side] = []
+    for tag in pinned:
+        side = _saved(repo, (tag,), tag.version)
+        if isinstance(side, Finding):
+            return side
+        sides.append(side)
+    old, new = sides
+    return _diffed(old, new)
+
+
+def _diffed(old: _Side, new: _Side) -> VersionsDiff | Finding:
     entities = diff_entities(old.documents, new.documents)
     if isinstance(entities, Finding):
         return entities
@@ -428,3 +447,56 @@ def _fields(process: str, before: Mapping[str, Any], after: Mapping[str, Any]) -
         elif canonical_json(before[name]) != canonical_json(after[name]):
             changes.append(MachineChange(process, name, "changed", before[name], after[name], reasons))
     return changes
+
+
+def _dumped(reasons: Sequence[Any]) -> list[dict[str, Any]]:
+    return [reason.model_dump(mode="json", exclude_none=True) for reason in reasons]
+
+
+def diff_payload(diff: VersionsDiff) -> dict[str, Any]:
+    """``version.diff``'s payload of ``diff``, which ``serve``'s compare route shares."""
+    return {
+        "from": _side(diff.first),
+        "to": _side(diff.second),
+        "changes": [
+            _change(
+                {"kind": change.kind, "key": change.key, "field": change.field, "index": change.index},
+                change.op,
+                change.before,
+                change.after,
+                change.reasons,
+            )
+            for change in diff.entities.changes
+        ],
+        "machines": [_machine(change) for change in diff.machines],
+        "reasons": _dumped(diff.reasons),
+        "bump": None if diff.bump is None else diff.bump.value,
+    }
+
+
+def _side(side: VersionSide) -> dict[str, Any]:
+    """One side: its name and, for a saved version, its commit; ``@working`` is no commit."""
+    named: dict[str, Any] = {"version": side.version}
+    if side.commit is not None:
+        named["version_commit"] = str(side.commit)
+    return named
+
+
+def _machine(change: MachineChange) -> dict[str, Any]:
+    named = {"process": change.process, "field": change.field}
+    return _change(named, change.op, change.before, change.after, change.reasons)
+
+
+def _change(
+    named: dict[str, Any], op: str, before: Any, after: Any, reasons: Sequence[Any]
+) -> dict[str, Any]:
+    """One change: what it names, its op, the value each side holds, left out on the side that holds none, and its
+    reasons."""
+    entry = {name: value for name, value in named.items() if value is not None}
+    entry["op"] = op
+    if op != "added":
+        entry["before"] = before
+    if op != "removed":
+        entry["after"] = after
+    entry["reasons"] = _dumped(reasons)
+    return entry

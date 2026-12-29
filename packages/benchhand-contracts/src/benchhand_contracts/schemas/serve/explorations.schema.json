@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/explorations.schema.json",
+  "title": "ServeExplorations",
+  "description": "Provisional: the body of GET /api/explorations, the explorations of a saved version's tree, by id. A folder whose name isn't EX-nnn or EX-nnn-<slug> is no exploration of it. The object is closed",
+  "x-route": "GET /api/explorations",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "explorations"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose tree the explorations were read from",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "explorations": {
+      "description": "Each exploration, by id, at most 1,000",
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/ServeExplorationEntry"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "explorations": [
+        {
+          "id": "EX-001",
+          "path": "explorations/EX-001-harness-anchor",
+          "file": {
+            "id": "EX-001",
+            "title": "Harness anchor",
+            "scale": 5
+          },
+          "rounds": 1,
+          "first_version": "0.1.0"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ServeExplorationEntry": {
+      "description": "An exploration: its folder in the tree, its exploration.toml, its round count and the first saved version that holds it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "file",
+        "rounds",
+        "first_version"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/exploration.schema.json#/$defs/ProjectExplorationId"
+        },
+        "path": {
+          "description": "The folder in the version's tree, explorations/ and its name",
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^explorations/EX-[0-9]{3}(-[a-z0-9][a-z0-9-]*)?$"
+        },
+        "file": {
+          "$ref": "../project/exploration.schema.json"
+        },
+        "rounds": {
+          "description": "The number of its round files",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99
+        },
+        "first_version": {
+          "description": "The oldest saved version, up to this one, whose tree holds the exploration.toml at path",
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        }
+      }
+    },
+    "ServeRound": {
+      "description": "One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "round",
+        "decision_status",
+        "fate_shown",
+        "concepts",
+        "first_version"
+      ],
+      "properties": {
+        "path": {
+          "description": "The round file's path in the version's tree",
+          "type": "string",
+          "maxLength": 320
+        },
+        "round": {
+          "$ref": "../project/exploration-round.schema.json"
+        },
+        "decision_status": {
+          "description": "The status the round's decision reads as in this version, proposed unless the user's approval of it counts; null when the round names no decision or the version holds none of that id",
+          "anyOf": [
+            {
+              "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fate_shown": {
+          "description": "True exactly when decision_status is accepted or rejected: only then is a concept's fate shown",
+          "type": "boolean"
+        },
+        "concepts": {
+          "description": "Each concept, in the round file's order",
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/ServeConcept"
+          }
+        },
+        "first_version": {
+          "description": "The oldest saved version, up to this one, whose tree holds the round file",
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        }
+      },
+      "if": {
+        "properties": {
+          "decision_status": {
+            "const": "accepted"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "concepts": {
+            "items": {
+              "properties": {
+                "fate": {
+                  "not": {
+                    "const": "chosen"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ServeConcept": {
+      "description": "One concept as serve shows it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "fate",
+        "total",
+        "incomplete",
+        "sketch"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "fate": {
+          "description": "The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice",
+          "anyOf": [
+            {
+              "$ref": "../project/exploration-round.schema.json#/$defs/ProjectConceptStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "$ref": "#/$defs/ServeConceptTotal"
+        },
+        "incomplete": {
+          "description": "True when the round has criteria and one of them has no score of the concept, so total.percent is null",
+          "type": "boolean"
+        },
+        "sketch": {
+          "description": "The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServeSketch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ServeConceptTotal": {
+      "description": "A concept's weighted total, as a percentage, or null when it is incomplete or the round has no criteria: scored of the round's of criteria have a score. Derived, never stored",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "percent",
+        "scored",
+        "of"
+      ],
+      "properties": {
+        "percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "scored": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "of": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        }
+      }
+    },
+    "ServeSketch": {
+      "description": "A sketch: its path in the version's tree and its URL on the bounded file route",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "url"
+      ],
+      "properties": {
+        "path": {
+          "description": "The sketch's path in the version's tree",
+          "type": "string",
+          "maxLength": 400
+        },
+        "url": {
+          "description": "/api/files/<V>/<path>, each segment percent-encoded",
+          "type": "string",
+          "maxLength": 1600,
+          "pattern": "^/api/files/"
+        }
+      }
+    }
+  }
+}

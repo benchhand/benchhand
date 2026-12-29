@@ -136,6 +136,12 @@ BUILT_SEED_RESULTS = {
     "release.prepare": ("error", ["release.no_project"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.approve_decision": ("error", ["decision.no_project"]),
+    # serve.start stops at the inspection of the seeded project, the prototype's layout (C-33), and starts nothing;
+    # serve.status and serve.stop find none running. Their own cases run over MCP in
+    # packages/benchhand/tests/api/test_serve_tools.py.
+    "serve.start": ("error", ["project.old_layout"]),
+    "serve.status": ("ok", []),
+    "serve.stop": ("ok", []),
     # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
     # cases run on a v8 project in packages/benchhand-core/tests/record/test_record_edit_tool.py.
     "record.edit": ("error", ["project.old_layout"]),
@@ -389,6 +395,11 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "flow.guide": ("ok", []),
     "record.read": ("ok", []),  # benchhand.toml, the first example's path, is in the project
     "sdk.describe": ("ok", []),
+    # The opened copy serves: serve.start starts its serve inside the server, which ends with it; serve.status and
+    # serve.stop answer whether it runs, and stop it.
+    "serve.start": ("ok", []),
+    "serve.status": ("ok", []),
+    "serve.stop": ("ok", []),
     # The server runs no job service, and the example's job doesn't exist.
     "jobs.cancel": ("error", ["jobs.unknown_job"]),
     "jobs.result": ("error", ["jobs.unknown_job"]),

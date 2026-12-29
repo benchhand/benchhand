@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/tools.schema.json",
+  "title": "benchhand serve.start arguments, provisional",
+  "description": "Provisional: the arguments and payloads of serve.start, serve.status and serve.stop (design-v8.8-m6 §M6.1). The root is serve.start's arguments, none; its payload is ServeStarted",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ],
+  "$defs": {
+    "ServeStatusInput": {
+      "description": "The arguments of serve.status, none; its payload is ServeStatus",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "ServeStopInput": {
+      "description": "The arguments of serve.stop, none; its payload is ServeStopped",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "ServeUrl": {
+      "description": "The URL of a running serve: its index on 127.0.0.1 and the port it bound",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}/$"
+    },
+    "ServeStarted": {
+      "description": "What serve.start returns: the URL of the project's serve, and started, false when one was running already and nothing was started",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "started"
+      ],
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/ServeUrl"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "url": "http://127.0.0.1:8123/",
+          "started": true
+        }
+      ]
+    },
+    "ServeStatus": {
+      "description": "What serve.status returns: whether the project's serve runs, and its URL, null when it doesn't",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "running",
+        "url"
+      ],
+      "properties": {
+        "running": {
+          "type": "boolean"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServeUrl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "examples": [
+        {
+          "running": true,
+          "url": "http://127.0.0.1:8123/"
+        },
+        {
+          "running": false,
+          "url": null
+        }
+      ]
+    },
+    "ServeStopped": {
+      "description": "What serve.stop returns: stopped, false when no serve of the project was running",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stopped"
+      ],
+      "properties": {
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "stopped": true
+        }
+      ]
+    }
+  }
+}

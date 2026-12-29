@@ -57,6 +57,7 @@ import anyio.to_thread
 from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
 from benchhand_core.middleware import LimitsRefused, ServerSession, Surface, ToolReport
+from benchhand_core.preview import running
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
@@ -74,6 +75,7 @@ from mcp_types import (
 
 from benchhand.cli.edge import APP_NAME, Edge, bound_project
 from benchhand.cli.output import envelope_wire
+from benchhand.server.alongside import alongside
 from benchhand.server.caller import CallingClient
 from benchhand.server.lifecycle import Lifecycle
 from benchhand.server.session import ClientProfile, RootsDiscovery
@@ -136,8 +138,11 @@ class _Handlers:
     """The server's request handlers over one edge and its root discovery. Calls run one at a time on a worker
     thread, each as a call of its client's profile."""
 
-    def __init__(self, edge: Edge, discovery: RootsDiscovery, lifecycle: Lifecycle) -> None:
+    def __init__(
+        self, edge: Edge, discovery: RootsDiscovery, lifecycle: Lifecycle, bound: Callable[[], None]
+    ) -> None:
         self._edge = edge
+        self._bound = bound
         self._discovery = discovery
         self._lifecycle = lifecycle
         self._client = CallingClient()
@@ -153,13 +158,13 @@ class _Handlers:
         self._discovery.start(profile)
         if profile.advertises_roots:
             await self._discovery.ask(ctx.session)
-        await anyio.to_thread.run_sync(self._edge.start_bound_host)
+        await anyio.to_thread.run_sync(self._bound)
 
     async def roots_changed(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Ask again for the roots of a client whose roots changed, while nothing is bound (FR-026)."""
         if ClientProfile.of(ctx.session).advertises_roots:
             await self._discovery.ask(ctx.session)
-            await anyio.to_thread.run_sync(self._edge.start_bound_host)
+            await anyio.to_thread.run_sync(self._bound)
 
     async def list_tools(
         self, ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
@@ -167,7 +172,7 @@ class _Handlers:
         profile = ClientProfile.of(ctx.session)
         self._discovery.start(profile)
         if not profile.advertises_roots:  # its first request bound the working directory: start its warm-up
-            await anyio.to_thread.run_sync(self._edge.start_bound_host)
+            await anyio.to_thread.run_sync(self._bound)
         return ListToolsResult(tools=[tool.model_copy(deep=True) for tool in self._tools])
 
     async def call_tool(
@@ -207,7 +212,7 @@ class _Handlers:
         with self._client.calling(profile):
             envelope = self._edge.chain.call(name, raw, context)
         if root is None:
-            self._edge.start_bound_host()  # a call that bound the session, ``project.open``, starts its warm-up
+            self._bound()  # a call that bound the session, ``project.open``, starts its warm-up
         return envelope
 
 
@@ -224,7 +229,10 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
             if edge.providers is not None:
                 edge.providers.close()
 
-    cleanup: list[tuple[str, Callable[[], None]]] = [("provider", close_providers)]
+    cleanup: list[tuple[str, Callable[[], None]]] = [
+        ("serve", running.stop_all),
+        ("provider", close_providers),
+    ]
     if runtime is not None:
         cleanup.insert(0, ("job service", runtime.jobs.close))
     return Lifecycle(
@@ -290,32 +298,39 @@ def _new_server(handlers: _Handlers) -> Server[Any]:
     return server
 
 
-def serve(
+def serve(  # noqa: PLR0913 - the transport, the process exit and the two switches of benchhand mcp
     edge: Edge,
     *,
     stdin: BinaryIO | None = None,
     stdout: anyio.AsyncFile[str] | None = None,
     exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
     signals: bool = False,
+    serve_alongside: bool = False,
 ) -> int:
     """Serve MCP over ``edge`` until the first end signal, shut down as ``benchhand.server.lifecycle`` says, and give
     the exit status, 0 (FR-001, FR-006): on descriptors 0 and 1, which the transport claims, or on ``stdin`` and
     ``stdout`` when given. With ``signals``, SIGTERM, SIGINT and SIGHUP are end signals too (main thread only). With
     ``exit``, ``os._exit`` for ``benchhand mcp``, shutdown ends the process through it and this never returns.
-    Diagnostics go to stderr, never stdout (FR-005)."""
+    Diagnostics go to stderr, never stdout (FR-005). With ``serve_alongside``, ``benchhand mcp --serve``, the bound
+    project's serve runs beside the server (:mod:`benchhand.server.alongside`); every serve ends at shutdown."""
     bound = _request_bound(edge)
+    on_bound = alongside(edge, serve=serve_alongside)
     timeout = edge.limits.values[DISCOVERY_TIMEOUT].value  # discovery runs before any project binds
     lifecycle = _lifecycle(edge, exit)
     lifecycle.start()
     if signals:
         lifecycle.install_signal_handlers()  # before the warm-up starts, so no end signal finds the default disposition
     threading.Thread(target=_warm, args=(edge,), name="benchhand-warm-up", daemon=True).start()
+    if (
+        serve_alongside
+    ):  # a session bound at start serves before the first request; one bound later, when it binds
+        on_bound()
 
     async def run() -> None:
         if not isinstance(edge.session, ServerSession):
             raise TypeError("benchhand mcp serves only a server's session")
         discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
-        server = _new_server(_Handlers(edge, discovery, lifecycle))
+        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound))
         async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
             read,
             write,
