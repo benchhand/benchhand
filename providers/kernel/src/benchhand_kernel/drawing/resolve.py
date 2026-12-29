@@ -51,7 +51,9 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.gp import gp_Ax3, gp_Trsf
+from OCP.TopAbs import TopAbs_IN
 from OCP.TopExp import TopExp
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
@@ -915,10 +917,24 @@ def _filled(shape: bd.Shape, axis: AxisFeature, span: tuple[float, float]) -> bo
     return inside >= abs(span[1] - span[0]) - FILLED_MM
 
 
+def _meets_own_face(shape: bd.Shape, axis: AxisFeature, at: float, plane: PlaneFeature) -> bool:
+    """Whether the point ``at`` along the axis lies inside one of the plane's own faces, as trimmed: the face
+    classifier puts it in the face, not on its boundary within ``FILLED_MM`` nor outside it. A plane whose faces are
+    unknown has none it can lie in."""
+    faces = list(shape.faces())
+    point = (bd.Vector(*axis.point) + bd.Vector(*axis.direction) * at).to_pnt()
+    return any(
+        BRepClass_FaceClassifier(faces[number].wrapped, point, FILLED_MM).State() == TopAbs_IN
+        for number in plane.faces
+        if 0 <= number < len(faces)
+    )
+
+
 def _floor_gap(shape: bd.Shape, dimension: Any, features: Mapping[str, Feature]) -> str | None:
     """Why no material path joins the floor a thickness is measured from to its other plane, or None: the
     dimension is no thickness from one floor (``floor_of``), or the part's material fills the bore's axis from the
-    floor to where it meets the other plane."""
+    floor to where it meets the other plane, and the axis meets it there inside one of the plane's own faces
+    (``_meets_own_face``), not on the plane beyond them."""
     names = tuple(dimension.features)
     floors = [n for n in names if getattr(features[n], "floor_of", None)]
     if dimension.operation != "thickness" or len(names) != 2 or len(floors) != 1:
@@ -929,20 +945,27 @@ def _floor_gap(shape: bd.Shape, dimension: Any, features: Mapping[str, Feature])
     axis = features[floor.floor_of]
     assert isinstance(axis, AxisFeature)
     start, end = _on_axis(axis, floor), _on_axis(axis, opposite)
-    if start is not None and end is not None and _filled(shape, axis, (start, end)):
-        return None
-    gap = abs(end - start) if start is not None and end is not None else 0.0
-    return (
-        f"dimension {dimension.id}: thickness: along {axis.id}'s axis, material doesn't fill the {gap:g} mm "
-        f"from its floor to {other}'s plane, so no thickness of the floor lies between them"
-    )
+    if start is None or end is None or not _filled(shape, axis, (start, end)):
+        gap = abs(end - start) if start is not None and end is not None else 0.0
+        return (
+            f"dimension {dimension.id}: thickness: along {axis.id}'s axis, material doesn't fill the {gap:g} mm "
+            f"from its floor to {other}'s plane, so no thickness of the floor lies between them"
+        )
+    if not _meets_own_face(shape, axis, end, opposite):
+        return (
+            f"dimension {dimension.id}: thickness: {axis.id}'s axis meets {other}'s plane off {other}'s own faces, "
+            "so no thickness of the floor lies between them"
+        )
+    return None
 
 
 def refuse_floor_gaps(shape: bd.Shape, dimensions: Sequence[Any], features: Mapping[str, Feature]) -> None:
     """``DrawingRefused`` with ``drawing.unsupported`` for each thickness measured from a blind bore's floor to a
     plane that no material path joins it to (``_floor_gap``): along the bore's axis, the part's material must fill the
-    whole way from the floor to where the axis meets the other plane. A plane that only faces away from the floor
-    beyond it, across a relief cut under the floor, bounds no thickness of it (PR #1537 delta review, P0)."""
+    whole way from the floor to where the axis meets the other plane, and meet it inside one of that plane's own
+    faces. A plane that only faces away from the floor beyond it, across a relief cut under the floor, bounds no
+    thickness of it (PR #1537 delta review, P0), nor one whose faces the axis misses, running on through a boss under
+    the plane (PR #1537 delta review 2, P0)."""
     gaps = [m for dimension in dimensions if (m := _floor_gap(shape, dimension, features)) is not None]
     if gaps:
         raise DrawingRefused([Finding(UNSUPPORTED, m) for m in gaps])

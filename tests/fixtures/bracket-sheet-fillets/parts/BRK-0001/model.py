@@ -104,7 +104,9 @@ def drawing_features(params: dict, shape: bd.Part) -> dict:
     return {
         "base_bottom_face": _plane((flat, side, 0.0), (0.0, 0.0, -1.0)),
         "base_top_face": _plane((flat, side, t), (0.0, 0.0, 1.0)),
-        "base_end_face": _plane((length, side, t / 2), (1.0, 0.0, 0.0)),
+        "base_end_face": _plane(
+            (length, -side, t / 2), (1.0, 0.0, 0.0)
+        ),  # the front half, which the front view sees
         "upright_outer_face": _plane((0.0, 0.0, height / 2 + t), (-1.0, 0.0, 0.0)),
         "upright_inner_face": _plane((t, 0.0, height / 2 + t), (1.0, 0.0, 0.0)),
         "upright_top_face": _plane((t / 2, 0.0, height), (0.0, 0.0, 1.0)),

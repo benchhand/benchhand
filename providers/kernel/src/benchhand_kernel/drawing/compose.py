@@ -576,6 +576,7 @@ def _layout(part: _Part, scale_text: str) -> _Layout:
     placed = _placed_views(shape, part.plans, scale)
     targets = leader_targets(annotations)
     detail_draw.rim_budget(drawing, placed, features, targets)  # before the part is probed
+    detail_draw.corner_budget(placed, features)
     drawn, sections = _drawn(part, placed, scale)
     _svg_budget(
         [*placed.values(), *drawn, *(section.view for section in sections)]

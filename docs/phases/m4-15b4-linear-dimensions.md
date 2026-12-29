@@ -133,6 +133,21 @@ dimension sizes is now told to take a diameter dimension, not a size dimension.
 The section's centre-line check took a length of one bore for a diameter across the outline; it now reads only a
 `diameter` (`checks._section_centre_findings`).
 
+## Delta review 2 (PR #1537, fix2)
+
+GPT's second delta review found three P0 false credits at the tolerance's edge, and two P2s. Each fix is a refusal.
+Each regression fails on `ece2cc6c8`, the reviewed head.
+
+| Finding | Regression |
+|---|---|
+| A foreground pad whose top is coplanar with the named plane touched the box in front of the corner with no volume, so the corner passed as clear and the pad's stroke stood for the plane's edge. Now no other face of the part than the plane's own and their neighbours may come within the attachment tolerance of the plane's strip ahead of the corner (`detail_draw._coincident_ahead`) | L `test_a_location_whose_plane_a_coplanar_foreground_pad_covers_in_a_view_of_the_whole_part_is_unsupported` |
+| An outline 0.75 of the model-space tolerance off the wall's line, and an extension line another 0.75 off the outline's far end, passed. Now the extension line lies on the wall end's own line (`checks._leaves_end`, `layout.length_walls`) | L `test_a_length_whose_outline_and_extension_line_each_lie_just_within_the_tolerance_is_characteristic_missing` |
+| A floor's thickness was measured to the bed face's plane where the axis runs on into a boss under it. Now the axis must meet the plane inside one of its own trimmed faces (`BRepClass_FaceClassifier`, `resolve._meets_own_face`) | L `test_a_thickness_from_a_floor_whose_axis_leaves_through_a_boss_under_the_other_plane_is_unsupported` |
+| The ruling's own consequence: the notched bracket's end face, named by its rear half, lies behind its coplanar front half in the front view. `base_end_face` of both BRK parts of `bracket-sheet-fillets`, and BRK-0002's committed `features.json`, now name the front half | `test_drawing_fillets.py` `test_the_end_face_s_rear_half_behind_its_coplanar_front_half_gives_no_length_in_the_front_view` |
+| (P2) The corner probes were outside every cap. Now `MAX_CORNER_PROBES` bounds them before the views are drawn, refusing with `drawing.unsupported` | L `test_the_corners_a_sheet_probes_for_its_planes_edges_are_bounded_before_any_is_probed` |
+
+The other P2, the stale verbatim result below, is now labelled as the pre-H(a) result.
+
 ## Verification
 
 - **The strip ladder** (the plan's `probe_lamp_sheets.py`, run on this branch through `task kernel-test --
@@ -143,8 +158,10 @@ The section's centre-line check took a length of one bore for a diameter across 
   `cable_entry_depth`, for its ends. On main (batch F's `probe-evidence-F-fix1.jsonl`), all six were stripped as
   `drawing.unsupported`, and the LMP-0004 ladders took 39 and 37 steps. Here they take 32 and 30. After review r1
   (`probe-evidence-D-fix1.jsonl`) they end the same, in the same steps: the five D items draw, and
-  `cable_entry_depth` is stripped for its ends. Verbatim, LMP-0004's `cable_entry` and `cap_inner_wall` are now
-  refused for a general size no dimension gives, since a length between a bore's ends gives it none.
+  `cable_entry_depth` is stripped for its ends. Before the re-cut onto H(a) (`80703000d`), LMP-0004's verbatim
+  table refused `cable_entry` and `cap_inner_wall` for a general size no dimension gives, since a length between a
+  bore's ends gives it none. That is the pre-H(a) result: since the re-cut, the model note gives an unfitted general
+  size that no dimension gives, so neither is refused for it.
 - Both lamp sheets were painted through Typst, with the core's guards and its PDF, and inspected. LMP-0001's A-A
   holds the 4 to the left of the plate, its lower extension line running on from the bed face's outline. LMP-0004's
   plan holds `1 +0.1/0` and `7 +0.2/0` beside the knuckle. Its A-A holds 30.231 beside the cap and 2.3 below it.
@@ -159,10 +176,14 @@ The section's centre-line check took a length of one bore for a diameter across 
 - **A plane's edge in a view of the whole part is proven corner by corner.** No material may lie between the
   plane's corner nearest the viewer and the viewer, within the attachment tolerance (0.01 sheet mm) of the corner on
   the plane's outward side and either side of it (`detail_draw._attachment_clear`); or, behind material, the view
-  must draw a hidden stroke there and no visible one. A coplanar face beside the corner, such as the other half of
-  the end face that the notch of `bracket-sheet-fillets` splits, takes none of that box. Material in it that hides
-  none of the edge still refuses the plane, as does a face that runs along the view at the corner, even though its
-  edge is drawn.
+  must draw a hidden stroke there and no visible one. Material in it that hides none of the edge still refuses the
+  plane, as does a face that runs along the view at the corner, even though its edge is drawn. On the first path, no
+  face of the part but the plane's own and those sharing a corner with them may come within that tolerance of the
+  plane's strip ahead of the corner either (`detail_draw._coincident_ahead`). A coplanar foreground face refuses the
+  plane even where it is flush and its corners project onto the plane's, as does a face just below the plane whose
+  edge hides none of the plane's. So the notch of `bracket-sheet-fillets` splits the base's end face into two
+  coplanar halves, and the front view draws only the front half's edge: `base_end_face` now names the front half,
+  and named by the rear half, the front view places no `length`.
 - **The core reads `features.json` only once a sheet is drawn.** Its plans before the build take a thickness to size
   the bore it names, which credits the same limits.
 - **A location from a `datum_frame`** is still `drawing.unsupported`. D9 covers a location with none.

@@ -762,13 +762,14 @@ def length_ends(view: View, feature: AxisFeature) -> list[tuple[str, tuple[Point
     lines run square to the axis, away from it, so the side names where the wall lies; each leaves its end, or the
     far end of the outline that runs on from it along its line (``outline_reach``). A view of the whole part proves
     no wall, so it gives none."""
-    return [(name, reach) for name, _, reach in _length_ends(view, feature)]
+    return [(name, reach) for name, _, reach in length_walls(view, feature)]
 
 
-def _length_ends(
+def length_walls(
     view: View, feature: AxisFeature
 ) -> list[tuple[str, tuple[Point, Point], tuple[Point, Point]]]:
-    """``length_ends``, with the two ends of the wall on each side before the outline that runs on from them."""
+    """``length_ends``, with the two ends of the wall on each side before the outline that runs on from them: the
+    line an extension line lies on is the wall end's own, not the outline's, so its tolerance is spent once."""
     sides = wall_sides(view, feature)
     if sides is None:
         return []
@@ -833,7 +834,7 @@ def _length_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Pla
     first, before one where an outline runs on from an end and the dimension could be read from the outline's far
     corner instead (PR #1537 review r1)."""
     for view in views.values():
-        found = _length_ends(view, feature)
+        found = length_walls(view, feature)
         plain = [side for side, ends, reach in found if reach == ends]
         shared = [side for side, ends, reach in found if reach != ends]
         for chosen in [

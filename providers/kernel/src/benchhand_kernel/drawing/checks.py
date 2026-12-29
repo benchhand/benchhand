@@ -87,7 +87,7 @@ from benchhand_kernel.drawing.layout import (
     centre_lines,
     edge_on,
     keeps_axis,
-    length_ends,
+    length_walls,
     on_own_rim,
     plane_edge,
     sees_rim,
@@ -563,31 +563,36 @@ def _reaches(sheet: Sheet, request_id: str, features: Sequence[str], measured: D
 
 def _length_reaches(sheet: Sheet, owner: str, feature: AxisFeature) -> bool:
     """Whether a length of a bore or shaft stands on its own wall in one section: two painted extension lines, each
-    leaving one end of one side of the feature's own wall there (``length_ends``), the extension gap beyond it and
-    running square to the axis, away from it, the two on two different ends."""
+    leaving one end of one side of the feature's own wall there (``length_walls``), the extension gap beyond it, or
+    beyond the far end of the outline that runs on from it, and running square to the axis, away from it, on the
+    wall end's own line, the two on two different ends."""
     extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
     for view in sheet.drawn_views:
-        for side, ends in length_ends(view, feature):
+        for side, walls, reach in length_walls(view, feature):
             outward = OUTWARD[side]
             met = [
-                {i for i, e in enumerate(extensions) if _leaves_end(e, end, outward, view.scale)}
-                for end in ends
+                {i for i, e in enumerate(extensions) if _leaves_end(e, (wall, far), outward, view.scale)}
+                for wall, far in zip(walls, reach, strict=True)
             ]
             if all(met) and len(met[0] | met[1]) >= 2:
                 return True
     return False
 
 
-def _leaves_end(extension: Segment, end: Point, outward: Point, scale: float) -> bool:
-    """Whether ``extension`` starts the extension gap from ``end`` along ``outward`` and runs that way, on the line
-    through ``end`` along ``outward``: the wall end's own line, since the outline ``end`` may lie at the far end of
-    continues it exactly (``outline_reach``). Both its ends lie on that line to model-space precision
-    (``JOIN_GAP_MM`` times the view's ``scale``), as the placer paints it, not merely within the sampled edges'
-    0.01 mm: a line slid 0.008 mm sideways leaves no end of the wall (PR #1537 delta review, P0)."""
-    start = end + outward.scaled(EXTENSION_GAP_MM)
+def _leaves_end(extension: Segment, end: tuple[Point, Point], outward: Point, scale: float) -> bool:
+    """Whether ``extension`` starts the extension gap along ``outward`` from where the wall end's extension line
+    leaves, the end itself or the far end of the outline that runs on from it (``outline_reach``), both of ``end``,
+    and runs that way on the wall end's own line, the line through the end itself along ``outward``. Both its ends
+    lie on that line to model-space precision (``JOIN_GAP_MM`` times the view's ``scale``), as the placer paints it,
+    not merely within the sampled edges' 0.01 mm: a line slid 0.008 mm sideways leaves no end of the wall (PR #1537
+    delta review, P0). The outline may lie that precision off the line too, and the line is the wall end's, not the
+    outline's far end's, so the precision is spent once: an outline 0.75 of it off and an extension line another 0.75
+    of it beyond leave no end of the wall (PR #1537 delta review 2, P0)."""
+    wall, far = end
+    start = far + outward.scaled(EXTENSION_GAP_MM)
     run = extension.b - extension.a
     along = run.x * outward.x + run.y * outward.y
-    line = Segment(end, start)
+    line = Segment(wall, wall + outward)
     return (
         (extension.a - start).length() <= EXTENSION_TOLERANCE_MM
         and along > 0

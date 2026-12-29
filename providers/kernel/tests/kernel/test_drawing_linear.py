@@ -27,7 +27,7 @@ if SUITE != "build123d":
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.drawing.annotations_schema import DrawingAnnotations  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
-from benchhand_kernel.drawing import checks  # noqa: E402
+from benchhand_kernel.drawing import checks, detail_draw  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.extension import EXTENSION_GAP_MM, ON_GEOMETRY_MM  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
@@ -744,3 +744,113 @@ def test_a_fit_on_the_plane_a_floor_s_thickness_is_measured_to_follows_the_thick
         "floor_thickness": "8 \u00b10.1",
         "bore_diameter": "\u230010 \u00b10.05",
     }
+
+
+def test_a_location_whose_plane_a_coplanar_foreground_pad_covers_in_a_view_of_the_whole_part_is_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two pads 2 mm high stand on the step face with a gap between them, their tops coplanar at z 17: the front one,
+    at y -9 to -6, runs 0.2 mm (0.4 sheet mm) past the rear one, at y 6 to 9, at each end. In the front view the
+    rear pad's top corners project onto the front pad's top edge, which touches the material in front of them only in
+    a face, with no volume. A coincident contact is no proof the corner is the rear pad's own, so its location is
+    unsupported, not attached to the front pad's stroke (PR #1537 delta review 2, P0)."""
+    padded = _block() + bd.Pos(15, 7.5, 16) * bd.Box(6, 3, 2) + bd.Pos(15, -7.5, 16) * bd.Box(6.4, 3, 2)
+    monkeypatch.setattr(f"{__name__}._block", lambda cross=False: padded)
+    monkeypatch.setattr(
+        f"{__name__}.FEATURES", FEATURES | {"rear_top": _plane_patch((15.0, 7.5, 17.0), (0.0, 0.0, 1.0))}
+    )
+    table = _table([{"id": "rear_at", "operation": "location", "features": ["rear_top"]}])
+    table["views"] = [table["views"][0], {"id": "front", "kind": "orthographic", "normal_to": "front_face"}]
+    assert _refusal(table) == [
+        (
+            "drawing.unsupported",
+            "dimension rear_at: location: no view of the sheet draws the edges of bed_face and rear_top: a "
+            "section draws a plane's edge only where its cut meets the plane's own faces, a view of the whole part "
+            "only where no material hides it, and the sheet draws no auxiliary view yet",
+        )
+    ]
+
+
+def test_a_length_whose_outline_and_extension_line_each_lie_just_within_the_tolerance_is_characteristic_missing(
+    sheet: Sheet,
+) -> None:
+    """The mouth's outline, the top face's trace, moves 0.75 of the model-space tolerance square to the wall end's
+    line, and the painted extension line 1.5 of it: each lies within the tolerance of the last, but the extension
+    line lies 1.5 times it from the wall end's own line, so it leaves no end of the bore's own wall. The tolerance is
+    spent once, from the wall end (PR #1537 delta review 2, P0)."""
+    (section,) = sheet.sections
+    view = section.view
+    exact = 1e-6 * view.scale
+    extensions = sorted(
+        (line.segment for line in _owned(sheet, "bore_depth", Line, "extension")), key=lambda s: s.a.y
+    )
+    mouth = extensions[0]
+    run = (mouth.b - mouth.a).unit()
+    square = Point(-run.y, run.x)
+    outline = [
+        s
+        for s in view.lines
+        if all(abs((p - mouth.a).x * square.x + (p - mouth.a).y * square.y) <= exact for p in (s.a, s.b))
+    ]
+    assert outline  # the top face's trace runs on from the wall's end along the extension line
+    along = sorted((p for s in outline for p in (s.a, s.b)), key=lambda p: p.x * run.x + p.y * run.y)
+    shifted = Segment(along[0] + square.scaled(0.75 * exact), along[-1] + square.scaled(0.75 * exact))
+    lines = (*(s for s in view.lines if s not in outline), shifted)
+    sections = [dataclasses.replace(section, view=dataclasses.replace(view, lines=lines))]
+    by = square.scaled(1.5 * exact)
+    moved = Segment(mouth.a + by, mouth.b + by)
+    annotations = [
+        dataclasses.replace(p, segment=moved)
+        if isinstance(p, Line) and p.owner == "bore_depth" and p.segment == mouth
+        else p
+        for p in sheet.annotations
+    ]
+    edited = dataclasses.replace(sheet, annotations=annotations, sections=sections)
+    assert [(f.code, f.message) for f in checks.reconcile(edited)] == [
+        (
+            "drawing.characteristic_missing",
+            "dimension bore_depth: its painted extension lines don't leave the ends of bore's own wall in a section",
+        )
+    ]
+
+
+def test_a_thickness_from_a_floor_whose_axis_leaves_through_a_boss_under_the_other_plane_is_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 12 x 12 mm boss stands 3 mm below the bed face, under the bore: material fills the bore's axis from the
+    floor at z 8 to the bed face's plane at z 0, but there the axis runs on into the boss, to z -3, and never meets
+    the bed face itself, which the boss cuts a hole in. 8 is no thickness of the floor to the bed face (PR #1537 delta
+    review 2, P0)."""
+    bossed = _block() + bd.Pos(0, 0, -1.5) * bd.Box(12, 12, 3)
+    monkeypatch.setattr(f"{__name__}._block", lambda cross=False: bossed)
+    assert _refusal(_table([FLOOR_THICKNESS])) == [
+        (
+            "drawing.unsupported",
+            "dimension floor_thickness: thickness: bore's axis meets bed_face's plane off bed_face's own faces, so "
+            "no thickness of the floor lies between them",
+        )
+    ]
+
+
+def test_the_corners_a_sheet_probes_for_its_planes_edges_are_bounded_before_any_is_probed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The front view sees the record's planes edge-on, and the sheet probes each one's projected corners there, 11
+    in all, at each scale it tries. A budget one short refuses the sheet before the views are drawn, so before any
+    corner is probed (PR #1537 delta review 2, P2)."""
+    table = _table([STEP_HEIGHT])
+    table["views"] = [table["views"][0], {"id": "front", "kind": "orthographic", "normal_to": "front_face"}]
+    monkeypatch.setattr(detail_draw, "MAX_CORNER_PROBES", 11)
+    assert checks.check_sheet(_compose(table)) == []
+
+    def probed(*_: Any) -> bool:
+        raise AssertionError("the part was probed")
+
+    monkeypatch.setattr(detail_draw, "MAX_CORNER_PROBES", 10)
+    monkeypatch.setattr(bd.Shape, "intersect", probed)
+    assert _refusal(table) == [
+        (
+            "drawing.unsupported",
+            "the sheet's plane-edge tests probe 11 corners of the part; a sheet probes 10",
+        )
+    ]
