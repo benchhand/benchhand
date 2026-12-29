@@ -187,11 +187,18 @@ BAD = [
         "drawing_features result at load_end.patches.0: the normal [-1.0, 0.0, 0.0] isn't the outward normal of "
         "face",
     ),
+    (
+        END_FACES.replace("[face(high, 1)]", "[dict(face(high, 1), normal=[0.9999995, 0.0016, 0])]"),
+        "drawing_features result at load_end.patches.0: the normal [0.9999995, 0.0016, 0.0] isn't the outward normal "
+        "of face",
+    ),
 ]
 """Each bad result, with a part of its message. Three are each one valid witness and one bad one in the same
 feature: an explicit null, which the schema refuses and nothing drops; a witness inside the beam, on no face; and one
 on the edge between the end face and a side, on two. The last is a witness on its one face with the normal reversed,
-a unit vector that points into the beam, which a consumer would match to no face (bhn-hdcaj.36, PR #1534 r1)."""
+a unit vector that points into the beam, which a consumer would match to no face (bhn-hdcaj.36, PR #1534 r1). And a
+normal whose length is 1.00000078, within the unit tolerance, and whose direction is 0.092 degrees off the face's: its
+dot product with the face's normal, 0.9999995, passes 0.999999 only when the length isn't divided out."""
 
 
 @pytest.mark.parametrize(("hook", "message"), BAD)

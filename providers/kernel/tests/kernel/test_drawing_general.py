@@ -27,7 +27,7 @@ from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
-from benchhand_kernel.drawing.general import MODEL_NOTE  # noqa: E402
+from benchhand_kernel.drawing.general import MODEL_NOTE, is_model_note  # noqa: E402
 from benchhand_kernel.drawing.primitives import Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -258,17 +258,23 @@ def _all_notes(sheet: Sheet) -> list[str]:
     return [p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"]
 
 
-def test_a_record_note_with_the_model_note_s_text_stands_for_it_and_is_shown_once() -> None:
-    """The record may state the note itself: the sheet keeps the record's note, in the notes area, adds no copy, and
-    the reconciliation counts the text across every note, so a second copy is refused (PR #1534 r1, P0)."""
-    table = _table(features={"top": {"size": "general"}}, notes=[{"kind": "process", "text": MODEL_NOTE}])
+@pytest.mark.parametrize(
+    "text", [MODEL_NOTE, MODEL_NOTE.lower(), MODEL_NOTE + " ", f" {MODEL_NOTE}".replace(": ", ":  ")]
+)
+def test_a_record_note_with_the_model_note_s_text_stands_for_it_and_is_shown_once(text: str) -> None:
+    """The record may state the note itself, in any case and spacing: the sheet keeps the record's note as authored,
+    in the notes area, adds no copy, and the reconciliation counts the text across every note, so a second copy is
+    refused (PR #1534 r1, P0)."""
+    table = _table(features={"top": {"size": "general"}}, notes=[{"kind": "process", "text": text}])
     sheet = _compose(PLATE, PLATE_FEATURES, table)
     assert check_sheet(sheet) == []
     assert sheet.model.model_defined == ("top",)
-    assert _all_notes(sheet).count(MODEL_NOTE) == 1
-    assert _notes(sheet, "notes") == ["Dimensions in mm.", MODEL_NOTE]
+    authored = _notes(sheet, "notes")[1:]
+    assert len(authored) == 1 and is_model_note(authored[0])
+    assert [n for n in _all_notes(sheet) if is_model_note(n)] == authored
+    assert _notes(sheet, "notes") == ["Dimensions in mm.", *authored]
     assert _notes(sheet) == [], "no generated copy beside the record's"
-    assert sheet.model.notes == (MODEL_NOTE,)
+    assert sheet.model.notes == (text,)
     first, kept = (p for p in sheet.annotations if isinstance(p, Text) and p.owner == "notes")
     assert kept.box.x0 == first.box.x0 and kept.box.y0 > first.box.y0, "the next line of the notes"
     copy = replace(kept, owner="model", box=replace(kept.box, y0=kept.box.y0 + 5, y1=kept.box.y1 + 5))
@@ -276,6 +282,23 @@ def test_a_record_note_with_the_model_note_s_text_stands_for_it_and_is_shown_onc
     assert ("drawing.characteristic_missing", True) in [
         (f.code, "model note" in f.message) for f in check_sheet(twice)
     ]
+
+
+def test_two_record_notes_with_the_model_note_s_text_are_refused_not_dropped() -> None:
+    notes = [{"kind": "process", "text": MODEL_NOTE}, {"kind": "process", "text": MODEL_NOTE.upper()}]
+    table = _table(features={"top": {"size": "general"}}, notes=notes)
+    assert [
+        (code, "2 notes state the model note" in message)
+        for code, message in _refusal(PLATE, PLATE_FEATURES, table)
+    ] == [("drawing.unsupported", True)]
+
+
+def test_two_record_notes_with_the_model_note_s_text_stand_when_the_model_defines_no_feature() -> None:
+    """Without a general size the model defines, the note is no one's: the record's notes are only notes."""
+    notes = [{"kind": "process", "text": MODEL_NOTE}, {"kind": "process", "text": MODEL_NOTE.upper()}]
+    sheet = _compose(PLATE, PLATE_FEATURES, _table(notes=notes))
+    assert sheet.model.model_defined == ()
+    assert check_sheet(sheet) == []
 
 
 def test_the_note_covers_a_size_only_not_the_other_fields_of_a_feature() -> None:

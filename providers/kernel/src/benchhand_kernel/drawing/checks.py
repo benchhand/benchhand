@@ -57,7 +57,7 @@ from benchhand_kernel.drawing.extension import (
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
-from benchhand_kernel.drawing.general import MODEL_NOTE
+from benchhand_kernel.drawing.general import MODEL_NOTE, is_model_note
 from benchhand_kernel.drawing.geometry import (
     Box,
     Point,
@@ -809,7 +809,7 @@ def _model_note_holds(sheet: Sheet) -> bool:
     visible = [
         p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"
     ]
-    return visible.count(MODEL_NOTE) == 1 and set(generated) <= {MODEL_NOTE}
+    return sum(is_model_note(text) for text in visible) == 1 and set(generated) <= {MODEL_NOTE}
 
 
 def _note_findings(sheet: Sheet) -> list[Finding]:

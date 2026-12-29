@@ -57,7 +57,13 @@ from benchhand_kernel.drawing.findings import (
 )
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit
 from benchhand_kernel.drawing.frame import frame_names, resolve_frame
-from benchhand_kernel.drawing.general import MODEL_NOTE, model_defined, with_general_sizes
+from benchhand_kernel.drawing.general import (
+    MODEL_NOTE,
+    is_model_note,
+    model_defined,
+    refuse_repeated_model_note,
+    with_general_sizes,
+)
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import (
@@ -425,8 +431,8 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
 
 def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
     lines = [("notes", "Dimensions in mm."), *(("notes", note) for note in annotations.notes)]
-    if (
-        annotations.model_defined and MODEL_NOTE not in annotations.notes
+    if annotations.model_defined and not any(
+        is_model_note(note) for note in annotations.notes
     ):  # a record note of its text covers them
         lines.append(("model", MODEL_NOTE))
     if annotations.texture_open is not None:
@@ -699,6 +705,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     fitted = frozenset(fit.feature for fit in fits)
     model = model_defined(shape, features_entry, drawing, defaults, fitted)
     refuse_unhonoured(drawing, defaults, fitted, asked.fit_diameters, model)
+    refuse_repeated_model_note(drawing, model)
     refuse_unlocated(shape, features_entry, set(model))  # covered by the note only once its witnesses hold
     scale_text, sizes = _sheet_intent(drawing, defaults)
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))

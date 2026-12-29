@@ -39,11 +39,29 @@ import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 
+from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.intent import sized_features
 from benchhand_kernel.drawing.resolve import _not_one_solid, resolve_whole_axes
 
 MODEL_NOTE = "Undimensioned features: per the 3D model, general tolerance applies"
 """The one general note a sheet draws for every feature the model defines (:func:`model_defined`)."""
+
+
+def is_model_note(text: str) -> bool:
+    """Whether ``text`` is the model note, compared with its whitespace collapsed and its case folded: the one test
+    ``compose`` and ``checks`` share for a record note that stands for it."""
+    return " ".join(text.split()).casefold() == " ".join(MODEL_NOTE.split()).casefold()
+
+
+def refuse_repeated_model_note(drawing: ProjectPartDrawing, model: Collection[str]) -> None:
+    """``DrawingRefused`` when ``model`` holds features and two or more of the record's notes are the model note
+    (:func:`is_model_note`): each would stand for it, and the sheet may keep neither without dropping the other."""
+    notes = [note.text for note in drawing.notes or () if is_model_note(note.text)]
+    if model and len(notes) > 1:
+        message = f"notes: {len(notes)} notes state the model note {MODEL_NOTE!r}; the sheet shows it once"
+        raise DrawingRefused([Finding(UNSUPPORTED, message)])
+
+
 MODEL_DEFINITION = "model_and_drawing"
 """The ``drawing.definition`` under which the model defines what the drawing doesn't dimension; the contract fixes
 ``product.drawing.definition`` to it (``contracts/record/drawing.tsp``)."""

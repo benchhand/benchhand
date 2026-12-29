@@ -130,9 +130,12 @@ def checked(result: Any) -> dict[str, Any]:
 def _facing(patch: Mapping[str, Any], face: Any) -> bool:
     """Whether ``patch``'s normal, a checked unit vector, is ``face``'s outward normal at its witness."""
     outward = measure.normal_at(face, patch["point_mm"], WITNESS_TOLERANCE_MM)
-    return outward is not None and math.fsum(
-        a * b for a, b in zip(outward, patch["normal"], strict=True)
-    ) >= (NORMAL_COSINE)
+    if outward is None:
+        return False
+    dot = math.fsum(a * b for a, b in zip(outward, patch["normal"], strict=True))
+    return (
+        dot / math.hypot(*patch["normal"]) >= NORMAL_COSINE
+    )  # a unit vector within its tolerance, not exactly
 
 
 def located(found: Mapping[str, Any], shape: Any) -> None:
