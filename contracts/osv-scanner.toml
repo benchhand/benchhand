@@ -18,7 +18,7 @@
 name = "tar"
 ecosystem = "npm"
 version = "7.5.24"
-ignore = true
+vulnerability.ignore = true
 effectiveUntil = 2027-01-15
 reason = """\
 tar 7.5.24 is a dev-only dependency of @typespec/compiler 1.18.0 (range ^7.5.22), reached only by its package download for \
