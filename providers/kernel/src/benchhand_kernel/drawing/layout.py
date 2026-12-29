@@ -616,8 +616,13 @@ def _linear_places(
 ) -> Iterator[Place]:
     axis = axis_length(dimension, features)
     if axis is not None:
-        yield from _length_places(axis, views)
-        return
+        return _length_places(axis, views)
+    return _plane_places(dimension, views, features)
+
+
+def _plane_places(
+    dimension: Dimension, views: dict[str, View], features: dict[str, Feature]
+) -> Iterator[Place]:
     for view in views.values():
         sides = _measured_side(view, dimension, features)
         if sides is None:

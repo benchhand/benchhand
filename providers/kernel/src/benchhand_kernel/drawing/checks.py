@@ -515,11 +515,9 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str], state
     if measured is None:
         return "the annotation model holds no such dimension"
     values = _owned(sheet.annotations, request_id, Text, "value")
-    if [t.text for t in values] != [measured.text]:
-        texts = [t.text for t in values]
-        return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
-    if stated and not measured.text.endswith(f" {stated}"):
-        return f"the sheet paints {measured.text} without its stated tolerance {stated}"
+    wrong = _value_findings(values, measured, stated)
+    if wrong is not None:
+        return wrong
     across = _painted_across(sheet, request_id, measured)
     drawn_as = (
         "distance" if measured.detail or across else measured.operation
@@ -535,6 +533,16 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str], state
     if across and not _across_reaches(sheet, request_id, sheet.features[features[0]]):
         return f"its painted extension lines don't leave {features[0]}'s own wall in a section"
     return None if across else _reaches(sheet, request_id, features, measured)
+
+
+def _value_findings(values: Sequence[Text], measured: Dimension, stated: str) -> str | None:
+    """What the painted ``values`` lack: the model's one value, and after it the tolerance the record ``stated``."""
+    if [t.text for t in values] != [measured.text]:
+        texts = [t.text for t in values]
+        return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
+    if stated and not measured.text.endswith(f" {stated}"):
+        return f"the sheet paints {measured.text} without its stated tolerance {stated}"
+    return None
 
 
 def _reaches(sheet: Sheet, request_id: str, features: Sequence[str], measured: Dimension) -> str | None:
