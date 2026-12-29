@@ -5,6 +5,8 @@ extend-exclude = [
   ".pi/prompts/speckit.*.md",
   # The prototype, kept verbatim as a behavioural oracle.
   "reference/",
+  # A DXF the sheet-flatmat provider wrote, kept as its bytes: its header variables, such as $USERR1, are DXF's names.
+  "*.dxf",
   # Written by tools/gen from contracts/*.tsp; a fix belongs in the source.
   "packages/benchhand-contracts/src/benchhand_contracts/schemas/",
   "packages/benchhand-contracts/src/benchhand_contracts/models/",
