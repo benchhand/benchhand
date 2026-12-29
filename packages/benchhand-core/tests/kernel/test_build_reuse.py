@@ -1105,6 +1105,49 @@ def test_a_part_with_no_key_whose_staged_source_was_edited_gets_no_credit(
     assert _code(_credit(project, done)) == "build.reuse_unbound"
 
 
+def _read_inodes(monkeypatch: pytest.MonkeyPatch) -> set[int]:
+    """The inode of each file the evidence reader or the key code hashes from now on, recorded as they are read."""
+    read: set[int] = set()
+    hash_into, file_digest = evidence._hash_into, hashlib.file_digest  # noqa: SLF001
+
+    def noted_into(source: int, cap: int) -> tuple[str, int]:
+        read.add(os.fstat(source).st_ino)
+        return hash_into(source, cap)
+
+    def noted_digest(stream: Any, algorithm: str) -> Any:
+        read.add(os.fstat(stream.fileno()).st_ino)
+        return file_digest(stream, algorithm)
+
+    monkeypatch.setattr(evidence, "_hash_into", noted_into)
+    monkeypatch.setattr(hashlib, "file_digest", noted_digest)
+    return read
+
+
+def test_a_part_with_no_key_whose_part_folder_holds_an_unlisted_file_is_refused_before_that_file_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1539 review r1, P2: the names the staged tree holds are compared to the manifest's before any file is
+    hashed, so a large file the manifest doesn't list costs no read."""
+    project, done = _unkeyed(tmp_path)
+    extra = done.job.folder / "source" / "parts/LMP-0004/extra.bin"
+    extra.write_bytes(b"x" * 4096)
+    read = _read_inodes(monkeypatch)
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+    assert extra.stat().st_ino not in read
+
+
+def test_a_part_with_no_key_whose_listed_file_is_over_the_read_bound_gets_no_credit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1539 review r1, P2: a staged file the manifest lists is read within a fixed bound, and one over it is
+    not the manifest's, whatever its bytes."""
+    project, done = _unkeyed(tmp_path)
+    monkeypatch.setattr(evidence, "STAGED_MAX_BYTES", 8, raising=False)
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+
+
 def _edit_model(part: KernelPartRequest) -> None:
     model = Path(part.model)
     model.write_text(model.read_text() + "\nCHANGED = True\n")

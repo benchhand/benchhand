@@ -867,6 +867,11 @@ def test_inline_bends_output_does_not_overwrite_through_a_symlink(tmp_path: Path
         sentinel
     ] * 2
     assert "cut/BRK-0001.bends.json" not in [output.role for output in done.outputs]
+    assert {each.code for each in done.findings} == {"build.path_refused"}
+    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
+    checked = outputs_present(sheet, root)
+    assert checked.status.value == "fail"
+    assert checked.report is not None and "cut/BRK-0001.bends.json" in checked.report["missing"]
 
 
 def test_inline_bends_output_is_not_written_through_a_job_root_that_is_a_symlink(tmp_path: Path) -> None:
@@ -888,11 +893,6 @@ def test_inline_bends_output_is_not_written_through_a_job_root_that_is_a_symlink
     assert sorted(path.relative_to(real).as_posix() for path in real.rglob("*")) == ["cut"]
     assert done.outputs == ()
     assert {each.code for each in done.findings} == {"build.path_refused"}
-    assert {each.code for each in done.findings} == {"build.path_refused"}
-    sheet = tuple(output for output in plan.outputs if output.process == "sheet")
-    checked = outputs_present(sheet, root)
-    assert checked.status.value == "fail"
-    assert checked.report is not None and "cut/BRK-0001.bends.json" in checked.report["missing"]
 
 
 def test_a_k_table_the_record_holds_is_one_the_hook_takes_whole() -> None:
