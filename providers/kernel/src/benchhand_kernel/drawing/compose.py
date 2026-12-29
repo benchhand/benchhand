@@ -37,7 +37,7 @@ from typing import Any
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
-from benchhand_kernel.drawing import detail, detail_draw, detail_layout, section_layout
+from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, section_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
     annotations_from_record,
@@ -65,6 +65,7 @@ from benchhand_kernel.drawing.layout import (
     NARROW_MM,
     TEXT_MM,
     Place,
+    Unplaced,
     lay_out,
     leader_targets,
     place,
@@ -480,6 +481,27 @@ def _sheet_budget(sheet: Sheet) -> Sheet:
     return sheet
 
 
+def _placed_ordinary(
+    ordinary: Annotations,
+    only: Annotations,
+    local: dict[str, View],
+    features: dict[str, Feature],
+    fixed: tuple[Sequence[SectionView], list[lint.Stroke], list[Primitive]],
+) -> tuple[Annotations, Annotations, list[Place]]:
+    """The orthographic views' annotations placed, with what the sections hold. A diameter that no orthographic
+    view holds at this scale goes across the outline in a section that proves its own wall
+    (``section_layout.go_across``), and the rest are placed again; at most once for each diameter."""
+    sections, circles, marks = fixed
+    while True:
+        try:
+            return ordinary, only, place(ordinary, local, features, circles, marks)
+        except Unplaced as refusal:
+            moved = section_layout.go_across(refusal.key, ordinary, only, sections, features)
+            if moved is None:
+                raise
+            ordinary, only = moved
+
+
 def _laid_out(
     annotations: Annotations,
     features: dict[str, Feature],
@@ -495,7 +517,7 @@ def _laid_out(
     ordinary, only = section_layout.split(annotations, local, sections, features)
     circles = detail.circle_strokes(detail.callouts(drawn, local))
     marks = _marks(sections, local)
-    chosen = place(ordinary, local, features, circles, marks)
+    ordinary, only, chosen = _placed_ordinary(ordinary, only, local, features, (sections, circles, marks))
     laid_out = lay_out(ordinary, local, features, chosen).primitives
     details = detail_layout.place_details(drawn, local, ordinary, features, [*laid_out, *marks])
     every = {**local, **details.views}
