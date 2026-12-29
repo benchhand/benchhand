@@ -100,7 +100,8 @@ async function changesTab(cur: ServeVersion): Promise<Child[]> {
   const out: Child[] = [h("h3.panel-heading", {}, copy.changes.heading(base.version, cur.version))];
   if (d.parts.length) {
     out.push(h("h4.group-heading", {}, copy.changes.parts), h("ul.rows", {}, d.parts.map(partChange)));
-  } else {
+  } else if (d.complete && !d.uncompared.length) {
+    // Only a compare that answered for every part can say nothing changed.
     out.push(emptyState(copy.changes.noChange(base.version, cur.version)));
   }
   if (d.uncompared.length) {

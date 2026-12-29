@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The version timeline under the model: one step per saved version, oldest first. A step shows the version's place,
-// whether it has a 3D model and the status of its kept build's check counts (status.ts, as its Checks tab shows it).
-// Choosing a step
+// whether it has a 3D model and the tally of its kept build's checks, as words ("3 checks passed, 0 failed") and as a
+// mark (status.ts). The tally is not a verdict on the version. Choosing a step
 // shows that version and compares it with the version before it that has a model. The steps are one radio
 // group: Tab enters at the shown version, the arrow keys move, Home and End jump.
 
@@ -33,7 +33,11 @@ export function show(label: string): void {
 }
 
 function stepName(v: ServeVersion): string {
-  const bits = [hasModel(v) ? copy.timeline.model : copy.timeline.noModel, copy.status[stepKind(v)]];
+  // A version gets the tally of its recorded checks, never a verdict word: a pass is one check's result.
+  const bits = [
+    hasModel(v) ? copy.timeline.model : copy.timeline.noModel,
+    v.build ? copy.timeline.tally(v.build.counts) : copy.timeline.noResult,
+  ];
   if (v.version === state.base) bits.push(copy.timeline.base);
   return copy.timeline.stepName(v.version, bits);
 }

@@ -36,6 +36,9 @@ let reading: Promise<void> = Promise.resolve();
 function reread(rec: RecordModel): Promise<void> {
   reading = reading.then(async () => {
     await refreshRecord(rec);
+    // An offer the refreshed record disproves (its build is gone, or the version) is withdrawn with its button.
+    const offered = state.ready ? byLabel(rec, state.ready) : null;
+    if (state.ready && !(offered && hasModel(offered))) set({ ready: null });
     set({ versions: true });
   });
   return reading;

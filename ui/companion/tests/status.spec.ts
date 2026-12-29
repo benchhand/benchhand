@@ -111,3 +111,25 @@ test("a version with no kept build has no result mark at all", async ({ page }) 
   await expect(page.locator("#panel-body")).toContainText("0.5.0 has no kept build");
   await expect(page.locator(".status-pass")).toHaveCount(0);
 });
+
+test("a kept build whose one result is a pass gets the check's Passed, and its version gets a tally, not Passed", async ({
+  page,
+}) => {
+  const versions = (await fixture("versions")) as {
+    versions: { version: string; build: { counts: Record<string, number> } | null }[];
+  };
+  const last = versions.versions.at(-1);
+  if (last?.build) last.build.counts = { ...ZERO, pass: 1 };
+  site.override("versions", { body: JSON.stringify(versions) });
+  const checks = (await fixture("checks/0.6.0")) as { checks: { checks: Record<string, unknown>[] } };
+  const only = { ...checks.checks.checks[0], check: "outputs_present", status: "pass" };
+  checks.checks.checks = [only];
+  site.override("checks/0.6.0", { body: JSON.stringify(checks) });
+  await page.goto(site.url);
+  const step = page.locator('.step[data-v="0.6.0"]');
+  await expect(step).toHaveAttribute("aria-label", /1 check passed, 0 failed/);
+  await expect(step).not.toHaveAttribute("aria-label", /\bPassed\b/);
+  await expect(step).not.toHaveAttribute("title", /\bPassed\b/);
+  await page.getByRole("tab", { name: "Checks" }).click();
+  await expect(page.locator('li.check[data-check="outputs_present"] .status')).toHaveText("Passed");
+});

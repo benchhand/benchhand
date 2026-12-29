@@ -4,15 +4,15 @@
 
 // How a check's result reads on the page, in one place: the Checks rows, the timeline and the model's paint all take
 // a status from here. It fails closed. Only `pass` earns the pass colour: a check that is `unknown`, `warn`,
-// `not_applicable` or missing reads as what it is, in its own word and shape, and a version passes only when it has
-// built, holds at least one pass and holds nothing else but not-applicable checks.
+// `not_applicable` or missing reads as what it is, in its own word and shape. A version's mark is a tally of its kept
+// build's checks, never a verdict: its label says how many checks passed and failed, and never a bare "Passed".
 
 import type { CheckResult, ServeCheckCounts } from "./adapter/contract";
 
 /** A check's status, or `unavailable`: the version has no kept build, so it has no result at all. */
 export type CheckStatus = CheckResult["status"] | "unavailable";
 
-/** The status of a version from the counts of its kept build's checks; `null` is a version with no kept build. */
+/** The mark of a version from the counts of its kept build's checks; `null` is a version with no kept build. */
 export function countsStatus(counts: ServeCheckCounts | null): CheckStatus {
   if (!counts) return "unavailable";
   if (counts.fail > 0) return "fail";

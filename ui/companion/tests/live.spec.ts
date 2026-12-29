@@ -84,6 +84,29 @@ test("with Follow latest off, an attached build is offered and the view stays", 
   await expect(page.locator('.step[aria-checked="true"]')).toHaveAttribute("data-v", "0.7.0");
 });
 
+test("a resync that shows an offered build is gone withdraws the offer and its model marker", async ({ page }) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  await page.locator('[data-key="follow"]').click();
+  await addVersion();
+  site.emit({ type: "build.attached", version: "0.7.0", build_commit: "7".repeat(40) });
+  await expect(page.locator('[data-key="ready"]')).toHaveText("0.7.0 ready");
+  await expect(page.locator('.step[data-v="0.7.0"]')).toHaveClass(/has-model\b/);
+  // The server now says 0.7.0 has no kept build.
+  const versions = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const last = versions.versions.at(-1) ?? {};
+  site.override("versions", {
+    body: JSON.stringify({
+      versions: [...versions.versions, { ...last, version: "0.7.0", previous: "0.6.0", build: null }],
+      previous: "0.7.0",
+    }),
+  });
+  site.emit({ type: "resync" });
+  await expect(page.locator('[data-key="ready"]')).toHaveCount(0);
+  await expect(page.locator('.step[data-v="0.7.0"]')).not.toHaveClass(/has-model\b/);
+  await expect(page.locator('.step[aria-checked="true"]')).toHaveAttribute("data-v", "0.6.0");
+});
+
 test("a message the page can't read makes it read the record again", async ({ page }) => {
   await page.goto(site.url);
   await expect.poll(() => site.streams()).toBe(1);

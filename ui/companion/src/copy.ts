@@ -95,6 +95,16 @@ export const copy = {
     noModel: "no 3D model",
     building: (v: string) => `${v}, building`,
     base: "compared",
+    noResult: "no kept build",
+    /** What a version's kept build recorded: a tally of its checks. It is not a verdict on the version. */
+    tally: (c: { pass: number; fail: number; warn: number; unknown: number; not_applicable: number }) =>
+      [
+        `${c.pass} ${c.pass === 1 ? "check" : "checks"} passed`,
+        `${c.fail} failed`,
+        ...(c.warn ? [`${c.warn} warning`] : []),
+        ...(c.unknown ? [`${c.unknown} not verified`] : []),
+        ...(c.not_applicable ? [`${c.not_applicable} not applicable`] : []),
+      ].join(", "),
   },
 
   tabs: { label: "Record of the shown version", changes: "Changes", checks: "Checks", parts: "Parts", files: "Files" },
@@ -108,7 +118,7 @@ export const copy = {
     change: { changed: "Changed", added: "Added", removed: "Removed" },
     uncompared: "Not compared",
     uncomparedNote: "The compare could not judge these parts. They are not shown as unchanged.",
-    incomplete: "The compare is not complete: some parts above have no answer.",
+    incomplete: "The compare is not complete: some parts have no answer.",
     mm3: (n: number) => `${Number(n.toFixed(1))} mm³`,
   },
 
