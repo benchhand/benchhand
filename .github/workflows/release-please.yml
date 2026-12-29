@@ -11,16 +11,16 @@
 # On each push to main, release-please keeps one release PR open from the Conventional Commit titles that landed
 # since the last release, with CHANGELOG.md and .release-please-manifest.json as its only changes. Merging that PR
 # cuts the next candidate: release-please tags the merge commit `rc/vX.Y.Z-rc.N` and creates a draft prerelease for
-# it. The tag push starts release-candidate.yml, which adopts that draft, uploads the assets and publishes it.
+# it. The tag push starts release.yml, whose release-rc job adopts that draft, uploads the assets and publishes it.
 #
 # CANDIDATE MODE. One root `simple` package with `versioning: prerelease`, `prerelease-type: rc`, component `rc` and
 # `tag-separator: /`, so the tag keeps the `rc/` prefix that tools/release/release_gate/tags.py, the `release-tags`
-# ruleset and release-candidate.yml match. No `extra-files`: the committed pyproject.toml files stay at 0.0.0, and
+# ruleset and release.yml match. No `extra-files`: the committed pyproject.toml files stay at 0.0.0, and
 # the release workflow stamps the tag's version into its own checkout.
 #
 # TOKEN: release-please acts with a GitHub App token (RELEASE_APP_CLIENT_ID + RELEASE_APP_PRIVATE_KEY), not the
 # default GITHUB_TOKEN. GitHub starts no workflow from a GITHUB_TOKEN push, so CI would never run on the release PR,
-# and the tag release-please pushes would not start release-candidate.yml. There is no fallback to GITHUB_TOKEN: a
+# and the tag release-please pushes would not start release.yml. There is no fallback to GITHUB_TOKEN: a
 # failed mint fails the job, and GITHUB_TOKEN here only reads. The app needs Contents and Pull requests read/write.
 name: release-please
 

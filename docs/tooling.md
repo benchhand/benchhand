@@ -217,9 +217,9 @@ What CI doesn't run:
 The release workflows run on `main` and on tags, not on pull requests ([docs/release/candidates.md](release/candidates.md), [ADR-0027](adr/0027-release-please.md)):
 
 - `release-please.yml` runs on each push to `main`. It keeps the release PR up to date: the next candidate's `CHANGELOG.md` entry and its version in `.release-please-manifest.json`. It acts with the release app's token, so CI runs on that PR. Merging the PR makes release-please tag `rc/vX.Y.Z-rc.N` and create an unpublished prerelease.
-- `release-candidate.yml` runs on that tag. It runs no tests: CI and the merge queue test every commit. It checks that the commit passed the merge queue, builds the candidate, installs its wheels, adopts release-please's unpublished release, attaches the assets and publishes it.
+- `release.yml` runs on that tag. It runs no tests: CI and the merge queue test every commit. It checks that the commit passed the merge queue, builds the candidate, installs its wheels, adopts release-please's unpublished release, attaches the assets and publishes it as a prerelease. From rc.10 on it then uploads the candidate's wheels and sdists that PyPI lacks through trusted publishing. Until 2026-12-29 a candidate tag ran `release-candidate.yml`, which is gone.
 - `pr-title.yml` fails a pull request whose title isn't a Conventional Commit, because release-please reads only those subjects. A hold goes on a label.
-- `release.yml` runs on a stable tag `vX.Y.Z`. It builds the release as a candidate is built, checks that a passed candidate has its tree (`release-provenance.yml`) and that the build holds every PyPI project, creates and publishes the GitHub release, then uploads the wheels and sdists PyPI lacks through trusted publishing.
+- `release.yml` also runs on a stable tag `vX.Y.Z`. It builds the release as a candidate is built, checks that a passed candidate has its tree (`release-provenance.yml`) and that the build holds every PyPI project, creates and publishes the GitHub release, then uploads the wheels and sdists PyPI lacks through trusted publishing.
 - `release-docs.yml` checks the docs site on a `v*` tag push and deploys it when a stable release is published by a person. A release that `release.yml` publishes with its `GITHUB_TOKEN` starts no workflow, so the site isn't deployed for it yet ([docs/release/candidates.md](release/candidates.md#stable-releases)).
 
 ## Merge queue
@@ -328,7 +328,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 - ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, nightly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
-- An SBOM and OIDC publishing, with the Phase 7 publishing steps. Release candidates attest their build provenance already (`actions/attest` in `release-candidate.yml`, [docs/release/candidates.md](release/candidates.md)).
+- An SBOM and OIDC publishing, with the Phase 7 publishing steps. Release candidates attest their build provenance already (`actions/attest` in `release.yml`, [docs/release/candidates.md](release/candidates.md)).
 - Code scanning must be enabled on the repository for CodeQL's results. The API reports it as configured.
 - The dependency licence allowlist (`osv-scanner --licenses` or `pip-licenses`), now that the repo's own licence is set.
 - A commit-msg hook and a PR-range commit check.

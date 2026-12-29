@@ -31,7 +31,7 @@ name: macos
 #
 # It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
 # on the nightly run (the slot of ci.yml's heavy tier) and on a dispatch, never on a pull request, a merge-queue entry
-# or a release-candidate tag: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
+# or a candidate tag: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
 # macOS moves to nightly and release only; it was path-filtered on pull requests and always run in the queue before,
 # beads bhn-yeg9o and bhn-dc90p). The release workflows run no tests (owner, 2026-12-28), so a tag no longer starts it. A
 # push to `main` doesn't run it either. A regression on the macOS paths shows up in the next nightly run.

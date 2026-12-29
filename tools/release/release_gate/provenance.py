@@ -5,8 +5,12 @@
 """The provenance rule of a stable tag (docs/release/candidates.md, "Stable releases").
 
 A stable ``vX.Y.Z`` is released only when a candidate ``rc/vX.Y.Z-rc.N`` exists whose tree equals the stable
-tag's tree, and the candidate workflow's push run for that candidate tag, at that commit, finished with success.
+tag's tree, and a push run of a candidate workflow for that candidate tag, at that commit, finished with success.
 A squash merge keeps a tree, so a candidate cut from a release branch's head proves the merged commit too.
+
+The candidate workflows are release.yml, which builds candidates from rc.10 on, and release-candidate.yml, which
+built rc.1 to rc.9 and no longer exists. Its runs keep proving their candidates, so the runs are listed for the
+repository, not by workflow file, and then kept by path.
 """
 
 from __future__ import annotations
@@ -17,7 +21,9 @@ from collections.abc import Callable, Sequence
 
 from .tags import RC_TAG, STABLE, parse_tag
 
-CANDIDATE_WORKFLOW = "release-candidate.yml"
+CANDIDATE_WORKFLOWS = (".github/workflows/release.yml", ".github/workflows/release-candidate.yml")
+"""The workflow files whose push runs on a candidate tag prove it: release.yml now, release-candidate.yml for the
+candidates it built before release.yml took candidate tags over."""
 PER_PAGE = 100
 MAX_PAGES = 10
 
@@ -33,24 +39,26 @@ def run_command(argv: Sequence[str]) -> str:
 
 
 def _run_proves(run: dict, candidate: str, sha: str) -> bool:
-    """A run proves a candidate only when it is the candidate workflow's push run of that tag at that commit."""
+    """A run proves a candidate only when it is a candidate workflow's push run of that tag at that commit. release.yml
+    runs on stable tags too, so the run's ref must be a candidate tag: a stable tag's run never proves."""
     return (
         run.get("conclusion") == "success"
         and run.get("status") == "completed"
         and run.get("event") == "push"
         and run.get("head_sha") == sha
         and run.get("head_branch") == candidate
-        and run.get("path") == f".github/workflows/{CANDIDATE_WORKFLOW}"
+        and RC_TAG.fullmatch(str(run.get("head_branch"))) is not None
+        and run.get("path") in CANDIDATE_WORKFLOWS
     )
 
 
 def candidate_runs(repo: str, sha: str, runner: Runner) -> list[dict]:
-    """Every completed push run of the candidate workflow at `sha`, page by page. Raises ValueError when there are
-    more pages than it reads or a page isn't what the API returns."""
+    """Every completed push run at `sha`, of any workflow, page by page; _run_proves keeps the candidate workflows'.
+    Raises ValueError when there are more pages than it reads or a page isn't what the API returns."""
     runs: list[dict] = []
     for page in range(1, MAX_PAGES + 1):
         url = (
-            f"repos/{repo}/actions/workflows/{CANDIDATE_WORKFLOW}/runs"
+            f"repos/{repo}/actions/runs"
             f"?head_sha={sha}&event=push&status=completed&per_page={PER_PAGE}&page={page}"
         )
         try:
@@ -64,6 +72,11 @@ def candidate_runs(repo: str, sha: str, runner: Runner) -> list[dict]:
         if len(batch) < PER_PAGE:
             return runs
     raise ValueError(f"more than {MAX_PAGES * PER_PAGE} candidate runs at {sha}; refusing to guess")
+
+
+def candidate_workflow_names() -> str:
+    """The candidate workflows' file names, as a message names them."""
+    return " or ".join(path.rsplit("/", 1)[1] for path in CANDIDATE_WORKFLOWS)
 
 
 def _rev(runner: Runner, ref: str) -> str:
@@ -97,7 +110,9 @@ def check_stable(tag: str, repo: str, event_sha: str, runner: Runner = run_comma
         sha = _rev(runner, f"refs/tags/{candidate}^{{commit}}")
         if any(_run_proves(run, candidate, sha) for run in candidate_runs(repo, sha, runner)):
             return candidate
-        problems.append(f"{candidate}: no successful {CANDIDATE_WORKFLOW} push run of that tag at {sha}")
+        problems.append(
+            f"{candidate}: no successful {candidate_workflow_names()} push run of that tag at {sha}"
+        )
     raise ValueError("no passed candidate has the stable tag's tree: " + "; ".join(problems))
 
 

@@ -17,7 +17,7 @@ name: ci
 # `check` that a skipped run never reports would block a pull request that only touches `reference/**`. The nightly run tests `main` as it stands, so a
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
-# on demand. release-candidate.yml calls it (`workflow_call`) on every candidate tag, so a candidate's commit passes
+# on demand. No workflow calls it (`workflow_call`) since #1458; when the candidate workflow did, a candidate's commit passed
 # the whole of CI, the heavy tier included, before anything is built from it. The call takes no inputs: under `workflow_call` this run's
 # `github.sha` is the caller's, the commit the tag pointed at when it was pushed, so the default checkout of every
 # job here tests the candidate's commit. A commit taken from an input would be one CodeQL cannot trust.
@@ -58,7 +58,7 @@ permissions:
 # The heavy tier (T3 of sjors-agentic/ci-workflows docs/test-tiers.md) holds the line coverage of the shards, the
 # generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
 # runs on a dispatch, on a pull request with the `ci:heavy` label, nightly when `main` has a commit since the last
-# green nightly, and in every release candidate's run (release-candidate.yml calls this workflow on the tag push).
+# green nightly, and in a `workflow_call` run on a push, which no workflow makes since #1458 (release.yml runs no tests).
 # The shared plan action decides it (the first steps of `changes`). An unlabelled pull
 # request and a merge group run the shards without coverage and the fuzz targets' fixed cases (a pull request: the corpus replay alone), and skip `provider-conformance`.
 # A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
@@ -176,7 +176,7 @@ jobs:
           # `verapdf` and `kernel-lock` run on a pull request that changes their inputs, and on every merge group: the
           # queue tests the combined tree in full, and a diff against one entry's parent doesn't show what a change
           # elsewhere in that tree does to their inputs (bead bhn-s0qhw). No other event plans them: a release candidate's
-          # `verapdf` job (release-candidate.yml) and the heavy tier's `provider-conformance` already run the same checks
+          # `verapdf` job ran them until #1458 removed it, and the heavy tier's `provider-conformance` still runs the same checks
           # there (bead bhn-6e8x6).
           verapdf=false
           kernel_lock=false
@@ -245,7 +245,7 @@ jobs:
           esac
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
-          # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
+          # Only a `workflow_call` caller runs this workflow on a push, and none does since #1458 (release.yml runs no tests).
           if [ "$EVENT" = push ] && [ "$heavy" != true ]; then
             echo "::error::a release candidate's run must run the heavy tier, and the plan turned it off: $HEAVY_REASON"
             exit 1
@@ -556,7 +556,7 @@ jobs:
   # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a pull
   # request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins (the
   # plan's VERAPDF filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). A candidate's run has its own
-  # `verapdf` job in release-candidate.yml, so no other event plans this one. It downloads veraPDF and a Java runtime, each held to the sha256 of
+  # `verapdf` job no longer: #1458 removed it, so no other event plans this one. It downloads veraPDF and a Java runtime, each held to the sha256 of
   # tools/ci/verapdf-pins.toml, into a folder the task deletes.
   verapdf:
     needs: changes

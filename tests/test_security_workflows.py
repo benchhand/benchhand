@@ -235,9 +235,10 @@ def _workflow(name: str) -> dict[str, Any]:
 
 
 def _eval_jobs() -> dict[str, dict[str, Any]]:
-    """The jobs of the nightly run (every job of ci.yml's schedule run) and the candidate's smoke job."""
+    """The jobs of the nightly run (every job of ci.yml's schedule run) and the release's smoke job, which installs
+    a candidate's and a stable tag's wheels."""
     jobs = {f"ci.yml:{name}": job for name, job in _workflow("ci.yml")["jobs"].items()}
-    return {**jobs, "release-candidate.yml:smoke": _workflow("release-candidate.yml")["jobs"]["smoke"]}
+    return {**jobs, "release.yml:smoke": _workflow("release.yml")["jobs"]["smoke"]}
 
 
 def _steps(job: dict[str, Any], action: str) -> list[dict[str, Any]]:
@@ -254,14 +255,14 @@ def test_the_nightly_and_smoke_jobs_use_no_secret_but_the_github_token() -> None
 
 def test_the_nightly_and_smoke_jobs_have_read_access_only() -> None:
     assert _workflow("ci.yml")["permissions"] == {"contents": "read"}
-    assert _workflow("release-candidate.yml")["jobs"]["smoke"]["permissions"] == {"contents": "read"}
+    assert _workflow("release.yml")["jobs"]["smoke"]["permissions"] == {"contents": "read"}
     for name, job in _eval_jobs().items():
         assert "write" not in job.get("permissions", {}).values(), name
 
 
 def test_the_nightly_and_smoke_jobs_keep_no_checkout_credential() -> None:
     checkouts = {name: _steps(job, "actions/checkout") for name, job in _eval_jobs().items()}
-    assert checkouts["release-candidate.yml:smoke"], "the smoke job checks the repository out"
+    assert checkouts["release.yml:smoke"], "the smoke job checks the repository out"
     for name, steps in checkouts.items():
         assert all(step["with"]["persist-credentials"] is False for step in steps), name
 
@@ -271,7 +272,7 @@ def test_the_nightly_and_smoke_jobs_upload_only_junit_and_result_files() -> None
         name: [step["with"]["path"] for step in _steps(job, "actions/upload-artifact")]
         for name, job in _eval_jobs().items()
     }
-    assert uploaded["release-candidate.yml:smoke"] == []
+    assert uploaded["release.yml:smoke"] == []
     assert {path for paths in uploaded.values() for path in paths} <= {
         "junit-shard-${{ matrix.group }}.xml",
         "coverage-shard-${{ matrix.group }}.data",

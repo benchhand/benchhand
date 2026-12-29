@@ -5,7 +5,7 @@
 """The FreeCAD provider from a release candidate's own artifacts, installed outside this checkout, under the real
 FreeCAD of ``FREECAD_VERSION`` (spec 015, FR-060; bead bhn-rz58t; docs/release/candidates.md, Install a candidate).
 
-A copy of the checkout is stamped and built as release-candidate.yml does it: ``release_gate stamp`` and ``uv build
+A copy of the checkout is stamped and built as release.yml's build job does it: ``release_gate stamp`` and ``uv build
 --all-packages``. The stamp pins benchhand-contracts, benchhand-freecad and benchhand-provider in the FreeCAD lock at
 the candidate's version and the sha256 of each wheel, and no index has them. The host wheels go into a fresh venv
 outside the checkout, with fresh uv and benchhand caches, so ``source_checkout()`` is None and no checkout wheel
