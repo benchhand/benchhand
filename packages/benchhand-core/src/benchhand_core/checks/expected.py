@@ -257,7 +257,7 @@ def _limit_subjects(record: Record) -> list[str]:
         stated, _ = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
         found += [
             fits.limit_subject(pn, each.interface)
-            for each in fits.drawn_limits(stated, fits.sized_features(part))
+            for each in fits.drawn_limits(stated, fits.fitted_sizes(part, stated))
         ]
     return found
 

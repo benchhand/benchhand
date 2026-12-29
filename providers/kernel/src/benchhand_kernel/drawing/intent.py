@@ -12,8 +12,8 @@ is ever dropped and drawn as a plain dimension.
   by that fit (M4.15), and ``presentation = "auto"``. Either size holds only for a feature that one of the table's
   size dimensions measures (a diameter or radius of it, or a distance between planes that names it), because the
   sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a feature that none
-  measures is refused by its ``size``. ``general`` sizes check the table as ``general`` has added the diameter of
-  each whole bore or shaft to it (M4.15b). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
+  measures is refused by its ``size``. Sizes check the table as ``general`` has added the diameter of each whole
+  bore or shaft to it, of a ``size = "general"`` feature (M4.15b) and of a fitted one (bead bhn-hdcaj.36, D2). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
   location scheme, an axial location, a tolerance policy, a texture or edges of its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite`` (M4.15b), more than
@@ -36,6 +36,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing import detail
 from benchhand_kernel.drawing.annotations import centre_id
 from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
+from benchhand_kernel.drawing.fits import FIT_DIAMETER
 
 FEATURE_FIELDS = (
     "location",
@@ -85,10 +86,10 @@ def sized_features(drawing: ProjectPartDrawing) -> set[str]:
     }
 
 
-def _features(drawing: ProjectPartDrawing, fitted: Collection[str]) -> Iterator[str]:
+def _features(drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool) -> Iterator[str]:
     sized = sized_features(drawing)
     for name, intent in (drawing.features or {}).items():
-        yield from _size_messages(name, intent, name in sized, name in fitted)
+        yield from _size_messages(name, intent, name in sized, name in fitted, fit_diameters)
         if intent.presentation is not None and _value(intent.presentation) != "auto":
             yield f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto only"
         for field in FEATURE_FIELDS:
@@ -96,22 +97,26 @@ def _features(drawing: ProjectPartDrawing, fitted: Collection[str]) -> Iterator[
                 yield f"feature {name}: {field}: the sheet draws no feature {field} yet"
 
 
-def _size_messages(name: str, intent: Any, sized: bool, fitted: bool) -> Iterator[str]:
+def _size_messages(name: str, intent: Any, sized: bool, fitted: bool, fit_diameters: bool) -> Iterator[str]:
     """Why the sheet can't paint the feature's stated ``size``: an interface size with no fit, or a size no
-    dimension of the table gives."""
+    dimension of the table gives, which for a fitted feature the sheet adds only when the host negotiated
+    ``fit-diameter`` (``fit_diameters``; PR #1527 review r1, P0)."""
     size = _value(intent.size) if intent.size is not None else None
     if size == "interface" and not fitted:
         yield (
             f"feature {name}: size interface: no fit interface states an ISO 286 class or limits for it, so "
             "the sheet has no fit to draw"
         )
-    elif size == "general" and not sized:
+    elif size is not None and not sized and fitted and not fit_diameters:
         yield (
-            f"feature {name}: size general: no [drawing] dimension gives its size, and it is no whole bore or shaft "
-            "whose diameter the sheet adds, so the sheet can't paint it"
+            f"feature {name}: size {size}: no [drawing] dimension gives its size, and the host doesn't offer "
+            f"{FIT_DIAMETER}, so the sheet adds no diameter to carry its fit; give it a size dimension"
         )
     elif size is not None and not sized:
-        yield f"feature {name}: size {size}: no [drawing] dimension gives its size, so the sheet can't paint it"
+        yield (
+            f"feature {name}: size {size}: no [drawing] dimension gives its size, and it is no whole bore or shaft "
+            "whose diameter the sheet adds, so the sheet can't paint it"
+        )
 
 
 def _selectors(view: Any) -> Iterator[str]:
@@ -200,13 +205,17 @@ def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Itera
 
 
 def refuse_unhonoured(
-    drawing: ProjectPartDrawing, defaults: ProjectProductDrawing, fitted: Collection[str] = ()
+    drawing: ProjectPartDrawing,
+    defaults: ProjectProductDrawing,
+    fitted: Collection[str] = (),
+    fit_diameters: bool = False,
 ) -> None:
     """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour, with
-    ``fitted`` the features the request's fits name, and a ``drawing.table_invalid`` one for a view id that two views
-    share, which no sheet could honour."""
+    ``fitted`` the features the request's fits name and ``fit_diameters`` whether the host negotiated
+    ``fit-diameter``, and a ``drawing.table_invalid`` one for a view id that two views share, which no sheet could
+    honour."""
     findings = [
-        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted)),
+        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters)),
         *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
         *(
             Finding(UNSUPPORTED, m)

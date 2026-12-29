@@ -36,7 +36,7 @@ from typing import Any
 import pytest
 from _builds import part
 from benchhand_kernel import adapters
-from provider_driver import provider
+from provider_driver import FEATURES, provider
 from repo_support import CHECKOUT
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
@@ -125,9 +125,17 @@ def brk_0001(tmp_path_factory: pytest.TempPathFactory) -> Built:
 BRK_0002 = Built(CQ / "BRK-0002.step", CQ / "features.json")
 
 
-def draw(tmp_path: Path, pn: str, built: Built, drawing: dict[str, Any] | None = None, **request: Any):
+def draw(
+    tmp_path: Path,
+    pn: str,
+    built: Built,
+    drawing: dict[str, Any] | None = None,
+    *,
+    features: tuple[str, ...] | None = None,
+    **request: Any,
+):
     """One draw_sheet request through kernel-build123d, and its result; ``request`` replaces the request's members,
-    such as its ``defaults``."""
+    such as its ``defaults``, and ``features`` the features the host offers in ``initialize``."""
     (tmp_path / "project").mkdir(parents=True, exist_ok=True)
     (tmp_path / "tmp").mkdir(exist_ok=True)
     staged = _staged(built, tmp_path / "project")
@@ -140,7 +148,7 @@ def draw(tmp_path: Path, pn: str, built: Built, drawing: dict[str, Any] | None =
         "defaults": DEFAULTS,
         "title_block": TITLE,
     } | request
-    with provider(tmp_path, tmp_path / "tmp") as host:
+    with provider(tmp_path, tmp_path / "tmp", features or FEATURES) as host:
         return host.inspect(tmp_path / "out", request).result
 
 
@@ -1435,6 +1443,51 @@ def test_a_feature_of_interface_size_is_drawn_with_its_fit(brk_0001: Built, tmp_
     result = draw(tmp_path, "BRK-0001", brk_0001, table, fits=[HOLE_FIT | {"class": "H7"}])
     assert result["coverage"]["status"] == "pass"
     assert _texts(result["output"]["values"]["sheet"]["items"], "hole_diameter") == ["\u23006 H7"]
+
+
+HOST_2_29 = (
+    "project-root",
+    "progress",
+    "cancel",
+    "artifacts",
+    "rich-unfold",
+    "integer-parameters",
+    "step-import",
+    "reach-engagement",
+)
+"""The features a 2.29.0 host offers: no ``fit-diameter``."""
+
+
+@pytest.mark.parametrize("offered", [False, True], ids=["2.29.0-host", "fit-diameter"])
+def test_a_fitted_whole_bore_no_dimension_sizes_gets_its_diameter_only_for_a_host_that_negotiated_it(
+    brk_0001: Built, tmp_path: Path, offered: bool
+) -> None:
+    """PR #1527 review r1, P0: BRK-0001's hole is an interface size with unconfirmed limits and no dimension of its
+    own, beside the table's other explicit dimensions. A 2.29.0 host neither checks a fit on an added diameter nor
+    expects its ``drawing.limit_source``, so for it the provider refuses the sheet, as 2.29.0's did, and never
+    returns one it would pass; for a host that offers ``fit-diameter`` it adds ``hole_diameter`` with the fit."""
+    table = _with(_table("BRK-0001"), "features.hole", {"size": "interface"})
+    table["dimensions"] = [d for d in table["dimensions"] if d["id"] != "hole_diameter"]
+    assert table["dimensions"]
+    fit = HOLE_FIT | {"size_mm": 6.0, "lower_mm": -0.02, "upper_mm": 0.02, "unconfirmed": True}
+    features = (*HOST_2_29, "fit-diameter") if offered else HOST_2_29
+
+    result = draw(tmp_path, "BRK-0001", brk_0001, table, features=features, fits=[fit])
+
+    if not offered:
+        assert refusal(result) == [
+            (
+                "drawing.unsupported",
+                "feature hole: size interface: no [drawing] dimension gives its size, and the host doesn't offer "
+                "fit-diameter, so the sheet adds no diameter to carry its fit; give it a size dimension",
+            )
+        ]
+        return
+    assert result["coverage"]["status"] == "pass"
+    values = result["output"]["values"]
+    assert _texts(values["sheet"]["items"], "hole_diameter") == ["\u23006 \u00b10.02 unconfirmed"]
+    (added,) = [each for each in values["annotations"]["dimensions"] if each["id"] == "hole_diameter"]
+    assert (added["operation"], added["features"]) == ("diameter", ["hole"])
 
 
 @pytest.mark.parametrize(

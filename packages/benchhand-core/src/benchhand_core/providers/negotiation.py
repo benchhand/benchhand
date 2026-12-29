@@ -39,6 +39,7 @@ HOST_FEATURES: tuple[str, ...] = (
     "integer-parameters",
     "step-import",
     "reach-engagement",
+    "fit-diameter",
 )
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
 copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
@@ -46,7 +47,9 @@ copies and verifies every listed file and refuses one under `outDir` that isn't 
 output's bend ids, check and readback (`unfold.py`). `integer-parameters` says the host may send a `kernel/build`
 part an integer parameter, and `step-import` a part imported as STEP (`kernel_parameters.py`). `reach-engagement` says
 the host may send `kernel/inspect` a `tool_reach` request and reads its result with schema 2.26.0's meaning
-(`kernel_parameters.py`)."""
+(`kernel_parameters.py`). `fit-diameter` says the host checks a fit painted on the diameter a sheet adds to a fitted
+feature no size dimension gives, bound to that feature by the reply's annotation model, and expects its stated
+limits' `drawing.limit_source` (schema 2.30.0, `kernel/sheet_stage.py`)."""
 RICH_UNFOLD = "rich-unfold"
 """The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
 that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""

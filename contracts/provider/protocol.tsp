@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.30.0",
+      note: """
+        `provider/protocol.schema.json` 2.30.0 changes what kernel-build123d draws for `KernelDrawSheetInput`'s `fits` (design-v8.7 §10 Part sheets; bead `bhn-hdcaj.36`, the lead's D2): a feature that a `KernelSheetFit` names, whose intent is `size = "general"` or `size = "interface"` and whose size no size dimension of the table gives, gets its diameter, with the id `<feature>_diameter`, followed by its fit, when its cylinder faces' trims prove it a whole bore or shaft and the host negotiated the protocol feature `fit-diameter` in `initialize` (PR #1527 review r1, P0). Any other such feature refuses the sheet with `drawing.unsupported`. 2.29.0's provider added no diameter to a feature a fit names, and the core then refused such a sheet before it was drawn. The core now checks the added diameter's painted fit as it checks a table dimension's, and credits it only when the reply's annotation model has exactly one `diameter` of that feature alone, under the added id, reading the painted text. No shape changes; the wire protocol stays 1.
+        Migration note: a request that 2.29.0 accepted still validates. A 2.29.0 host doesn't offer `fit-diameter`, so a 2.30.0 provider keeps 2.29.0's refusal for it. A 2.29.0 provider refuses the sheet for a fitted feature no dimension sizes, `drawing.unsupported`, which the core reads as what the layer can't draw yet, never as a pass.
+        """,
+    },
+    #{
       version: "2.29.0",
       note: """
         `provider/protocol.schema.json` 2.29.0 gives `KernelExportInput` the optional `plates` and `KernelExportOutput` the optional `plates` (design-v8.8 §14 M6.6a; bead `bhn-bn3w.9.18`): a `KernelExportPlate` names a print plate, `<machine>-<n>`, its bed, its material, its `KernelPlateItem`s, each a part's own published 3MF and where on the bed the low corner of its turned bounding box goes, and a 3MF and a STEP destination. The provider writes the plate's 3MF from each item's 3MF mesh and the STEP from each part's shape, and gives a `KernelPlateResult` with both files and a `KernelPlateReadback`: lib3mf reads the plate back, each item's triangles held against its part's 3MF under the item's transform, its low corner at its `at_mm`, inside the bed and clear of the other items, and the kernel reads the STEP back. `formats` and `outputs` may be empty, for a request of plates alone.
@@ -322,7 +329,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.29.0")
+@extension("x-version", "2.30.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

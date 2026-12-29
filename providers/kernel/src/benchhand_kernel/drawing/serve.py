@@ -68,13 +68,14 @@ def _title(request: KernelDrawSheetInput) -> Title:
 
 
 def _values(
-    request: KernelDrawSheetInput, shape: bd.Shape, features: dict[str, Any], max_message_bytes: int
+    request: KernelDrawSheetInput, shape: bd.Shape, features: dict[str, Any], ctx: Context
 ) -> tuple[dict[str, Any], Coverage]:
     try:
-        asked = Asked(request.drawing, request.defaults, fits.from_request(request.fits))
+        fitted = fits.from_request(request.fits)
+        asked = Asked(request.drawing, request.defaults, fitted, fits.FIT_DIAMETER in ctx.features)
         sheet = draw_sheet(shape, features, asked, _title(request))
         values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
-        _reply_budget(values, min(max_message_bytes - REPLY_ENVELOPE_BYTES, MAX_REPLY_BYTES))
+        _reply_budget(values, min(ctx.max_message_bytes - REPLY_ENVELOPE_BYTES, MAX_REPLY_BYTES))
     except DrawingRefused as refusal:
         findings = [{"code": f.code, "message": f.message[:4000]} for f in bounded(refusal.findings)]
         reason = f"the sheet is refused: {findings[0]['code']}: {findings[0]['message']}"[:4000]
@@ -106,12 +107,12 @@ def serve_draw_sheet(
     request: KernelDrawSheetInput, params: HookParamsBase, ctx: Context, kernel: KernelIdentity
 ) -> HookResultBase:
     """Answer one ``draw_sheet`` request."""
-    # the sheet is the reply's output, not an artifact: of ctx, only the negotiated message limit matters
+    # the sheet is the reply's output, not an artifact: of ctx, only the negotiated message limit and features matter
     try:
         with scratch(Path(params.out_dir), Path(params.project_root)) as work:
             features = _features(request, work.root)
             shape = _shape(request, work)
-            values, coverage = _values(request, shape, features, ctx.max_message_bytes)
+            values, coverage = _values(request, shape, features, ctx)
     except Refusal as refusal:
         return refused(request.operation, refusal, kernel)
     output = KernelInspectOutput.model_validate(

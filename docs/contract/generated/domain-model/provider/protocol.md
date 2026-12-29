@@ -2852,7 +2852,7 @@ The draw_sheet operation, which kernel-build123d serves: one part's sheet from i
 | `drawing` | `ProjectPartDrawing` | yes | The part's [drawing] table |
 | `defaults` | `ProjectProductDrawing` | yes | benchhand.toml's [drawing] defaults |
 | `title_block` | `KernelSheetTitle` | yes |  |
-| `fits` | `KernelSheetFit[0..1000]` | no | The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one |
+| `fits` | `KernelSheetFit[0..1000]` | no | The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one. A feature whose intent is size general or size interface, that no size dimension of the table gives, gets its diameter `<feature>_diameter` followed by its fit when it is a whole bore or shaft and the host negotiated the protocol feature `fit-diameter`, and refuses the sheet otherwise (provider/protocol 2.30.0; bead `bhn-hdcaj.36`) |
 
 ### `KernelSheetTitle`
 

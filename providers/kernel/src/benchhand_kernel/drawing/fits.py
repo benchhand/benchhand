@@ -36,6 +36,12 @@ from benchhand_kernel.drawing.findings import (
 
 FITTED_OPERATIONS = frozenset({"diameter", "width", "thickness", "length", "plane_separation"})
 """The size dimensions a fit follows: a diameter, or a distance between planes."""
+FIT_DIAMETER = "fit-diameter"
+"""The protocol feature (section 3) under which the sheet adds the diameter of a fitted feature that no size
+dimension of the table gives, followed by its fit (provider protocol schema 2.30.0; bead bhn-hdcaj.36, D2). A host
+before 2.30.0 doesn't offer it: it neither checks a fit on that diameter nor expects its ``drawing.limit_source``,
+so without it the sheet adds no such diameter and refuses the feature, as a 2.29.0 provider does (PR #1527 review
+r1, P0)."""
 UNCONFIRMED = "unconfirmed"
 TEXTURE_OPEN_NOTE = "Surface texture: not specified"
 """The general note an ``open`` surface texture draws."""
