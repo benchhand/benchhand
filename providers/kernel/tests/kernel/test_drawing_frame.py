@@ -37,7 +37,7 @@ from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Text  # noqa: E402
-from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features  # noqa: E402
+from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
@@ -322,15 +322,30 @@ def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str
     )
 
 
-def test_the_shade_cap_s_two_faces_split_by_a_groove_are_refused(shapes: dict[str, Any]) -> None:
-    """LMP-0004's cap: two ⌀34 faces, z 34..49.4 and 50.6..62, with a groove between them where no edge joins them.
-    They are two features by the rule, so the cap is refused rather than the rule loosened."""
+def test_the_shade_cap_s_two_faces_split_by_a_groove_are_one_shaft_and_the_neck_stays_two(
+    shapes: dict[str, Any],
+) -> None:
+    """LMP-0004's cap: two ⌀34 faces, z 34..49.4 and 50.6..62, with a V groove of two cones between them that only
+    ``shade_profile``, a surface, names (D5). Part one refused it; it is one shaft now, though not a whole one: the
+    grip flutes and the neck trim its wall. The neck runs buried through the cap's shell, where no face joins its two
+    faces and ``cap`` and ``cap_inner_wall`` lie, so it stays two features."""
+    part, entry = shapes["LMP-0004"], _entry("LMP-0004")
+    assert resolve_features(part, entry, {"cap"})["cap"] == AxisFeature(
+        "cap",
+        (430.0, 0.0, 34.0),
+        (0.0, 0.0, 1.0),
+        17.0,
+        ((430.0, 0.0, 34.0), (430.0, 0.0, 62.0)),
+        face=15,
+        faces=(15, 39),
+    )
+    assert resolve_whole_axes(part, entry, {"cap"}) == {}
     with pytest.raises(DrawingRefused) as refusal:
-        resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"cap"})
+        resolve_features(part, entry, {"neck"})
     assert [(f.code, f.message) for f in refusal.value.findings] == [
         (
             "drawing.unsupported",
-            "feature cap: its 2 cylinder faces are not one edge-connected surface, so they are no one bore or "
+            "feature neck: its 2 cylinder faces are not one edge-connected surface, so they are no one bore or "
             "shaft",
         )
     ]
@@ -408,6 +423,183 @@ def test_a_seam_split_cylinder_is_one_feature() -> None:
     bore = resolve_features(block, {"bore": {"locator": {"patches": list(walls)}}}, {"bore"})["bore"]
     assert isinstance(bore, AxisFeature)
     assert bore.radius == 2.0
+
+
+SHAFT_WALLS = (
+    _patch("cylinder", (5.0, 0.0, 5.0), (1.0, 0.0, 0.0)),
+    _patch("cylinder", (5.0, 0.0, -5.0), (1.0, 0.0, 0.0)),
+)
+BORE_WALLS = (
+    _patch("cylinder", (2.0, 0.0, 5.0), (-1.0, 0.0, 0.0)),
+    _patch("cylinder", (2.0, 0.0, -5.0), (-1.0, 0.0, 0.0)),
+)
+GROOVE_FLOOR = _patch("cylinder", (4.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+
+
+def _grooved_shaft() -> Any:
+    """A ⌀10 x 20 mm shaft about z with a groove 1 mm wide and 1 mm deep round its middle."""
+    return bd.Cylinder(5, 20) - (bd.Cylinder(6, 1) - bd.Cylinder(4, 1))
+
+
+def _grooved_bore() -> Any:
+    """A 20 mm block with a ⌀4 through-bore along z and a ⌀6 groove 1 mm wide inside it, round its middle."""
+    return bd.Box(20, 20, 20) - bd.Cylinder(2, 20) - bd.Cylinder(3, 1)
+
+
+@pytest.mark.parametrize(
+    ("part", "walls", "radius"),
+    [(_grooved_shaft, SHAFT_WALLS, 5.0), (_grooved_bore, BORE_WALLS, 2.0)],
+    ids=["shaft", "bore"],
+)
+def test_a_cylinder_a_groove_interrupts_is_one_whole_axis(part: Any, walls: Any, radius: float) -> None:
+    """D5: the two faces share no edge, but the groove's faces, wholly between them and named by no other feature,
+    join them, and the groove only takes material from the shaft or adds void to the bore. Each face goes once round
+    between its own ends, so the union is whole and takes the diameter a general size adds."""
+    shape, features = part(), {"bore": {"kind": "bore", "locator": {"patches": list(walls)}}}
+    bore = resolve_features(shape, features, {"bore"})["bore"]
+    assert isinstance(bore, AxisFeature)
+    assert (bore.radius, len(bore.faces), bore.ends) == (radius, 2, ((0.0, 0.0, -10.0), (0.0, 0.0, 10.0)))
+    assert resolve_whole_axes(shape, features, {"bore"}) == {"bore": bore}
+
+
+def test_a_sized_feature_in_the_groove_keeps_the_faces_apart_but_a_profile_does_not() -> None:
+    """D5: a named bore, shaft or plane face on a face between them is a feature of its own there; a surface that
+    only shapes the groove, as LMP-0004's shade profile does, is not."""
+    shape = _grooved_shaft()
+
+    def resolved(kind: str) -> Any:
+        features = {
+            "bore": {"kind": "shaft", "locator": {"patches": list(SHAFT_WALLS)}},
+            "groove": {"kind": kind, "locator": {"patches": [GROOVE_FLOOR]}},
+        }
+        try:
+            return resolve_features(shape, features, {"bore"})["bore"]
+        except DrawingRefused as refusal:
+            return [(f.code, f.message) for f in refusal.findings]
+
+    assert resolved("shaft") == [
+        (
+            "drawing.unsupported",
+            "feature bore: feature groove lies between its cylinder faces, so they are two features",
+        )
+    ]
+    assert isinstance(resolved("surface"), AxisFeature)
+
+
+def test_a_web_with_an_orifice_across_a_bore_keeps_its_faces_apart() -> None:
+    """A web 2 mm thick across a ⌀4 bore, with a ⌀2 hole through it: the hole's wall and the web's faces join the
+    bore's two faces, but the web is material within the bore's radius."""
+    block = (
+        bd.Box(20, 20, 20)
+        - bd.Pos(0, 0, 5.5) * bd.Cylinder(2, 9)
+        - bd.Pos(0, 0, -5.5) * bd.Cylinder(2, 9)
+        - bd.Cylinder(1, 2)
+    )
+    assert _unresolved(block, *BORE_WALLS) == [
+        (
+            "drawing.unsupported",
+            "feature bore: material of the part lies within its radius between its cylinder faces, so they are no "
+            "one bore",
+        )
+    ]
+
+
+def test_a_collar_on_a_shaft_keeps_its_faces_apart() -> None:
+    """A ⌀14 collar 2 mm long round a ⌀10 shaft: its faces join the shaft's two, but lie beyond the shaft's radius."""
+    shaft = bd.Cylinder(5, 20) + bd.Cylinder(7, 2)
+    assert _unresolved(shaft, *SHAFT_WALLS) == [
+        (
+            "drawing.unsupported",
+            "feature bore: material of the part lies beyond its radius between its cylinder faces, so they are no "
+            "one shaft",
+        )
+    ]
+
+
+def _deep_grooved_shaft() -> Any:
+    """A ⌀10 x 20 mm shaft about z with a groove 2 mm wide and 1 mm deep round its middle, z -1..1."""
+    return bd.Cylinder(5, 20) - (bd.Cylinder(6, 2) - bd.Cylinder(4, 2))
+
+
+def test_a_peg_from_the_groove_out_past_the_shaft_keeps_its_faces_apart() -> None:
+    """PR #1522 review r1: an R0.1 peg from (0, 3.5, 0) along (0, 1, 0.4) leaves the shaft's radius inside the gap
+    and the gap's slab beyond it, so no face of the groove's chain shows it and it trims neither run. It is material
+    beyond the radius all the same, so the shaft is neither resolved nor whole."""
+    peg = bd.Solid.make_cylinder(0.1, 6, bd.Plane(origin=(0, 3.5, 0), z_dir=(0, 1, 0.4)))
+    shaft = _deep_grooved_shaft() + peg
+    assert _unresolved(shaft, *SHAFT_WALLS) == [
+        (
+            "drawing.unsupported",
+            "feature bore: material of the part lies beyond its radius between its cylinder faces, so they are no "
+            "one shaft",
+        )
+    ]
+    assert resolve_whole_axes(shaft, {"bore": {"locator": {"patches": list(SHAFT_WALLS)}}}, {"bore"}) == {}
+
+
+def test_a_hairline_pin_just_past_the_shaft_s_radius_keeps_its_faces_apart() -> None:
+    """PR #1522 delta review: an R0.001 pin from (0, 3.5, 0) along +y ends 0.00015 mm beyond R5. Its material beyond the
+    radius is under 5e-10 mm³, which a volume cutoff would have taken for faces that only touch. Any solid the common
+    leaves is material, so the shaft is neither resolved nor whole."""
+    pin = bd.Solid.make_cylinder(0.001, 1.50015, bd.Plane(origin=(0, 3.5, 0), z_dir=(0, 1, 0)))
+    shaft = _deep_grooved_shaft() + pin
+    assert _unresolved(shaft, *SHAFT_WALLS) == [
+        (
+            "drawing.unsupported",
+            "feature bore: material of the part lies beyond its radius between its cylinder faces, so they are no "
+            "one shaft",
+        )
+    ]
+    assert resolve_whole_axes(shaft, {"bore": {"locator": {"patches": list(SHAFT_WALLS)}}}, {"bore"}) == {}
+
+
+@pytest.mark.parametrize("kind", [None, "surface", "plane_face"])
+def test_a_named_pin_top_in_the_groove_keeps_the_faces_apart_though_no_chain_reaches_it(
+    kind: str | None,
+) -> None:
+    """PR #1522 review r1: an R0.1 pin stands in an R0.25 recess at y 4.5 from z -2.25, below the groove, to its top
+    at z 0, inside it. The only face sharing the top's edge is the pin's wall, which runs out of the gap, so no chain
+    reaches the top; it still faces the groove's void. Named a plane face, it is a feature between the shaft's faces;
+    unnamed, or a surface, it isn't."""
+    recess = bd.Solid.make_cylinder(0.25, 2, bd.Plane(origin=(0, 4.5, -2)))
+    pin = bd.Solid.make_cylinder(0.1, 2.25, bd.Plane(origin=(0, 4.5, -2.25)))
+    shape = _deep_grooved_shaft() - recess + pin
+    features: dict[str, Any] = {"bore": {"kind": "shaft", "locator": {"patches": list(SHAFT_WALLS)}}}
+    if kind is not None:
+        top = _patch("plane", (0.0, 4.5, 0.0), (0.0, 0.0, 1.0))
+        features["pin_top"] = {"kind": kind, "locator": {"patches": [top]}}
+    if kind == "plane_face":
+        with pytest.raises(DrawingRefused) as refusal:
+            resolve_features(shape, features, {"bore"})
+        assert [(f.code, f.message) for f in refusal.value.findings] == [
+            (
+                "drawing.unsupported",
+                "feature bore: feature pin_top lies between its cylinder faces, so they are two features",
+            )
+        ]
+        return
+    bore = resolve_features(shape, features, {"bore"})["bore"]
+    assert isinstance(bore, AxisFeature)
+    assert (bore.radius, len(bore.faces)) == (5.0, 2)
+
+
+def test_a_lip_inside_a_bore_s_nominal_radius_keeps_its_faces_apart() -> None:
+    """PR #1522 review r1: R2 runs at z -10..-1 and 1..10 joined by an R1.99999925 orifice through the block. The
+    lip it leaves is 7.5e-7 mm thick, within the bore's radius across the gap, so the whole nominal sleeve is tested,
+    not a core shrunk inside it."""
+    block = (
+        bd.Box(20, 20, 20)
+        - bd.Pos(0, 0, 5.5) * bd.Cylinder(2, 9)
+        - bd.Pos(0, 0, -5.5) * bd.Cylinder(2, 9)
+        - bd.Cylinder(1.99999925, 20)
+    )
+    assert _unresolved(block, *BORE_WALLS) == [
+        (
+            "drawing.unsupported",
+            "feature bore: material of the part lies within its radius between its cylinder faces, so they are no "
+            "one bore",
+        )
+    ]
 
 
 def test_the_face_round_a_through_hole_s_mouth_is_not_its_floor() -> None:
@@ -569,11 +761,11 @@ HEAD: dict[str, Any] = {
     "coordinate_frame": {
         "origin": {"intersection": ["knuckle_seating_face", "seat"]},
         "y": {"normal_to": "knuckle_seating_face"},
-        "z": {"parallel_to": "insert_hole", "toward": "cap_top"},
+        "z": {"parallel_to": "cap", "toward": "cap_top"},
     },
     "views": [
-        {"id": "plan", "kind": "orthographic", "along_axis": "insert_hole", "toward": "cap_top"},
-        {"id": "section_mid", "kind": "section", "through": "insert_hole"},
+        {"id": "plan", "kind": "orthographic", "along_axis": "cap", "toward": "cap_top"},
+        {"id": "section_mid", "kind": "section", "through": "cap"},
         {"id": "side", "kind": "orthographic", "along_axis": "seat", "toward": "knuckle_seating_face"},
         {"id": "underside", "kind": "orthographic", "opposite": "plan"},
     ],
@@ -589,9 +781,10 @@ HEAD: dict[str, Any] = {
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
     "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
 }
-"""LMP-0004's block with its frame and views, datums B and C named by their features. The head's z is taken along the
-insert hole, which shares the cap's axis: the cap's two faces are split by a groove, so the resolver refuses it. Two of
-the block's general sizes are kept, on a whole bore and a whole shaft: the seat's counterbore and the socket boss."""
+"""LMP-0004's block with its frame and views, datums B and C named by their features. The head's z, its plan and its
+section are taken along the cap, as the reference block takes them: a groove splits the cap's two faces, and they are
+one shaft (D5). Two of the block's general sizes are kept, on a whole bore and a whole shaft: the
+seat's counterbore and the socket boss."""
 
 
 @pytest.fixture(scope="module")

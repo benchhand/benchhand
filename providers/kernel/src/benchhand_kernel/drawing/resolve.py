@@ -7,12 +7,18 @@
 ported: a plane feature is the plane faces its witnesses lie on, and an axis feature the cylinder face its witnesses
 lie on, both measured on the STEP, never on the hook's numbers. An axis feature may hold several cylinder faces, as a
 bore split by its seam holds, when they are one cylinder: one axis line and one radius, and one edge-connected set,
-each face sharing a B-rep edge with another. Faces apart by any gap, even with void across it, are separate features,
-so a groove splits a feature in two and refuses it, as does the web between two bores drilled from opposite ends.
+each face sharing a B-rep edge with another. Edge-connected sets apart along the axis are one feature only when a
+groove interrupts it (design decision D5, bhn-hdcaj.36): the sets lie one after another with a gap between each two,
+a chain of shared edges through faces wholly inside the gap joins them, no other named feature holds a face of that
+chain unless it only shapes the surface (a profile, round or chamfer, ``FORM_KINDS``), and the gap is on the open side:
+no material across it within a bore's radius or beyond a shaft's, and no such named feature on a face its void there
+touches. The web between two bores drilled from opposite ends, a web with an orifice, a collar, a peg, or a shaft
+buried through a wall keeps the faces apart and refuses the feature (``_bridged``).
 It may hold plane faces too, when each is a floor square to its axis at one of its ends and
 has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
-whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id.
+whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id;
+for a feature a groove interrupts, each of its edge-connected sets must, between its own ends.
 
 Every witness must hold on its own: its point lies on exactly one face of the STEP whose surface is the patch's
 support type and whose outward normal there is the patch's normal. One witness that doesn't, beside others that do,
@@ -31,7 +37,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import build123d as bd
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.gp import gp_Ax3, gp_Trsf
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.resolved import PARALLEL_SIN, AxisFeature, Feature, PlaneFeature, Vector, sine
@@ -72,6 +82,11 @@ class _Unresolved(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+_Context = tuple[bd.Shape, list[bd.Face], Mapping[str, Any]]
+"""The part's STEP, its faces in the STEP's order, and its ``features.json`` entries by id: what a feature resolves
+against, and what the gap of an axis feature a groove interrupts is read against (``_bridged``)."""
 
 
 def _vector(v: bd.Vector) -> Vector:
@@ -224,32 +239,210 @@ def _floors(
             )
 
 
-def _joined(name: str, cylinders: list[bd.Face]) -> None:
-    """``_Unresolved`` unless the cylinder faces are one edge-connected set: each shares a B-rep edge with another
-    of the set, as the halves of a seam-split cylinder do. Faces apart by any gap along the axis, even with void
-    across it, are two features that share an axis and a radius, as the two bores drilled from opposite ends are."""
-    edges = [[edge for edge in face.edges()] for face in cylinders]
-    reached, queue = {0}, [0]
-    while queue:
-        here = queue.pop()
-        for other in range(len(cylinders)):
-            if other not in reached and any(a.is_same(b) for a in edges[here] for b in edges[other]):
-                reached.add(other)
+def _touch(first: Sequence[bd.Edge], second: Sequence[bd.Edge]) -> bool:
+    return any(a.is_same(b) for a in first for b in second)
+
+
+def _groups(cylinders: Sequence[bd.Face]) -> list[list[int]]:
+    """The cylinder faces' edge-connected sets, as indices into ``cylinders``: faces in one set each share a B-rep
+    edge with another of it, as the halves of a seam-split cylinder do."""
+    edges = [face.edges() for face in cylinders]
+    left, groups = set(range(len(cylinders))), []
+    while left:
+        start = min(left)
+        left.discard(start)
+        group, queue = [start], [start]
+        while queue:
+            here = queue.pop()
+            for other in sorted(o for o in left if _touch(edges[here], edges[o])):
+                left.discard(other)
+                group.append(other)
                 queue.append(other)
-    if len(reached) != len(cylinders):
+        groups.append(sorted(group))
+    return groups
+
+
+def _not_one_surface(name: str, count: int) -> _Unresolved:
+    return _Unresolved(
+        UNSUPPORTED,
+        f"feature {name}: its {count} cylinder faces are not one edge-connected surface, so they are no one bore or "
+        "shaft",
+    )
+
+
+FORM_KINDS = frozenset({"surface", "round", "chamfer"})
+"""The ``features.json`` kinds that only shape a surface, as the profile that forms a groove does. A named feature of any
+other kind with a face between an axis feature's cylinder faces is a feature of its own there, so the faces stay
+apart (D5)."""
+
+
+def _extent(face: bd.Face, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
+    """How far along the axis the face reaches at each end, from its exact geometry: the face moved into the axis's
+    own frame and boxed by its analytic bounds (``BRepBndLib.AddOptimal``, no triangulation, no tolerance)."""
+    origin, direction = axis
+    frame = gp_Trsf()
+    frame.SetTransformation(gp_Ax3(origin.to_pnt(), direction.to_dir()))
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(BRepBuilderAPI_Transform(face.wrapped, frame, True).Shape(), box, False, False)
+    low, high = box.CornerMin(), box.CornerMax()
+    return low.Z(), high.Z()
+
+
+def _bridge(
+    everything: Sequence[bd.Face],
+    own: Sequence[bd.Face],
+    pair: tuple[list[bd.Face], list[bd.Face]],
+    gap: tuple[float, float],
+    axis: tuple[bd.Vector, bd.Vector],
+) -> list[bd.Face] | None:
+    """The faces that join the two sets of cylinder faces across the gap between their spans along the axis: each
+    face of the part wholly inside the gap that a chain of shared edges, through such faces alone, reaches from the
+    first set. None when the chain doesn't reach the second set."""
+    low, high = gap[0] - AXIS_MM, gap[1] + AXIS_MM
+    near = [
+        face
+        for face in everything
+        if not any(face.is_same(o) for o in own)
+        and all(low <= _axial(v.center(), axis)[0] <= high for v in face.vertices())
+    ]
+    inside = [face for face in near if low <= _extent(face, axis)[0] and _extent(face, axis)[1] <= high]
+    first, second = ([e for f in side for e in f.edges()] for side in pair)
+    reached = [face for face in inside if _touch(face.edges(), first)]
+    queue = list(reached)
+    while queue:
+        here = queue.pop().edges()
+        for face in inside:
+            if not any(face is r for r in reached) and _touch(face.edges(), here):
+                reached.append(face)
+                queue.append(face)
+    return reached if any(_touch(face.edges(), second) for face in reached) else None
+
+
+def _named_between(name: str, faces: Sequence[bd.Face], features: Mapping[str, Any]) -> str | None:
+    """The first other named feature, by id, not of a form kind (``FORM_KINDS``) with a witness on one of ``faces``,
+    or None."""
+    for other in sorted(features):
+        entry = features[other]
+        if other == name or entry.get("kind") in FORM_KINDS:
+            continue
+        for patch in entry["locator"]["patches"]:
+            point = bd.Vector(*patch["point_mm"])
+            if any(face.distance_to(point) <= WITNESS_MM for face in faces):
+                return other
+    return None
+
+
+def _bore(name: str, cylinders: Sequence[bd.Face], axis: tuple[bd.Vector, bd.Vector]) -> bool:
+    """Whether the cylinder faces are a bore's wall, with the part's outward normal toward the axis, rather than a
+    shaft's; ``_Unresolved`` when they don't agree."""
+    sides = set()
+    for face in cylinders:
+        point = face.position_at(0.5, 0.5)
+        sides.add(face.normal_at(point).dot(_axial(point, axis)[1]) < 0)
+    if len(sides) != 1:
+        raise _Unresolved(
+            UNSUPPORTED, f"feature {name}: some of its cylinder faces are a bore's and some a shaft's"
+        )
+    return sides.pop()
+
+
+def _tube(axis: tuple[bd.Vector, bd.Vector], radius: float, gap: tuple[float, float]) -> bd.Solid:
+    origin, direction = axis
+    base = origin + direction * gap[0]
+    return bd.Solid.make_cylinder(radius, gap[1] - gap[0], bd.Plane(origin=base, z_dir=direction))
+
+
+def _holds_material(result: bd.Shape | list[bd.Shape] | None) -> bool:
+    """Whether a boolean common leaves any solid of positive volume, however small. Faces that only touch leave faces
+    or edges and no solid, so no volume cutoff is needed, and none can hide a small protrusion."""
+    if result is None:
+        return False
+    parts = result if isinstance(result, list) else [result]
+    return any(float(solid.volume) > 0.0 for part in parts for solid in part.solids())
+
+
+def _open_side(
+    name: str,
+    shape: bd.Shape,
+    bore: bool,
+    cylinder: tuple[tuple[bd.Vector, bd.Vector], float, tuple[float, float]],
+) -> list[bd.Solid]:
+    """The gap's interruption: the void of the slab across the gap on the feature's open side, within a shaft's radius
+    or beyond a bore's, in the parts that reach the cylinder, as a groove's does. ``_Unresolved`` when the slab holds
+    material of the part on the closed side, beyond a shaft's radius or within a bore's, by a boolean common with the
+    nominal radius and gap, whatever face it hangs from."""
+    axis, radius, gap = cylinder
+    inner = _tube(axis, radius, gap)
+    box = shape.bounding_box()
+    outer = _tube(axis, radius + box.diagonal + (box.center() - axis[0]).length, gap).cut(inner)
+    closed, opened = (inner, outer) if bore else (outer, inner)
+    if _holds_material(shape.intersect(closed)):
+        where, what = ("within", "bore") if bore else ("beyond", "shaft")
         raise _Unresolved(
             UNSUPPORTED,
-            f"feature {name}: its {len(cylinders)} cylinder faces are not one edge-connected surface, so they are "
-            "no one bore or shaft",
+            f"feature {name}: material of the part lies {where} its radius between its cylinder faces, so they are no "
+            f"one {what}",
         )
+    wall = next(face for face in inner.faces() if face.geom_type == bd.GeomType.CYLINDER)
+    return [void for void in opened.cut(shape).solids() if void.distance_to(wall) <= AXIS_MM]
 
 
-def _axis(name: str, faces: list[bd.Face], numbers: list[int]) -> AxisFeature:
+def _in_gap(
+    everything: Sequence[bd.Face], bridge: Sequence[bd.Face], interruption: Sequence[bd.Solid]
+) -> list[bd.Face]:
+    """The faces of the part in the gap: the bridge's, and every face that touches the interruption, whether or not a
+    chain of shared edges reaches it."""
+    touching = [
+        face for face in everything if any(face.distance_to(void) <= WITNESS_MM for void in interruption)
+    ]
+    return [*bridge, *touching]
+
+
+def _bridged(
+    name: str,
+    context: _Context,
+    cylinders: list[bd.Face],
+    cylinder: tuple[tuple[bd.Vector, bd.Vector], float],
+) -> None:
+    """``_Unresolved`` unless the cylinder faces are one bore or shaft that a groove interrupts (D5): their
+    edge-connected sets lie one after another along the axis, with a gap between each two; a chain of shared edges
+    through faces wholly inside each gap joins them (``_bridge``); the slab across the gap holds no material on the
+    feature's closed side (``_open_side``); and no other named feature, other than one that only shapes the surface,
+    holds a face of the chain or one the gap's interruption touches (``_in_gap``). Two bores drilled from opposite
+    ends, a web across a bore, a shaft through a wall, a collar or a peg on it stay two features."""
+    shape, everything, features = context
+    axis, radius = cylinder
+    groups = [[cylinders[i] for i in group] for group in _groups(cylinders)]
+    if len(groups) == 1:
+        return
+    spans = [
+        (min(s[0] for s in ex), max(s[1] for s in ex))
+        for ex in ([_extent(f, axis) for f in g] for g in groups)
+    ]
+    order = sorted(range(len(groups)), key=lambda i: spans[i][0])
+    bore = _bore(name, cylinders, axis)
+    for here, there in zip(order, order[1:], strict=False):
+        gap = (spans[here][1], spans[there][0])
+        if gap[1] - gap[0] <= AXIS_MM:
+            raise _not_one_surface(name, len(cylinders))
+        bridge = _bridge(everything, cylinders, (groups[here], groups[there]), gap, axis)
+        if bridge is None:
+            raise _not_one_surface(name, len(cylinders))
+        interruption = _open_side(name, shape, bore, (axis, radius, gap))
+        other = _named_between(name, _in_gap(everything, bridge, interruption), features)
+        if other is not None:
+            raise _Unresolved(
+                UNSUPPORTED,
+                f"feature {name}: feature {other} lies between its cylinder faces, so they are two features",
+            )
+
+
+def _axis(name: str, faces: list[bd.Face], numbers: list[int], context: _Context) -> AxisFeature:
     """The axis feature ``faces`` hold; ``numbers`` are their indices in the STEP's faces, in that order."""
     cylinders = [face for face in faces if face.geom_type == bd.GeomType.CYLINDER]
     held = tuple(n for n, face in zip(numbers, faces, strict=True) if face.geom_type == bd.GeomType.CYLINDER)
     origin, direction, radius = _one_cylinder(name, cylinders)
-    _joined(name, cylinders)
+    _bridged(name, context, cylinders, ((origin, direction), radius))
     along = sorted((v.center() - origin).dot(direction) for face in cylinders for v in face.vertices())
     if not along:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: the cylinder face has no vertex to end its axis at")
@@ -266,19 +459,21 @@ def _axis(name: str, faces: list[bd.Face], numbers: list[int]) -> AxisFeature:
     )
 
 
-def _feature(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Feature:
+def _feature(context: _Context, name: str) -> Feature:
+    _, faces, features = context
+    entry = features.get(name)
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    return _of_faces(name, faces, _faces(name, faces, entry["locator"]["patches"]))
+    return _of_faces(name, context, _faces(name, faces, entry["locator"]["patches"]))
 
 
-def _of_faces(name: str, faces: list[bd.Face], numbers: list[int]) -> Feature:
+def _of_faces(name: str, context: _Context, numbers: list[int]) -> Feature:
     """The feature the STEP's faces at ``numbers`` hold."""
-    held = [faces[number] for number in numbers]
+    held = [context[1][number] for number in numbers]
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
         return _plane(name, held, numbers)
-    return _axis(name, held, numbers)  # cylinder faces, and any plane faces are its floors
+    return _axis(name, held, numbers, context)  # cylinder faces, and any plane faces are its floors
 
 
 TURN_RAD = 1e-6
@@ -337,32 +532,43 @@ def _whole_wall(feature: AxisFeature, cylinders: list[bd.Face]) -> bool:
     them is an arc of the cylinder's circle at one end of the axis, or a line of it along the axis's whole length
     that a seam or a shared edge closes, and the arcs at each end go once round together. A cut that takes part of the
     wall anywhere leaves an edge of another kind, or less than a turn at an end; the faces' angular parameter may
-    still span a full turn, so it isn't read (PR #1490 review r1, P0)."""
-    origin, direction = bd.Vector(*feature.point), bd.Vector(*feature.direction)
-    axis = (origin, direction)
-    span = tuple(sorted(_axial(bd.Vector(*end), axis)[0] for end in feature.ends))
-    assert len(span) == 2
+    still span a full turn, so it isn't read (PR #1490 review r1, P0). A feature a groove interrupts (``_bridged``)
+    is whole when each of its edge-connected sets is, between that set's own ends."""
+    axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
+    return all(
+        _whole_run([cylinders[i] for i in group], axis, feature.radius) for group in _groups(cylinders)
+    )
+
+
+def _whole_run(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float) -> bool:
+    """``_whole_wall`` for one edge-connected set of cylinder faces, between the ends its vertices reach."""
+    along = sorted(_axial(v.center(), axis)[0] for face in cylinders for v in face.vertices())
+    if not along:
+        return False
+    span = (along[0], along[-1])
     turns = [0.0, 0.0]
     for face in cylinders:
         for edge in face.edges():
-            end = _end_arc(edge, axis, feature.radius, span)
+            end = _end_arc(edge, axis, radius, span)
             if end is not None:
-                turns[end] += edge.length / feature.radius
-            elif not (_seam(edge, axis, feature.radius, span) and _closes(edge, face, cylinders)):
+                turns[end] += edge.length / radius
+            elif not (_seam(edge, axis, radius, span) and _closes(edge, face, cylinders)):
                 return False
     return all(abs(turn - 2 * math.pi) <= TURN_RAD for turn in turns)
 
 
-def _whole_axis(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> AxisFeature | None:
+def _whole_axis(context: _Context, name: str) -> AxisFeature | None:
+    _, faces, features = context
+    entry = features.get(name)
     if entry is None:
         return None
     try:
-        feature = _of_faces(name, faces, _faces(name, faces, entry["locator"]["patches"]))
+        feature = _of_faces(name, context, _faces(name, faces, entry["locator"]["patches"]))
     except _Unresolved:
         return None
     if not isinstance(feature, AxisFeature) or feature.radius <= 0:
         return None
-    if not _whole_wall(feature, [faces[number] for number in feature.faces]):  # its cylinder faces
+    if not _whole_wall(feature, [context[1][number] for number in feature.faces]):  # its cylinder faces
         return None
     return feature
 
@@ -374,8 +580,8 @@ def resolve_whole_axes(shape: bd.Shape, features: Mapping[str, Any], ids: set[st
     of it."""
     if not ids or _not_one_solid(shape) is not None:
         return {}
-    faces = list(shape.faces())
-    found = {name: _whole_axis(faces, name, features.get(name)) for name in sorted(ids)}
+    context = (shape, list(shape.faces()), features)
+    found = {name: _whole_axis(context, name) for name in sorted(ids)}
     return {name: feature for name, feature in found.items() if feature is not None}
 
 
@@ -410,10 +616,10 @@ def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
     findings = _solid_findings(shape, ids)
     if findings:
         raise DrawingRefused(findings)
-    faces = list(shape.faces())
+    context = (shape, list(shape.faces()), features)
     for name in sorted(ids):
         try:
-            resolved[name] = _feature(faces, name, features.get(name))
+            resolved[name] = _feature(context, name)
         except _Unresolved as failure:
             findings.append(Finding(failure.code, str(failure)))
     if findings:
