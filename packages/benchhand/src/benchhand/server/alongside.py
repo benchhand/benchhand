@@ -11,8 +11,9 @@ Once the session is bound to a project, at start with ``--project`` or later whe
 stops it before the provider hosts close; the process ending, however it ends, ends it too, since it is a thread of
 the process. A serve that can't start is logged and the server goes on without it.
 
-The serve starts on a thread of its own, so its first read of the project never holds the transport's start or a
-request, and anything it raises is logged there and ends only that start (bead bhn-bwoeb). It starts once for each
+The serve starts on a thread of its own (:func:`~benchhand_core.preview.running.start_behind`), so its first read of
+the project never holds the transport's start or a request, and anything it raises is logged there and ends only that
+start (bead bhn-bwoeb). A ``serve.status`` asked while it runs waits for it. It starts once for each
 project the session binds: a ``serve.stop`` stays stopped, however many requests bind the session again after it.
 One that didn't start is tried again at the next bind. Its compare runs with the bound project's provider roots, as
 the server's own calls do."""
@@ -30,6 +31,7 @@ from benchhand_core.kernel.link import BoundHostLink, HostLink, KernelLink
 from benchhand_core.middleware import CallState, Surface
 from benchhand_core.preview import running
 from benchhand_core.preview.api_diff import Kernel
+from benchhand_core.project.open import Refused
 
 from benchhand.cli.edge import Edge
 
@@ -55,35 +57,32 @@ def alongside(edge: Edge, *, serve: bool) -> Callable[[], None]:
             if root in tried:
                 return
             tried.add(root)
-        threading.Thread(
-            target=_start,
-            args=(edge, root, lambda: _retry(lock, tried, root)),
-            name="benchhand-serve-start",
-            daemon=True,
-        ).start()
+
+        def failed() -> None:
+            with lock:
+                tried.discard(root)
+
+        try:
+            running.start_behind(
+                root, lambda found: _outcome(found, failed), kernel=_kernel(edge, root), limits=edge.limits
+            )
+        except Exception as raised:  # noqa: BLE001 - an optional service: whatever it raises ends only its start
+            _outcome(raised, failed)
 
     return bound
 
 
-def _retry(lock: threading.Lock, tried: set[Path], root: Path) -> None:
-    with lock:
-        tried.discard(root)
-
-
-def _start(edge: Edge, root: Path, failed: Callable[[], None]) -> None:
-    """Start the serve of ``root`` and log its URL; one that doesn't start is logged, and ``failed`` lets the next
-    bind try again."""
-    try:
-        found = running.start_for(root, kernel=_kernel(edge, root), limits=edge.limits)
-    except Exception as raised:  # noqa: BLE001 - an optional service: whatever it raises ends only its start
-        failed()
-        log.warning("benchhand serve didn't start: %s", type(raised).__name__)
-        return
+def _outcome(found: running.Started | Refused | Finding | Exception, failed: Callable[[], None]) -> None:
+    """Log the start's URL, or why it didn't start; one that didn't start calls ``failed``, so the next bind tries
+    again."""
     if isinstance(found, running.Started):
         if found.started:
             log.warning("benchhand serve: %s", found.url)
         return
     failed()
+    if isinstance(found, Exception):
+        log.warning("benchhand serve didn't start: %s", type(found).__name__)
+        return
     finding = found if isinstance(found, Finding) else found.finding
     log.warning("benchhand serve didn't start: %s (%s)", finding.code, finding.message)
 

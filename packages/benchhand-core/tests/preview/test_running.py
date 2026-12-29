@@ -43,8 +43,8 @@ def _none_left() -> Iterator[None]:
 def test_a_slow_make_of_one_project_s_host_holds_neither_a_status_read_nor_another_project_s_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first project's make holds until the test lets it go. Meanwhile ``running`` answers and the second
-    project's start runs to its end: with the registry's lock held through the make, either would wait, and
+    """The first project's make holds until the test lets it go. Meanwhile the second project's status answers and
+    its start runs to its end: with the registry's lock held through the make, either would wait, and
     pytest-timeout would end the test."""
     slow, other = tmp_path / "slow", tmp_path / "other"
     entered, release = threading.Event(), threading.Event()
@@ -61,12 +61,12 @@ def test_a_slow_make_of_one_project_s_host_holds_neither_a_status_read_nor_anoth
     starting = threading.Thread(target=lambda: held.append(running.start_for(slow)), daemon=True)
     starting.start()
     entered.wait()
-    status = running.running(slow)
+    status = running.running(other)
     second = running.start_for(other)
     release.set()
     starting.join()
 
-    assert (status, second, held) == (None, refused, [refused])
+    assert (status, second, held, running.running(slow)) == (None, refused, [refused], None)
 
 
 def test_a_host_s_stop_waits_for_the_request_in_flight_before_it_returns(
@@ -103,7 +103,9 @@ def test_a_host_s_stop_waits_for_the_request_in_flight_before_it_returns(
     at_stop: list[bool] = []
     stopping = threading.Thread(target=lambda: (host.stop(), at_stop.append(bool(answered))), daemon=True)
     stopping.start()
-    stopping.join(1.0)  # not a measure: the drain holds the stop until the release below, however long that is
+    stopping.join(
+        1.0
+    )  # not a measure: the drain holds the stop until the release below, however long that is
     release.set()
     stopping.join()
     asking.join()
@@ -111,3 +113,15 @@ def test_a_host_s_stop_waits_for_the_request_in_flight_before_it_returns(
 
     assert at_stop == [True]
     assert statuses == [200]
+
+
+def test_a_status_asked_once_a_start_behind_returned_reads_the_host_that_start_makes(lamp: World) -> None:
+    """``mcp --serve``'s start runs on a thread of its own; it holds the project's start before it returns, so the
+    status asked next waits for it and gives its URL, never None for a serve that is on its way."""
+    outcomes: list[object] = []
+    began = running.start_behind(lamp.folder, outcomes.append)
+    url = running.running(lamp.folder)
+
+    assert began is True
+    assert url is not None and url.startswith(f"http://{LOOPBACK}:")
+    assert running.stop(lamp.folder) is True

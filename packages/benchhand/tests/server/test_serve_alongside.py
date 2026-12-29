@@ -7,6 +7,7 @@
 Each test drives :func:`~benchhand.server.alongside.alongside` over a stand-in edge, with the core's
 ``running.start_for`` or ``running.start`` replaced, so it reads what the server's bind does: where the start runs,
 what a failing start does to the server, how often a binding starts one, and what the compare's calls are given.
+The start is the one inside ``running.start_behind``, so its gate is the real one.
 ``packages/benchhand/tests/api/test_serve_tools.py`` runs the real ``benchhand mcp --serve``."""
 
 from __future__ import annotations
@@ -73,14 +74,15 @@ class _Edge:
 
 
 class _Starts:
-    """``running.start_for`` as the test answers it: each call's root, in order, and a way to hold one."""
+    """The project's start inside ``running.start_behind``, as the test answers it: each call's root, in order, and
+    a way to wait for one."""
 
     def __init__(self, answer: Any) -> None:
         self.answer = answer
         self.calls: list[Path] = []
         self.done = threading.Semaphore(0)
 
-    def __call__(self, root: Path, **_kwargs: Any) -> Any:
+    def __call__(self, root: Path, *_args: Any) -> Any:
         self.calls.append(root)
         try:
             if isinstance(self.answer, BaseException):
@@ -103,7 +105,7 @@ def test_the_serve_starts_on_a_thread_of_its_own_so_a_slow_start_holds_no_bind(
         return Started(f"http://127.0.0.1/{root.name}", started=True)
 
     starts = _Starts(held)
-    monkeypatch.setattr(running, "start_for", starts)
+    monkeypatch.setattr(running, "_held_start", starts)  # noqa: SLF001 - the start behind the gate
     alongside(_Edge(tmp_path), serve=True)()  # type: ignore[arg-type]
     entered.wait()
     release.set()
@@ -116,7 +118,7 @@ def test_a_start_that_raises_is_logged_and_the_next_bind_tries_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     starts = _Starts(RuntimeError("the journal reads as nothing a poller expects"))
-    monkeypatch.setattr(running, "start_for", starts)
+    monkeypatch.setattr(running, "_held_start", starts)  # noqa: SLF001 - the start behind the gate
     bound = alongside(_Edge(tmp_path), serve=True)  # type: ignore[arg-type]
     with caplog.at_level(logging.WARNING, logger="benchhand.server"):
         bound()
@@ -127,7 +129,9 @@ def test_a_start_that_raises_is_logged_and_the_next_bind_tries_again(
         _logged(caplog, 2)
 
     assert starts.calls == [tmp_path, tmp_path]
-    assert [record.getMessage() for record in caplog.records] == ["benchhand serve didn't start: RuntimeError"] * 2
+    assert [record.getMessage() for record in caplog.records] == [
+        "benchhand serve didn't start: RuntimeError"
+    ] * 2
 
 
 def _logged(caplog: pytest.LogCaptureFixture, many: int) -> None:
@@ -142,7 +146,7 @@ def test_a_binding_starts_its_serve_once_so_a_serve_stop_stays_stopped(
     """``tools/list`` from a client with no roots runs the bind again at each request; after the first start, none
     starts the serve again, so one that ``serve.stop`` ended isn't brought back."""
     starts = _Starts(Started("http://127.0.0.1:1/", started=True))
-    monkeypatch.setattr(running, "start_for", starts)
+    monkeypatch.setattr(running, "_held_start", starts)  # noqa: SLF001 - the start behind the gate
     bound = alongside(_Edge(tmp_path), serve=True)  # type: ignore[arg-type]
     bound()
     starts.done.acquire()
@@ -158,7 +162,7 @@ def test_a_start_refused_before_the_open_is_tried_again_at_the_next_bind(
     refused: Finding = error("project.not_opened", ".", "the project isn't opened yet")
     answers = iter([refused, Started("http://127.0.0.1:1/", started=True)])
     starts = _Starts(lambda _root: next(answers))
-    monkeypatch.setattr(running, "start_for", starts)
+    monkeypatch.setattr(running, "_held_start", starts)  # noqa: SLF001 - the start behind the gate
     bound = alongside(_Edge(tmp_path), serve=True)  # type: ignore[arg-type]
     with caplog.at_level(logging.WARNING, logger="benchhand.server"):
         bound()
