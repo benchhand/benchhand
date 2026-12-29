@@ -13,8 +13,10 @@ configuration. The command parses the arguments and decides the scope:
   resolved as ``benchhand mcp`` resolves it (``edge.SERVER_RULE_COMMANDS``): one whose ``benchhand.toml`` is a
   regular file inside it. Any other folder, one that ``design/`` alone marks included, is the refusal of FR-011,
   ``cli.project_required``, and nothing is written.
-- Claude Code with neither option is a registration for the working directory, as FR-011 says a project command
-  takes it, and the same refusal outside a project.
+- Claude Code and Pi with neither option are a registration for the working directory, as FR-011 says a project
+  command takes it, and the same refusal outside a project. Pi's project file is ``.pi/mcp.json``, and ``--user``
+  writes ``~/.pi/agent/mcp.json``; Pi reads the project file only once the user trusts the project, which the
+  result's next action says.
 - Claude Code also gets the bootstrap skill, ``SKILL.md`` in the project's ``.claude/skills/benchhand/`` or, for
   ``--user``, in the user's ``skills`` folder of Claude Code's configuration directory. Claude Desktop gets none.
 - ``--user``, or no option for Claude Desktop, which has only a user-level file, is the host's user configuration.
@@ -40,7 +42,7 @@ USAGE_EXIT = 2
 
 HarnessOption = Annotated[
     Harness,
-    typer.Option("--harness", metavar="HOST", help="The agent host: claude-code or claude-desktop."),
+    typer.Option("--harness", metavar="HOST", help="The agent host: claude-code, claude-desktop or pi."),
 ]
 UserOption = Annotated[
     bool, typer.Option("--user", help="Register in the host's user configuration, for every project.")
@@ -52,7 +54,7 @@ InstallProjectOption = Annotated[
         metavar="DIR",
         help=(
             "Register for this project folder, which holds benchhand.toml; the host starts benchhand mcp on it. "
-            "Default for claude-code: the working directory."
+            "Default for claude-code and pi: the working directory."
         ),
     ),
 ]
@@ -77,10 +79,10 @@ _VERBS = {
 
 def scope_of(harness: Harness, *, user: bool, project: Path | None) -> Scope:
     """The scope the options name: ``--project`` is the project's, ``--user`` the user's, and neither is the
-    working directory's project for Claude Code and the user's for Claude Desktop. Both is a usage error."""
+    working directory's project for Claude Code and Pi and the user's for Claude Desktop. Both is a usage error."""
     if user and project is not None:
         raise typer.BadParameter("give --user or --project DIR, not both")
-    if project is not None or (harness is Harness.claude_code and not user):
+    if project is not None or (harness in (Harness.claude_code, Harness.pi) and not user):
         return Scope.project
     return Scope.user
 

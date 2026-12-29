@@ -2,9 +2,9 @@
 // Source: contracts/harness/install.tsp
 
 /**
- * The agent hosts that benchhand install registers with in 0.3.0
+ * The agent hosts that benchhand install registers with in 0.4.0
  */
-export type Harness = "claude-code" | "claude-desktop";
+export type Harness = "claude-code" | "claude-desktop" | "pi";
 /**
  * created: the file or the entry was absent and is added. updated: the entry was there and is replaced. unchanged: the entry already holds what the install writes, so nothing is written
  */

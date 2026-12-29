@@ -11,6 +11,10 @@
         {
           "harness": "claude-desktop",
           "dry_run": true
+        },
+        {
+          "harness": "pi",
+          "scope": "project"
         }
       ],
       "invalid": [
@@ -67,6 +71,16 @@
             "harness": 12345,
             "dry_run": true
           }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "pi",
+            "scope": "project",
+            "x-conformance-unknown": true
+          }
         }
       ]
     },
@@ -103,6 +117,20 @@
             "url",
             "headers"
           ]
+        },
+        {
+          "harness": "pi",
+          "config_file": "~/projects/lamp/.pi/mcp.json",
+          "change": "created",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          }
         }
       ],
       "invalid": [
@@ -227,6 +255,63 @@
               "url",
               "headers"
             ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "config_file": "~/projects/lamp/.pi/mcp.json",
+            "change": "created",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "pi",
+            "config_file": "~/projects/lamp/.pi/mcp.json",
+            "change": "created",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "config_file": "~/projects/lamp/.pi/mcp.json",
+            "change": "created",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            }
           }
         }
       ]

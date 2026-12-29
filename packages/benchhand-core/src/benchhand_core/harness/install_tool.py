@@ -58,9 +58,13 @@ _NO_FOLDER = "harness.no_config_folder"
 
 _NO_FOLDER_MESSAGE = (
     "The host's configuration file has no folder to lie in: the home folder is unknown, or "
-    "CLAUDE_CONFIG_DIR isn't an absolute path."
+    "CLAUDE_CONFIG_DIR or PI_CODING_AGENT_DIR isn't an absolute path."
 )
-_NO_FOLDER_FIX = "Set HOME, or CLAUDE_CONFIG_DIR to an absolute path, then run benchhand install again."
+_NO_FOLDER_FIX = "Set HOME, or CLAUDE_CONFIG_DIR or PI_CODING_AGENT_DIR to an absolute path, then run benchhand install again."
+_TRUST_REASON = (
+    "Pi reads a project's .pi/mcp.json only after you trust the project: start Pi in it and answer the trust "
+    "prompt, or run /trust, then /reload, and /mcp shows benchhand."
+)
 
 Executable = Callable[[], Path | None]
 """How the body finds the installed program: ``benchhand_executable``, or a test's stand-in."""
@@ -74,7 +78,8 @@ def harness_install_body(inputs: RunInputs, executable: Executable = benchhand_e
         if not isinstance(arguments, InstallInput):
             raise TypeError("harness.install runs only on its validated arguments")
         try:
-            return _ok(*_install(inputs, call, arguments, executable))
+            result, warnings = _install(inputs, call, arguments, executable)
+            return _ok(result, warnings, _next_actions(arguments))
         except Refused as refused:
             return _refused(refused.finding)
 
@@ -174,11 +179,22 @@ def _result(arguments: InstallInput, label: str, merge: Merge, skill: SkillPlan 
     )
 
 
-def _ok(result: InstallResult, warnings: tuple[Finding, ...]) -> Envelope:
+def _next_actions(arguments: InstallInput) -> list[EnvelopeNextAction]:
+    """What follows an install that can't take effect by itself: a Pi project registration is read only once the
+    user trusts the project, so the result says so. ``env.doctor`` checks the registration afterwards."""
+    if arguments.harness is not Harness.pi or arguments.scope is not Scope.project or arguments.dry_run:
+        return []
+    return [EnvelopeNextAction(tool="env.doctor", arguments={}, reason=_TRUST_REASON, needs_user=True)]
+
+
+def _ok(
+    result: InstallResult, warnings: tuple[Finding, ...], next_actions: list[EnvelopeNextAction]
+) -> Envelope:
     return build(
         ResultParts(
             status=EnvelopeStatus.ok,
             findings=warnings,
+            next_actions=next_actions,
             payload=result.model_dump(mode="json", by_alias=True, exclude_none=True),
         )
     )

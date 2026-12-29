@@ -5,7 +5,7 @@ direction: right
   class: document
   label: "install  «document»"
   shape: sql_table
-  "harness": "Harness = claude-code|claude-desktop" { constraint: "req" }
+  "harness": "Harness = claude-code|claude-desktop|pi" { constraint: "req" }
   "scope": "Scope = user|project"
   "dry_run": "boolean"
   "serve": "boolean"
@@ -17,7 +17,7 @@ direction: right
     class: owned
     label: "InstallResult  «type»"
     shape: sql_table
-    "harness": "Harness = claude-code|claude-desktop" { constraint: "req" }
+    "harness": "Harness = claude-code|claude-desktop|pi" { constraint: "req" }
     "config_file": "string" { constraint: "req" }
     "change": "Change = created|updated|unchanged" { constraint: "req" }
     "dry_run": "boolean" { constraint: "req" }

@@ -24,11 +24,12 @@ class Registration(ContractModel):
 
 class Harness(Enum):
     """
-    The agent hosts that benchhand install registers with in 0.3.0
+    The agent hosts that benchhand install registers with in 0.4.0
     """
 
     claude_code = "claude-code"
     claude_desktop = "claude-desktop"
+    pi = "pi"
 
 
 class Scope(StrEnum):

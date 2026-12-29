@@ -49,12 +49,35 @@ def test_claude_code_files_are_the_users_and_the_projects() -> None:
     assert config_file(Harness.claude_code, Scope.project, places) == Path("/work/lamp/.mcp.json")
 
 
+def test_pi_files_are_the_users_agent_directory_and_the_projects_dot_pi() -> None:
+    places = HostPlaces(HOME, {}, Path("/work/lamp"))
+
+    assert config_file(Harness.pi, Scope.user, places) == Path("/home/u/.pi/agent/mcp.json")
+    assert config_file(Harness.pi, Scope.project, places) == Path("/work/lamp/.pi/mcp.json")
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        pytest.param({"PI_CODING_AGENT_DIR": "/work/pi"}, Path("/work/pi/mcp.json"), id="moved"),
+        pytest.param({"PI_CODING_AGENT_DIR": ""}, Path("/home/u/.pi/agent/mcp.json"), id="empty-is-unset"),
+        pytest.param({"PI_CODING_AGENT_DIR": "pi"}, None, id="relative-names-no-file"),
+    ],
+)
+def test_pi_coding_agent_dir_is_where_the_users_file_is(
+    environ: dict[str, str], expected: Path | None
+) -> None:
+    assert config_file(Harness.pi, Scope.user, HostPlaces(HOME, environ, None)) == expected
+
+
 def test_no_folder_gives_no_file() -> None:
     places = HostPlaces(None, {}, None, "linux")
 
     assert config_file(Harness.claude_desktop, Scope.user, places) is None
     assert config_file(Harness.claude_code, Scope.user, places) is None
     assert config_file(Harness.claude_code, Scope.project, places) is None
+    assert config_file(Harness.pi, Scope.user, places) is None
+    assert config_file(Harness.pi, Scope.project, places) is None
 
 
 def test_a_file_that_changed_during_the_edit_is_not_overwritten(
@@ -107,7 +130,7 @@ def test_doctor_has_one_skip_when_no_host_is_registered(tmp_path: Path) -> None:
     assert run_check(tmp_path, None, Path("/venv/bin/benchhand")) == {
         "host": (
             CheckStatus.skip,
-            "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            "Run benchhand install --harness HOST, with --user or --project DIR for claude-code and pi.",
         )
     }
 

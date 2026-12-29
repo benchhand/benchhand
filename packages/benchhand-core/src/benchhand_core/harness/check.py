@@ -7,7 +7,8 @@
 
 A host is registered when its MCP configuration holds a ``benchhand`` server. The check looks at the same files
 ``install`` writes, found by the same lookup (``hosts.config_file``): Claude Desktop's, Claude Code's user file
-(``CLAUDE_CONFIG_DIR``'s when that is set) and, in a project, its ``.mcp.json``. For each such entry it answers
+(``CLAUDE_CONFIG_DIR``'s when that is set), Pi's user file (``PI_CODING_AGENT_DIR``'s when that is set) and, in a
+project, Claude Code's ``.mcp.json`` and Pi's ``.pi/mcp.json``. For each such entry it answers
 whether the registration still starts this benchhand: it is a stdio entry (no remote key, ``hosts.REMOTE_KEYS``),
 its ``command`` is the installed program's absolute path, and its ``args`` are ``mcp`` alone or ``mcp --project
 DIR`` with ``DIR`` an absolute folder that holds a ``benchhand.toml``, as ``benchhand mcp --project`` needs; in a
@@ -17,9 +18,9 @@ JSON object ``install`` reads is ``unknown``, with the reason: it may hold a reg
 none. With no registered host the source gives one ``skip`` check that says so.
 
 The check is optional and passive: it reads the files, through a link as the host does, and starts nothing.
-Neither host has a startup-timeout setting to check (``harness.hosts``). The text of a check holds the file as
+No host has a startup-timeout setting to check (``harness.hosts``). The text of a check holds the file as
 ``~`` shows it and the registered command, which is the user's own configuration, never a file's other content.
-The project's ``.mcp.json`` is under the project root, so its bytes go to ``on_read``, which reports them to the
+The project's ``.mcp.json`` and ``.pi/mcp.json`` are under the project root, so their bytes go to ``on_read``, which reports them to the
 call's provenance (FR-058); the other files lie outside every root."""
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from benchhand_contracts.models.harness.install_schema import Harness, Scope
 
 from benchhand_core.env.probe import Probe
 from benchhand_core.harness.hosts import (
+    PI_PROJECT_FILE,
     PROJECT_FILE,
     SERVE_FLAG,
     SERVER_KEY,
@@ -49,7 +51,7 @@ from benchhand_core.harness.install import CONFIG_UNREADABLE, Refused, read_docu
 __all__ = ["HostsCheck"]
 
 _SKIPPED = "No agent host has a benchhand registration that benchhand install wrote."
-_SKIP_FIX = "Run benchhand install --harness HOST, with --user or --project DIR for claude-code."
+_SKIP_FIX = "Run benchhand install --harness HOST, with --user or --project DIR for claude-code and pi."
 _MARKER = "benchhand.toml"
 OnRead = Callable[[str, bytes], None]
 
@@ -59,12 +61,16 @@ class _Row(NamedTuple):
     harness: Harness
     scope: Scope
     title: str
+    project_file: str = PROJECT_FILE
+    """The project's file as the call's provenance names it, relative to the project root."""
 
 
 _ROWS = (
     _Row("host.claude_desktop", Harness.claude_desktop, Scope.user, "Claude Desktop registration"),
     _Row("host.claude_code", Harness.claude_code, Scope.user, "Claude Code user registration"),
     _Row("host.claude_code_project", Harness.claude_code, Scope.project, "Claude Code project registration"),
+    _Row("host.pi", Harness.pi, Scope.user, "Pi user registration"),
+    _Row("host.pi_project", Harness.pi, Scope.project, "Pi project registration", PI_PROJECT_FILE),
 )
 
 
@@ -113,7 +119,7 @@ class HostsCheck:
         except Refused:
             return _unreadable(row, label)
         if data is not None and row.scope is Scope.project and self._on_read is not None:
-            self._on_read(PROJECT_FILE, data)
+            self._on_read(row.project_file, data)
         if entry is _NONE:
             return None
         project = self._places.project_root if row.scope is Scope.project else None
