@@ -118,7 +118,7 @@ def _install(
         )
     label = file_label(file, inputs.home)
     if arguments.harness is Harness.pi and project is not None:
-        _keep_inside(file, label, project)
+        file = _inside(file, label, project)
     plan = plan_install(file, label, desired_entry(program, project, serve=arguments.serve))
     skill = _skill_plan(arguments, places)
     result = _result(arguments, label, plan.merge, skill)
@@ -128,12 +128,13 @@ def _install(
     return result, () if skill is None else _publish_skill(skill, label if plan.data is not None else None)
 
 
-def _keep_inside(file: Path, label: str, project: Path) -> None:
-    """Refuse a Pi project file whose folder, with its links followed, leaves the project: ``plan_install`` follows
-    a link at the folder, so a linked ``.pi`` would otherwise write a shared or user Pi file."""
+def _inside(file: Path, label: str, project: Path) -> Path:
+    """``file`` in its folder with the links followed, which is the path planning and publishing use, or a refusal
+    when that folder leaves the project: ``plan_install`` follows a link at the folder, so a linked ``.pi`` would
+    otherwise write a shared or user Pi file."""
     folder = Path(os.path.realpath(file.parent))
     if folder.is_relative_to(Path(os.path.realpath(project))):
-        return
+        return folder / file.name
     raise refusal(
         _OUTSIDE,
         label,

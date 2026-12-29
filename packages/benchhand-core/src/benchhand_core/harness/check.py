@@ -93,9 +93,11 @@ class HostsCheck:
         self._places = places
         self._executable = executable
         self._on_read = on_read
+        self._pi_project = _Read(None, _NONE, False)
 
     def run(self) -> Sequence[DoctorCheck]:
         program = self._executable()
+        self._pi_project = self._read_pi_project()
         found = [check for row in _ROWS if (check := self._row(row, program)) is not None]
         return found or [self._skipped()]
 
@@ -115,37 +117,67 @@ class HostsCheck:
         if file is None:
             return None
         label = file_label(file, self._places.home)
-        try:
-            data, entry = _registered(file, label)
-        except Refused:
+        read = self._read(row, file, label)
+        if read.unreadable:
             return _unreadable(row, label)
-        if data is not None and row.scope is Scope.project and self._on_read is not None:
-            self._on_read(row.project_file, data)
-        if entry is _NONE:
+        if read.entry is _NONE:
             return None
         project = self._places.project_root if row.scope is Scope.project else None
-        if row.harness is Harness.pi and (why := self._why_disabled(row, entry)) is not None:
+        if row.harness is Harness.pi and (why := self._why_disabled(row, read.entry)) is not None:
             return _disabled_check(row, label, why)
-        return _judged(row, label, entry, program, project)
+        checked = _judged(row, label, read.entry, program, project)
+        unruled = row.harness is Harness.pi and row.scope is Scope.user and self._pi_project.unreadable
+        return _override_unknown(row, label) if unruled and checked.status is CheckStatus.pass_ else checked
+
+    def _read(self, row: _Row, file: Path, label: str) -> _Read:
+        """The file of ``row`` read once: Pi's project file is the snapshot ``run`` took, so the project row and the
+        user row's override check judge the same bytes; any other project file is read and stamped here."""
+        if row.harness is Harness.pi and row.scope is Scope.project:
+            return self._pi_project
+        read = _read_file(file, label)
+        if row.scope is Scope.project:
+            self._stamp(row.project_file, read)
+        return read
+
+    def _read_pi_project(self) -> _Read:
+        """Pi's project file read and stamped once, for both the project row and the user row's override check; an
+        absent project file is an empty read, an unreadable one is ``unreadable``."""
+        file = config_file(Harness.pi, Scope.project, self._places)
+        if file is None:
+            return _Read(None, _NONE, False)
+        read = _read_file(file, file_label(file, self._places.home))
+        self._stamp(PI_PROJECT_FILE, read)
+        return read
+
+    def _stamp(self, name: str, read: _Read) -> None:
+        if read.data is not None and self._on_read is not None:
+            self._on_read(name, read.data)
 
     def _why_disabled(self, row: _Row, entry: object) -> str | None:
         """Why Pi doesn't connect this ``benchhand`` entry, or None when it does: the entry says ``enabled: false``,
         or, for the user's entry, the project's own ``benchhand`` entry does (it replaces or overrides the user's)."""
         if _says_disabled(entry):
             return "The registration says enabled: false, so Pi keeps it and doesn't connect it."
-        if row.scope is Scope.user and _says_disabled(self._project_entry()):
+        if row.scope is Scope.user and _says_disabled(self._pi_project.entry):
             return "The project's .pi/mcp.json says enabled: false for benchhand, so Pi doesn't connect it there."
         return None
 
-    def _project_entry(self) -> object:
-        """The project's Pi ``benchhand`` entry, or ``_NONE`` when the project has none or its file can't be read."""
-        file = config_file(Harness.pi, Scope.project, self._places)
-        if file is None:
-            return _NONE
-        try:
-            return _registered(file, file_label(file, self._places.home))[1]
-        except Refused:
-            return _NONE
+
+class _Read(NamedTuple):
+    """One read of a host file: its bytes (None for no file), its ``benchhand`` entry (``_NONE`` for none), and
+    whether it couldn't be read as the one JSON object install reads."""
+
+    data: bytes | None
+    entry: object
+    unreadable: bool
+
+
+def _read_file(file: Path, label: str) -> _Read:
+    try:
+        data, entry = _registered(file, label)
+    except Refused:
+        return _Read(None, _NONE, True)
+    return _Read(data, entry, False)
 
 
 _NONE: object = object()
@@ -201,6 +233,14 @@ def _unreadable(row: _Row, label: str) -> DoctorCheck:
     fix = f"Fix {label} so it is one JSON object, then run benchhand doctor again."
     facts = [DoctorFact(name="file", value=label)]
     return _checked(row, CheckStatus.unknown, facts, reason, fix)
+
+
+def _override_unknown(row: _Row, label: str) -> DoctorCheck:
+    """The check of a Pi user registration that would pass, but whose project's ``.pi/mcp.json`` can't be read, so
+    an override that disables it can't be ruled out."""
+    reason = f"The project's {PI_PROJECT_FILE} can't be read as the one JSON object install reads, so a project entry that disables {label} can't be ruled out."
+    fix = f"Fix {PI_PROJECT_FILE} so it is one JSON object, then run benchhand doctor again."
+    return _checked(row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, fix)
 
 
 def _a_project(text: str, project: Path | None) -> bool:

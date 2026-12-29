@@ -24,6 +24,7 @@ import pytest
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill
+from benchhand_core.harness import install_tool
 from benchhand_core.harness.install_tool import harness_install_body
 from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
@@ -374,6 +375,29 @@ def test_a_linked_pi_folder_that_leaves_the_project_is_refused_and_the_outside_f
     assert sorted(path.name for path in shared.iterdir()) == ["mcp.json"]
 
 
+def test_a_linked_pi_folder_is_planned_and_written_at_the_path_that_was_checked(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path the inside check resolved is the one ``plan_install`` gets, so planning and publishing can't
+    follow the link to a second place."""
+    (project / "pi-config").mkdir()
+    (project / ".pi").symlink_to(project / "pi-config", target_is_directory=True)
+    planned: list[Path] = []
+    real = install_tool.plan_install
+
+    def spy(path: Path, label: str, entry: dict[str, object]) -> Any:
+        planned.append(path)
+        return real(path, label, entry)
+
+    monkeypatch.setattr(install_tool, "plan_install", spy)
+
+    result, _ = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert planned == [project / "pi-config" / "mcp.json"]
+    assert (project / "pi-config" / "mcp.json").is_file()
+
+
 def test_a_linked_pi_folder_that_stays_in_the_project_is_still_installed_into(
     project: Path, make_edge: MakeEdge
 ) -> None:
@@ -700,6 +724,19 @@ def test_doctor_does_not_pass_a_pi_entry_that_is_disabled_and_install_keeps_the_
     assert json.loads(path.read_text(encoding="utf-8")) == disabled
     check = doctor_checks(make_edge)["host.pi_project"]
     assert (check["status"], "/mcp" in check["fix"]) == ("fail", True)
+
+
+def test_doctor_gives_unknown_for_an_unreadable_pi_project_file_and_never_passes_the_user_entry(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--user")
+    assert doctor_checks(make_edge)["host.pi"]["status"] == "pass"
+    (project / ".pi").mkdir()
+    (project / ".pi" / "mcp.json").write_text("{broken", encoding="utf-8")
+
+    checks = doctor_checks(make_edge)
+
+    assert (checks["host.pi_project"]["status"], checks["host.pi"]["status"]) == ("unknown", "unknown")
 
 
 def test_doctor_does_not_pass_a_disabled_pi_user_entry(
