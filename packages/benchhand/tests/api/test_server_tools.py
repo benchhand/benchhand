@@ -350,6 +350,11 @@ CASES: dict[str, Case] = {
             saved=True,
         ),
     ),
+    # Each case runs on a fresh copy, so serve.status and serve.stop find none running: tests/api/test_serve_tools.py
+    # starts, reads and stops one.
+    "serve.start": Case(Call(_fixed({}), "ok", payload={"started": True}, present=("url",)), _invalid()),
+    "serve.status": Case(Call(_fixed({}), "ok", payload={"running": False, "url": None}), _invalid()),
+    "serve.stop": Case(Call(_fixed({}), "ok", payload={"stopped": False}), _invalid()),
     "version.list": Case(Call(_fixed({}), "ok", payload={"versions": [], "previous": None}), _invalid()),
     # The saved lamp, unbuilt and unreleased: its manifest and machine snapshots are the rows that apply.
     "version.verify": Case(
@@ -497,7 +502,15 @@ def _run(tool: str, call: Call, served: Callable[[Call], Session]) -> None:
     assert [name for name in call.present if name not in payload] == [], payload
 
 
-@pytest.mark.parametrize("tool", v8_view())
+LISTENS = frozenset({"serve.start"})
+"""The tools whose valid call binds a loopback socket, which the default run blocks: serve.start starts a serve."""
+
+
+def _listening(tool: str) -> Any:
+    return pytest.param(tool, marks=pytest.mark.enable_socket) if tool in LISTENS else tool
+
+
+@pytest.mark.parametrize("tool", [_listening(tool) for tool in v8_view()])
 def test_a_valid_call_to_each_tool_gives_the_result_its_contract_names(
     tool: str, served: Callable[[Call], Session]
 ) -> None:

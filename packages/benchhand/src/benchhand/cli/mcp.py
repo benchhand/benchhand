@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand mcp [--project DIR]``: the launcher of the MCP server on stdio (spec 009, FR-003; spec 014, FR-001;
+"""``benchhand mcp [--project DIR] [--serve]``: the launcher of the MCP server on stdio (spec 009, FR-003; spec 014, FR-001;
 design-v8.7 §14, M1.7).
 
 ``main()`` builds this command's edge as the server's (``build_edge(server=True)``): its session is a
@@ -10,7 +10,8 @@ design-v8.7 §14, M1.7).
 client root or the working directory that holds a ``benchhand.toml``, or ``project.open`` binds it. A ``--project``
 folder that holds none is a start error, exit 2 (spec 014, FR-026). Then it hands over to
 ``benchhand.server.serve.serve``, whose shutdown ends the process with ``os._exit`` once its cleanup ends or its exit
-deadline passes (spec 014, FR-006)."""
+deadline passes (spec 014, FR-006). With ``--serve``, ``benchhand serve`` runs beside it for the bound project on
+``127.0.0.1`` and a free port, its URL on stderr, and ends with it (design-v8.8-m6 §M6.1; bead bhn-bn3w.9.4)."""
 
 from __future__ import annotations
 
@@ -31,10 +32,23 @@ ServerProjectOption = Annotated[
     ),
 ]
 
+ServeOption = Annotated[
+    bool,
+    typer.Option(
+        "--serve",
+        help="Also run benchhand serve for the bound project on 127.0.0.1 and a free port, until the server ends.",
+    ),
+]
+
 USAGE_EXIT = 2
 
 
-def mcp(ctx: typer.Context, project: ServerProjectOption = None, limit: LimitOption = None) -> None:
+def mcp(
+    ctx: typer.Context,
+    project: ServerProjectOption = None,
+    limit: LimitOption = None,
+    serve_too: ServeOption = False,
+) -> None:
     """Serve the benchhand tools over MCP on stdin and stdout.
 
     An agent host such as Claude Code starts it as its MCP server."""
@@ -44,4 +58,4 @@ def mcp(ctx: typer.Context, project: ServerProjectOption = None, limit: LimitOpt
     edge.check_project_given(project)
     from benchhand.server.serve import serve  # noqa: PLC0415  (the SDK's server loads only for this command)
 
-    raise typer.Exit(serve(edge, exit=os._exit, signals=True))
+    raise typer.Exit(serve(edge, exit=os._exit, signals=True, serve_alongside=serve_too))

@@ -1,0 +1,24 @@
+...@../../classes
+direction: right
+
+"serve_exploration": {
+  class: document
+  label: "exploration  «document»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "exploration": "ServeExplorationEntry" { constraint: "req" }
+  "rounds": "ServeRound[0..99]" { constraint: "req" }
+}
+"stub__serve_explorations__ServeExplorationEntry": {
+  class: stub
+  label: "ServeExplorationEntry\n(serve/explorations)"
+  link: "../explorations/explorations.svg"
+}
+"stub__serve_explorations__ServeRound": {
+  class: stub
+  label: "ServeRound\n(serve/explorations)"
+  link: "../explorations/serveround.svg"
+}
+
+"serve_exploration"."exploration" -> "stub__serve_explorations__ServeExplorationEntry": "exploration [1]" { class: association }
+"serve_exploration"."rounds" -> "stub__serve_explorations__ServeRound": "rounds [0..99]" { class: association }

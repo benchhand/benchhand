@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
 
-MCP tools: 133 (78 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 136 (81 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -138,7 +138,7 @@ MCP tools: 133 (78 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built,
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [preview-host](#preview-host) | Preview host | preview-host | `containers.md:preview` | planned | baseline | `packages/benchhand` | 3 | 1 |
+| [preview-host](#preview-host) | Preview host | preview-host | `containers.md:preview` | planned | baseline | `packages/benchhand` | 6 | 1 |
 | [viewer](#viewer) | Viewer | ui | `containers.md:ui` | planned | baseline | `ui/viewer`, `packages/benchhand` | 8 | 1 |
 | [concept-scene](#concept-scene) | Concept scenes | ui | `containers.md:ui` | planned | baseline | `ui/concept`, `packages/benchhand` | 4 | 0 |
 | [draft-preview](#draft-preview) | Draft preview | preview-host | `containers.md:preview` | planned | baseline | `packages/benchhand` | 2 | 0 |
@@ -618,6 +618,9 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md#functional-requirements` | – |
 | `sdk.describe` | [part-sdk](#part-sdk) | read | `sdk/describe.schema.json` | `sdk/describe.schema.json#/$defs/SdkDescription` | sync | none | P4 | planned | contract: `contracts/sdk/describe.tsp#SdkDescribeTool` | – |
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | `selection/assess.schema.json` | `record/selection-assessment.schema.json` | sync | none | P3 | planned | contract: `contracts/selection/assess.tsp#selectionAssessTool` | `selection.py` |
+| `serve.start` | [preview-host](#preview-host) | read | `serve/tools.schema.json` | `serve/tools.schema.json#/$defs/ServeStarted` | sync | none | P3 | planned | contract: `contracts/serve/tools.tsp#serveStartTool` | – |
+| `serve.status` | [preview-host](#preview-host) | read | `serve/tools.schema.json#/$defs/ServeStatusInput` | `serve/tools.schema.json#/$defs/ServeStatus` | sync | none | P3 | planned | contract: `contracts/serve/tools.tsp#serveStatusTool` | – |
+| `serve.stop` | [preview-host](#preview-host) | read | `serve/tools.schema.json#/$defs/ServeStopInput` | `serve/tools.schema.json#/$defs/ServeStopped` | sync | none | P3 | planned | contract: `contracts/serve/tools.tsp#serveStopTool` | – |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `version.delete` | [version-snapshots](#version-snapshots) | write | `version/delete.schema.json` | `version/delete.schema.json#/$defs/VersionDeletePayload` | sync | none | P3 | planned | contract: `contracts/version/delete.tsp#versionDeleteTool` | – |
@@ -2204,7 +2207,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P5, planned, baseline
 - Owner: `packages/benchhand`
 - Contracts: –
-- MCP tools: `preview.serve`, `preview.stop`, `preview.list`
+- MCP tools: `preview.serve`, `preview.stop`, `preview.list`, `serve.start`, `serve.status`, `serve.stop`
 - CLI: `benchhand serve`
 - Depends on: [mcp-server](#mcp-server), [job-service](#job-service), [state-database](#state-database)
 - ADRs: ADR-0004, ADR-0010, ADR-0023

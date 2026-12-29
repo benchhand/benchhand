@@ -37,6 +37,7 @@ __all__ = [
     "build_file",
     "find_attached",
     "open_saved",
+    "saved_at",
 ]
 
 RECORD_MAX_BYTES = 64 * 1024 * 1024
@@ -73,6 +74,14 @@ def open_saved(kept: KeptBuilds, name: str | None) -> Saved:
         raise ApiError.api_refusal(
             HTTPStatus.NOT_FOUND, NOT_FOUND, f"the project saved no version {name}", name
         )
+    return _read(kept, store, tag, tag.commit)
+
+
+def saved_at(kept: KeptBuilds, store: Store, tag: VersionTag) -> Saved:
+    """The saved version of ``tag``, one of ``kept.tags(store)``; ``serve.read_failed`` when it doesn't read."""
+    if tag.commit is None:
+        message = f"the tag of version {tag.version} names no commit"
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, tag.version)
     return _read(kept, store, tag, tag.commit)
 
 

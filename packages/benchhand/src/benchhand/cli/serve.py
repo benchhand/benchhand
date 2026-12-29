@@ -19,7 +19,7 @@ from __future__ import annotations
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from benchhand_contracts import Envelope, Finding
@@ -28,6 +28,9 @@ from benchhand_core.project.open import Refused
 
 from benchhand.cli.edge import PROJECT_OPTION, Edge, LimitOption
 from benchhand.cli.output import NO_PROVIDER, print_envelope
+
+if TYPE_CHECKING:
+    from benchhand_core.preview.api_diff import Kernel
 
 ServeProjectOption = Annotated[
     Path | None,
@@ -69,7 +72,7 @@ def serve(
     root = edge.require_project(project, tool=OPEN_TOOL, as_json=False)
     from benchhand_core.preview.host import PreviewHost, start  # noqa: PLC0415  (the host loads only for this command)
 
-    host = start(root, 0 if port is None else port)
+    host = start(root, 0 if port is None else port, kernel=_kernel(edge), limits=edge.limits)
     if not isinstance(host, PreviewHost):
         raise typer.Exit(print_envelope(_not_started(host), command=COMMAND, as_json=False, home=edge.home))
     typer.echo(host.url)
@@ -91,6 +94,18 @@ def serve(
 
 OPEN_JOIN_SECONDS = 10.0
 """How long ``serve`` waits, once it stops, for the browser launcher it started with ``--open``."""
+
+
+def _kernel(edge: Edge) -> Kernel | None:
+    """The kernel the compare route's exact partition runs on: the run's provider host's kernel provider, with a call
+    state of its own for each request; None when the run has no provider host."""
+    if edge.providers is None:
+        return None
+    from benchhand_core.kernel.link import HostLink  # noqa: PLC0415  (the host loads only for this command)
+    from benchhand_core.middleware import CallState  # noqa: PLC0415
+    from benchhand_core.preview.api_diff import Kernel  # noqa: PLC0415
+
+    return Kernel(HostLink(edge.providers), lambda: CallState(descriptor=None, context=edge.context()))
 
 
 def _open_browser(url: str) -> None:

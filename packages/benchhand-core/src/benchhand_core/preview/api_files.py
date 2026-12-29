@@ -29,7 +29,7 @@ from benchhand_core.preview.api_saved import Saved
 from benchhand_core.project.committed import FILE_MODES
 from benchhand_core.project.versions import object_header
 
-__all__ = ["FILE_MAX_BYTES", "MOST_FILES", "file_bytes", "listing", "served_segment"]
+__all__ = ["FILE_MAX_BYTES", "MOST_FILES", "file_bytes", "listing", "served_file", "served_segment"]
 
 FILE_MAX_BYTES: Final = 64 * 1024 * 1024
 """The most bytes of one file the file route gives."""
@@ -107,13 +107,8 @@ def _visit(
 def file_bytes(saved: Saved, segments: tuple[str, ...]) -> Reply:
     """``GET /api/files/<V>/<path>``: the bytes of one regular, visible file of the version's tree."""
     path = "/".join(segments)
-    if not segments or not all(_served_at("" if at == 0 else "/", each) for at, each in enumerate(segments)):
-        raise _absent(saved, path)
-    try:
-        entry = saved.tree[path]
-    except (KeyError, ValueError):
-        raise _absent(saved, path) from None
-    if not isinstance(entry, pygit2.Blob) or entry.filemode not in FILE_MODES:
+    entry = _served_blob(saved, segments)
+    if entry is None:
         raise _absent(saved, path)
     size = object_header(saved.store.repo, entry.id)[1]
     if size > FILE_MAX_BYTES:
@@ -121,6 +116,26 @@ def file_bytes(saved: Saved, segments: tuple[str, ...]) -> Reply:
         raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path)
     kind = mimetypes.guess_type(path, strict=True)[0] or _OCTETS
     return Reply(HTTPStatus.OK, entry.data, kind)
+
+
+def served_file(saved: Saved, path: str) -> bool:
+    """Whether ``GET /api/files/<V>/<path>`` gives the bytes of ``path``: a regular, visible file of the version's
+    tree within the route's cap, what a link to it may promise."""
+    entry = _served_blob(saved, tuple(path.split("/")))
+    return entry is not None and object_header(saved.store.repo, entry.id)[1] <= FILE_MAX_BYTES
+
+
+def _served_blob(saved: Saved, segments: tuple[str, ...]) -> pygit2.Blob | None:
+    """The regular file of the version's tree at ``segments`` when each of them can be served, else None."""
+    if not segments or not all(_served_at("" if at == 0 else "/", each) for at, each in enumerate(segments)):
+        return None
+    try:
+        entry = saved.tree["/".join(segments)]
+    except (KeyError, ValueError):
+        return None
+    if not isinstance(entry, pygit2.Blob) or entry.filemode not in FILE_MODES:
+        return None
+    return entry
 
 
 def _absent(saved: Saved, path: str) -> ApiError:

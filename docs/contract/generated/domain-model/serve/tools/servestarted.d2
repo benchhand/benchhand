@@ -1,0 +1,24 @@
+...@../../classes
+direction: right
+
+"serve_tools__ServeStarted": {
+  class: owned
+  label: "ServeStarted  «type»"
+  shape: sql_table
+  "url": "ServeUrl" { constraint: "req" }
+  "started": "boolean" { constraint: "req" }
+}
+"serve_tools__ServeStatus": {
+  class: owned
+  label: "ServeStatus  «type»"
+  shape: sql_table
+  "running": "boolean" { constraint: "req" }
+  "url": "ServeUrl or null" { constraint: "req" }
+}
+"serve_tools__ServeStopped": {
+  class: owned
+  label: "ServeStopped  «type»"
+  shape: sql_table
+  "stopped": "boolean" { constraint: "req" }
+}
+

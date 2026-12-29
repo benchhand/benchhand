@@ -42,6 +42,8 @@ ROUTES = {
     "serve/bom": "GET /api/bom",
     "serve/files": "GET /api/files/<V>",
     "serve/diff": "GET /api/diff/<A>-<B>",
+    "serve/explorations": "GET /api/explorations",
+    "serve/exploration": "GET /api/explorations/<EX>",
     "serve/events": "GET /api/events (text/event-stream)",
     "serve/error": "any /api/ route, status 400, 404, 405, 500 or 503",
 }
