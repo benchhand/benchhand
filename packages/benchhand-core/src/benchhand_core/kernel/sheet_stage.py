@@ -33,7 +33,10 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   painter, a call that gave no sheet, a request past its contract, or a role already taken is ``fail``, with the
   first finding's code as the reason and every finding in the report and in the build's findings, so the
   ``build-failed`` log names them. The role stays empty, so ``outputs_present`` reads ``output.missing`` and the
-  build isn't attached. A part that didn't build, or a build cancelled first, leaves the sheet ``unknown`` with
+  build isn't attached. A kernel refusal whose every finding is ``drawing.unsupported`` is not a failure but what
+  the layer can't draw yet, as the plan's own refusals are (M6.4c): the sheet is ``unknown`` with
+  ``drawing.unsupported`` and the kernel's findings in its report, which a release waives (O11), and its PDF leaves
+  the plan (``SheetRun.withdrawn``). A refusal with any other finding stays ``fail``. A part that didn't build, or a build cancelled first, leaves the sheet ``unknown`` with
   ``check.not_run``. At the measurement, a ``pass`` whose role no longer holds the published bytes, or whose part's
   STEP or features document isn't verified any more, becomes ``unknown`` with ``build.output_changed``
   (:func:`credited`); so does one whose evidence the recheck after ``checks.json`` finds removed or replaced
@@ -182,6 +185,8 @@ class SheetRun:
     """The stated limits each planned sheet draws, by part number: one ``drawing.limit_source`` subject each."""
     limit_results: dict[str, CheckResult] = field(default_factory=dict)
     """The result of each ``drawing.limit_source`` subject, ``<PN>/<IF-nnn>``."""
+    withdrawn: set[str] = field(default_factory=set)
+    """The planned sheets the kernel can't draw, by part number (``drawing.unsupported``): their PDFs leave the plan."""
     painted: dict[str, dict[tuple[str, str], str]] = field(default_factory=dict)
     """The value each fit is painted in on a sheet whose reply was checked, by part number, fit interface and feature: what
     a ``drawing.limit_source`` result is credited from."""
@@ -455,6 +460,9 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
     reply = sheets.kernel.draw_sheet(out_dir, asked)
     run.served.add(reply.provider)
     sheet = reply.sheet
+    if sheet is None and _unsupported_only(reply):
+        _unsupported_by_kernel(run, pn, reply.findings)
+        return
     if sheet is None:
         _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
         return
@@ -618,6 +626,23 @@ def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf:
         run.results[pn] = _result(pn, CheckResultStatus.unknown, TEXTURE_OPEN, message[:_MESSAGE_MAX], report)
         return
     run.results[pn] = _result(pn, CheckResultStatus.pass_, None, message, report)
+
+
+def _unsupported_only(reply: KernelSheet) -> bool:
+    """Whether the kernel refused the sheet only because it can't draw what the table asks for: every finding of its
+    own refusal is ``drawing.unsupported``."""
+    return reply.refused and bool(reply.findings) and all(each.code == UNSUPPORTED for each in reply.findings)
+
+
+def _unsupported_by_kernel(run: SheetRun, pn: str, findings: Sequence[Finding]) -> None:
+    """``pn``'s sheet ``unknown`` with ``drawing.unsupported`` and the kernel's findings, and its PDF withdrawn from
+    the plan, as a sheet the plan holds back is: the layer can't draw what the table asks for, which a release
+    waives (O11). Nothing is credited, and the build's findings don't carry them, so the build isn't failed."""
+    kept = [each.model_copy(update={"subject": pn}) for each in findings[:_FINDINGS_MAX]]
+    message = f"{pn}: the layer can't draw the sheet, so {sheet_role(pn)} isn't written: {kept[0].message}"
+    report = {"findings": [{"code": each.code, "message": each.message} for each in kept]}
+    run.results[pn] = _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
+    run.withdrawn.add(pn)
 
 
 def _refused(run: SheetRun, pn: str, findings: Sequence[Finding]) -> None:

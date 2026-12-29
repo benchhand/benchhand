@@ -123,7 +123,7 @@ def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]
     return sorted(held)
 
 
-def _plane(name: str, faces: list[bd.Face]) -> PlaneFeature:
+def _plane(name: str, faces: list[bd.Face], numbers: Sequence[int]) -> PlaneFeature:
     normals = {_vector(face.normal_at()) for face in faces}
     if len(normals) != 1:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: its faces don't share one outward normal")
@@ -134,7 +134,7 @@ def _plane(name: str, faces: list[bd.Face]) -> PlaneFeature:
     offset = offsets.pop()
     corners = sorted({_vector(v.center()) for face in faces for v in face.vertices()})
     point = (normal[0] * offset + 0.0, normal[1] * offset + 0.0, normal[2] * offset + 0.0)
-    return PlaneFeature(name, normal, point, tuple(corners), _centre(faces))
+    return PlaneFeature(name, normal, point, tuple(corners), _centre(faces), faces=tuple(numbers))
 
 
 def _centre(faces: list[bd.Face]) -> Vector:
@@ -260,7 +260,7 @@ def _of_faces(name: str, faces: list[bd.Face], numbers: list[int]) -> Feature:
     held = [faces[number] for number in numbers]
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
-        return _plane(name, held)
+        return _plane(name, held, numbers)
     return _axis(name, held, numbers)  # cylinder faces, and any plane faces are its floors
 
 

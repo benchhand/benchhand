@@ -30,7 +30,8 @@ A radius with ``count`` states the equal radii of every feature it lists once, a
 the sheet draws differently are refused with ``drawing.count_unequal``. A radius with ``centre`` locates its arc's
 centre by one coordinate from each of its two datums' planes, each parallel to the arc's axis and not to each other:
 two ``axis_distance`` dimensions of their own (``centre_id``), and the arc gets centre lines, as a feature of size
-does. A fillet's round, whose centre its tangent faces fix, gets neither.
+does. A fillet's round, whose centre its tangent faces fix, gets neither. A ``depth`` is the distance between two parallel planes
+along their normal; planes that aren't parallel are refused with ``drawing.depth_not_parallel``.
 
 What the layer doesn't draw yet is refused with ``drawing.unsupported``: a stated dimension tolerance, a reference
 dimension, an operation or characteristic it has no rule for, and a position frame on anything but an axis with a
@@ -40,6 +41,7 @@ other fields that the sheet wouldn't honour."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -55,7 +57,9 @@ from benchhand_contracts.models.record.drawing_schema import (
 from benchhand_kernel.drawing import fits as fit_text
 from benchhand_kernel.drawing.findings import (
     COUNT_UNEQUAL,
+    DEPTH_NOT_PARALLEL,
     LOCATION_UNDEFINED,
+    TABLE_INVALID,
     TOLERANCE_INVALID,
     UNSUPPORTED,
     DrawingRefused,
@@ -68,7 +72,7 @@ FORM = {"flatness"}
 LOCATION = {"position"}
 RUNOUT = {"circular_runout"}
 DRAWN = FORM | LOCATION | RUNOUT
-BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length"}
+BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
 COUNT_SIGN = "x"  # 2x R3: the number of equal radii a count states
@@ -219,15 +223,44 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
+PARALLEL_SIN = 1e-9
+"""How far apart two planes' normals may turn and still count as parallel: the sine of the angle between the
+normalised analytic directions, the magnitude of their cross product, within about 6e-8 degrees. Two planes a
+thousandth of a degree apart are a wedge, not a depth: no one distance along a normal separates them. A cosine test
+near 1 can't tell them apart, because it changes with the square of the angle."""
+
+
+def _unit(v: Vector) -> Vector:
+    size = math.sqrt(dot(v, v))
+    return (v[0] / size, v[1] / size, v[2] / size)
+
+
+def _common_normal(first: PlaneFeature, second: PlaneFeature) -> Vector | None:
+    """The planes' common unit normal when their normalised directions are parallel within ``PARALLEL_SIN``, the
+    two averaged with the second turned to face the first; None when they aren't parallel."""
+    a, b = _unit(first.normal), _unit(second.normal)
+    if math.sqrt(sum(c * c for c in cross(a, b))) > PARALLEL_SIN:
+        return None
+    sign = 1.0 if dot(a, b) >= 0 else -1.0
+    return _unit((a[0] + sign * b[0], a[1] + sign * b[1], a[2] + sign * b[2]))
+
+
 def _between_planes(dimension: DimensionRequest, first: Feature, second: Feature) -> float:
     if not (isinstance(first, PlaneFeature) and isinstance(second, PlaneFeature)):
         raise refused(
             UNSUPPORTED, f"dimension {dimension.id}: {_value(dimension.operation)} needs two plane features"
         )
-    if abs(abs(dot(first.normal, second.normal)) - 1) > 1e-9:
+    normal = _common_normal(first, second)
+    if normal is None:
+        if _value(dimension.operation) == "depth":
+            message = (
+                f"dimension {dimension.id}: depth: {first.id} and {second.id} aren't parallel, so no one distance "
+                "along their normal separates them"
+            )
+            raise refused(DEPTH_NOT_PARALLEL, message)
         raise refused(UNSUPPORTED, f"dimension {dimension.id}: the planes are not parallel")
     delta = tuple(b - a for a, b in zip(first.point, second.point, strict=True))
-    return abs(dot(delta, first.normal))
+    return abs(dot(delta, normal))
 
 
 def _radius(dimension: DimensionRequest, named: list[Feature]) -> float | None:
@@ -263,7 +296,7 @@ def _distinct_faces(dimension: DimensionRequest, rounds: list[AxisFeature]) -> N
                 f"dimension {dimension.id}: count: {seen[faces]} and {f.id} name one face of the part's STEP, so "
                 "the count would state one round twice"
             )
-            raise refused(UNSUPPORTED, message)
+            raise refused(TABLE_INVALID, message)
         seen[faces] = f.id
 
 

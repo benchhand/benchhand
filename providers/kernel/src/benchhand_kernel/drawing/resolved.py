@@ -24,6 +24,9 @@ class PlaneFeature:
     point: Vector
     vertices: tuple[Vector, ...]
     centre: Vector
+    faces: tuple[int, ...] = field(default=(), kw_only=True)
+    """The indices of the plane's faces in the STEP's faces, in that order, so a section finds the plane's own trace
+    on its cutting plane. Empty when unknown, as for a plane the layout stands in for a circle."""
 
 
 @dataclass(frozen=True)

@@ -87,4 +87,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `AnnotationDimension.operation` | `plane_separation`, `thickness`, `width`, `length`, `axis_distance`, `diameter`, `radius` |  |
+| `AnnotationDimension.operation` | `plane_separation`, `thickness`, `width`, `length`, `axis_distance`, `diameter`, `radius`, `depth` |  |

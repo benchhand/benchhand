@@ -3667,7 +3667,7 @@ export interface SheetView {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section";
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section" | "rear";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
@@ -4166,7 +4166,7 @@ export interface AnnotationDimension {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
+  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius" | "depth";
   /**
    * The features it measures: one or two, or for a radius with count every feature whose radius it states
    *

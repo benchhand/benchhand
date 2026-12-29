@@ -1,0 +1,55 @@
+title = "Block with an inclined pocket"
+supply = "make"
+material = "petg"
+process = "fdm"
+finish = "As printed; deburred"
+model = "model.py"
+
+[parameters]
+width = 30.0
+length = 40.0
+height = 25.0
+flat = 10.0
+ramp_deg = 30.0
+pocket_width = 14.0
+pocket_length = 12.0
+pocket_depth = 4.0
+floor_tilt_deg = 0.0
+twin_offset = 0.0
+
+[drawing]
+type = "detail"
+tolerance_policy = "fdm_general"
+views = [
+  { id = "front", kind = "orthographic", normal_to = "front_face" },
+  { id = "top", kind = "orthographic", normal_to = "top_face" },
+  { id = "section_a", kind = "section", through = ["pocket_floor"], normal_axis = "x" },
+]
+dimensions = [
+  { id = "length", operation = "length", features = ["front_face", "back_face"] },
+  { id = "height", operation = "plane_separation", features = ["bottom_face", "top_face"] },
+  { id = "width", operation = "width", features = ["left_face", "right_face"] },
+  { id = "pocket_depth", operation = "depth", features = ["ramp_face", "pocket_floor"] },
+]
+
+[drawing.features]
+bottom_face = { size = "general" }
+top_face = { size = "general" }
+front_face = { size = "general" }
+back_face = { size = "general" }
+left_face = { size = "general" }
+right_face = { size = "general" }
+
+[drawing.edges]
+external = [-0.3, 0.0]
+internal = [0.0, 0.3]
+
+[drawing.surface_texture]
+parameter = "Ra"
+limit_um = 3.2
+process = "removal_required"
+
+[drawing.sheet]
+sizes = ["A3"]
+orientation = "landscape"
+scale = "2:1"

@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `drawing/annotations.schema.json` 0.4.0 lets `AnnotationDimension.operation` be `depth` (design-v8.8 §M6.4c, bead `bhn-bn3w.9.13`): a depth between two parallel planes, measured along their normal, which a part sheet draws in an orthographic or section view that sees both planes edge-on. Migration note: none: an annotation model that 0.3.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `drawing/annotations.schema.json` 0.3.0 lets `AnnotationFrame.characteristic` be `circular_runout` (M6.4b, bead `bhn-bn3w.9.12`): a part sheet draws a circular runout frame on a bore or shaft, measured about an axis datum, beside `position` and `flatness`. Migration note: none: an annotation model that 0.2.0 accepted still validates, and a consumer that matches on the characteristic meets one more value.
@@ -41,7 +47,7 @@ namespace Drawing.Annotations;
 /** Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingAnnotations")
 @id("https://benchhand.dev/contracts/drawing/annotations.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model DrawingAnnotations {
   format: "benchhand.annotations/1";
@@ -75,7 +81,8 @@ model AnnotationDimension {
     | "length"
     | "axis_distance"
     | "diameter"
-    | "radius";
+    | "radius"
+    | "depth";
 
   /** The features it measures: one or two, or for a radius with count every feature whose radius it states */
   @minItems(1)

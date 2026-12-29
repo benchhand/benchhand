@@ -29,12 +29,13 @@ from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 
 from benchhand_kernel.drawing import fits
 from benchhand_kernel.drawing.compose import Asked, draw_sheet
-from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, Finding
+from benchhand_kernel.drawing.findings import OVER_BUDGET, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
 from benchhand_kernel.inspection import Refusal, read_features, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
+"""The most findings a refused sheet's reply carries, in the order the stage found them (``bounded``)."""
 REPLY_ENVELOPE_BYTES = 4096
 """What a reply keeps of the negotiated maxMessageBytes for its JSON-RPC envelope, its coverage, its operation and
 its kernel's name and version, a few hundred bytes; the sheet's values get the rest, so even the protocol's least
@@ -75,10 +76,21 @@ def _values(
         values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
         _reply_budget(values, min(max_message_bytes - REPLY_ENVELOPE_BYTES, MAX_REPLY_BYTES))
     except DrawingRefused as refusal:
-        findings = [{"code": f.code, "message": f.message[:4000]} for f in refusal.findings[:MAX_FINDINGS]]
+        findings = [{"code": f.code, "message": f.message[:4000]} for f in bounded(refusal.findings)]
         reason = f"the sheet is refused: {findings[0]['code']}: {findings[0]['message']}"[:4000]
         return {"findings": findings}, Coverage(status=Status.fail, reason=reason)
     return values, Coverage(status=Status.pass_)
+
+
+def bounded(findings: list[Finding]) -> list[Finding]:
+    """At most ``MAX_FINDINGS`` of a refusal's findings, in order. The core waives a refusal whose every finding is
+    ``drawing.unsupported``, so when the first ``MAX_FINDINGS`` are all that and a later finding isn't, the first such
+    finding takes the last place: a cut reply never reads as a sheet the layer can't draw when it is a failed one."""
+    kept = findings[:MAX_FINDINGS]
+    if any(f.code != UNSUPPORTED for f in kept):
+        return kept
+    hard = next((f for f in findings[MAX_FINDINGS:] if f.code != UNSUPPORTED), None)
+    return kept if hard is None else [*kept[:-1], hard]
 
 
 def _reply_budget(values: dict[str, Any], budget: int) -> None:

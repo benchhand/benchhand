@@ -26,7 +26,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from benchhand_kernel.drawing.findings import FIT_MISMATCH, TOLERANCE_INVALID, UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import (
+    FIT_MISMATCH,
+    TABLE_INVALID,
+    TOLERANCE_INVALID,
+    UNSUPPORTED,
+    refused,
+)
 
 FITTED_OPERATIONS = frozenset({"diameter", "width", "thickness", "length", "plane_separation"})
 """The size dimensions a fit follows: a diameter, or a distance between planes."""
@@ -127,7 +133,7 @@ def dimension_fit(dimension: Any, operation: str, value: float, fits: Mapping[st
         message = (
             f"dimension {dimension.id}: the fits {interfaces} state other texts for it: {', '.join(texts)}"
         )
-        raise refused(UNSUPPORTED, message)
+        raise refused(TABLE_INVALID, message)
     for fit in named:
         if fit.size_mm is not None and _exact(fit.size_mm) != drawn_size(value):
             message = (

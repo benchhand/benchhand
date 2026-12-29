@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import build123d as bd
@@ -45,7 +45,7 @@ from benchhand_kernel.drawing.findings import (
     DrawingRefused,
     refused,
 )
-from benchhand_kernel.drawing.geometry import Point
+from benchhand_kernel.drawing.geometry import Point, Segment
 from benchhand_kernel.drawing.hatch import Face, Loop
 from benchhand_kernel.drawing.plan import View, ViewPlan
 from benchhand_kernel.drawing.resolved import (
@@ -53,6 +53,7 @@ from benchhand_kernel.drawing.resolved import (
     AxisFeature,
     Feature,
     Frame,
+    PlaneFeature,
     Vector,
     centre,
     cross,
@@ -393,6 +394,32 @@ def _face(face: bd.Face, view: View) -> Face:
     return tuple(_loop(wire, view) for wire in _wires(face))
 
 
+def _trace(
+    shape_faces: Sequence[bd.Face], feature: PlaneFeature, plane: bd.Plane, view: View
+) -> tuple[Segment, ...]:
+    """The plane feature's own faces cut by ``plane``, as sheet segments: where the cut meets them, on the outline
+    of the cut faces that the section draws. Empty when the cut meets none of them, so that another face's stroke
+    on the same line of the sheet never stands for the plane's edge."""
+    segments = []
+    for number in feature.faces:
+        for piece in shape_faces[number].intersect(plane) or ():
+            for edge in piece.edges():
+                a, b = view.to_sheet(_vec(edge.start_point())), view.to_sheet(_vec(edge.end_point()))
+                if (b - a).length() > 0:
+                    segments.append(Segment(a, b))
+    return tuple(segments)
+
+
+def with_traces(section: SectionView, shape: bd.Shape, features: Mapping[str, Feature]) -> SectionView:
+    """The section with each plane feature's own drawn edge (``View.traces``), its faces of ``shape`` cut by the
+    section's plane, so the layout and the checks place and hold a dimension against the plane's own edge."""
+    plane = bd.Plane(origin=section.origin, z_dir=section.normal)
+    planes = [f for f in features.values() if isinstance(f, PlaneFeature) and f.faces]
+    faces = list(shape.faces()) if planes else []
+    traces = tuple((f.id, _trace(faces, f, plane, section.view)) for f in planes)
+    return replace(section, view=replace(section.view, traces=traces))
+
+
 def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: float) -> SectionView:
     """The section view drawn with the model origin at sheet (0, 0), unplaced. ``DrawingRefused`` with
     ``section.no_material`` when the plane cuts no material, and ``drawing.over_budget`` for cut faces past the
@@ -403,5 +430,6 @@ def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: fl
     view = draw_view(
         kept, section_plan(record.id, cut.normal, cut.principal, cut.frame.z), scale, hidden_edges=False
     )
+    view = replace(view, traces=())
     faces = tuple(_face(f, view) for f in cut_faces)
     return SectionView(record.id, letter, cut.parent.id, cut.origin, cut.normal, view, faces)

@@ -26,7 +26,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
-from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import RENDER_FAILED, refused
 from benchhand_kernel.drawing.geometry import EPSILON_MM, Box, Point, Segment
 from benchhand_kernel.drawing.layout import NARROW_MM, along_view
 from benchhand_kernel.drawing.plan import View
@@ -211,7 +211,7 @@ def clipped_svg(svg: str, bound: Boundary, scale: float) -> str:
     """The view's SVG with its image box cut to the circle's box and its drawing clipped to the circle."""
     opening = SVG_OPEN.search(svg)
     if opening is None:
-        raise refused(UNSUPPORTED, "the view's SVG has no svg element")
+        raise refused(RENDER_FAILED, "the view's SVG has no svg element")
     width, height, view_box = crop(bound, scale)
     u, v, r = bound.u, -bound.v, bound.radius
     head = (
@@ -279,15 +279,19 @@ def crossings(painted: Sequence[Primitive]) -> list[tuple[str, str]]:
 # --- what the record asks for that the sheet doesn't draw ----------------------------------------------------------
 
 
-def id_messages(drawing: Any) -> list[str]:
-    """A view id that two views share, which would draw one view over the other, and a view id or a detail's feature
-    longer than ``drawing/sheet``'s ids."""
+def shared_ids(drawing: Any) -> list[str]:
+    """A view id that two views share, which would draw one view over the other: a table that contradicts itself."""
     ids = [v.id for v in drawing.views or ()]
-    messages = [
+    return [
         f"views: id {name} names {ids.count(name)} views; each view needs its own id"
         for name in dict.fromkeys(ids)
         if ids.count(name) > 1
     ]
+
+
+def id_messages(drawing: Any) -> list[str]:
+    """A view id or a detail's feature longer than ``drawing/sheet``'s ids."""
+    messages: list[str] = []
     for view in drawing.views or ():
         if len(view.id) > MAX_ID:
             messages.append(f"view {view.id}: its id is longer than the sheet's {MAX_ID} characters")

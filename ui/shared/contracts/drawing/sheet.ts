@@ -504,7 +504,7 @@ export interface SheetField {
  */
 export interface SheetView {
   id: SheetSlug;
-  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section";
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section" | "rear";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
