@@ -73,6 +73,12 @@ class Session:
         assert self.version is not None, "the call doesn't start from the saved project: give it `saved=True`"
         return self.version
 
+    def listed(self) -> dict[str, Any]:
+        """The ``version.list`` entry of the saved version: its tag object is what ``version.delete`` binds to."""
+        found = [each for each in self.ok("version.list", {})["versions"] if each["version"] == self.saved()]
+        assert len(found) == 1, found
+        return found[0]
+
     def decision(self) -> dict[str, Any]:
         return self.ok(
             "record.write_decision",
@@ -269,6 +275,16 @@ CASES: dict[str, Case] = {
         Call(lambda s: {"version": s.saved()}, "refused", ("release.not_built",), saved=True),
         Call(_fixed({"version": "9.9.9"}), "refused", ("release.version_unknown",)),
     ),
+    # A saved version that nothing approved has nothing pending: tests/release (benchhand-core) withdraws one.
+    "release.withdraw": Case(
+        Call(
+            lambda s: {"version": s.saved(), "pending_commit": "4" * 40},
+            "error",
+            ("release.not_pending",),
+            saved=True,
+        ),
+        _invalid({"version": "0.1.0", "pending_commit": "not a commit"}),
+    ),
     "record.edit": Case(
         Call(_edit, "ok", present=("path",)),
         Call(lambda s: _edit(s, start="0" * 64), "refused", ("write.conflict",)),
@@ -309,6 +325,17 @@ CASES: dict[str, Case] = {
         Call(_fixed({"handle": "0" * 32}), "refused", ("envelope.handle_unknown",)),
     ),
     "sdk.describe": Case(Call(_fixed({}), "ok", present=("sdk_version", "functions")), _invalid()),
+    # The version the session's last save made is the one its worktree's head names: tests/project (benchhand-core)
+    # deletes an older one.
+    "version.delete": Case(
+        Call(
+            lambda s: {"version": s.saved(), "tag_object": s.listed()["tag_object"]},
+            "error",
+            ("delete.pending",),
+            saved=True,
+        ),
+        _invalid({"version": "0.1.0"}),
+    ),
     "version.diff": Case(
         Call(
             _saved(lambda version: {"from": version, "to": "@working"}),

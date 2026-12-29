@@ -2,7 +2,7 @@
 // Source: contracts/store/tombstone.tsp
 
 /**
- * Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_object and version_commit are what its tag named and peeled to; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed
+ * Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_name the exact name its tag had, without refs/tags/; tag_object and version_commit are what its tag named and peeled to, and tag_object equals the last segment of the ref that names this blob; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed
  */
 export interface TombstoneRecord {
   format: "benchhand.tombstone/1";
@@ -10,6 +10,10 @@ export interface TombstoneRecord {
    * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
    */
   version: string;
+  /**
+   * A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
+   */
+  tag_name: string;
   /**
    * A git object id: 40 lowercase hex digits
    */

@@ -22,7 +22,7 @@ from benchhand.cli import main
 from benchhand.cli.edge import build_edge
 from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID as ARGUMENT_INVALID
 from benchhand_core.project import refs
-from benchhand_core.project.named_save import SaveRequest, save_version
+from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.plan import begin_plan
 from benchhand_core.project.ulid import new_ulid
@@ -190,6 +190,58 @@ def test_an_agent_whose_project_folder_now_holds_another_project_replays_nothing
     assert repo.references.get(other.site.state.ref("intent")) is not None
     assert not (planned.folder / PART).exists()
     assert client.end_input() == 0
+
+
+def _two_versions(folder: Path) -> tuple[str, str]:
+    """A new project in ``folder`` with 0.1.0 and 0.2.0 saved, so its head names 0.2.0 and 0.1.0 is deletable, and
+    a kept build of 0.1.0: 0.1.0's tag object and its build ref."""
+    other = planned_at(folder)
+    opened = inspect_project(other.folder)
+    assert isinstance(opened, Opened), opened
+    for version, text in (("0.1.0", b"# First\n"), ("0.2.0", b"# Second\n")):
+        (other.folder / "spec.md").write_bytes(text)
+        saved = save_version(opened, SaveRequest(f"save {version}", new_ulid(), version))
+        assert isinstance(saved, Saved), saved
+    repo = other.site.store.repo
+    tag = repo.references["refs/tags/v0.1.0"]
+    commit = repo[tag.target].peel(pygit2.Commit)
+    build = repo.create_commit(None, commit.author, commit.committer, "a build", commit.tree_id, [commit.id])
+    ref = f"refs/benchhand/{opened.project_id}/builds/{commit.id}"
+    repo.references.create(ref, build)
+    return str(tag.target), ref
+
+
+def test_an_agent_whose_project_folder_now_holds_another_project_deletes_nothing(
+    planned: Planned, agent: Agent, tmp_path: Path
+) -> None:
+    """The review's P0: the session bound the planned project, then another project, with a deletable 0.1.0 and its
+    kept build, took the bound path. ``version.delete`` of that 0.1.0 is ``project.stale_open``, and the other
+    project's tag, build ref and tombstones stay as they were."""
+    other_folder = tmp_path / "other"
+    other_folder.mkdir()
+    tag_object, build = _two_versions(other_folder.resolve())
+    client = agent()
+    planned.folder.rename(tmp_path / "project-aside")
+    other_folder.rename(planned.folder)
+    repo = pygit2.Repository(str(planned.folder))
+    before = sorted(
+        (ref, str(repo.references[ref].target))
+        for ref in repo.references
+        if "/deleted/" in ref or ref == build
+    )
+
+    refused = client.call("version.delete", {"version": "0.1.0", "tag_object": tag_object})
+
+    assert (refused["status"], _codes(refused)) == ("error", ["project.stale_open"])
+    repo = pygit2.Repository(str(planned.folder))
+    assert str(repo.references["refs/tags/v0.1.0"].target) == tag_object
+    after = sorted(
+        (ref, str(repo.references[ref].target))
+        for ref in repo.references
+        if "/deleted/" in ref or ref == build
+    )
+    assert after == before
+    assert [ref for ref, _ in after] == [build]
 
 
 def test_an_agent_with_no_open_project_replays_nothing(planned: Planned, tmp_path: Path) -> None:

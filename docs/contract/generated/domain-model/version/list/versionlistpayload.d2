@@ -17,6 +17,7 @@ direction: right
     shape: sql_table
     "version": "ManifestSemver" { constraint: "req" }
     "tag": "TagName" { constraint: "req" }
+    "tag_object": "ObjectId" { constraint: "req" }
     "version_commit": "ObjectId" { constraint: "req" }
     "previous": "ManifestSemver or null" { constraint: "req" }
     "message": "string" { constraint: "req" }

@@ -998,6 +998,21 @@ tools:
       kind: contract
       ref: contracts/version/diff.tsp#versionDiffTool
     note: The entity diff of two saved versions and their machine snapshots, each change with its bump reasons (design-v8.7 §8, M2.11).
+  - name: version.delete
+    capability: version-snapshots
+    access: write
+    input: version/delete.schema.json
+    output: version/delete.schema.json#/$defs/VersionDeletePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/delete.tsp#versionDeleteTool
+    note: 'Deletes a saved version and leaves its tombstone, which keeps its
+      name taken and its line edges; open settles a killed delete ref by ref
+      (design-v8.7 §5 Delete, M5.3).'
   - name: version.restore
     capability: version-snapshots
     access: write

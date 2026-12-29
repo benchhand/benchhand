@@ -39,7 +39,9 @@ past its cap or that isn't what a save writes is read as damaged, never as the s
 lightweight facts of each tag are kept: each manifest is judged and dropped, and only the baseline of the version a
 save follows is read whole. The entity documents of one version are capped in number and in bytes, and the save
 writes none past either cap (:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which
-checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`.
+checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`;
+both readers here skip an own tag whose tag object a tombstone holds (:func:`tombstoned`), so a deleted version is
+hidden even when a fetch brings its tag object back, and a tag of the same name with another object stays visible.
 The ``<P>/retired/`` tag objects and the remote tags of the last fetch (M6) aren't written by anything yet; their
 producers must add their reads to the taken-name check before they are enabled."""
 
@@ -54,12 +56,13 @@ from typing import Any
 import pygit2
 from benchhand_contracts.models.store.manifest_schema import LineEdge, VersionManifest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
+from benchhand_contracts.models.store.tombstone_schema import TombstoneRecord
 from benchhand_contracts.validation import violations
 from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
-from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP
+from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP, tombstone_ref
 from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
 
 __all__ = [
@@ -81,12 +84,19 @@ __all__ = [
     "read_manifest",
     "saved_versions",
     "semver_core",
+    "TOMBSTONE_CAP",
+    "tombstone_at",
+    "tombstone_key_matches",
+    "tombstoned",
     "tree_prefix",
 ]
 
 TAGS = "refs/tags/"
 _MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/manifest.schema.json"
 _TAG_MESSAGE_SCHEMA = "https://benchhand.dev/contracts/store/tag-message.schema.json"
+_TOMBSTONE_SCHEMA = "https://benchhand.dev/contracts/store/tombstone.schema.json"
+TOMBSTONE_CAP = 64 * 1024
+"""Bytes of a tombstone read: it holds a few short fields."""
 MANIFEST_CAP = 16 * 1024 * 1024
 """Bytes of a manifest read, and written: it lists every source file's sha256."""
 DOCUMENTS_CAP = 100_000
@@ -171,6 +181,8 @@ def project_versions(
     foreign: list[VersionTag] = []
     for name in _tag_names(repo, prefix):
         tag = _read_tag(repo, name, prefix, project_id, project_path)
+        if tag.owned and tombstoned(repo, project_id, tag.target):
+            continue
         (own if tag.owned or tag.damaged else foreign).append(tag)
     return ProjectVersions(tuple(own), tuple(foreign))
 
@@ -234,7 +246,7 @@ def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) 
         target = ref.resolve().target
         assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
         message = None if "/" in name else _tag_message(repo, target)
-        if message is None or message.project_id != project_id:
+        if message is None or message.project_id != project_id or tombstoned(repo, project_id, target):
             continue
         tag = _saved_tag(repo, name, target, message, project_path)
         if isinstance(tag, VersionTag):
@@ -283,6 +295,44 @@ def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str 
             if name != tag and name not in own:
                 return name
     return None
+
+
+def tombstoned(repo: pygit2.Repository, project_id: str, target: pygit2.Oid) -> bool:
+    """Whether a tombstone of the project ``project_id`` holds the tag object ``target``: a deleted version, which
+    every reader hides, even when a fetch brought the same object back (design-v8.7 §5 Delete). Only a tombstone that
+    :func:`tombstone_at` reads counts, so a ref under ``target``'s key that names another object's tombstone, or no
+    tombstone, hides nothing; the open reports it."""
+    return tombstone_at(repo, project_id, target) is not None
+
+
+def tombstone_at(repo: pygit2.Repository, project_id: str, tag_object: pygit2.Oid) -> TombstoneRecord | None:
+    """The tombstone that the ref ``<P>/deleted/<tag_object>`` of the project ``project_id`` names: a blob of at most
+    :data:`TOMBSTONE_CAP` bytes that passes ``store/tombstone`` and whose ``tag_object`` is ``tag_object``. None when
+    the ref is gone, or names anything else, such as another version's tombstone copied under this key."""
+    name = tombstone_ref(project_id, tag_object)
+    reference = repo.references.get(name)
+    try:
+        target = None if reference is None else reference.resolve().target
+    except (KeyError, pygit2.GitError):
+        return None
+    kind, size = object_header(repo, target)
+    if kind != pygit2.enums.ObjectType.BLOB or size > TOMBSTONE_CAP or not isinstance(target, pygit2.Oid):
+        return None
+    try:
+        document = json.loads(repo[target].peel(pygit2.Blob).data)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(document, dict) or violations(_TOMBSTONE_SCHEMA, document):
+        return None
+    record = TombstoneRecord.model_validate(document)
+    return record if tombstone_key_matches(project_id, name, record) else None
+
+
+def tombstone_key_matches(project_id: str, name: str, record: TombstoneRecord) -> bool:
+    """Whether ``record`` is the tombstone of the tag object that its ref ``name`` is keyed by: ``name`` is exactly
+    ``<P>/deleted/<record.tag_object>`` of the project ``project_id``, the one ref every reader consults for that
+    object, never another ref below ``<P>/deleted/`` whose last segment is the same."""
+    return name == tombstone_ref(project_id, record.tag_object)
 
 
 def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:

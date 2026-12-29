@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/release.withdraw.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/release/withdraw.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand release.withdraw arguments, provisional",
+  "description": "Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it; pending_commit is the commit of the approval to withdraw, as release.approve gave it. The payload is ReleaseWithdrawPayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "pending_commit"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "pending_commit": {
+      "description": "The commit of the pending approval, as release.approve gave it",
+      "$ref": "#/$defs/store.manifest.CommitId"
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0",
+      "pending_commit": "4444444444444444444444444444444444444444"
+    }
+  ],
+  "$defs": {
+    "store.manifest.CommitId": {
+      "description": "A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    }
+  }
+}

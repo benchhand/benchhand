@@ -27,7 +27,9 @@ never reads as measured. Composing the zip and tagging the release are ``release
 
 The approval records the user's attestation and catches an omitted field or an agent that approves on the user's
 behalf without their words. Identical calls give identical records but for ``at``; it is not a security control
-(ADR-0026 decision 1)."""
+(ADR-0026 decision 1). The commit's message carries a nonce of its own, a new ULID, so a re-approval identical to a
+withdrawn one, in the same second, is still a commit of its own: a ``release.withdraw`` retried with the withdrawn
+approval's commit never matches it."""
 
 from __future__ import annotations
 
@@ -59,6 +61,7 @@ from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import RefMovedError, RefSyncError, create_ref, update_ref
 from benchhand_core.project.store import Store
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
 from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
 from benchhand_core.release.pending import pending_ref, release_tag
@@ -263,9 +266,8 @@ def _commit(
     tree = builder.write()
     written.append(tree)
     signature = pygit2.Signature(*_SIGNATURE)
-    commit = repo.create_commit(
-        None, signature, signature, f"benchhand: release approval {version}\n", tree, [parent]
-    )
+    message = f"benchhand: release approval {version}\n\nApproval-Nonce: {new_ulid()}\n"
+    commit = repo.create_commit(None, signature, signature, message, tree, [parent])
     return commit, written
 
 

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The ``release.*`` tools' body factories (design-v8.7 §5 Release; beads bhn-hdcaj.5 and bhn-hdcaj.6, M4.5 and M4.6)."""
+"""The ``release.*`` tools' body factories (design-v8.7 §5 Release; M4.5, M4.6 and M5.3)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from benchhand_core.tools.release_tools import (
     release_approve_body,
     release_compose_body,
     release_prepare_body,
+    release_withdraw_body,
 )
 from benchhand_core.tools.wiring.shared import built_factory
 
@@ -32,10 +33,16 @@ def _release_compose(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: release_compose_body(inputs.session))(inputs)
 
 
+def _release_withdraw(inputs: RunInputs) -> ToolBody:
+    """``release.withdraw``, the pending release cleared, on the project the session bound (bead bhn-dvcjf.3)."""
+    return built_factory(lambda: release_withdraw_body(inputs.session))(inputs)
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "release.approve": _release_approve,
         "release.compose": _release_compose,
         "release.prepare": _release_prepare,
+        "release.withdraw": _release_withdraw,
     }
 )

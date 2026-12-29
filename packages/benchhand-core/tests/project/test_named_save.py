@@ -795,6 +795,7 @@ def test_a_tombstone_of_a_deleted_version_takes_its_name(bracket: World) -> None
     tombstone = {
         "format": "benchhand.tombstone/1",
         "version": "0.1.0",
+        "tag_name": "v0.1.0",
         "tag_object": "1" * 40,
         "version_commit": "2" * 40,
         "build_commit": None,
@@ -1384,6 +1385,7 @@ def test_a_tombstone_reserves_only_its_own_version(bracket: World) -> None:
     tombstone = {
         "format": "benchhand.tombstone/1",
         "version": "0.1.0",
+        "tag_name": "v0.1.0",
         "tag_object": "1" * 40,
         "version_commit": "2" * 40,
         "build_commit": None,

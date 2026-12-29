@@ -108,6 +108,17 @@ UNSEEDED = {
     ),
     "flow.advance": _FLOW_MOVES,
     "flow.loop_back": _FLOW_MOVES,
+    "version.delete": (
+        "it writes only refs in the repository, never a file an editor saves, and the seeded project is the "
+        "prototype's layout, which no open records (C-33), so the call ends in project.old_layout before any write; "
+        "a delete's own cases, its kills and its race with a release, are in "
+        "packages/benchhand-core/tests/project/test_delete.py and tests/release/test_release_delete.py (M5.3)"
+    ),
+    "release.withdraw": (
+        "it deletes only the pending release ref, never a file an editor saves, and the seeded project is the "
+        "prototype's layout, so the call ends in release.no_project before any write; its own cases are in "
+        "packages/benchhand-core/tests/release/test_release_delete.py (M5.3)"
+    ),
     "version.restore": (
         "the seeded project is the prototype's layout, which no open records (C-33), so the call ends in "
         "project.old_layout before any write; the editor-save orderings of a restore run on a v8 project in "
