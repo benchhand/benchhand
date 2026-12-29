@@ -809,7 +809,7 @@ def test_a_root_that_cant_be_resolved_is_refused_before_any_source(machine: Mach
 
 
 def environment_source(live: Session) -> ProviderEnvironmentSource:
-    warm = warm_provider(live.host.discover, live.warmer, live.host.check_inputs)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
     return ProviderEnvironmentSource(live.host, warm, live.cache)
 
 
@@ -842,9 +842,12 @@ def test_environment_step_plans_and_builds_a_missing_environment(
     live.host.close()
 
 
-def test_environment_step_is_skipped_for_the_freecad_provider_when_freecad_is_declined(
+def test_environment_step_plans_nothing_for_a_freecad_provider_the_warm_up_cant_build(
     machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
+    """A ``freecad`` provider's environment is built when it starts, under the FreeCAD found then, so a warm-up builds
+    nothing for it and a step for it could only fail: setup plans none, whether FreeCAD is downloaded or not, and
+    still builds the ``uv`` provider's (bhn-vlrmb)."""
     live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT, "gamma": FREECAD_WITH_FILES})
     download = machine.source("freecad", machine.freecad_download())
     planner = SetupPlanner([download, environment_source(live)], machine.home)
@@ -853,22 +856,14 @@ def test_environment_step_is_skipped_for_the_freecad_provider_when_freecad_is_de
     assert {item.id: item.needs_freecad for item in reviewed.result.steps} == {
         FREECAD_DOWNLOAD_STEP: False,
         "provider.environment.beta": False,
-        "provider.environment.gamma": True,
     }
 
-    applied = approve(planner, machine.root, reviewed, "prompt")
+    applied = approve(planner, machine.root, reviewed, "yes")
 
-    assert states(applied) == {
-        FREECAD_DOWNLOAD_STEP: "skipped",
-        "provider.environment.beta": "done",
-        "provider.environment.gamma": "skipped",
-    }
-    gamma = next(item for item in applied.result.steps if item.id == "provider.environment.gamma")
-    assert gamma.skip_reason == "It needs FreeCAD, and the download was declined."
+    assert states(applied) == {FREECAD_DOWNLOAD_STEP: "done", "provider.environment.beta": "done"}
     assert live.warmer.state("gamma").warm_up == "missing"
     assert live.warmer.state("beta").warm_up == "finished"
     assert live.requested == ["beta"]
-    assert FREECAD_DECLINED in [finding.code for finding in applied.findings]
     live.host.close()
 
 
@@ -965,7 +960,7 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
         tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
     )
     context = SetupContext(machine.root.resolve(), machine.home)
-    warm = warm_provider(live.host.discover, live.warmer, live.host.check_inputs)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
 
     def warm_then_edit(name: str, wait_s: float) -> bool:
         ended = warm(name, wait_s)

@@ -967,8 +967,8 @@ def test_the_command_an_unbuilt_environments_fix_names_builds_that_environment(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """bhn-ph5oq F1: the doctor's fix for an environment no warm-up has built names a command, and running that
-    command starts the build of that environment. ``benchhand setup`` plans no provider environment, so a fix that
-    named it sent the user to "Nothing to set up"."""
+    command starts the build of that environment. The fix names ``benchhand setup`` second, which plans that build
+    for review since bhn-vlrmb."""
     uv = machine / "uv"
     uv.write_text(FAILING_UV, encoding="utf-8")
     uv.chmod(0o755)

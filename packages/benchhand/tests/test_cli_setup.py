@@ -14,11 +14,15 @@ solver, on the v8 ``fea-beam`` fixture and on the parts it plans from."""
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
+import os
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -37,6 +41,7 @@ from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.providers.environments.store import cache_root
 from repo_support import CHECKOUT
 from typer.testing import CliRunner, Result
 
@@ -665,3 +670,97 @@ def test_setup_on_a_host_without_uv_writes_nothing_and_raises_no_traceback(
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert "Traceback" not in result.output
     assert snapshot(tmp_path) == before  # not even the managed files of the old layout's storage step
+
+
+# --- bhn-vlrmb: setup plans and builds the provider environments, through the run's provider host ----------------------
+
+UV_PROGRAM = shutil.which("uv")
+CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
+PROVIDER_LOCK = "locks/requirements.txt"
+
+
+def _wheel_support() -> ModuleType:
+    """The core tests' wheel helpers, which import nothing of their own package."""
+    spec = importlib.util.spec_from_file_location(
+        "bhn_setup_wheel_support", CORE_TESTS / "api" / "wheel_support.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up here
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def uv_provider(tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The user lists one ``uv`` provider, ``beta``, and selects it alone, whose lock pins a wheel the real ``uv``
+    reads offline; its lock's text."""
+    if UV_PROGRAM is None:
+        pytest.skip("needs uv")
+    support = _wheel_support()
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    support.make_wheel(wheels, "synthpkg", "1.0")
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    lock = support.lock_for(wheels, "1.0")
+    folder = user_config_dir / "beta"
+    (folder / "locks").mkdir(parents=True)
+    (folder / PROVIDER_LOCK).write_text(lock)
+    requires = f"=={sys.version_info.major}.{sys.version_info.minor}.*"
+    environment = (
+        f'kind = "uv"\nrequires-python = "{requires}"\ndependencies = ["synthpkg"]\n\n[environment.lock]\n'
+        f'path = "{PROVIDER_LOCK}"\nsha256 = "{hashlib.sha256(lock.encode()).hexdigest()}"'
+    )
+    manifest = (
+        'name = "beta"\nversion = "1.0.0"\nkinds = ["solver"]\ncommand = ["python", "provider.py"]\n\n'
+        '[protocol]\nmin = 1\nmax = 1\n\n[[hooks]]\nkind = "solver"\nid = "solve"\n\n'
+        f"[environment]\n{environment}\n\n[needs]\nfreecad = false\nchromium = false\nnetwork = false\n"
+    )
+    (folder / "benchhand-provider.toml").write_text(manifest)
+    (user_config_dir / "benchhand.toml").write_text(
+        '[providers]\nmanifests = ["beta/benchhand-provider.toml"]\nselect = ["beta"]\n'
+    )
+    monkeypatch.setattr(env_tools, "installed_sources", tuple)  # the provider step alone
+    return lock
+
+
+def test_setup_plans_a_step_for_a_provider_environment_and_its_apply_builds_it_and_stamps_its_inputs(
+    project: Path, make_edge: MakeEdge, uv_provider: str
+) -> None:
+    """Before bhn-vlrmb setup planned no provider environment and said there was nothing to set up, while the
+    doctor's fix sent the user to it. The plan now holds one automatic step for the runnable ``uv`` provider whose
+    environment isn't built, and builds nothing; the apply builds it through the run's provider host, and the stamp
+    names the provider's manifest and lock, which the warm-up opened through the call's report (FR-058)."""
+    assert UV_PROGRAM is not None
+    envs = cache_root({}) / "envs"
+
+    def setup(args: list[str]) -> Result:
+        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    preview = setup(["setup", "--json"])
+    planned = json.loads(preview.stdout)
+    assert [(step["id"], step["kind"], step["state"]) for step in planned["payload"]["steps"]] == [
+        ("provider.environment.beta", "automatic", "planned")
+    ]
+    assert not envs.exists()  # the plan builds nothing
+
+    applied = setup(["setup", "--yes", "--json"])
+
+    envelope = json.loads(applied.stdout)
+    assert applied.exit_code == 0, applied.output
+    assert [(step["id"], step["state"]) for step in envelope["payload"]["steps"]] == [
+        ("provider.environment.beta", "done")
+    ]
+    assert len(list(envs.glob("*/benchhand-environment.json"))) == 1
+    inputs = {
+        (item.get("root"), item["path"]): item.get("sha256") for item in envelope["provenance"]["inputs"]
+    }
+    assert (
+        inputs[("user-config", f"beta/{PROVIDER_LOCK}")] == hashlib.sha256(uv_provider.encode()).hexdigest()
+    )
+    assert ("user-config", "beta/benchhand-provider.toml") in inputs

@@ -33,6 +33,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.env.setup_schema import SetupInput, StepState
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 
+from benchhand_core.env.providers import ProviderEnvironmentSource, warm_provider
 from benchhand_core.env.setup import (
     CONSENT_MISSING,
     PLAN_CHANGED,
@@ -41,12 +42,14 @@ from benchhand_core.env.setup import (
     Reported,
     SetupOutcome,
     SetupPlanner,
+    StepSource,
     installed_sources,
 )
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, ToolReport
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import Severity
 
 __all__ = ["env_setup_body"]
@@ -71,7 +74,7 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         if root is None:
             return _no_project()
         planner = SetupPlanner(
-            installed_sources(),
+            (*installed_sources(), *_provider_sources(inputs, call.report)),
             inputs.home,
             call.report.open_input,
             _reporter(call.report),
@@ -80,6 +83,24 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         return _envelope(planner.call(root, arguments))
 
     return body
+
+
+def _provider_sources(inputs: RunInputs, report: ToolReport) -> tuple[StepSource, ...]:
+    """The provider-environment source over the run's provider host, last in plan order, so a ``freecad`` step can
+    follow the download (bhn-vlrmb). Each step's warm-up opens the provider's inputs, its settings, manifest and
+    lock, through the call's ``report`` (FR-058), and warms that one provider. A run with no host, or a host with no
+    environment builder (no ``uv``, which ``UvSource`` plans), has none."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost) or (cache := host.environment_cache) is None:
+        return ()
+
+    def warm(name: str, wait_s: float) -> bool:
+        opened = host.open_inputs(report, [name])
+        return warm_provider(host.discover, lambda only: host.warm(opened, only), host.check_inputs)(
+            name, wait_s
+        )
+
+    return (ProviderEnvironmentSource(host, warm, cache),)
 
 
 _GONE = "a managed file setup compared was removed after it was read"

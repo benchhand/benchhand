@@ -28,7 +28,8 @@ appears where discovery found none changes nothing until the restart. Nothing is
   stopped build, ``unknown`` while a build runs or when no warm-up of this session has looked, since an
   environment state of ``missing`` implies nothing about the cache (spec 010, ``WarmState``).
 - :class:`ProviderEnvironmentSource` plans one automatic step for each runnable provider whose environment isn't
-  there, ``needs_freecad`` for a ``freecad`` provider's (FR-035), and runs the host's warm-up for it.
+  there and the warm-up builds (FR-035), and runs the host's warm-up for it; ``env.setup`` plans it after its other
+  sources (bhn-vlrmb).
 
 A reason, a fact and a fix hold fixed text, finding codes and manifest names: never a host path, and never the
 text a failed build or a provider gave. A manifest's location, which a settings file may give as an absolute path,
@@ -59,7 +60,7 @@ from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, Source, select_fix
 from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
 from benchhand_core.providers.environments.store import environments_folder
-from benchhand_core.providers.environments.warmer import EnvironmentWarmer
+from benchhand_core.providers.environments.warmer import WarmStart
 from benchhand_core.providers.inspection import Inspection, ProviderInspection
 
 __all__ = [
@@ -542,12 +543,15 @@ def _needs_of(entry: ProviderInspection) -> str:
 
 def _build_fix(name: str, *, gap: bool = False) -> str:
     """The doctor's fix of an environment that isn't built: ``benchhand doctor --warm`` builds it and reports it
-    again. ``benchhand setup`` plans no provider environment, so naming it would send the user to a command that
-    says there is nothing to set up (bhn-ph5oq, F1). A ``gap`` provider, a FreeCAD one the warm-up builds nothing
-    for, is built when it starts, so ``--warm`` can't build it: the fix is a call that starts it."""
+    again, and ``benchhand setup`` plans a step that builds it once the user agrees (``ProviderEnvironmentSource``,
+    bhn-vlrmb). A ``gap`` provider, a FreeCAD one the warm-up builds nothing for, is built when it starts, so neither
+    can build it: the fix is a call that starts it."""
     if gap:
         return _GAP_FIX.format(name=name)
-    return f"Run benchhand doctor --warm, which builds the environment of {name} and reports its state."
+    return (
+        f"Run benchhand doctor --warm, which builds the environment of {name} and reports its state, or benchhand "
+        "setup, which plans that build for your review."
+    )
 
 
 def _failed_doctor_fix(name: str, failure: ProviderFailure, *, gap: bool = False) -> str:
@@ -575,10 +579,11 @@ def _failed_fix(name: str) -> str:
 
 def warm_provider(
     discover: Callable[[], Discovery],
-    warmer: EnvironmentWarmer,
+    start: Callable[[Discovery], WarmStart],
     check: Callable[[], ProviderFailure | None],
 ) -> WarmOf:
-    """The warm-up of the one runnable provider ``name``, through ``warmer``: a discovery narrowed to it, so no
+    """The warm-up of the one runnable provider ``name``, through ``start`` (``ProviderHost.warm`` over the inputs
+    the call opened, or a warmer's own ``start``): a discovery narrowed to it, so no
     other provider's environment is built. A warm-up that already runs is reused, as the warmer says; once it has
     ended without covering ``name``, the provider's own warm-up starts, all within the seconds given, and only if
     ``check``, the host's input check, still passes: an edit made while the other warm-up ran starts no build. True
@@ -589,7 +594,7 @@ def warm_provider(
         while True:
             discovery = discover()
             only = tuple(each for each in discovery.providers if each.name == name)
-            started = warmer.start(replace(discovery, providers=only))
+            started = start(replace(discovery, providers=only))
             if not started.ended.wait(max(0.0, due - time.monotonic())):
                 return False
             if not started.reused or name in started.providers:
@@ -602,7 +607,9 @@ def warm_provider(
 
 class ProviderEnvironmentSource:
     """The provider-environment setup step (FR-035; spec 010, FR-036): one automatic step for each runnable
-    provider that builds an environment and has none finished, ``needs_freecad`` for a ``freecad`` provider's.
+    provider whose environment the warm-up builds and has none finished. A provider with a ``warm_gap``, a
+    ``freecad`` one whose environment is built when it starts, plans none: a warm-up can't build it, so its step could
+    only fail.
     ``warm`` runs the host's warm-up for the one provider the step is for (``warm_provider``), which builds its
     environment within the build's own limits, and waits for its end; the step then reads the provider's state and
     reports it: done, or failed with a fix that names the provider. A step that is skipped never starts a warm-up,
@@ -637,7 +644,11 @@ class ProviderEnvironmentSource:
         steps = []
         for entry in inspection.providers:
             state = entry.environment
-            if entry.authorization != "runnable" or not entry.builds_environment:
+            if (
+                entry.authorization != "runnable"
+                or not entry.builds_environment
+                or entry.warm_gap is not None
+            ):
                 continue
             if state.availability in _FINISHED or state.warm_up == "running":
                 continue
