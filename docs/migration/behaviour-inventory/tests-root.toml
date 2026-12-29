@@ -667,6 +667,11 @@ disposition = "keep"
 reason = "release tooling; the release provenance rule of a stable tag, not the tool provenance stamp"
 
 [[module]]
+path = "tests/test_release_published.py"
+disposition = "keep"
+reason = "release tooling; a project of its own builds the bytes PyPI holds for its version, or has a new version"
+
+[[module]]
 path = "tests/test_release_pypi.py"
 disposition = "keep"
 reason = "release tooling; the PyPI inventory and what PyPI holds before and after an upload"

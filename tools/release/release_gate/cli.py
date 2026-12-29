@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
-from . import dist, gate, provenance, pypi
+from . import dist, gate, provenance, published, pypi
 from .tags import parse_tag
 
 
@@ -204,6 +204,21 @@ def _pypi_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_published(args: argparse.Namespace) -> int:
+    """Exit 1 when a project of its own would build other bytes than PyPI holds for its version, or when a build or
+    PyPI can't be asked: a check that couldn't run never passes."""
+    try:
+        checked, problems = published.check(args.root, pypi.json_api(), published.build_project)
+    except (RuntimeError, ValueError) as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    return _report(
+        problems,
+        f"published: the {checked} project(s) of their own build here no other bytes than PyPI holds for their version; "
+        "an early warning, not proof: the release build's pypi-plan stays the check of record",
+    )
+
+
 def _pypi_confirm(args: argparse.Namespace) -> int:
     try:
         problems = pypi.confirm(args.dist, pypi.json_api(args.index))
@@ -258,6 +273,13 @@ def _pypi_commands(commands: argparse._SubParsersAction) -> None:
     planned.add_argument("out", type=Path, help="a new directory for the files to upload")
     planned.add_argument("--index", default=pypi.JSON_API, help="PyPI's JSON API")
     planned.set_defaults(handler=_pypi_plan)
+
+    changed = commands.add_parser(
+        "check-published",
+        help="each project of its own builds the bytes PyPI holds for its version, or has a new version",
+    )
+    changed.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    changed.set_defaults(handler=_check_published)
 
     confirmed = commands.add_parser("pypi-confirm", help="PyPI holds exactly the built files")
     confirmed.add_argument("dist", type=Path)

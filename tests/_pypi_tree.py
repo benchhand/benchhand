@@ -13,6 +13,7 @@ from __future__ import annotations
 import gzip
 import io
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -48,40 +49,45 @@ def write_tree(root: Path, without: str | None = None) -> Path:
             continue
         (root / folder).mkdir(parents=True, exist_ok=True)
         version = OWN_VERSIONS.get(name, "0.0.0")
-        text = f'[project]\nname = "{name}"\nversion = "{version}"\ndependencies = []\n'
+        text = (
+            f'[project]\nname = "{name}"\nversion = "{version}"\ndependencies = []\n\n'
+            '[build-system]\nrequires = ["hatchling==1.33.0"]\nbuild-backend = "hatchling.build"\n'
+        )
         (root / folder / "pyproject.toml").write_text(text, encoding="utf-8")
     return root
 
 
-# Fixed times, so the same project and version always give the same bytes, as a reproducible build does.
-def wheel_bytes(name: str, version: str) -> bytes:
+# Fixed times, so the same project and version always give the same bytes, as a reproducible build does. With an
+# `epoch` (a SOURCE_DATE_EPOCH) the files carry that time, as hatchling's do, so another epoch gives other bytes.
+def wheel_bytes(name: str, version: str, epoch: int | None = None) -> bytes:
     buffer = io.BytesIO()
+    stamp = (1980, 1, 1, 0, 0, 0) if epoch is None else time.gmtime(epoch)[:6]
     with zipfile.ZipFile(buffer, "w") as wheel:
-        member = zipfile.ZipInfo(
-            f"{name.replace('-', '_')}-{version}.dist-info/METADATA", (1980, 1, 1, 0, 0, 0)
-        )
+        member = zipfile.ZipInfo(f"{name.replace('-', '_')}-{version}.dist-info/METADATA", stamp)
         wheel.writestr(member, f"Name: {name}\nVersion: {version}\n")
     return buffer.getvalue()
 
 
-def sdist_bytes(name: str, version: str) -> bytes:
+def sdist_bytes(name: str, version: str, epoch: int | None = None) -> bytes:
     buffer, info = io.BytesIO(), f"Name: {name}\nVersion: {version}\n".encode()
     with (
-        gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as packed,
+        gzip.GzipFile(fileobj=buffer, mode="wb", mtime=epoch or 0) as packed,
         tarfile.open(fileobj=packed, mode="w") as sdist,
     ):
         member = tarfile.TarInfo(f"{name.replace('-', '_')}-{version}/PKG-INFO")
-        member.size = len(info)
+        member.size, member.mtime = len(info), epoch or 0
         sdist.addfile(member, io.BytesIO(info))
     return buffer.getvalue()
 
 
-def project_files(name: str, version: str, folder: str = "dist") -> dict[str, bytes]:
+def project_files(
+    name: str, version: str, folder: str = "dist", epoch: int | None = None
+) -> dict[str, bytes]:
     """The wheel and the sdist of `name` at `version`, by their path under `folder`."""
     stem = name.replace("-", "_")
     return {
-        f"{folder}/{stem}-{version}-py3-none-any.whl": wheel_bytes(name, version),
-        f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version),
+        f"{folder}/{stem}-{version}-py3-none-any.whl": wheel_bytes(name, version, epoch),
+        f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version, epoch),
     }
 
 
