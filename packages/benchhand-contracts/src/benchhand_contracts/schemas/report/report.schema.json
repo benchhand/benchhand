@@ -4,7 +4,7 @@
   "title": "BuildReport",
   "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
-  "x-version": "0.8.0",
+  "x-version": "0.9.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,7 +18,8 @@
     "sweeps",
     "mounts",
     "infill",
-    "steps"
+    "steps",
+    "sheet"
   ],
   "properties": {
     "format": {
@@ -87,6 +88,13 @@
     "document": {
       "description": "The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts",
       "$ref": "../process/check-result.schema.json"
+    },
+    "sheet": {
+      "description": "The sheet section (design-v8.7 §§6 Sheet metal, 10; M4.16): one entry per made part of the sheet process, in part-number order. It is empty when no made part is sheet",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportSheetPart"
+      }
     }
   },
   "examples": [
@@ -156,6 +164,7 @@
         }
       ],
       "infill": [],
+      "sheet": [],
       "steps": [
         {
           "id": "heat_set_base_bushing",
@@ -192,6 +201,233 @@
     }
   ],
   "$defs": {
+    "ReportSheetPart": {
+      "description": "One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "checks"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "checks": {
+          "description": "Each matched sheet.* result of the part, in the plugin's check order: sheet.unfold, sheet.k_factor, sheet.min_flange, sheet.hole_to_bend, sheet.bend_relief, sheet.bend_sequence, sheet.other_rules",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportSheetCheck"
+          }
+        },
+        "flat": {
+          "description": "The flat pattern of a sheet.unfold pass, as cut/<PN>.dxf and cut/<PN>.bends.json hold it; absent when the unfold isn't a pass",
+          "$ref": "#/$defs/ReportSheetFlat"
+        },
+        "k": {
+          "description": "The K the bends were developed with; absent when sheet.k_factor judged none, as for a part with no bends or an unfold that isn't a pass",
+          "$ref": "#/$defs/ReportSheetK"
+        },
+        "order": {
+          "description": "The bend order flatmat proposes, which is never a pass of sheet.bend_sequence; absent when it proposes none",
+          "$ref": "#/$defs/ReportSheetOrder"
+        }
+      },
+      "examples": [
+        {
+          "part": "BRK-0001",
+          "checks": [
+            {
+              "result": {
+                "milestone": "build",
+                "check": "sheet.bend_sequence",
+                "subject": "BRK-0001",
+                "status": "unknown",
+                "reason": "bend.sequence_unproven",
+                "message": "flatmat proposes the bend order 1, 2 (2 nodes); a proposal proves nothing"
+              },
+              "release": "waiver required"
+            }
+          ],
+          "k": {
+            "k": "K 0.42",
+            "row": "the row for dc01, 2 mm, straight-88 and v12: coupon three 90° coupons, 2026-12-20",
+            "convention": "din",
+            "source": "coupon: three 90° coupons, 2026-12-20"
+          },
+          "order": {
+            "order": [
+              1,
+              2
+            ],
+            "steps": [
+              {
+                "bend": 1,
+                "flip": false,
+                "turned": false
+              },
+              {
+                "bend": 2,
+                "flip": false,
+                "turned": false
+              }
+            ],
+            "unchecked": [],
+            "nodes": 2,
+            "leaves_out": [
+              "springback"
+            ]
+          }
+        }
+      ]
+    },
+    "ReportSheetCheck": {
+      "description": "One matched sheet result and what a release needs of it (design-v8.7 §§5 Release, 10; O11, C-53). The report says only that a waiver is required: the waiver and its reason are in the release's manifest.json alone, so the report is the same whatever the approval",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "release"
+      ],
+      "properties": {
+        "result": {
+          "$ref": "../process/check-result.schema.json"
+        },
+        "release": {
+          "$ref": "#/$defs/ReportReleaseNeed"
+        }
+      }
+    },
+    "ReportReleaseNeed": {
+      "description": "no waiver needed: pass or not_applicable. waiver required: warn or unknown, which a release waives by its check and subject. no waiver clears it: fail",
+      "enum": [
+        "no waiver needed",
+        "waiver required",
+        "no waiver clears it"
+      ]
+    },
+    "ReportSheetFlat": {
+      "description": "A verified flat pattern: what flatmat measured and the bend table it was unfolded with, as cut/<PN>.bends.json holds it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thickness_mm",
+        "flat_size_mm",
+        "flat_area_mm2",
+        "bends"
+      ],
+      "properties": {
+        "thickness_mm": {
+          "description": "The sheet thickness flatmat measured, in mm",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "flat_size_mm": {
+          "description": "The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf",
+          "$ref": "../provider/protocol.schema.json#/$defs/CadAppUnfoldFlatSize"
+        },
+        "flat_area_mm2": {
+          "description": "The flat pattern's area with its holes taken out, in mm²",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "bends": {
+          "description": "The bend table, one row per bend in flatmat's order",
+          "type": "array",
+          "items": {
+            "$ref": "../provider/protocol.schema.json#/$defs/CadAppUnfoldBend"
+          }
+        }
+      }
+    },
+    "ReportSheetK": {
+      "description": "The K a part's bends were developed with, as sheet.k_factor judged it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "k",
+        "row",
+        "convention",
+        "source"
+      ],
+      "properties": {
+        "k": {
+          "description": "The K: one figure, a range, or DIN 6935",
+          "type": "string",
+          "minLength": 1
+        },
+        "row": {
+          "description": "The press brake's bend-table row the K came from, or why no row matched",
+          "type": "string",
+          "minLength": 1
+        },
+        "convention": {
+          "description": "ansi or din for a row, din6935 for DIN 6935",
+          "enum": [
+            "ansi",
+            "din",
+            "din6935"
+          ]
+        },
+        "source": {
+          "description": "Where the K came from: the row's source kind, reference and date, or DIN 6935",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ReportSheetOrder": {
+      "description": "The bend order flatmat found: a proposal, never a pass, because its model leaves things out (design-v8.7 §6 Bend sequence)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order",
+        "steps",
+        "unchecked",
+        "nodes",
+        "leaves_out"
+      ],
+      "properties": {
+        "order": {
+          "description": "The bends by id, in the order proposed",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "../provider/protocol.schema.json#/$defs/CadAppUnfoldBendStep"
+          }
+        },
+        "unchecked": {
+          "description": "The bends flatmat set aside, such as hems and joggles, which the order doesn't cover",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        },
+        "nodes": {
+          "description": "The nodes the search took",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "leaves_out": {
+          "description": "What flatmat's model of the press brake leaves out",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "../record/common.schema.json#/$defs/nonblank_text"
+          }
+        }
+      }
+    },
     "ReportInfill": {
       "description": "The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none",
       "type": "object",

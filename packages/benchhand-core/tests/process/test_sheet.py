@@ -160,7 +160,12 @@ def test_with_no_matching_bend_row_the_unfold_uses_din_6935_and_k_factor_is_unkn
         "BRK-0001 was unfolded with DIN 6935, not a measured K: no single row of the bend table is for dc01, "
         "2 mm, straight-88 and v12"
     )
-    assert found["k_factor"].report == {"k": "DIN 6935"}
+    assert found["k_factor"].report == {
+        "k": "DIN 6935",
+        "row": "no single row of the bend table is for dc01, 2 mm, straight-88 and v12",
+        "convention": "din6935",
+        "source": "DIN 6935, generic",
+    }
 
 
 def test_with_the_coupon_row_k_factor_passes_with_the_calibrated_basis(tmp_path: Path) -> None:

@@ -4,6 +4,12 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateReportSheetPart: ValidateFunction;
+export declare const validateReportSheetCheck: ValidateFunction;
+export declare const validateReportReleaseNeed: ValidateFunction;
+export declare const validateReportSheetFlat: ValidateFunction;
+export declare const validateReportSheetK: ValidateFunction;
+export declare const validateReportSheetOrder: ValidateFunction;
 export declare const validateReportInfill: ValidateFunction;
 export declare const validateReportIdentity: ValidateFunction;
 export declare const validateReportBomRow: ValidateFunction;

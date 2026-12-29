@@ -122,7 +122,9 @@ SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
 # The sheet-flatmat provider's STEP fixtures (providers/sheet-flatmat/tests/fixtures/): sheet-bracket's BRK-0001 as
-# CadQuery builds it from its model.py, which the provider unfolds from installed wheels. A STEP takes no header.
+# CadQuery builds it from its model.py, which the provider unfolds from installed wheels, and BRK-0001.dxf, the flat
+# pattern the provider writes for it, which the release tests ship. A STEP takes no header, and the DXF stays the
+# provider's bytes.
 [[annotations]]
 path = "providers/sheet-flatmat/tests/fixtures/**"
 precedence = "closest"

@@ -1,0 +1,81 @@
+...@../../classes
+direction: right
+
+"aggregate__report_report__ReportSheetPart": {
+  class: aggregate
+  label: "ReportSheetPart"
+  "report_report__ReportSheetPart": {
+    class: owned
+    label: "ReportSheetPart  «type»"
+    shape: sql_table
+    "part": "ProjectPartNumber" { constraint: "req" }
+    "checks": "ReportSheetCheck[]" { constraint: "req" }
+    "flat": "ReportSheetFlat"
+    "k": "ReportSheetK"
+    "order": "ReportSheetOrder"
+  }
+  "report_report__ReportSheetCheck": {
+    class: owned
+    label: "ReportSheetCheck  «type»"
+    shape: sql_table
+    "result": "check-result" { constraint: "req" }
+    "release": "ReportReleaseNeed = no waiver needed|waiver required|no wai…" { constraint: "req" }
+  }
+  "report_report__ReportSheetFlat": {
+    class: owned
+    label: "ReportSheetFlat  «type»"
+    shape: sql_table
+    "thickness_mm": "number" { constraint: "req" }
+    "flat_size_mm": "CadAppUnfoldFlatSize" { constraint: "req" }
+    "flat_area_mm2": "number" { constraint: "req" }
+    "bends": "CadAppUnfoldBend[]" { constraint: "req" }
+  }
+  "report_report__ReportSheetK": {
+    class: owned
+    label: "ReportSheetK  «type»"
+    shape: sql_table
+    "k": "string" { constraint: "req" }
+    "row": "string" { constraint: "req" }
+    "convention": "enum ansi|din|din6935" { constraint: "req" }
+    "source": "string" { constraint: "req" }
+  }
+  "report_report__ReportSheetOrder": {
+    class: owned
+    label: "ReportSheetOrder  «type»"
+    shape: sql_table
+    "order": "integer[]" { constraint: "req" }
+    "steps": "CadAppUnfoldBendStep[]" { constraint: "req" }
+    "unchecked": "integer[]" { constraint: "req" }
+    "nodes": "integer" { constraint: "req" }
+    "leaves_out": "nonblank_text[1..*]" { constraint: "req" }
+  }
+}
+"stub__process_check_result": {
+  class: stub
+  label: "check-result\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
+}
+"stub__provider_protocol__CadAppUnfoldBend": {
+  class: stub
+  label: "CadAppUnfoldBend\n(provider/protocol)"
+  link: "../../provider/protocol/cadappunfoldoutput.svg"
+}
+"stub__provider_protocol__CadAppUnfoldBendStep": {
+  class: stub
+  label: "CadAppUnfoldBendStep\n(provider/protocol)"
+  link: "../../provider/protocol/cadappunfoldcheckoutput.svg"
+}
+"stub__provider_protocol__CadAppUnfoldFlatSize": {
+  class: stub
+  label: "CadAppUnfoldFlatSize\n(provider/protocol)"
+  link: "../../provider/protocol/cadappunfoldoutput.svg"
+}
+
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetCheck"."result" -> "stub__process_check_result": "result [1]" { class: association }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."checks" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetCheck": "checks [0..*]" { class: composition }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat"."flat_size_mm" -> "stub__provider_protocol__CadAppUnfoldFlatSize": "flat_size_mm [1]" { class: association }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat"."bends" -> "stub__provider_protocol__CadAppUnfoldBend": "bends [0..*]" { class: association }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."flat" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetFlat": "flat [0..1]" { class: composition }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."k" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetK": "k [0..1]" { class: composition }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetOrder"."steps" -> "stub__provider_protocol__CadAppUnfoldBendStep": "steps [0..*]" { class: association }
+"aggregate__report_report__ReportSheetPart"."report_report__ReportSheetPart"."order" -> "aggregate__report_report__ReportSheetPart"."report_report__ReportSheetOrder": "order [0..1]" { class: composition }
