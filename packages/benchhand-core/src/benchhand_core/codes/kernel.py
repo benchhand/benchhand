@@ -90,6 +90,7 @@ CODES: Mapping[str, str] = {
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     "kernel.step_unreadable": "the STEP file a model.inspect query names can't be opened or is over 1 GiB, so it isn't sent to the provider",
     "kernel.version_unknown": "a staged build has no complete build.json, or a sealed version's record snapshot doesn't read, so a kernel tool has no version to read",
+    "kernel.work_refused": "a folder on the way to .benchhand/work/kernel below the project is a link or not a folder, so a kernel inspect, export or diff tool makes no scratch folder and sends nothing to the provider",
     "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
     "parameters.missing": "a part's model reads a parameter that its part.toml's [parameters] and [inputs] don't hold, so the part failed",
     "parameters.unused": "a part's [parameters] holds a parameter that no hook of its model read",

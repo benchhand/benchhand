@@ -59,7 +59,7 @@ from benchhand_core.kernel.common import (
     selector_of,
 )
 from benchhand_core.kernel.estimate import hash_seconds, job_required, pass_seconds, step_bytes
-from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
+from benchhand_core.kernel.link import KernelLink, KernelReply, with_request_root
 from benchhand_core.kernel.replies import answer_export, finding_of
 from benchhand_core.kernel.staging import (
     ExpectedOutput,
@@ -392,12 +392,15 @@ def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBod
         root = call.context.project_root
         if root is None:
             return no_project()
-        with request_root(ProjectLayout(root)) as out_dir:
+
+        def run(out_dir: Path) -> Envelope:
             planned = _planned(call, arguments, out_dir, versions)
             if isinstance(planned, Envelope):
                 return planned
             version, request = planned
             wire = request.model.model_dump(mode="json", by_alias=True, exclude_none=True)
             return _finish(call, version, request, out_dir, link.send(call, "export", out_dir, wire))
+
+        return with_request_root(ProjectLayout(root), TOOL, run)
 
     return body
