@@ -52,6 +52,9 @@ export interface Site {
   requests: string[];
   /** Answer `route` (below `/api/`, with its query when it has one) with `answer` from now on. */
   override: (route: string, answer: Answer) => void;
+  /** Hold the answers of `route` (below `/api/`, no query) until the returned function is called; the requests
+   * made meanwhile, and until then, wait. */
+  hold: (route: string) => () => void;
   /** Send one event to every open stream. */
   emit: (event: Record<string, unknown>) => void;
   /** How many event streams are open now. */
@@ -101,6 +104,7 @@ export async function startSite(): Promise<Site> {
   const requests: string[] = [];
   const overrides = new Map<string, Answer>();
   const clients = new Set<ServerResponse>();
+  const held = new Map<string, Promise<void>>();
   let refusing = false;
   let sent = 0;
 
@@ -118,6 +122,7 @@ export async function startSite(): Promise<Site> {
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
     const route = decodeURIComponent(url.pathname.slice("/api/".length));
     if (route === "events") return events(res);
+    await held.get(route);
     const key = url.search ? `${route}${url.search}` : route;
     const answer = overrides.get(key) ?? overrides.get(route) ?? (await answerOf(route, url.searchParams));
     res.writeHead(answer.status ?? 200, answer.headers ?? { "content-type": "application/json" });
@@ -149,6 +154,16 @@ export async function startSite(): Promise<Site> {
     url: `http://127.0.0.1:${port}/`,
     requests,
     override: (route, answer) => void overrides.set(route, answer),
+    hold: (route) => {
+      let release = (): void => undefined;
+      held.set(
+        route,
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      );
+      return release;
+    },
     emit: (event) => {
       sent += 1;
       for (const c of clients) c.write(`id: ${sent}\nevent: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`);

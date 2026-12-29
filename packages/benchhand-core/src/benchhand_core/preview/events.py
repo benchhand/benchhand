@@ -39,7 +39,9 @@ release's) is read before any tag's manifest is; a repository past any of these 
 unreadable, so the last state stays and no tag or ref event is told, never a part of them. That is no silence: the
 feed is *degraded*, and says so once with ``feed.degraded``, and to each stream that opens, or gets a ``resync``, while
 it is. The first poll that reads them again ends it with ``resync``, also when the project was past a limit as serve
-started, so the events missed meanwhile are read from the routes. Of the journal,
+started, so the events missed meanwhile are read from the routes. A job the last poll saw live that this poll finds in
+neither window nor by its key (the journal holds more live jobs than :data:`MOST_KNOWN_LIVE` and its row is out of the
+windows) has an end that can't be told, and degrades the feed the same way. Of the journal,
 the rows of a live job (queued or running) and the rows of the others are each looked at newest first, at most
 :data:`MOST_JOB_ROWS` of each, so a live build is never hidden by newer rows that are final, and those of at most
 :data:`ENTRY_MAX_CHARS` characters are read; a job the last poll saw live is also read by its key, at most
@@ -344,6 +346,7 @@ class EventSource:
                 refs = dict(_refs(store.repo, self._kept.opened.project_id, tags, names))
                 over = False
             except _OverLimit:
+                tags = refs = None  # all or nothing: no tag or ref event is told while a limit is passed
                 over = True
             except (OSError, pygit2.GitError, ValueError):
                 pass
@@ -351,6 +354,9 @@ class EventSource:
         stage = opened.stage if isinstance(opened, Opened) else None
         live = _known_live(held)
         jobs = _jobs(self._kept.opened.folder, live)
+        if _lost_live(held, jobs):
+            tags = refs = None
+            over = True
         return _State(tags, refs, stage, isinstance(opened, Opened), jobs, over)
 
     def _first(self, event: Mapping[str, Any]) -> bool:
@@ -573,6 +579,16 @@ def _known_live(held: _State | None) -> dict[str, str]:
         return {}
     live = sorted((job for job, (status, _) in held.jobs.items() if status in _LIVE), reverse=True)
     return {job: held.jobs[job][1] for job in live[:MOST_KNOWN_LIVE]}
+
+
+def _lost_live(held: _State | None, jobs: Mapping[str, tuple[str, str]] | None) -> bool:
+    """Whether a job the last poll saw live is missing from ``jobs``: the windows and the keys read didn't reach it
+    (more live jobs than :data:`MOST_KNOWN_LIVE`, and its row among the newest of the others, or gone), so how it
+    ended can't be told. The feed is degraded then, which clears a client's running builds, and ends with a ``resync``
+    once every job it knows is read again."""
+    if held is None or held.jobs is None or jobs is None:
+        return False
+    return any(status in _LIVE and job not in jobs for job, (status, _) in held.jobs.items())
 
 
 def _jobs(folder: Path, known: Mapping[str, str] | None = None) -> dict[str, tuple[str, str]] | None:

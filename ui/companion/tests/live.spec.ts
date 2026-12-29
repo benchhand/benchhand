@@ -69,6 +69,41 @@ test("a finished build is no longer shown as building, even when its attachment 
   await expect(page.locator(".live-build")).toHaveCount(0);
 });
 
+test("a build is over when its own job is: another build of the same version stays shown", async ({ page }) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  site.emit({ type: "build.started", version: "0.7.0", job: "job-a" });
+  site.emit({ type: "build.started", version: "0.7.0", job: "job-b" });
+  await expect(page.locator(".live-build")).toHaveText("Building 0.7.0");
+  site.emit({ type: "build.finished", version: "0.7.0", job: "job-a" });
+  // Events are in order on one stream: the next one lands after the first was drawn.
+  site.emit({ type: "build.started", version: "0.8.0", job: "job-c" });
+  await expect(page.locator(".live-build")).toHaveText("Building 0.8.0");
+  site.emit({ type: "build.failed", version: "0.8.0", job: "job-c", reason: "the kernel stopped" });
+  await expect(page.locator(".live-build")).toHaveText("Building 0.7.0");
+  site.emit({ type: "build.finished", version: "0.7.0", job: "job-b" });
+  await expect(page.locator(".live-build")).toHaveCount(0);
+});
+
+test("an older resync's read that ends after a newer degraded notice doesn't bring Live back", async ({ page }) => {
+  await page.goto(site.url);
+  await expect(page.locator(".live")).toContainText("Live");
+  await expect.poll(() => site.streams()).toBe(1);
+  const reads = () => site.requests.filter((r) => r === "/api/versions").length;
+  const before = reads();
+  const release = site.hold("versions");
+  site.emit({ type: "resync" });
+  await expect.poll(reads).toBeGreaterThan(before);
+  site.emit({ type: "feed.degraded" });
+  await expect(page.locator(".live")).toContainText("Live updates unavailable");
+  release();
+  // Both reads settle: the newer notice's read is the second one, and it announces once it is applied.
+  await expect(page.locator("#announce")).toHaveText(/^Live updates are unavailable/);
+  expect(reads()).toBeGreaterThanOrEqual(before + 2);
+  await expect(page.locator(".live")).toContainText("Live updates unavailable");
+  await expect(page.locator(".live-dot")).toHaveClass(/live-degraded/);
+});
+
 test("a feed the server can't read drops Building, says live updates are unavailable and ends with a resync", async ({
   page,
 }) => {

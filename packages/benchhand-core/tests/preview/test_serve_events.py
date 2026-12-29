@@ -835,3 +835,51 @@ def test_a_known_live_builds_failure_is_told_whatever_newer_oversized_rows_the_j
         "version": "0.1.0",
         "reason": "serve.build_job_failed",
     }
+
+
+def test_a_live_job_the_read_can_no_longer_reach_degrades_the_feed_rather_than_leaving_building_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1563 r1 P0: with more live jobs than are read by key, an older job that started, became the one a client
+    shows, and ended behind newer oversized final rows was never told, so Building stayed up. The feed says it can
+    no longer tell (``feed.degraded``, which clears Building), and ends it with a ``resync`` once the job is no
+    longer one it waits for (bead bhn-86eah)."""
+    project = world(tmp_path, lamp=True)
+    monkeypatch.setattr(events, "MOST_KNOWN_LIVE", 1, raising=False)
+    monkeypatch.setattr(events, "MOST_JOB_ROWS", 2, raising=False)
+    monkeypatch.setattr(events, "ENTRY_MAX_CHARS", 300, raising=False)
+    older, newer, big_a, big_b = (JOB.format(number) for number in (1, 2, 3, 4))
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        for job in (older, newer):
+            writer.execute(
+                "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (job, _entry(job, "queued"))
+            )
+        with _serving(project) as host:
+            listener = _listen(host.port)
+            writer.execute(
+                "UPDATE jobs SET status = 'running', entry = ? WHERE job_id = ?",
+                (_entry(older, "running"), older),
+            )
+            host.events.poll()
+            listener.until("build.started")
+            for job in (big_a, big_b):
+                writer.execute(
+                    "INSERT INTO jobs VALUES (?, NULL, 'succeeded', NULL, ?)",
+                    (job, _entry(job, "succeeded") + " " * 400),
+                )
+            writer.execute(
+                "UPDATE jobs SET status = 'failed', entry = ? WHERE job_id = ?",
+                (_entry(older, "failed"), older),
+            )
+            host.events.poll()
+            _, degraded = listener.until("feed.degraded")
+            host.events.poll()
+            _, resync = listener.until("resync")
+            listener.close()
+    finally:
+        writer.close()
+
+    assert degraded == {"type": "feed.degraded"}
+    assert resync == {"type": "resync"}
+    assert "build.failed" not in [data["type"] for _, data in listener.messages]
