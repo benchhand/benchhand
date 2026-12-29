@@ -15,6 +15,11 @@ bead = "M5.7f"
 reason = "tool-argument fuzz stays for the mounted tools; its seeds for recheck_verify and the old tools retire, and its harness imports the old storage modules"
 
 [[module]]
+path = "tests/fuzz/test_coverage_guard.py"
+disposition = "keep"
+reason = "new v8 test module: every F6, F7 and F8 cell the coverage map credits earns no credit from a clean copy (bhn-dvcjf.7, #1558)"
+
+[[module]]
 path = "tests/fuzz/test_f02_project_files.py"
 disposition = "keep"
 reason = "new v8 test module: F2 and F3's decision cell over the project TOML file kinds: one place of a valid file changes, and the file loads to a model or gives a named finding (bhn-yxm1r.4, INV-9)"
