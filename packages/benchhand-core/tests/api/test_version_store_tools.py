@@ -1225,6 +1225,31 @@ def test_a_saved_glob_file_that_became_a_folder_or_a_fifo_is_refused_never_saved
     assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches a folder whatever its mode")
+def test_a_saved_glob_file_replaced_by_a_folder_below_an_ignored_unsearchable_folder_is_unreadable_never_absent(
+    world: World,
+) -> None:
+    folder = world.root / "assets" / "private"
+    folder.mkdir(parents=True)
+    (folder / "notes.txt").write_text("the bracket's notes\n", encoding="utf-8")
+    _ok(world.save("the first bracket"))
+    (folder / "notes.txt").unlink()
+    (folder / "notes.txt").mkdir()
+    with (world.root / ".gitignore").open("a", encoding="utf-8") as rules:
+        rules.write("/assets/private/\n")
+    refs = _all_refs(world)
+    folder.chmod(0)
+    try:
+        result = world.save("the bracket without its notes")
+    finally:
+        folder.chmod(0o755)
+
+    assert result["status"] == "error", result
+    assert [each["code"] for each in result["findings"]] == ["record.unreadable"]
+    assert _all_refs(world) == refs
+    assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
+
+
 def test_a_new_folder_that_only_matches_a_glob_is_saved(world: World) -> None:
     _ok(world.save("the first bracket"))
     (world.root / "assets" / "photos").mkdir(parents=True)
