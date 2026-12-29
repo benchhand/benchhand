@@ -127,3 +127,9 @@ path = "packages/benchhand-core/tests/test_supervisor_modes.py"
 disposition = "keep"
 bead = "M3.7"
 reason = "child cleanup and supervisor modes are kept (§13); job_support.py moves its journal path in M3.7"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_log_folder.py"
+disposition = "port"
+bead = "M3.22"
+reason = "new v8 test module: a link or a file at .benchhand/logs/jobs or .benchhand/logs is jobs.log_folder_refused before any row, a plain folder still starts a job; ports no case of the prototype, which followed links there (ADR-0026 gap closed by bhn-iwpkv)"

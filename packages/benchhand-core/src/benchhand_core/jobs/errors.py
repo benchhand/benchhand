@@ -35,6 +35,13 @@ class UnknownJob(JobError):
     """No job of that id in this session or the journal."""
 
 
+class LogFolderRefused(JobError):
+    """A refusal: a folder on the way to ``.benchhand/logs/jobs`` is a link or not a folder when a job starts, so no
+    job file is written there and no job starts (bhn-iwpkv)."""
+
+    code = "jobs.log_folder_refused"
+
+
 class JobNotSucceeded(JobError):
     """A result was requested of a job that has not succeeded."""
 
