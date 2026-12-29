@@ -85,7 +85,7 @@ from benchhand_core.kernel.estimate import (
     pass_seconds,
     step_bytes,
 )
-from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
+from benchhand_core.kernel.link import KernelLink, KernelReply, with_request_root
 from benchhand_core.kernel.replies import Answer, answer_inspect, finding_of
 from benchhand_core.kernel.staging import (
     ExpectedOutput,
@@ -496,12 +496,15 @@ def inspect_body(tool: str, link: KernelLink, versions: VersionReader = resolved
         root = call.context.project_root
         if root is None:
             return no_project()
-        with request_root(ProjectLayout(root)) as out_dir:
+
+        def run(out_dir: Path) -> Envelope:
             planned = _planned(call, tool, out_dir, versions)
             if isinstance(planned, Envelope):
                 return planned
             wire = planned[1].request.model_dump(mode="json", by_alias=True, exclude_none=True)
             reply = link.send(call, _INSPECT, out_dir, wire)
             return _finish(call, tool, planned, (out_dir, reply))
+
+        return with_request_root(ProjectLayout(root), tool, run)
 
     return body
