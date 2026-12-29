@@ -485,7 +485,8 @@ def volatile_fields(
     """The result locations O6 drops, per tool, as JSON pointers with ``*`` for an array item or a map value:
     wherever a tool's published output schema places a property whose format is ``date-time`` or one of
     ``pointers``, each pointer checked against its published schema. A location volatile in one tool stays
-    compared in another."""
+    compared in another. A tool that starts a job also gets ``_JOB_IN_NEXT_ACTIONS``, which ``without_volatile``
+    reads as "the poll of this reply's own job", never as a location."""
     root = contracts or files("benchhand_contracts")
     volatile: set[tuple[str, str]] = set()
     for schema, pointer in pointers:
@@ -494,10 +495,26 @@ def volatile_fields(
         except (FileNotFoundError, KeyError) as error:
             raise VolatileFieldsError(f"{schema}#{pointer} isn't in the published schema") from error
         volatile.add(_bundled_property(schema, pointer))
-    return {
+    found = {
         tool: frozenset(_VolatileWalk(document, volatile).node(document, None))
         for tool, document in _output_schemas(root / "tools")
     }
+    return {
+        tool: locations | {_JOB_IN_NEXT_ACTIONS} if _JOB_HANDLE in locations else locations
+        for tool, locations in found.items()
+    }
+
+
+_JOB_HANDLE = "/job/jobId"
+_JOB_IN_NEXT_ACTIONS = "/next_actions/*/arguments/job_id"
+"""Marks a tool that starts a job. It is no location: ``without_volatile`` swaps the job id of a ``jobs.status``
+next action for a placeholder only when that id is the reply's own pending job handle, so a poll of any other
+job stays compared. No output schema types an action's arguments, and a ``flow.guide`` reply that holds no
+handle names existing jobs, which stay compared too."""
+_JOBS_STATUS = "jobs.status"
+_OWN_JOB = object()
+"""A private placeholder for a reply's own job id: no decoded JSON value equals it, so a poll that names the
+placeholder's text is still compared."""
 
 
 _OUTPUT_SCHEMA_SUFFIX = ".output.schema.json"
@@ -518,14 +535,41 @@ _Trie = dict[str | None, "_Trie"]
 
 
 def without_volatile(value: Any, locations: Collection[str]) -> Any:
-    """``value`` without what lies at ``locations``, JSON pointers whose ``*`` segment matches any index or key."""
+    """``value`` without what lies at ``locations``, JSON pointers whose ``*`` segment matches any index or key.
+    With ``_JOB_IN_NEXT_ACTIONS`` among them, the reply's own job id in its ``jobs.status`` next actions is
+    replaced by a placeholder."""
     trie: _Trie = {}
     for location in locations:
+        if location == _JOB_IN_NEXT_ACTIONS:
+            continue
         node = trie
         for segment in location.split("/")[1:]:
             node = node.setdefault(segment.replace("~1", "/").replace("~0", "~"), {})
         node[None] = {}
-    return _strip(value, [trie])
+    stripped = _strip(value, [trie])
+    handle = _pending_handle(value) if _JOB_IN_NEXT_ACTIONS in locations else None
+    if handle is None or not isinstance(stripped, dict) or not isinstance(stripped.get("next_actions"), list):
+        return stripped
+    return stripped | {"next_actions": [_own_poll(action, handle) for action in stripped["next_actions"]]}
+
+
+def _pending_handle(reply: Any) -> str | None:
+    """The job id of a pending reply's job handle, or None for a reply that holds none."""
+    job = reply.get("job") if isinstance(reply, dict) and reply.get("status") == "pending" else None
+    handle = job.get("jobId") if isinstance(job, dict) else None
+    return handle if isinstance(handle, str) else None
+
+
+def _own_poll(action: Any, handle: str) -> Any:
+    """``action`` with the placeholder for ``handle`` when it is the ``jobs.status`` call that polls it."""
+    arguments = action.get("arguments") if isinstance(action, dict) else None
+    if (
+        not isinstance(arguments, dict)
+        or action.get("tool") != _JOBS_STATUS
+        or arguments.get("job_id") != handle
+    ):
+        return action
+    return action | {"arguments": arguments | {"job_id": _OWN_JOB}}
 
 
 def _strip(value: Any, nodes: list[_Trie]) -> Any:

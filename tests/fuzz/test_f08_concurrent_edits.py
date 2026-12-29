@@ -93,6 +93,16 @@ UNSEEDED = {
         "call ends in machine.library_unavailable before any write; the editor-save orderings run on the library in "
         "packages/benchhand-core/tests/machines"
     ),
+    "model.build": (
+        "the seeded project is the prototype's layout, which no open records (C-33), so the call ends in "
+        "project.old_layout before it starts a job or writes; a build's own cases run on a v8 project in "
+        "packages/benchhand-core/tests/api/test_build_tools.py and packages/benchhand/tests/api/test_server_build.py"
+    ),
+    "model.export": (
+        "the seeded project is the prototype's layout and holds no sealed version, so the call ends in "
+        "version.not_sealed before it writes exports/; an export's own cases are in "
+        "packages/benchhand-core/tests/api/test_model_tools.py"
+    ),
     "record.edit": (
         "the seeded project is the prototype's layout, which no open records (C-33), so the call ends in "
         "project.old_layout before any write; the editor-save orderings run on a v8 project in "

@@ -164,6 +164,20 @@ def _job(session: Session) -> dict[str, Any]:
 
 UNKNOWN = Call(_fixed({"job_id": UNKNOWN_JOB}), "error", ("jobs.unknown_job",))
 
+PLANE = {"origin": [0, 0, 6], "normal": [0, 0, 1]}
+POINT_A = {"point": [0, 0, 0]}
+POINT_B = {"point": [0, 0, 25]}
+
+
+def _model(arguments: Callable[[str], dict[str, Any]]) -> Case:
+    """A kernel tool over a version: on the saved lamp, which no session here builds, it finds no geometry
+    (``kernel.geometry_missing``), and on a version nothing saved it gives ``build.version_unknown``. The arguments are
+    built from the version."""
+    return Case(
+        Call(_saved(arguments), "error", ("kernel.geometry_missing",), saved=True),
+        Call(_fixed(arguments("9.9.9")), "error", ("build.version_unknown",)),
+    )
+
 
 def _approve(session: Session, *, sha256: str | None = None) -> dict[str, Any]:
     written = session.decision()
@@ -252,6 +266,17 @@ CASES: dict[str, Case] = {
         Call(_after(Session.machine, {"id": "h2d"}), "ok", payload={"id": "h2d", "process": "fdm"}),
         Call(_fixed({"id": "nosuch"}), "refused", ("machine.not_found",)),
     ),
+    # The server of these cases has no kernel environment, so the build job ends failed at once, like topopt's.
+    "model.build": Case(
+        Call(_saved(lambda version: {"version": version}), "pending", saved=True), _invalid()
+    ),
+    "model.diff": _model(lambda version: {"a": version, "b": version}),
+    "model.export": _model(lambda version: {"version": version, "formats": ["stl"]}),
+    "model.inspect": _model(lambda version: {"version": version}),
+    "model.interference": _model(lambda version: {"version": version}),
+    "model.mass_props": _model(lambda version: {"version": version}),
+    "model.measure": _model(lambda version: {"version": version, "from": POINT_A, "to": POINT_B}),
+    "model.section": _model(lambda version: {"version": version, "plane": PLANE}),
     "project.open": Case(
         Call(_fixed({}), "ok", payload={"source": "working_directory", "read_only": False}),
         Call(lambda s: {"folder": str(s.folder.parent)}, "refused", ("project.session_bound",)),

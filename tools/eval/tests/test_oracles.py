@@ -326,6 +326,51 @@ def test_o6_ignores_a_key_only_at_its_volatile_location() -> None:
     assert deterministic(first, changed_payload, names).outcome is Outcome.failed
 
 
+def a_poll(job_id: str) -> dict[str, Any]:
+    arguments = {"job_id": job_id}
+    return {"tool": "jobs.status", "arguments": arguments, "reason": "poll the job", "needs_user": False}
+
+
+def a_started_build(job_id: str, poll_id: str) -> dict[str, Any]:
+    job = published_example("schemas/jobs/job.schema.json") | {"jobId": job_id}
+    return {"status": "pending", "warm": True, "findings": [], "next_actions": [a_poll(poll_id)], "job": job}
+
+
+def test_o6_ignores_the_job_id_of_a_start_and_of_the_poll_that_names_it() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "job-2")
+
+    assert deterministic(first, second, names).outcome is Outcome.passed
+
+
+def test_o6_fails_a_start_whose_poll_names_another_job() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "job-3")
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+
+
+def test_o6_fails_a_start_whose_poll_names_the_placeholder_text() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "<own job>")
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+
+
+def test_o6_fails_a_reply_with_no_job_handle_that_polls_another_existing_job() -> None:
+    names = volatile_fields()["flow.guide"]
+    guide = an_envelope()
+
+    first = guide | {"next_actions": [a_poll("job-1")]}
+    second = guide | {"next_actions": [a_poll("job-2")]}
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+    assert deterministic(first, first, names).outcome is Outcome.passed
+
+
 def test_o6_drops_a_field_whose_published_format_is_date_time(tmp_path: Path) -> None:
     (tmp_path / "tools").mkdir()
     schema = {

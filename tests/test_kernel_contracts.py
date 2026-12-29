@@ -1661,7 +1661,7 @@ def test_with_kernel_tools_on_the_mcp_view_holds_all_eight_model_tools(tmp_path:
     assert _mcp_kernel_view({"kernel-tools"}, tmp_path) == [*KERNEL_TOOLS, "sdk.describe"]
 
 
-def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date() -> None:
+def test_the_kernel_tools_flag_ships_on_with_its_owner_and_removal_date() -> None:
     assert (KERNEL_TOOLS_FLAG.key, KERNEL_TOOLS_FLAG.default, KERNEL_TOOLS_FLAG.owner) == (
         "kernel-tools",
         False,
@@ -1670,7 +1670,7 @@ def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date
     assert KERNEL_TOOLS_FLAG.remove_by == date(2027, 6, 30)
     assert KERNEL_TOOLS_FLAG in FLAGS
     shipped = yaml.safe_load(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]["kernel-tools"]
-    assert shipped["variants"][shipped["defaultVariant"]] is False
+    assert shipped["variants"][shipped["defaultVariant"]] is True
 
 
 def _history() -> str:

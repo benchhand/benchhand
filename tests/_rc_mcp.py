@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 WAIT_S = 60
 INSTRUCTIONS = (
@@ -46,15 +47,17 @@ def installed_contracts(venv: Path) -> Path:
 
 def v8_view(contracts: Path) -> list[str]:
     """The `mcp` view of `benchhand mcp`, generated from the installed registry: each tool that isn't admin, sets
-    `v8_layout` and has no flag, since the shipped flags are off. The server binds only a v8 project, so it lists
-    nothing else (design-v8.7 §14, M1.7)."""
+    `v8_layout` and has no flag or one that the installed `flags.yaml` turns on. The server binds only a v8 project, so
+    it lists nothing else (design-v8.7 §14, M1.7)."""
     registry = json.loads((contracts / "registry.json").read_text(encoding="utf-8"))
+    shipped = yaml.safe_load((contracts.parents[1] / "benchhand" / "flags.yaml").read_text(encoding="utf-8"))
+    on = {key for key, flag in shipped["flags"].items() if flag["variants"][flag["defaultVariant"]] is True}
     return sorted(
         descriptor["name"]
         for entry in registry["tools"]
         if (descriptor := entry["descriptor"])["access"] != "admin"
         and descriptor.get("v8_layout") is True
-        and "flag" not in descriptor
+        and descriptor.get("flag") in (None, *on)
     )
 
 

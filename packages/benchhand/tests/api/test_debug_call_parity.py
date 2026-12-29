@@ -55,9 +55,10 @@ pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threade
 WAIT_S = 30.0
 RUNNING = ("queued", "running")
 GUIDANCE = "guidance"
-PER_CALL = frozenset({"elapsed_ms", "tag_object", "version_commit"})
-"""The payload fields that name the call and not its outcome: how long ``env.doctor`` ran, and the ids of the commit
-and tag object ``version.save`` made, which hash the time of the commit."""
+PER_CALL = frozenset({"build_commit", "elapsed_ms", "ref", "tag_object", "version_commit"})
+"""The payload fields that name the call and not its outcome: how long ``env.doctor`` ran, the ids of the commit
+and tag object ``version.save`` made, which hash the time of the commit, and the commit and ref of the failed build
+``model.build`` attaches, which hold that time and a ULID."""
 MARK = "<per call>"
 PROJECT = "<project>"
 JOB = "<job>"

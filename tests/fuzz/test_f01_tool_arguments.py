@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand.flags import FLAGS
+from benchhand.flags import FLAGS, decide, file_provider
 from benchhand_core.middleware import findings as codes
 from conftest import fallback_strategy, write_exploration_arguments
 from jsonschema import Draft202012Validator
@@ -95,8 +95,8 @@ STUB_BEADS = {
     "selection.assess": "bhn-299p8",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
-OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
-"""The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
+OFF_FLAGS = frozenset(flag.key for flag in FLAGS) - decide(file_provider()).enabled
+"""The release flags the shipped flags.yaml leaves off: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
     # The seeded project is the prototype's layout (C-33), so the topology run stops at the inspection, before it
     # starts a job. Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
@@ -119,6 +119,16 @@ BUILT_SEED_RESULTS = {
     "machine.list": ("error", ["machine.library_unavailable"]),
     "machine.new": ("error", ["machine.library_unavailable"]),
     "machine.show": ("error", ["machine.library_unavailable"]),
+    # The seeded project is the prototype's layout (C-33): model.build stops at the inspection, and each kernel tool
+    # finds no sealed version. Their own cases are tests/api/test_build_tools.py and test_model_tools.py.
+    "model.build": ("error", ["project.old_layout"]),
+    "model.diff": ("error", ["version.not_sealed"]),
+    "model.export": ("error", ["version.not_sealed"]),
+    "model.inspect": ("error", ["version.not_sealed"]),
+    "model.interference": ("error", ["version.not_sealed"]),
+    "model.mass_props": ("error", ["version.not_sealed"]),
+    "model.measure": ("error", ["version.not_sealed"]),
+    "model.section": ("error", ["kernel.version_unknown"]),
     "evidence.assess": ("error", ["evidence.version_unknown"]),
     "evidence.digest": ("error", ["evidence.version_unknown"]),
     "project.check_profile": (
@@ -406,6 +416,16 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "machine.list": ("ok", ["machine.not_found"]),
     "machine.new": ("ok", []),
     "machine.show": ("refused", ["machine.not_found"]),
+    # The first example's version isn't saved in the copy: model.build starts the job that fails it, and each kernel
+    # tool refuses the version, model.section on the evidence its job would hold (build.evidence_missing).
+    "model.build": ("pending", []),
+    "model.diff": ("error", ["build.version_unknown"]),
+    "model.export": ("error", ["build.version_unknown"]),
+    "model.inspect": ("error", ["build.version_unknown"]),
+    "model.interference": ("error", ["build.version_unknown"]),
+    "model.mass_props": ("error", ["build.version_unknown"]),
+    "model.measure": ("error", ["build.version_unknown"]),
+    "model.section": ("error", ["build.evidence_missing"]),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
 }
 """The intended status and findings of each tool's first schema example over ``benchhand mcp`` on
