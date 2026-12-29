@@ -196,9 +196,13 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+NOT_FOUND = b'{"message": "Not Found"}'
+
+
 class Index:
     """PyPI's JSON API as a local server: `held[(project, version)]` lists the files it holds, by name with their
-    bytes; any other version answers 404. `status` makes every answer that HTTP status instead."""
+    bytes; any other version answers PyPI's JSON 404, as does a project it holds no file of (any other route, a
+    web server's HTML 404). `status` makes every answer that HTTP status instead."""
 
     def __init__(self, server: http.server.ThreadingHTTPServer) -> None:
         self.server = server
@@ -224,10 +228,17 @@ class Index:
         self.asked.append(path)
         if self.status != 200 or self.body is not None:
             return self.status, self.body or b"{}"
-        _, _, project, version, _ = path.split("/")
+        parts = path.split("/")  # "", "pypi", project, [version], "json"
+        if parts[:2] != ["", "pypi"] or parts[-1] != "json" or len(parts) not in (4, 5):
+            return 404, b"<html>Not Found</html>"
+        project = parts[2]
+        if len(parts) == 4:  # the project's own route
+            held = any(name == project for name, _ in self.held)
+            return (200, json.dumps({"info": {"name": project}}).encode()) if held else (404, NOT_FOUND)
+        version = parts[3]
         files = self.held.get((project, version))
         if files is None:
-            return 404, b"{}"
+            return 404, NOT_FOUND
         urls = []
         for name, data in files.items():
             entry = {"filename": name, "digests": {"sha256": digest(data)}}
@@ -277,7 +288,14 @@ def test_the_json_api_answers_the_files_of_a_version_and_none_for_a_version_pypi
         "benchhand_sdk-0.3.0.tar.gz": digest(sdist),
     }
     assert fetch("benchhand-sdk", "0.3.1") is None
-    assert index.asked == ["/pypi/benchhand-sdk/0.3.0/json", "/pypi/benchhand-sdk/0.3.1/json"]
+    assert (
+        index.asked
+        == [
+            "/pypi/benchhand-sdk/0.3.0/json",
+            "/pypi/benchhand-sdk/0.3.1/json",
+            "/pypi/benchhand-sdk/json",  # PyPI's 404 for a version counts only once the project's own route answers
+        ]
+    )
 
 
 @pytest.mark.parametrize(

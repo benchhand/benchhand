@@ -10,18 +10,24 @@ fixtures, without a bump of its version gives a build that ``pypi.plan`` stops b
 each such project's sdist and wheel the way a tag build does (``uv build <folder>``) and compares their sha256 with
 the files PyPI publishes for that version, read through its JSON API. It runs before a cut, so the owner learns of
 the missing bump from a named project, not from a failed release. A version PyPI lacks has nothing to conflict with.
+
+The bytes of a build depend on its inputs, so the check pins them to what a tag build uses: the build backend is an
+exact version in the project's ``[build-system] requires`` (a check refuses a project that leaves it open), uv is the
+one ``mise.toml`` pins, and ``SOURCE_DATE_EPOCH`` is one constant that release.yml's build sets too.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
-from . import pypi
+from . import gate, pypi
 
 BUILD_TIMEOUT_S = 600
 """A provider builds in seconds; a hung build is stopped rather than waited for."""
@@ -29,18 +35,32 @@ BUILD_TIMEOUT_S = 600
 Build = Callable[[Path, Path], None]
 """Builds the sdist and wheel of the project in the first folder into the second."""
 
+SOURCE_DATE_EPOCH = "1580601600"
+"""The timestamp every build writes into its files (2020-02-02, hatchling's own default when none is set). A tag build
+exports the same value, so a project that hasn't changed builds the same bytes on every release, whatever its
+commit's time; a commit time would change them each time."""
+
 _NUMERIC = re.compile(r"\d+(?:\.\d+)*")
+_PINNED = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9,._-]+\])?\s*==\s*[0-9][A-Za-z0-9.!+_-]*")
 
 
 def build_project(folder: Path, out: Path) -> None:
-    """``uv build <folder> --out-dir <out>``, as the tag builds run it. Raises RuntimeError when it fails."""
-    uv = shutil.which("uv")
-    if uv is None:
-        raise RuntimeError("uv is not on PATH, so the providers can't be built")
-    command = [uv, "build", str(folder), "--out-dir", str(out)]
+    """``uv build <folder> --out-dir <out>`` with the uv that mise.toml pins, never the one on PATH, and
+    SOURCE_DATE_EPOCH set to the constant. Raises RuntimeError when it fails."""
+    mise = shutil.which("mise")
+    if mise is None:
+        raise RuntimeError("mise is not on PATH, so the uv that mise.toml pins can't be run")
+    command = [mise, "exec", "--", "uv", "build", str(folder), "--out-dir", str(out)]
+    env = {**os.environ, "SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH}
     try:
         done = subprocess.run(  # noqa: S603 - a fixed argv
-            command, capture_output=True, text=True, timeout=BUILD_TIMEOUT_S, check=False
+            command,
+            capture_output=True,
+            text=True,
+            timeout=BUILD_TIMEOUT_S,
+            check=False,
+            cwd=gate.REPO_ROOT,
+            env=env,
         )
     except subprocess.TimeoutExpired as err:
         raise RuntimeError(f"{folder}: the build took over {BUILD_TIMEOUT_S} s") from err
@@ -83,20 +103,36 @@ def _built_problems(dist: Path, source: pypi.Source) -> list[str]:
     return problems
 
 
+def _unpinned_requires(source_root: Path) -> list[str]:
+    """The ``[build-system] requires`` entries of the project at `source_root` that don't name one exact version, or a
+    note that it has none: a build that resolves a newer backend writes other bytes than the one PyPI holds."""
+    document = tomllib.loads((source_root / "pyproject.toml").read_text(encoding="utf-8"))
+    requires = document.get("build-system", {}).get("requires")
+    if not isinstance(requires, list) or not requires:
+        return ["has no [build-system] requires, so its backend is whatever the builder picks"]
+    return [
+        f"[build-system] requires {entry!r}, which is not one exact version (name==x.y.z)"
+        for entry in requires
+        if not isinstance(entry, str) or _PINNED.fullmatch(entry) is None
+    ]
+
+
 def check_project(source: pypi.Source, root: Path, fetch: pypi.Fetch, build: Build) -> str | None:
     """The problem of one project, or None when what it builds is what PyPI holds, or PyPI holds nothing of that
-    version. Raises RuntimeError when the build fails or PyPI can't be asked."""
+    version. A project whose build inputs are open or whose build is not the project at its version is a problem of
+    its own, which PyPI was never asked about. Raises RuntimeError when the build fails or PyPI can't be asked."""
+    head = f"{source.project} {source.version}"
+    if open_inputs := _unpinned_requires(root / source.folder):
+        return f"{head}: {'; '.join(open_inputs)}; pin the backend in {source.folder / 'pyproject.toml'}"
     with tempfile.TemporaryDirectory(prefix="release-gate-") as scratch:
         dist = Path(scratch)
         build(root / source.folder, dist)
-        problems = _built_problems(dist, source)
-        if not problems:
-            problems = pypi.plan(dist, fetch).problems
-    if not problems:
+        if bad_build := _built_problems(dist, source):
+            return f"{head}: the build is not the project at its version: {'; '.join(bad_build)}"
+        conflicts = pypi.plan(dist, fetch).problems
+    if not conflicts:
         return None
-    return (
-        f"{source.project} {source.version}: {'; '.join(problems)}. PyPI holds that version: {_bump(source)}"
-    )
+    return f"{head}: {'; '.join(conflicts)}. PyPI holds that version: {_bump(source)}"
 
 
 def check(root: Path, fetch: pypi.Fetch, build: Build) -> tuple[int, list[str]]:

@@ -208,7 +208,7 @@ def _check_published(args: argparse.Namespace) -> int:
     """Exit 1 when a project of its own would build other bytes than PyPI holds for its version, or when a build or
     PyPI can't be asked: a check that couldn't run never passes."""
     try:
-        checked, problems = published.check(args.root, pypi.json_api(args.index), published.build_project)
+        checked, problems = published.check(args.root, pypi.json_api(), published.build_project)
     except (RuntimeError, ValueError) as err:
         print(f"release-gate: {err}", file=sys.stderr)
         return 1
@@ -278,7 +278,6 @@ def _pypi_commands(commands: argparse._SubParsersAction) -> None:
         help="each project of its own builds the bytes PyPI holds for its version, or has a new version",
     )
     changed.add_argument("--root", type=Path, default=gate.REPO_ROOT)
-    changed.add_argument("--index", default=pypi.JSON_API, help="PyPI's JSON API")
     changed.set_defaults(handler=_check_published)
 
     confirmed = commands.add_parser("pypi-confirm", help="PyPI holds exactly the built files")
