@@ -501,9 +501,11 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).wheels }}
     runs-on: ubuntu-latest
     # `task test-wheel` runs the tier on four xdist workers (bhn-p49v2). Serial it took 8:20 to 9:15 here and hit the
-    # old 10-minute limit (run 51739572807). With four workers the step took 5:35 on #1293 (job 160007826043); the
-    # budget is about twice that, and at least 8 minutes.
-    timeout-minutes: 12
+    # old 10-minute limit (run 51739572807). Since then the tier has grown: 37 merge-group runs from 12-26 to 12-29
+    # took 491 s at the median, 607 s at p90 and 675 s at most, and merge group 52468618201 hit the old 12 minutes
+    # with every test still running. Four overlapping release_providers cases took 851 s on a 4-CPU host. 20 minutes
+    # keeps a hung run bounded, and the job is not the merge group's longest: fuzz is.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
