@@ -565,6 +565,33 @@ def test_a_build_ref_that_is_no_whole_build_of_its_version_tells_no_build_attach
     assert [data["type"] for _, data in listener.messages].count("build.attached") == 1
 
 
+def test_a_build_ref_nested_below_another_version_credits_that_version_with_no_build(tmp_path: Path) -> None:
+    """``<P>/builds/<A>/<B>`` at B's real build is no build of A: the event is labelled by the version commit the
+    ref's name opens with, so it is told only for the exact ``<P>/builds/<A>`` of A's own build (PR #1541 r1)."""
+    project = world(tmp_path, lamp=True)
+    first = _save_again(project, "0.1.0")
+    second = _save_again(project, "0.2.0")
+    assert attach(project.open(), _build(project, "0.2.0"))
+    project_id = project.open().project_id
+    b_build = project.git("rev-parse", build_ref(project_id, second)).strip()
+    nested = f"{build_ref(project_id, first)}/{second}"
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        project.git("update-ref", nested, b_build)
+        host.events.poll()
+        nested_told = host.events.newest()
+        project.git("update-ref", "-d", nested)
+        assert attach(project.open(), _build(project, "0.1.0"))
+        host.events.poll()
+        _, attached = listener.until("build.attached")
+        listener.close()
+
+    assert nested_told == 0
+    a_build = project.git("rev-parse", build_ref(project_id, first)).strip()
+    assert (attached["version"], attached["build_commit"]) == ("0.1.0", a_build)
+    assert [data["type"] for _, data in listener.messages].count("build.attached") == 1
+
+
 def test_the_journal_read_takes_the_newest_rows_within_the_limit_and_skips_a_long_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

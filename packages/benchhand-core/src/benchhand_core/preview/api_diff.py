@@ -228,11 +228,9 @@ def _read(side: _Side, pn: str, allowance: _Allowance) -> _Read:
         return _Read(None)
     if sizes[0] > allowance.left:
         return _Read(None, over=True)
+    allowance.left -= sizes[0]  # a read that fails has read the row's size too
     data = attached_output(side.saved.store, side.saved.project_id, build, role, STEP_CAP)
-    if not isinstance(data, bytes):
-        return _Read(None)
-    allowance.left -= len(data)
-    return _Read(data)
+    return _Read(data) if isinstance(data, bytes) else _Read(None)
 
 
 def _hashed(held: Mapping[str, tuple[bytes, bytes]], side: int) -> dict[str, PartStep]:
@@ -319,9 +317,18 @@ def _cached(path: Path, a: _Side, b: _Side, budget: float) -> ServeCompare | Non
     sides = body.model_dump(mode="json", include={"a", "b"})
     if sides != {"a": a.model(), "b": b.model()} or body.budget_s != budget:
         return None
-    if not _accounts(body.model_dump(mode="json")["parts"], a, b):
+    if not _accounts(body.model_dump(mode="json")["parts"], a, b) or not _steps_read(a, b):
         return None
     return body.model_copy(update={"complete": True})
+
+
+def _steps_read(a: _Side, b: _Side) -> bool:
+    """Whether the STEP of every part both manifests hold still reads on both sides as its receipt lists it (its file
+    there, its size and sha256), within the request's :data:`READ_MAX_BYTES`: the files a cached body was credited
+    from, and no other output. A body whose STEP is gone, changed or past the allowance isn't credited."""
+    allowance = _Allowance(READ_MAX_BYTES)
+    shared = sorted(a.saved.manifest.parts.keys() & b.saved.manifest.parts.keys())
+    return all(_read(side, pn, allowance).data is not None for pn in shared for side in (a, b))
 
 
 def _accounts(rows: list[dict[str, Any]], a: _Side, b: _Side) -> bool:

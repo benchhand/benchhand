@@ -33,6 +33,7 @@ from benchhand_core.preview import api_diff
 from benchhand_core.preview.api_diff import CACHE, Kernel
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from benchhand_core.preview.kept import KeptBuilds
+from benchhand_core.project.store import project_store_dir
 from kernel.test_attach import _build
 from kernel.test_built_version import context
 from kernel.test_drift import LAMP, _edit
@@ -402,7 +403,7 @@ class _Reads:
         monkeypatch.setattr(api_diff, "attached_output", counted_one)
 
 
-def test_a_compare_reads_no_output_of_a_build_past_a_zero_read_allowance_or_on_a_cache_hit(
+def test_a_compare_reads_no_output_whole_and_on_a_cache_hit_only_the_steps_it_credits(
     lamp: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The 256 MiB allowance bounds what a request reads only if the build's outputs aren't read first: each side
@@ -422,8 +423,8 @@ def test_a_compare_reads_no_output_of_a_build_past_a_zero_read_allowance_or_on_a
         _compare(port, "0.1.0-0.2.0")  # a miss: the STEPs are read, one at a time, and the cache is written
         first = list(reads.one)
         again = _compare(port, "0.1.0-0.2.0")
-    assert reads.whole == []
-    assert reads.one == first and first  # the cache hit read no output
+    assert reads.whole == []  # no output is read whole, a hit or a miss
+    assert sorted(reads.one[len(first) :]) == sorted(first) and first  # a hit reads only the STEPs it credits
     assert again["complete"] is True
 
 
@@ -472,3 +473,64 @@ def test_a_linked_work_folder_is_a_structured_refusal_with_nothing_staged_or_sen
     assert document["findings"][0]["code"] == "serve.read_failed"
     assert "scratch folder" in document["findings"][0]["message"]
     assert (link.requests, list(outside.rglob("*"))) == ([], [])
+
+
+def test_a_cached_body_is_not_credited_when_a_step_it_was_credited_from_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both builds' STEP are large files. With the cache warm, A's LMP-0004 STEP is deleted with its ref, receipt
+    and tree untouched: the repeated request reads that row ``unknown`` ``diff.no_geometry`` and is not complete,
+    as a cold one is, instead of the cached body crediting a STEP that no longer reads."""
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 1)
+    project = world(tmp_path, lamp=True)
+    assert attach(project.open(), _build(project, saved(project.save("the lamp", version="0.1.0")).version))
+    _edit(project, "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.25")
+    assert attach(
+        project.open(), _build(project, saved(project.save("a thicker cap", version="0.2.0")).version)
+    )
+    with _serving(project, Link()) as port:
+        assert _compare(port, "0.1.0-0.2.0")["complete"] is True
+        assert list(_cache(project).iterdir())  # warm
+        kept = KeptBuilds(project.open())
+        side = api_diff._side(kept, "0.1.0")  # noqa: SLF001 - the receipt row of A's STEP
+        assert side.build is not None
+        row = next(
+            row
+            for row in side.build.receipt["outputs"]
+            if row["role"] == step_role(side.build.receipt["outputs"], "LMP-0004")
+        )
+        large = project_store_dir(side.saved.store, side.saved.project_id) / "large" / row["sha256"]
+        large.unlink()
+        document = _compare(port, "0.1.0-0.2.0")
+
+    rows = _rows(document)
+    assert rows["LMP-0004"]["state"] == "unknown"
+    assert rows["LMP-0004"]["reason"] == "diff.no_geometry"
+    assert document["complete"] is False
+
+
+def test_a_step_read_that_fails_has_spent_its_receipt_size_of_the_allowance(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every STEP read is refused here, as a digest that isn't its receipt's is, after reading the whole file: the
+    allowance of the first part's two STEP stops every later read from being attempted (PR #1541 r1)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    kept = KeptBuilds(lamp.open())
+    sizes = []
+    for version in ("0.1.0", "0.2.0"):
+        build = api_diff._side(kept, version).build  # noqa: SLF001 - the sizes the receipts give
+        assert build is not None
+        role = step_role(build.receipt["outputs"], LAMP[0])
+        sizes += [row["size"] for row in build.receipt["outputs"] if row["role"] == role]
+    attempts: list[str] = []
+
+    def refused(*args: Any) -> None:
+        attempts.append(args[3])
+
+    monkeypatch.setattr(api_diff, "READ_MAX_BYTES", sum(sizes))
+    monkeypatch.setattr(api_diff, "attached_output", refused)
+    with _serving(lamp, Link()) as port:
+        document = _compare(port, "0.1.0-0.2.0")
+
+    assert len(attempts) == 2  # noqa: PLR2004 - the first part's two sides; the rest are past the allowance
+    assert document["complete"] is False

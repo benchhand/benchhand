@@ -63,7 +63,7 @@ from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from pydantic import ValidationError
 
 from benchhand_core.jobs.paths import DATABASE_NAME, STATE_FOLDER
-from benchhand_core.kernel.attach import FAILED_LOG, attached_receipt
+from benchhand_core.kernel.attach import FAILED_LOG, attached_receipt, build_ref
 from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
 from benchhand_core.project.committed import read_blob
@@ -413,24 +413,25 @@ def _ref_changes(
             }
             continue
         kind, _, rest = name.removeprefix(REF_ROOT).partition("/")[2].partition("/")
-        version = by_commit.get(rest.partition("/")[0])
+        commit = rest.partition("/")[0]
+        version = by_commit.get(commit)
         if version is None:
             continue
-        found = _ref_event(store, project_id, (name, kind, version))
+        found = _ref_event(store, project_id, (name, kind, version, commit))
         if found is not None:
             yield found
 
 
-def _ref_event(store: Store, project_id: str, ref: tuple[str, str, str]) -> dict[str, Any] | None:
+def _ref_event(store: Store, project_id: str, ref: tuple[str, str, str, str]) -> dict[str, Any] | None:
     """The event of the new ref ``name`` of ``version``'s builds: attached, when its build is whole by its receipt
     (:func:`~benchhand_core.kernel.attach.attached_receipt`: its commit's parent is the version's commit, and its
     receipt, checks and tree hold together), or failed with its log's job and first error; None for a ref that
     doesn't read, or whose build isn't whole."""
-    name, kind, version = ref
+    name, kind, version, version_commit = ref
     try:
         commit = store.repo.references[name].peel(pygit2.Commit)
         if kind == BUILDS:
-            return _attached_event(store, project_id, name, commit, version)
+            return _attached_event(store, project_id, (name, version, version_commit), commit)
     except (KeyError, ValueError, pygit2.GitError, OSError):
         return None
     log = _failed_log(commit) if kind == BUILD_FAILED else None
@@ -441,11 +442,15 @@ def _ref_event(store: Store, project_id: str, ref: tuple[str, str, str]) -> dict
 
 
 def _attached_event(
-    store: Store, project_id: str, name: str, commit: pygit2.Commit, version: str
+    store: Store, project_id: str, ref: tuple[str, str, str], commit: pygit2.Commit
 ) -> dict[str, Any] | None:
-    """``build.attached`` for the build ref ``name`` at ``commit``, None unless that is the whole build of the
-    version commit the ref's name ends in."""
-    whole = attached_receipt(store, project_id, pygit2.Oid(hex=name.rsplit("/", 1)[1]))
+    """``build.attached`` for the build ref ``name`` at ``commit``, None unless ``name`` is exactly the canonical
+    ``<P>/builds/<V>`` of the version commit ``V`` that labels the event as ``version``, and that is ``V``'s whole
+    build: a longer ref name is no build of ``V``."""
+    name, version, version_commit = ref
+    if name != build_ref(project_id, version_commit):
+        return None
+    whole = attached_receipt(store, project_id, pygit2.Oid(hex=version_commit))
     if isinstance(whole, Finding) or whole.commit != commit.id:
         return None
     return {"type": "build.attached", "version": version, "build_commit": str(commit.id)}
