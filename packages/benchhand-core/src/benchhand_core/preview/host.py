@@ -230,9 +230,12 @@ class _BoundedServer(ThreadingHTTPServer):
             self._ended(request)
 
     def _ended(self, request: socket.socket) -> None:
-        self._slots.release()
+        """Give back the connection's place, once: a Ctrl-C that lands while ``process_request`` starts the thread ends
+        the connection there, and the thread that did start ends it again."""
         with self._idle:
-            self._active.discard(request)
+            if request in self._active:
+                self._active.remove(request)
+                self._slots.release()
             self._idle.notify_all()
 
 

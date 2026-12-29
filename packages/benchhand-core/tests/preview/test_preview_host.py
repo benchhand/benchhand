@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import socket
+import socketserver
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ from benchhand_core.kernel.build_job import BuildDone
 from benchhand_core.preview import host as preview_host
 from benchhand_core.preview.host import (
     LOOPBACK,
+    MOST_HANDLERS,
     PORT_UNAVAILABLE,
     REPORT_PAGE,
     VIEWER_PAGE,
@@ -321,6 +323,37 @@ def test_a_serving_loop_that_never_ends_is_stopped_within_its_wait_and_its_url_n
         release.set()
         thread.join(10)
     assert not thread.is_alive()
+
+
+def test_a_ctrl_c_that_lands_as_a_connection_s_thread_starts_is_still_a_ctrl_c_and_charges_no_place_twice(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a loaded host the serving thread can wait on ``Thread.start`` for a connection whose thread has already
+    run and ended; a SIGINT there raised ``KeyboardInterrupt`` in ``process_request``, whose clean-up gave the place
+    back a second time, and the ``ValueError`` that raised replaced the interrupt, so ``serve`` went on and Ctrl-C
+    did nothing (bead bhn-ggivb)."""
+    project, _, _ = lamp
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    server = host._server  # noqa: SLF001 - the server a connection reaches
+    client, accepted = socket.socketpair()
+
+    def thread_ran_then_interrupt(self: object, request: socket.socket, client_address: object) -> None:
+        self.process_request_thread(request, client_address)  # type: ignore[attr-defined]  # the thread's whole run
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(socketserver.ThreadingMixIn, "process_request", thread_ran_then_interrupt)
+    monkeypatch.setattr(server, "finish_request", lambda request, client_address: None)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            server.process_request(accepted, ("127.0.0.1", 0))
+        server.drain(0)  # nothing is left in flight
+        places = [server._slots.acquire(blocking=False) for _ in range(MOST_HANDLERS + 1)]  # noqa: SLF001
+    finally:
+        client.close()
+        accepted.close()
+        server.server_close()
+    assert places == [True] * MOST_HANDLERS + [False]
 
 
 def test_a_project_no_open_recorded_and_a_taken_port_are_refused_with_their_finding(

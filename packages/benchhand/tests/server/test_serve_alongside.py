@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,17 @@ from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.preview import running
 from benchhand_core.preview.running import Started
 from benchhand_core.record.finding import error
+
+
+@pytest.fixture(autouse=True)
+def _starts_end_with_their_test() -> Iterator[None]:
+    """Each serve start runs on a thread of its own and logs after ``start_for`` returns, so a test can end
+    before its start's thread has logged. Join every thread a test started before the next test runs, so no
+    line of one test's start lands in the next test's ``caplog`` (bhn-ggivb; seen in merge group 52565948461)."""
+    before = set(threading.enumerate())
+    yield
+    for thread in set(threading.enumerate()) - before:
+        thread.join()
 
 
 @dataclass
