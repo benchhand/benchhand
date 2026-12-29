@@ -14,10 +14,12 @@ strict Boolean argument check is a report in the values, never a gate.
   after the version was sealed changes nothing here (FR-037). A shape is read once, on first use, and each
   measurement of it is made once and kept for the request. Two parts that name the same file and digest share one
   read and one set of measurements.
-- **Input files.** A file with a digest is read once, as at most 1 GiB, and its bytes are hashed. The verified bytes go
-  to a folder under ``outDir/scratch`` and OCCT reads that copy, never the path it was given (FR-070). A file that is
-  missing, unreadable, not a regular file, over 1 GiB or different from its digest gives ``kernel.input_missing``,
-  ``kernel.input_unreadable``, ``kernel.input_too_large`` or ``kernel.geometry_mismatch``.
+- **Input files.** A file with a digest is read once, as at most 1 GiB, and its bytes are hashed. It is opened from
+  the project root down one name at a time without following a link, so a path outside the root, or a link on it, is
+  never read. The verified bytes go to a folder under ``outDir/scratch``, which is made only when ``outDir`` lies
+  beneath the project root, and OCCT reads that copy, never the path it was given (FR-070). A file that is missing,
+  unreadable, a link or outside the root, not a regular file, over 1 GiB or different from its digest gives
+  ``kernel.input_missing``, ``kernel.input_unreadable``, ``kernel.input_too_large`` or ``kernel.geometry_mismatch``.
 - **A malformed query** gives ``kernel.query_invalid``: a part, occurrence or face the request names that doesn't
   exist, a zero plane normal or a placement that isn't one (FR-035). So does a measurement OCCT can't finish, such
   as a distance it stops.
@@ -35,9 +37,11 @@ answers (FR-055). It never writes the record."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import itertools
 import json
+import os
 import shutil
 import stat
 import tempfile
@@ -108,32 +112,97 @@ class Outcome:
     status: Status = Status.pass_
 
 
-def read_verified(ref: KernelFileRef, what: str) -> bytes:
-    """The bytes of the file ``ref`` names, read once, at most ``MAX_INPUT_BYTES``, and checked against its sha256."""
-    file = Path(ref.path)
+_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+UNREADABLE = "kernel.input_unreadable"
+
+
+@dataclass(frozen=True)
+class Work:
+    """A request's scratch ``folder`` and the project ``root`` that every input file and ``outDir`` lie beneath."""
+
+    folder: Path
+    root: Path
+
+
+def _beneath(path: Path, root: Path, label: str) -> tuple[str, ...]:
+    """The names that lead from ``root`` to ``path``, taken as written, so a link on the way is found, not
+    resolved. ``Refusal`` for a path that isn't beneath ``root`` or that steps up with ``..``."""
+    for base in (root, root.resolve()):
+        try:
+            names = path.relative_to(base).parts
+        except ValueError:
+            continue
+        if names and ".." not in names:
+            return names
+        break
+    raise Refusal(UNREADABLE, f"{label} isn't beneath the project root")
+
+
+def _step_in(parent: int, name: str, flags: int, label: str) -> int:
+    """A descriptor for ``name`` in the folder ``parent`` that never follows a link: the link, a missing name or
+    an unreadable one is a ``Refusal``."""
     try:
-        info = file.stat()
+        return os.open(name, flags, dir_fd=parent)
     except FileNotFoundError:
-        raise Refusal("kernel.input_missing", f"{what} ({file.name}) doesn't exist") from None
+        raise Refusal("kernel.input_missing", f"{label} doesn't exist") from None
+    except OSError as failure:
+        if failure.errno in (errno.ELOOP, errno.ENOTDIR) and stat.S_ISLNK(
+            os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
+        ):
+            raise Refusal(
+                UNREADABLE, f"{label} is, or lies behind, a symbolic link, which isn't followed"
+            ) from None
+        raise Refusal(UNREADABLE, f"{label} can't be read: {failure.strerror}") from None
+
+
+def open_beneath(path: Path, root: Path, label: str) -> int:
+    """A descriptor for the file ``path``, found by opening each name from ``root`` down without following a link,
+    so an input is read only where the project holds it. ``Refusal`` when ``path`` is beneath ``root`` by no route,
+    is or lies behind a symbolic link, is missing or can't be opened."""
+    names = _beneath(path, root, label)
+    try:
+        folder = os.open(root.resolve(), _FOLDER)
     except OSError as failure:
         raise Refusal(
-            "kernel.input_unreadable", f"{what} ({file.name}) can't be read: {failure.strerror}"
+            UNREADABLE, f"{label} can't be read: the project root can't be opened ({failure.strerror})"
         ) from None
-    if not stat.S_ISREG(info.st_mode):
-        raise Refusal("kernel.input_unreadable", f"{what} ({file.name}) is not a regular file")
-    if info.st_size > MAX_INPUT_BYTES:
-        raise Refusal("kernel.input_too_large", f"{what} ({file.name}) is over {MAX_INPUT_BYTES} bytes")
     try:
-        with file.open("rb") as handle:
+        for name in names[:-1]:
+            folder, parent = _step_in(folder, name, _FOLDER, label), folder
+            os.close(parent)
+        return _step_in(folder, names[-1], _FILE, label)
+    finally:
+        os.close(folder)
+
+
+def _read_regular(descriptor: int, label: str) -> bytes:
+    """At most ``MAX_INPUT_BYTES`` of the open regular file; the descriptor is closed."""
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refusal(UNREADABLE, f"{label} is not a regular file")
+        if info.st_size > MAX_INPUT_BYTES:
+            raise Refusal("kernel.input_too_large", f"{label} is over {MAX_INPUT_BYTES} bytes")
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
             data = handle.read(MAX_INPUT_BYTES + 1)
     except OSError as failure:
-        raise Refusal(
-            "kernel.input_unreadable", f"{what} ({file.name}) can't be read: {failure.strerror}"
-        ) from None
+        raise Refusal(UNREADABLE, f"{label} can't be read: {failure.strerror}") from None
+    finally:
+        os.close(descriptor)
     if len(data) > MAX_INPUT_BYTES:
-        raise Refusal("kernel.input_too_large", f"{what} ({file.name}) is over {MAX_INPUT_BYTES} bytes")
+        raise Refusal("kernel.input_too_large", f"{label} is over {MAX_INPUT_BYTES} bytes")
+    return data
+
+
+def read_verified(ref: KernelFileRef, what: str, root: Path) -> bytes:
+    """The bytes of the file ``ref`` names, read once, at most ``MAX_INPUT_BYTES``, and checked against its sha256.
+    The file is opened from ``root`` down without following a link (``open_beneath``)."""
+    file = Path(ref.path)
+    label = f"{what} ({file.name})"
+    data = _read_regular(open_beneath(file, root, label), label)
     if hashlib.sha256(data).hexdigest() != ref.sha256:
-        raise Refusal("kernel.geometry_mismatch", f"{what} ({file.name}) differs from its sha256")
+        raise Refusal("kernel.geometry_mismatch", f"{label} differs from its sha256")
     return data
 
 
@@ -144,11 +213,11 @@ def _constant(name: str) -> float:
     raise ValueError(f"{name} is not JSON")
 
 
-def read_features(ref: KernelFileRef, pn: str) -> dict[str, Any]:
+def read_features(ref: KernelFileRef, pn: str, root: Path) -> dict[str, Any]:
     """The features of ``pn`` by id, from the features file ``ref`` names; none when the file holds no entry for it.
     The file's JSON is held to ``store/features`` as it is, so a ``false`` is never read as 0 nor a ``null`` dropped,
     and a file that breaks it is refused with ``kernel.input_unreadable``."""
-    data = read_verified(ref, "features.json")
+    data = read_verified(ref, "features.json", root)
     try:
         raw = json.loads(data, parse_constant=_constant)
     except (ValueError, UnicodeDecodeError) as failure:
@@ -169,24 +238,34 @@ def read_features(ref: KernelFileRef, pn: str) -> dict[str, Any]:
     }
 
 
+def check_out_dir(out_dir: Path, root: Path) -> None:
+    """``Refusal`` when ``out_dir``, with its links resolved, isn't beneath ``root``."""
+    if not out_dir.resolve().is_relative_to(root.resolve()):
+        raise Refusal(UNREADABLE, "outDir isn't beneath the project root")
+
+
 @contextmanager
-def scratch(out_dir: Path) -> Iterator[Path]:
-    """A new folder under ``outDir/scratch``, removed on exit with its parent when that is empty."""
+def scratch(out_dir: Path, root: Path) -> Iterator[Work]:
+    """A new folder under ``outDir/scratch``, removed on exit with its parent when that is empty. ``Refusal`` when
+    ``out_dir`` doesn't resolve beneath ``root`` or ``outDir/scratch`` is a link, so nothing is made elsewhere."""
+    check_out_dir(out_dir, root)
     parent = out_dir / "scratch"
+    if parent.is_symlink():
+        raise Refusal(UNREADABLE, "outDir/scratch is a symbolic link, which isn't followed")
     parent.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="inspect-", dir=parent))
     try:
-        yield folder
+        yield Work(folder, root)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
         with contextlib.suppress(OSError):
             parent.rmdir()
 
 
-def verified_copy(ref: KernelFileRef, work: Path, what: str) -> Path:
+def verified_copy(ref: KernelFileRef, work: Work, what: str) -> Path:
     """The verified bytes of the file ``ref`` names, written to ``work`` for OCCT to read."""
-    verified = work / f"{ref.sha256}.step"
-    verified.write_bytes(read_verified(ref, what))
+    verified = work.folder / f"{ref.sha256}.step"
+    verified.write_bytes(read_verified(ref, what, work.root))
     return verified
 
 
@@ -198,7 +277,7 @@ def read_copy(verified: Path, what: str) -> list[Any]:
         raise Refusal("kernel.input_unreadable", f"{what}: {failure}") from None
 
 
-def load_step(ref: KernelFileRef, work: Path, what: str) -> list[Any]:
+def load_step(ref: KernelFileRef, work: Work, what: str) -> list[Any]:
     """The top-level shapes of the STEP file ``ref`` names, read from its verified bytes."""
     return read_copy(verified_copy(ref, work, what), what)
 
@@ -206,7 +285,7 @@ def load_step(ref: KernelFileRef, work: Path, what: str) -> list[Any]:
 class Parts:
     """The parts of a request's geometry, each read and measured at most once."""
 
-    def __init__(self, geometry: Sequence[PartGeometry], work: Path) -> None:
+    def __init__(self, geometry: Sequence[PartGeometry], work: Work) -> None:
         self._geometry = {each.pn: each for each in geometry}
         if len(self._geometry) != len(geometry):
             raise Refusal(QUERY_INVALID, "the geometry names a part number twice")
@@ -290,7 +369,7 @@ def _measure_end(ref: Any, parts: Parts) -> Any:
     return _face(shape, ref.face, ref.pn) if isinstance(ref, KernelFaceRef) else shape
 
 
-def op_measure(request: KernelMeasureInput, work: Path) -> Outcome:
+def op_measure(request: KernelMeasureInput, work: Work) -> Outcome:
     parts = Parts(request.geometry, work)
     ends = [_measure_end(ref, parts) for ref in (request.from_, request.to)]
     return Outcome({"distance_mm": measure.distance(*ends), "method": "exact"})
@@ -316,7 +395,7 @@ def drawing(cut: measure.Section) -> str:
     )
 
 
-def op_section(request: KernelSectionInput, work: Path) -> Outcome:
+def op_section(request: KernelSectionInput, work: Work) -> Outcome:
     parts = Parts(request.geometry, work)
     shapes = [parts.shape(pn) for pn in parts.select(request.parts)]
     try:
@@ -329,7 +408,7 @@ def op_section(request: KernelSectionInput, work: Path) -> Outcome:
     return outcome
 
 
-def op_mass_props(request: KernelMassPropsInput, work: Path) -> Outcome:
+def op_mass_props(request: KernelMassPropsInput, work: Work) -> Outcome:
     parts = Parts(request.geometry, work)
     density = {each.pn: each.g_per_cm3 for each in request.densities or []}
     rows = []
@@ -377,7 +456,7 @@ class _Scene:
     that orders the pairs whose boxes meet, nearest first (design-v8.7 §6, C-02). The order never decides a result:
     a pair whose boxes are apart has no overlap, and every other pair gets the exact Boolean."""
 
-    def __init__(self, request: KernelInterferenceInput, work: Path) -> None:
+    def __init__(self, request: KernelInterferenceInput, work: Work) -> None:
         self.parts = Parts(request.geometry, work)
         self.leaves = {each.occurrence: each for each in request.occurrences}
         if len(self.leaves) != len(request.occurrences):
@@ -426,7 +505,7 @@ class _Scene:
         return components
 
 
-def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
+def op_interference(request: KernelInterferenceInput, work: Work) -> Outcome:
     """Each pair's overlap components, listed in the request's order, so the result is the same with FCL as without
     it. Only the pairs whose boxes meet are held, checked nearest first by the collision model, and only the rows a
     result reports are kept: every listed pair's, and of the implicit pairs those that overlap."""
@@ -452,7 +531,7 @@ def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
 NO_SWEEP = "joint_sweep needs python-fcl and pin, which this kernel's environment doesn't hold"
 
 
-def op_joint_sweep(request: KernelJointSweepInput, work: Path) -> Outcome:
+def op_joint_sweep(request: KernelJointSweepInput, work: Work) -> Outcome:
     """Each revolute or prismatic joint of the scene moved through its range, one side of nominal at a time, and the
     results of its sides (``benchhand_kernel.sweep``). A fixed joint is ``not_applicable``."""
     if not sweep.AVAILABLE:
@@ -464,7 +543,7 @@ def op_joint_sweep(request: KernelJointSweepInput, work: Path) -> Outcome:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
 
-def op_tool_reach(request: KernelToolReachInput, work: Path) -> Outcome:
+def op_tool_reach(request: KernelToolReachInput, work: Work) -> Outcome:
     """Each tool's envelope backed out along its approach from the engaged pose, against the occurrences in place at
     its step's state (``benchhand_kernel.reach``). A sourced envelope is read from its verified bytes. The coverage is
     ``unknown`` when a reach is, so a request whose reaches the budget stopped never reads as a pass."""
@@ -481,7 +560,7 @@ def op_tool_reach(request: KernelToolReachInput, work: Path) -> Outcome:
     return Outcome(values) if why is None else Outcome(values, reason=why, status=Status.unknown)
 
 
-def op_mount_distance(request: KernelMountDistanceInput, work: Path) -> Outcome:
+def op_mount_distance(request: KernelMountDistanceInput, work: Work) -> Outcome:
     """Each mount's exact distance to the faces of its parent and of its child (``benchhand_kernel.mount``)."""
     parts = Parts(request.geometry, work)
     try:
@@ -490,7 +569,7 @@ def op_mount_distance(request: KernelMountDistanceInput, work: Path) -> Outcome:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
 
-def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
+def op_inspect(request: KernelInspectPartsInput, work: Work) -> Outcome:
     parts = Parts(request.geometry, work)
     rows, skipped = [], []
     for pn in parts.select(request.parts):
@@ -539,7 +618,7 @@ def _wall_row(pn: str, shape: Any, turn: Any) -> tuple[dict[str, Any], measure.W
     return row, wall
 
 
-def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
+def op_wall_thickness(request: KernelWallThicknessInput, work: Work) -> Outcome:
     """Each part's wall sample, and for a sampled part its horizontal skins in the requested orientation with the
     rays apart from them. The coverage is ``unknown`` when any part's sample is indeterminate, so no sample is read as
     a pass."""
@@ -567,7 +646,7 @@ def _orientation_turn(orientation: Any) -> Any:
         raise Refusal(QUERY_INVALID, str(refused)) from None
 
 
-def op_support_map(request: KernelSupportMapInput, work: Path) -> Outcome:
+def op_support_map(request: KernelSupportMapInput, work: Work) -> Outcome:
     """Each part's support map in each requested orientation (``benchhand_kernel.supports``), with its ``protect``
     features resolved on its STEP. Every orientation is checked before any part is read."""
     turns = [_orientation_turn(each) for each in request.orientations]
@@ -577,7 +656,7 @@ def op_support_map(request: KernelSupportMapInput, work: Path) -> Outcome:
     parts = Parts(request.geometry, work)
     rows = []
     for pn in parts.select(request.parts):
-        found = read_features(request.features, pn)
+        found = read_features(request.features, pn, work.root)
         row = supports.part_map(
             parts.shape(pn), found, list(request.protect), turns, request.overhang_max_deg
         )
@@ -591,7 +670,7 @@ def _step_end(ref: Any, shape: Any) -> Any:
     return measure.vertex(ref.point)
 
 
-def op_step_query(request: KernelStepQueryInput, work: Path) -> Outcome:
+def op_step_query(request: KernelStepQueryInput, work: Work) -> Outcome:
     shape = measure.compound(load_step(request.step, work, "the STEP file"))
     select = request.select
     if isinstance(select, KernelStepFaces):
@@ -602,7 +681,7 @@ def op_step_query(request: KernelStepQueryInput, work: Path) -> Outcome:
     return Outcome({"distance_mm": measure.distance(*ends)})
 
 
-OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
+OPERATIONS: dict[type, Callable[[Any, Work], Outcome]] = {
     KernelMeasureInput: op_measure,
     KernelSectionInput: op_section,
     KernelMassPropsInput: op_mass_props,
@@ -655,7 +734,7 @@ def serve_inspect(
 ) -> HookResultBase:
     """Answer the ``kernel/inspect`` request whose operation is ``request``, one of ``OPERATIONS``' inputs."""
     try:
-        with scratch(Path(params.out_dir)) as work:
+        with scratch(Path(params.out_dir), Path(params.project_root)) as work:
             outcome = OPERATIONS[type(request)](request, work)
         coverage, artifacts = _deliver(outcome, ctx)
     except Refusal as refusal:

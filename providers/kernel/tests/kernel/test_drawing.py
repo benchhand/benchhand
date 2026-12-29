@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -91,12 +92,18 @@ class Built:
     features: Path
 
 
+def _staged(built: Built, folder: Path) -> Built:
+    """``built`` copied into ``folder``, which lies beneath the provider's project root, as the host's inputs do."""
+    step, features = (Path(shutil.copy(each, folder / each.name)) for each in (built.step, built.features))
+    return Built(step, features)
+
+
 def _build(base: Path, source: str, **changed: float) -> Built:
     """BRK-0001 built from ``source`` at its part.toml's parameters, with ``changed`` in place of any of them."""
     project, out, scratch = base / "project", base / "out", base / "tmp"
     for folder in (project, scratch):
         folder.mkdir(parents=True)
-    with provider(project, scratch) as host:
+    with provider(base, scratch) as host:
         parameters = tomllib.loads((PROJECT / "parts" / "BRK-0001" / "part.toml").read_text(encoding="utf-8"))
         request = {**part(project, out, "BRK-0001", source), "parameters": parameters["parameters"] | changed}
         request["outputs"]["features"] = str(Path(request["outputs"]["record"]).with_name("features.json"))
@@ -123,16 +130,17 @@ def draw(tmp_path: Path, pn: str, built: Built, drawing: dict[str, Any] | None =
     such as its ``defaults``."""
     (tmp_path / "project").mkdir(parents=True, exist_ok=True)
     (tmp_path / "tmp").mkdir(exist_ok=True)
+    staged = _staged(built, tmp_path / "project")
     request = {
         "operation": "draw_sheet",
         "pn": pn,
-        "step": _ref(built.step),
-        "features": _ref(built.features),
+        "step": _ref(staged.step),
+        "features": _ref(staged.features),
         "drawing": drawing if drawing is not None else _table(pn),
         "defaults": DEFAULTS,
         "title_block": TITLE,
     } | request
-    with provider(tmp_path / "project", tmp_path / "tmp") as host:
+    with provider(tmp_path, tmp_path / "tmp") as host:
         return host.inspect(tmp_path / "out", request).result
 
 
@@ -1507,7 +1515,7 @@ def test_a_fit_past_its_contract_is_refused_before_any_sheet_is_drawn(
         "title_block": TITLE,
         "fits": [HOLE_FIT | fit],
     }
-    with provider(tmp_path / "project", tmp_path / "tmp") as host:
+    with provider(tmp_path, tmp_path / "tmp") as host:
         reply = host.inspect(tmp_path / "out", request).reply
     assert "result" not in reply
     error = reply["error"]["data"]

@@ -92,12 +92,10 @@ def _through_the_host(world: World, request: dict[str, Any]) -> Any:
     out = world.out_path("unused").parent
     world.runs += 1
     manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
-    connection = start_provider(
-        manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.project
-    )
+    connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.base)
     assert not isinstance(connection, ProviderFailure), connection
     try:
-        params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
+        params = {"projectRoot": str(world.base), "outDir": str(out), "input": request}
         return call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
     finally:
         connection.close()

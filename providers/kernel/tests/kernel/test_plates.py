@@ -98,7 +98,7 @@ def plated(
         "formats": ["3mf"],
         "outputs": [{"pn": pn, "format": "3mf", "path": str(path)} for pn, path in prints.items()],
     }
-    with provider(base / "project", base / "tmp") as host:
+    with provider(base, base / "tmp") as host:
         assert host.export(base / "parts", parts).result["coverage"]["status"] == "pass"
         result = host.export(base / "plate", _plate_request(geometry, prints, base / "plate", at)).result
     written = {pn: path.read_bytes() for pn, path in prints.items()}

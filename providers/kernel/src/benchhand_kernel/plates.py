@@ -28,7 +28,7 @@ from typing import Any
 from benchhand_contracts.models.provider.protocol_schema import KernelExportPlate, KernelPlateItem
 
 from benchhand_kernel import measure, plate_readback, rotation, step, threemf
-from benchhand_kernel.inspection import Parts, Refusal, read_verified
+from benchhand_kernel.inspection import Parts, Refusal, Work, read_verified
 
 __all__ = ["MEDIA_TYPES", "Plate", "PlateFile", "make_plates", "role_of"]
 
@@ -88,10 +88,10 @@ def _rounded(value: float) -> float:
     return round(value, rotation.DECIMALS) + 0.0
 
 
-def _placed(item: KernelPlateItem, turn: rotation.Matrix) -> _Placed:
+def _placed(item: KernelPlateItem, turn: rotation.Matrix, root: Path) -> _Placed:
     """The item's object and transform: the mesh of its own 3MF, turned by ``turn``, with its low corner at the
     item's ``at_mm`` and its lowest point on the bed."""
-    data = read_verified(item.print, f"the 3MF of {item.pn}")
+    data = read_verified(item.print, f"the 3MF of {item.pn}", root)
     vertices, triangles = _own_mesh(item.pn, data)
     turned = rotation.turn(vertices, turn)
     low = [min(each[axis] for each in turned) for axis in range(3)]
@@ -124,8 +124,8 @@ def _compound(shapes: Sequence[Any]) -> Any:
     return compound
 
 
-def _step_bytes(name: str, shapes: Sequence[Any], work: Path) -> bytes:
-    path = work / f"{name}.step"
+def _step_bytes(name: str, shapes: Sequence[Any], work: Work) -> bytes:
+    path = work.folder / f"{name}.step"
     try:
         step.write_step(_compound(shapes), name, path)
     except step.StepError as failure:
@@ -134,9 +134,9 @@ def _step_bytes(name: str, shapes: Sequence[Any], work: Path) -> bytes:
 
 
 def _plate(
-    plate: KernelExportPlate, geometry: Parts, turns: Mapping[str, rotation.Matrix], work: Path
+    plate: KernelExportPlate, geometry: Parts, turns: Mapping[str, rotation.Matrix], work: Work
 ) -> Plate:
-    placed = [_placed(item, turns[item.pn]) for item in plate.items]
+    placed = [_placed(item, turns[item.pn], work.root) for item in plate.items]
     try:
         package = threemf.dumps_plate([each.object for each in placed], material=plate.material)
     except threemf.ThreeMFError as failure:
@@ -153,13 +153,13 @@ def _plate(
         sum(measure.count_solids(each) for each in shapes),
         bed,
     )
-    found = plate_readback.read_back(package, work / f"{plate.name}.step", expected)
+    found = plate_readback.read_back(package, work.folder / f"{plate.name}.step", expected)
     files = (PlateFile("3mf", paths["3mf"], package), PlateFile("step", paths["step"], stepped))
     return Plate(plate.name, files, found)
 
 
 def make_plates(
-    plates: Sequence[KernelExportPlate], geometry: Parts, turns: Mapping[str, rotation.Matrix], work: Path
+    plates: Sequence[KernelExportPlate], geometry: Parts, turns: Mapping[str, rotation.Matrix], work: Work
 ) -> list[Plate]:
     """Each plate of the request, written in ``work`` from its items' own 3MFs and its parts' shapes in
     ``geometry``, each turned by its part's matrix in ``turns``, and read back."""

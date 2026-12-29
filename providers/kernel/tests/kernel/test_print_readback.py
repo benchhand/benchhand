@@ -207,7 +207,7 @@ def prepared(
 def export_box(base: Path, part: dict[str, Any], shape: Any = None) -> dict[str, Any]:
     """The result of exporting ``shape`` (the box by default) as ``part`` declares it, through the provider."""
     request = prepared(base, part, shape)
-    with provider(base / "project", base / "tmp") as host:
+    with provider(base, base / "tmp") as host:
         return host.export(base / "out", request).result
 
 
@@ -385,7 +385,7 @@ def exporter(
     (base / "project").mkdir()
     (base / "tmp").mkdir()
     made = iter(range(1_000_000))
-    with provider(base / "project", base / "tmp") as host:
+    with provider(base, base / "tmp") as host:
 
         def run(shape: Any, stated: dict[str, Any] | None = TURNED) -> tuple[bytes, bytes, dict[str, Any]]:
             return _export_with(host, base / f"export-{next(made)}", shape, stated)
@@ -912,11 +912,11 @@ def hinted() -> Part:
 def through_host(base: Path, request: dict[str, Any]) -> Any:
     """The reply to ``request`` from the provider the real host starts from its shipped manifest."""
     connection = start_provider(
-        load_manifest(MANIFEST), [sys.executable, "-m", "benchhand_kernel"], project_root=base / "project"
+        load_manifest(MANIFEST), [sys.executable, "-m", "benchhand_kernel"], project_root=base
     )
     assert not isinstance(connection, ProviderFailure), connection
     try:
-        params = {"projectRoot": str(base / "project"), "outDir": str(base / "out"), "input": request}
+        params = {"projectRoot": str(base), "outDir": str(base / "out"), "input": request}
         found = call_hook([connection], HookRequest("kernel", "export", params)).result(timeout=300)
     finally:
         connection.close()

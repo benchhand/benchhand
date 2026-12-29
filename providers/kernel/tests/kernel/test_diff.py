@@ -110,7 +110,7 @@ class Snapshot:
         """The rows of one diff request, checked as the host's ``VersionDiffResult``, and the seconds the reply took
         from the request."""
         self.runs += 1
-        with provider(self.base / "project", self.base / "tmp") as host:
+        with provider(self.base, self.base / "tmp") as host:
             started = time.monotonic()
             result = host.inspect(
                 self.base / f"out-{self.runs}", {"operation": "diff", "budget_s": budget_s, "pairs": pairs}
@@ -192,6 +192,28 @@ def test_diff_splits_overlapping_and_nested_parts(snapshot: Snapshot) -> None:
         ("changed", "exact", [500.0, 500.0, 500.0]),
         ("changed", "exact", [8.0, 992.0, 0.0]),
         ("changed", "exact", [8.0, 0.0, 992.0]),
+    ]
+
+
+def test_diff_refuses_a_version_file_that_is_a_link_out_of_the_project_and_reads_the_rest(
+    snapshot: Snapshot, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    good = snapshot.pair("LNK-0002", box(A, B), box((5, 0, 0), (15, 10, 10)))
+    linked = snapshot.pair("LNK-0001", box(A, B), box(A, B))
+    inside = Path(linked["b"]["step"]["path"])
+    outside = tmp_path_factory.mktemp("outside") / inside.name
+    outside.write_bytes(inside.read_bytes())
+    inside.unlink()
+    inside.symlink_to(outside)
+    rows, _ = snapshot.diff([linked, good])
+    assert [(row["pn"], row["state"], row.get("message")) for row in rows] == [
+        (
+            "LNK-0001",
+            "error",
+            "kernel.input_unreadable: the STEP of LNK-0001 in version b (LNK-0001-b.step) is, or lies behind, "
+            "a symbolic link, which isn't followed",
+        ),
+        ("LNK-0002", "changed", None),
     ]
 
 

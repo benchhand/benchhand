@@ -45,7 +45,15 @@ from benchhand_provider import Context, HookParamsBase, HookResultBase
 from benchhand_kernel import measure, quiet
 from benchhand_kernel.build import run_pool
 from benchhand_kernel.capture import Forwarder
-from benchhand_kernel.inspection import QUERY_INVALID, Refusal, read_copy, refused, verified_copy
+from benchhand_kernel.inspection import (
+    QUERY_INVALID,
+    Refusal,
+    Work,
+    check_out_dir,
+    read_copy,
+    refused,
+    verified_copy,
+)
 from benchhand_kernel.pool import PART_STOPPED, PART_UNREACHED, PartJob, PartOutcome, Pool
 
 WORK = "benchhand_kernel.diff:compare"
@@ -71,7 +79,11 @@ def compare(request: dict[str, Any]) -> dict[str, Any]:
     what = {side: f"the STEP of {pn} in version {side}" for side in ("a", "b")}
     try:
         copies = {
-            side: verified_copy(KernelFileRef.model_validate(request[side]), Path.cwd(), what[side])
+            side: verified_copy(
+                KernelFileRef.model_validate(request[side]),
+                Work(Path.cwd(), Path(request["root"])),
+                what[side],
+            )
             for side in ("a", "b")
         }
         quiet.install()
@@ -142,6 +154,10 @@ def serve_diff(  # noqa: PLR0913 - the request, its context and when it was read
     names = [pair.pn for pair in request.pairs]
     if len(set(names)) != len(names):
         return refused("diff", Refusal(QUERY_INVALID, "the pairs name a part number twice"), kernel)
+    try:
+        check_out_dir(Path(params.out_dir), Path(params.project_root))
+    except Refusal as refusal:
+        return refused("diff", refusal, kernel)
     rows: dict[str, dict[str, Any]] = {}
     jobs: list[PartJob] = []
     for pair in request.pairs:
@@ -152,7 +168,7 @@ def serve_diff(  # noqa: PLR0913 - the request, its context and when it was read
         refs = {
             side: geometry.step.model_dump(mode="json") for side, geometry in (("a", pair.a), ("b", pair.b))
         }
-        jobs.append(PartJob(pair.pn, {"pn": pair.pn, **refs}))
+        jobs.append(PartJob(pair.pn, {"pn": pair.pn, "root": params.project_root, **refs}))
     if jobs:
         pool = Pool(Path(params.out_dir), work, sys_path=sys_path, on_done=Forwarder(ctx).outcome)
         for outcome in run_pool(pool, jobs, ctx, started + request.budget_s):

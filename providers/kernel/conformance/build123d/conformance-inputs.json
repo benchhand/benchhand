@@ -321,11 +321,11 @@
         {
           "pn": "LMP-0003",
           "step": {
-            "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+            "path": "${projectRoot}/.benchhand/objects/9f/9f86.step",
             "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
           },
           "glb": {
-            "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            "path": "${projectRoot}/.benchhand/objects/fd/fd61.glb",
             "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
           },
           "source": "reused"
@@ -688,11 +688,11 @@
           "a": {
             "pn": "LMP-0003",
             "step": {
-              "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+              "path": "${projectRoot}/.benchhand/objects/9f/9f86.step",
               "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             },
             "glb": {
-              "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+              "path": "${projectRoot}/.benchhand/objects/fd/fd61.glb",
               "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
             },
             "source": "reused"
@@ -700,11 +700,11 @@
           "b": {
             "pn": "LMP-0003",
             "step": {
-              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "path": "${projectRoot}/.benchhand/objects/44/4444.step",
               "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
             },
             "glb": {
-              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "path": "${projectRoot}/.benchhand/objects/55/5555.glb",
               "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
             },
             "source": "reused"
