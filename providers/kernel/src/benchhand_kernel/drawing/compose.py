@@ -650,12 +650,14 @@ def _placed_layout(part: _Part, scale_text: str) -> tuple[_Layout | None, tuple[
 
 @dataclass(frozen=True)
 class Asked:
-    """What a sheet is asked to draw: the part's ``[drawing]`` table, ``benchhand.toml``'s defaults, and the fit of
-    each feature a fit interface names on the part (``fits``)."""
+    """What a sheet is asked to draw: the part's ``[drawing]`` table, ``benchhand.toml``'s defaults, the fit of
+    each feature a fit interface names on the part (``fits``), and whether the host negotiated ``fit-diameter``
+    (``fit_diameters``), under which the sheet adds the diameter of a fitted feature no size dimension gives."""
 
     drawing: ProjectPartDrawing
     defaults: ProjectProductDrawing
     fits: Sequence[Fit] = ()
+    fit_diameters: bool = False
 
 
 def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, title: Title) -> Sheet:
@@ -664,9 +666,11 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     before its checks run. ``DrawingRefused`` from the stage that refused it."""
     drawing, defaults, fits = asked.drawing, asked.defaults, asked.fits
     _budget(drawing)
-    drawing = with_general_sizes(shape, features_entry, drawing, {fit.feature for fit in fits})
+    drawing = with_general_sizes(
+        shape, features_entry, drawing, {fit.feature for fit in fits}, asked.fit_diameters
+    )
     _budget(drawing)
-    refuse_unhonoured(drawing, defaults, frozenset(fit.feature for fit in fits))
+    refuse_unhonoured(drawing, defaults, frozenset(fit.feature for fit in fits), asked.fit_diameters)
     scale_text, sizes = _sheet_intent(drawing, defaults)
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
     framed, centred = frame_names(drawing)

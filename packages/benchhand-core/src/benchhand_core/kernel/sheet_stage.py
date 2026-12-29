@@ -29,7 +29,9 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   nominal size its designation names, or the stated size and limit deviations, with "unconfirmed" when, and only
   when, their source isn't known; or when it is a sheet at all for a fit on a radius, which the kernel refuses. A
   feature with a ``size`` that no size dimension of the table gives and that a fit names gets its diameter from the
-  kernel, ``<feature>_diameter``, which must paint its fit as a table dimension does (bead bhn-hdcaj.36, D2): the
+  kernel, ``<feature>_diameter``, which must paint its fit as a table dimension does (bead bhn-hdcaj.36, D2), and
+  which the reply's annotation model must say measures that feature alone, as its one diameter of it, with the
+  painted text (PR #1527 review r1, P0): the
   kernel adds it only on a whole bore or shaft and refuses the sheet otherwise. The plan refuses such a feature,
   ``drawing.unsupported``, when its fit states nothing for the part's side or the table takes the added id. The painter (:func:`benchhand_core.drawing.paint_sheet`) sets it as PDF/A-3a with
   PDF/UA-1 and the painted list attached as ``sheet.json``. The PDF is published at its role, create-only.
@@ -142,12 +144,14 @@ def sheet_role(pn: str) -> str:
 @dataclass(frozen=True)
 class KernelSheet:
     """What one ``draw_sheet`` request came to: the ``provider`` asked, the painted list it returned as the reply's
-    JSON, or the ``findings`` that say why there is none. ``refused`` is True when they are the sheet's own."""
+    JSON with its annotation model, or the ``findings`` that say why there is none. ``refused`` is True when they are
+    the sheet's own."""
 
     provider: str
     sheet: Mapping[str, Any] | None = None
     findings: tuple[Finding, ...] = ()
     refused: bool = False
+    annotations: Mapping[str, Any] | None = None
 
 
 class SheetKernel(Protocol):
@@ -472,11 +476,11 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
     if sheet is None:
         _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
         return
-    mismatch = _mismatch(sheet, asked)
+    mismatch = _mismatch(sheet, asked, reply.annotations)
     if mismatch is not None:
         _refused(run, pn, (_invalid(reply.provider, pn, mismatch),))
         return
-    run.painted[pn] = _painted_fits(sheet, asked)[1]
+    run.painted[pn] = _painted_fits(sheet, asked, reply.annotations)[1]
     try:
         pdf = sheets.paint(sheet)
     except SheetRefusedError as refusal:
@@ -517,7 +521,9 @@ def _request(
         return error(REQUEST_INVALID, part_file(pn), message[:_MESSAGE_MAX], subject=pn)
 
 
-def _mismatch(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | None:
+def _mismatch(
+    sheet: Mapping[str, Any], asked: KernelDrawSheetInput, annotations: Mapping[str, Any] | None
+) -> str | None:
     """Why the returned ``sheet`` isn't the one asked for: another part, revision or date in its title block."""
     fields = {
         each.get("key"): each.get("value") for each in sheet.get("fields") or [] if isinstance(each, Mapping)
@@ -532,26 +538,31 @@ def _mismatch(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | No
     for key, value in wanted.items():
         if fields.get(key) != value:
             return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
-    return _fit_unpainted(sheet, asked)
+    return _fit_unpainted(sheet, asked, annotations)
 
 
-def _fit_unpainted(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | None:
+def _fit_unpainted(
+    sheet: Mapping[str, Any], asked: KernelDrawSheetInput, annotations: Mapping[str, Any] | None
+) -> str | None:
     """Why the sheet doesn't paint each fit the request sent exactly after each size dimension on its feature, or
     None when it does: each such size paints one value, its size followed by the fit and nothing else, and a fit on
     a size no sheet draws a fit after, such as a radius, is a refusal, never a sheet. So a provider that drew no fit,
-    another class or other limits is never credited with the request's."""
-    return _painted_fits(sheet, asked)[0]
+    another class or other limits is never credited with the request's. A diameter the kernel adds to carry a fit is
+    credited only on the feature the reply's ``annotations`` model says it measures (:func:`_added_unbound`)."""
+    return _painted_fits(sheet, asked, annotations)[0]
 
 
 def _painted_fits(
-    sheet: Mapping[str, Any], asked: KernelDrawSheetInput
+    sheet: Mapping[str, Any], asked: KernelDrawSheetInput, annotations: Mapping[str, Any] | None
 ) -> tuple[str | None, dict[tuple[str, str], str]]:
     """Why the sheet doesn't paint the request's fits (:func:`_fit_unpainted`), or None, with the value each fit
     is painted in, by its interface and feature (one interface's two ends are two fits), once checked."""
     named = _requested_fits(asked)
     values = _painted_values(sheet)
     painted: dict[tuple[str, str], str] = {}
-    dimensions = [*(asked.drawing.dimensions or ()), *_added_requests(asked.drawing, named)]
+    extra = _added_requests(asked.drawing, named)
+    added = {each.id for each in extra}
+    dimensions = [*(asked.drawing.dimensions or ()), *extra]
     ids = Counter(each.id for each in dimensions)
     for dimension in dimensions:
         found = [fit for feature in dimension.features for fit in named.get(feature, ())]
@@ -564,10 +575,36 @@ def _painted_fits(
                 {},
             )
         why = _dimension_unpainted(dimension, found, values.get(dimension.id, []))
+        if why is None and dimension.id in added:
+            why = _added_unbound(dimension, values[dimension.id][0], annotations)
         if why is not None:
             return why, {}
         painted |= {(fit.interface, fit.feature): values[dimension.id][0] for fit in found}
     return None, painted
+
+
+def _added_unbound(
+    dimension: DimensionRequest, text: str, annotations: Mapping[str, Any] | None
+) -> str | None:
+    """Why the reply's annotation model doesn't bind the added diameter ``dimension``, painted as ``text``, to its
+    feature, or None. The painted list finds a value by its owner id only, so a provider could paint the requested
+    fit under ``<feature>_diameter`` on another bore (PR #1527 review r1, P0). So exactly one ``diameter`` of the
+    model measures that feature alone, exactly one entry takes the added id, they are the same entry, and its text is
+    the painted value."""
+    (feature,) = dimension.features
+    entries = [each for each in (annotations or {}).get("dimensions") or () if isinstance(each, Mapping)]
+    measuring = [
+        each for each in entries if each.get("operation") == "diameter" and each.get("features") == [feature]
+    ]
+    owned = [each for each in entries if each.get("id") == dimension.id]
+    if len(measuring) != 1 or len(owned) != 1 or measuring[0] is not owned[0]:
+        return (
+            f"a sheet whose annotation model has {len(measuring)} diameters of {feature} and {len(owned)} "
+            f"dimensions {dimension.id}, so the fit on the diameter it adds isn't bound to {feature}"
+        )
+    if owned[0].get("text") != text:
+        return f"a sheet whose annotation model reads {dimension.id} as {owned[0].get('text')!r}, not the painted {text!r}"
+    return None
 
 
 def _added_requests(drawing: ProjectPartDrawing, named: Collection[str]) -> list[DimensionRequest]:
@@ -745,5 +782,5 @@ def sheet_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSheet:
         and isinstance(output.values, KernelDrawSheetValues1)
         and hooked.coverage == "pass"
     ):
-        return KernelSheet(name, sheet=raw["values"]["sheet"])
+        return KernelSheet(name, sheet=raw["values"]["sheet"], annotations=raw["values"]["annotations"])
     return KernelSheet(name, findings=answer.findings or (_invalid(name, _OPERATION, "no sheet"),))

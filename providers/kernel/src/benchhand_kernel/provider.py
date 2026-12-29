@@ -61,6 +61,7 @@ from . import __version__
 from .assemble import serve_assemble
 from .build import serve_parts
 from .diff import serve_diff
+from .drawing.fits import FIT_DIAMETER
 from .export import serve_export
 from .inspection import OPERATIONS, serve_inspect
 
@@ -78,8 +79,10 @@ OPTIONAL_FEATURES: tuple[str, ...] = (
     INTEGER_PARAMETERS,
     STEP_IMPORT,
     REACH_ENGAGEMENT,
+    FIT_DIAMETER,
 )
-"""The features this provider lists, all optional."""
+"""The features this provider lists, all optional. ``fit-diameter``: its sheet adds the diameter of a fitted feature
+no size dimension gives, followed by its fit (schema 2.30.0), only when the host offers it."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
 

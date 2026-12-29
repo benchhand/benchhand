@@ -727,7 +727,7 @@ isn't known."""
 
 def _fitted(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
     title = Title(pn, "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
-    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, LAMP_FITS[pn])
+    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, LAMP_FITS[pn], fit_diameters=True)
     return compose(shapes[pn], _entry(pn), asked, title)
 
 
@@ -779,7 +779,7 @@ def test_the_base_plate_s_fitted_seat_gets_its_diameter_with_its_fit(shapes: dic
     never drawn without it."""
     table = ProjectPartDrawing.model_validate(_interface_sized(BASE_PLATE, "seat"))
     shape, entry = shapes["LMP-0001"], _entry("LMP-0001")
-    drawing = with_general_sizes(shape, entry, table, {"seat"})
+    drawing = with_general_sizes(shape, entry, table, {"seat"}, fit_diameters=True)
     features = resolve_features(shape, entry, named_features(drawing))
     annotations = annotations_from_record(drawing, features, LAMP_FITS["LMP-0001"])
     assert [(d.id, d.value, d.fit) for d in annotations.dimensions if d.features == ("seat",)] == [

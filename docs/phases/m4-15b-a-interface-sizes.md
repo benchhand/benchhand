@@ -40,6 +40,17 @@ The change touches `general.py` and `intent.py` under `providers/kernel/src/benc
   it holds back one of general sizes (`_sized`).
 - **The contract** (ADR-0017). `provider/protocol` 2.30.0 states the provider's new rule on
   `KernelDrawSheetInput.fits`. No shape changes, and a request 2.29.0 accepted still validates.
+- **What is negotiated** (fix 2, PR #1527 review r1, P0). The wire protocol stays 1, so the protocol feature
+  `fit-diameter` carries the change (`docs/contract/provider-protocol.md`, sections 3 and 9). The 2.30.0 host offers it
+  (`negotiation.HOST_FEATURES`), and kernel-build123d lists it as optional. The provider adds a fitted feature's
+  diameter only when the host offered it (`Asked.fit_diameters`, from `ctx.features`). For a 2.29.0 host, which checks
+  no fit on an added diameter and expects no `drawing.limit_source` for it, the provider keeps 2.29.0's refusal:
+  `feature <id>: size <size>: ... the host doesn't offer fit-diameter`, `drawing.unsupported`.
+- **The added diameter is bound to its feature** (fix 1, P0). The core keeps the reply's annotation model
+  (`KernelSheet.annotations`). It credits a fit on `<feature>_diameter` only when that model has exactly one
+  `diameter` whose `features` are `[feature]`, it is the one entry with the added id, and its text is the painted
+  value (`sheet_stage._added_unbound`). Otherwise the reply is `kernel.reply_invalid`, no PDF is written, and
+  `drawing.limit_source` reads `unknown`.
 
 ## Acceptance
 
@@ -57,6 +68,8 @@ and `SF` are `packages/benchhand-core/tests/kernel/test_build_sheets.py` and `te
 | The core credits the fit on the added diameter and gives its limits' source | SF `test_a_fit_on_a_size_no_dimension_gives_is_checked_and_credited_on_the_diameter_the_kernel_adds` | plans no sheet |
 | A sheet that doesn't paint the fit on the added diameter is never credited | SF `test_a_sheet_that_doesn_t_paint_the_fit_on_the_diameter_the_kernel_adds_is_never_credited` | plans no sheet |
 | A table that takes the added id plans no sheet | SF `test_a_fit_on_a_size_no_dimension_gives_whose_added_id_the_table_takes_plans_no_sheet` | plans no sheet, with part two's message |
+| An added diameter whose annotation model measures another bore, or holds none, is never credited | SF `test_a_fit_painted_on_an_added_diameter_of_another_feature_is_never_credited` | credited (review r1 P0) |
+| A 2.29.0 host's features get the old refusal, a host offering `fit-diameter` the diameter | `providers/kernel/tests/kernel/test_drawing.py` `test_a_fitted_whole_bore_no_dimension_sizes_gets_its_diameter_only_for_a_host_that_negotiated_it` | drawn for the 2.29.0 host (review r1 P0) |
 | A fit that states nothing for the side plans no sheet, for an interface size too | S `test_a_size_no_dimension_gives_whose_fit_states_nothing_for_its_side_plans_no_sheet` | other message; the interface size is drawn |
 | A broken `interfaces.toml` holds back a sheet of interface sizes no dimension gives | S `test_an_invalid_pinned_interfaces_file_holds_back_a_sheet_of_unsized_features_only` | the interface case is drawn |
 
@@ -88,7 +101,7 @@ to the blocks by hand, as the plan's run did. It and its rows, `probe-evidence-A
 - **Which fitted features get a diameter.** Both `size = "interface"` and `size = "general"`. The core credits a fit
   on the added id for either, so a fit on a general size no dimension gives is drawn as on an interface size.
 - **The contract version.** The change alters what the provider draws and keeps every shape. It takes the minor
-  2.30.0, as the lead set for this batch, so a provider's version tells whether it adds the diameter.
+  2.30.0, as the lead set for this batch. The minor names the change; the feature `fit-diameter` negotiates it.
 
 ## Known gaps
 

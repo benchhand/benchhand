@@ -10,7 +10,9 @@ reconciled as the table's own diameters are, so one the views can't place refuse
 
 Two sizes get one. A ``size = "general"`` feature, which the title block's general tolerance covers, and a fitted
 feature: one of ``size = "general"`` or ``size = "interface"`` that a fit of the request names (lead's D2 on bead
-bhn-hdcaj.36, reversing part two's "no added diameter"). The added diameter of a fitted feature is followed by its
+bhn-hdcaj.36, reversing part two's "no added diameter"), when the host negotiated the protocol feature ``fit-diameter``
+(schema 2.30.0; PR #1527 review r1, P0): an older host keeps 2.29.0's refusal of a fitted feature no dimension sizes.
+The added diameter of a fitted feature is followed by its
 fit as any size dimension on that feature is (``annotations``), and the core checks and reconciles that fit on the
 added id (``benchhand_core.kernel.sheet_stage``). An interface size that no fit names gets none: it has no fit to draw
 (``intent``).
@@ -37,23 +39,28 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
-def _unsized(drawing: ProjectPartDrawing, fitted: Collection[str]) -> set[str]:
-    """The features of ``size = "general"``, or of ``size = "interface"`` that a fit of ``fitted`` names, that no
-    size dimension of the table names and whose added id is free."""
+def _unsized(drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool) -> set[str]:
+    """The features that no size dimension of the table names, whose added id is free, and that :func:`_addable`
+    admits."""
     sized = sized_features(drawing)
     taken = {dimension.id for dimension in drawing.dimensions or ()}
     return {
         name
         for name, intent in (drawing.features or {}).items()
-        if _addable(_value(intent.size) if intent.size is not None else None, name in fitted)
+        if _addable(_value(intent.size) if intent.size is not None else None, name in fitted, fit_diameters)
         and name not in sized
         and f"{name}_diameter" not in taken
     }
 
 
-def _addable(size: str | None, fitted: bool) -> bool:
-    """Whether a feature of ``size`` may get an added diameter: a general one, or an interface one with a fit."""
-    return size == "general" or (size == "interface" and fitted)
+def _addable(size: str | None, fitted: bool, fit_diameters: bool) -> bool:
+    """Whether a feature of ``size`` may get an added diameter: a general one no fit names, or, when the host
+    negotiated ``fit-diameter`` (``fit_diameters``), a general or interface one a fit names. A host before schema
+    2.30.0 neither checks a fit on an added diameter nor expects its limits' ``drawing.limit_source``, so a fitted
+    feature keeps 2.29.0's refusal there (PR #1527 review r1, P0)."""
+    if fitted:
+        return fit_diameters and size in ("general", "interface")
+    return size == "general"
 
 
 def with_general_sizes(
@@ -61,11 +68,13 @@ def with_general_sizes(
     features_entry: Mapping[str, Any],
     drawing: ProjectPartDrawing,
     fitted: Collection[str] = (),
+    fit_diameters: bool = False,
 ) -> ProjectPartDrawing:
     """``drawing`` with a diameter after its own dimensions for each feature that none sizes, of ``size = "general"``
-    or of ``size = "interface"`` with a fit of ``fitted`` (the features the request's fits name), that resolves on
-    ``shape`` to a whole bore or shaft, in feature id order; ``drawing`` itself when there is none."""
-    axes = resolve_whole_axes(shape, features_entry, _unsized(drawing, fitted))
+    with no fit of ``fitted`` (the features the request's fits name), or, with ``fit_diameters``, of ``size =
+    "general"`` or ``size = "interface"`` with one, that resolves on ``shape`` to a whole bore or shaft, in feature id
+    order; ``drawing`` itself when there is none."""
+    axes = resolve_whole_axes(shape, features_entry, _unsized(drawing, fitted, fit_diameters))
     if not axes:
         return drawing
     added = [

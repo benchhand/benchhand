@@ -157,7 +157,9 @@ def test_a_general_size_whose_added_id_the_table_already_uses_is_refused() -> No
 
 
 def _fitted(shape: Any, features: dict[str, Any], table: dict[str, Any], *fits: Fit) -> Sheet:
-    return compose(shape, features, Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, fits), TITLE)
+    """The sheet of ``table`` with ``fits``, for a host that negotiated ``fit-diameter``."""
+    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, fits, fit_diameters=True)
+    return compose(shape, features, asked, TITLE)
 
 
 _FITTED = {
