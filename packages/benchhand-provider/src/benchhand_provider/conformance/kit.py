@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import time
 from collections.abc import Callable, Iterator
@@ -18,7 +19,7 @@ from typing import Any
 
 from .. import contract, framing
 from . import messages, watch
-from .session import CaseFailure, CaseIncomplete, Reply, Session, Timers, expect_error
+from .session import CaseFailure, CaseIncomplete, Reply, Session, SuiteError, Timers, expect_error
 
 ALL_FEATURES = (
     "progress",
@@ -267,13 +268,27 @@ class Kit:
         return reply
 
 
+def refuse_links(folder: Path) -> None:
+    """Refuse a fixtures folder that holds a symlink, naming the first one: a link would point a provider's
+    write at a file outside the session, and the kit judges only what changes inside it."""
+    for here, dirs, files in os.walk(folder):
+        for name in sorted([*dirs, *files]):
+            if (link := Path(here) / name).is_symlink():
+                raise SuiteError(
+                    f"$fixtures folder {folder} holds a symlink, {link.relative_to(folder)}; "
+                    "fixtures must be real files, so a provider's write can't reach a file outside the session"
+                )
+
+
 def _seed(root: Path, fixtures: Path | None = None) -> None:
     """A project root with files of its own, so an edit or deletion of one shows up, and the inputs file's
-    fixtures folder as ``fixtures/``, links kept as links so a provider meets what it would in a real project, copied before the provider starts so it is part of what a write is
-    judged against."""
+    fixtures folder as ``fixtures/``, real files only (``refuse_links``), copied before the provider starts so
+    it is part of what a write is judged against."""
+    if fixtures is not None:
+        refuse_links(fixtures)
     (root / "hw").mkdir(parents=True)
     if fixtures is not None:
-        shutil.copytree(fixtures, root / FIXTURES_DIR, symlinks=True)
+        shutil.copytree(fixtures, root / FIXTURES_DIR)
     (root / "hw" / "product.yaml").write_text("name: conformance\n", encoding="utf-8")
     (root / "benchhand.toml").write_text("", encoding="utf-8")
 

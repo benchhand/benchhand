@@ -849,23 +849,37 @@ def test_a_fixtures_key_that_is_not_an_existing_relative_folder_is_refused(
         load_inputs(_fixtures_inputs(tmp_path, declared))
 
 
-def test_a_linked_fixture_stays_a_link_in_the_session_so_the_provider_meets_what_it_would_in_a_project(
-    tmp_path: Path,
-) -> None:
+def test_a_fixtures_folder_holding_a_link_is_refused_before_any_provider_runs(tmp_path: Path) -> None:
     (tmp_path / "shared").mkdir()
     (tmp_path / "real.step").write_text("STEP", encoding="utf-8")
     (tmp_path / "shared" / "linked.step").symlink_to(tmp_path / "real.step")
+    started = tmp_path / "started"
+    command_line = [sys.executable, "-c", f"open({str(started)!r}, 'w').close()"]
+
+    with pytest.raises(kit_session.SuiteError, match=r"holds a symlink, linked\.step"):
+        run_conformance(command_line, inputs=load_inputs(_fixtures_inputs(tmp_path, "shared")))
+
+    assert not started.exists()
+    assert (tmp_path / "real.step").read_text(encoding="utf-8") == "STEP"
+
+
+def test_a_kit_given_a_fixtures_folder_with_a_link_in_a_subfolder_refuses_it_before_launch(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "shared" / "sub").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "shared" / "sub" / "dir-link").symlink_to(tmp_path / "outside", target_is_directory=True)
     (tmp_path / "scratch").mkdir()
+    started = tmp_path / "started"
     kit = Kit(
-        command=[sys.executable, str(RAW)],
+        command=[sys.executable, "-c", f"open({str(started)!r}, 'w').close()"],
         scratch=tmp_path / "scratch",
         env={},
-        inputs=load_inputs(_inputs_file(tmp_path, {"command": "probe", "args": []})),
         fixtures=tmp_path / "shared",
     )
-    with kit.session() as session:
-        assert (session.project_root / "fixtures" / "linked.step").is_symlink()
-        session.close()
+    with pytest.raises(kit_session.SuiteError, match=r"holds a symlink, sub/dir-link"), kit.session():
+        pass
+    assert not started.exists()
 
 
 def test_the_call_case_puts_each_call_input_and_names_the_one_that_fails(tmp_path: Path) -> None:

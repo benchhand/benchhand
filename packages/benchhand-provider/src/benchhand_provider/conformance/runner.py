@@ -19,6 +19,7 @@ from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from .. import contract
 from . import expect, messages
 from .cases import CASES, Kit
+from .kit import refuse_links
 from .session import (
     CaseFailure,
     CaseIncomplete,
@@ -149,6 +150,7 @@ def _fixtures_folder(path: Path, declared: Any) -> Path | None:
     folder = (path.resolve().parent / declared).resolve()
     if not folder.is_dir():
         raise SuiteError(f"{path}: {FIXTURES_KEY} names {declared}, which is not a folder")
+    refuse_links(folder)
     return folder
 
 
