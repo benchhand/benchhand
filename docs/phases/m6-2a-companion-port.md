@@ -46,6 +46,7 @@ The contracts carry no data for these, so the page drops them rather than invent
 | Only a pass takes the pass look, in the timeline and in Checks | `status.spec.ts`, `status.test.ts` |
 | Live, follow, offered and resync | `live.spec.ts` |
 | Two builds are the same bytes, the notices travel with the bundle, the package has no three.js of its own | `build.spec.ts`, `task companion-check` |
+| From installed wheels, `serve.start` gives a URL whose `/` is the companion with its policy, whose `/app.js` is served, whose `/builds` is the index and whose `/%2e%2e/%2e%2e/etc/passwd` is 404 | `tests/test_acceptance_serve_mcp.py` (the `wheel` tests, `task test-wheel`: 152 passed, 10 skipped, 1 expected failure) |
 | A planted type error fails the typecheck, which `task check` runs | run by hand, below |
 
 ## Verified from an installed wheel

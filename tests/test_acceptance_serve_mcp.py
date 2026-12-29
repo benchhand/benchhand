@@ -41,6 +41,19 @@ def _answers(url: str) -> int | None:
         connection.close()
 
 
+def _page(url: str, path: str) -> tuple[int, dict[str, str], bytes]:
+    """The status, headers and body of `GET path` at `url`: the companion page and its script, from the wheel."""
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", int(url.rstrip("/").rsplit(":", 1)[1]), timeout=WAIT_S
+    )
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
+    finally:
+        connection.close()
+
+
 def _payload(served: Served, tool: str) -> dict[str, object]:
     envelope = served.call(tool, {})
     assert envelope["status"] == "ok", envelope
@@ -62,6 +75,10 @@ def test_serve_start_from_installed_wheels_gives_a_url_that_answers_until_serve_
         assert open_or_init(served, project)["status"] == "ok"
         first = _payload(served, "serve.start")
         answered = _answers(str(first["url"]))
+        front = _page(str(first["url"]), "/")
+        script = _page(str(first["url"]), "/app.js")
+        builds = _page(str(first["url"]), "/builds")
+        outside = _page(str(first["url"]), "/%2e%2e/%2e%2e/etc/passwd")
         second = _payload(served, "serve.start")
         status = _payload(served, "serve.status")
         stopped = _payload(served, "serve.stop")
@@ -72,6 +89,20 @@ def test_serve_start_from_installed_wheels_gives_a_url_that_answers_until_serve_
         served.kill()
 
     assert (first["started"], answered) == (True, 200)
+    # The wheel carries the companion page: `/` is it, with the policy that allows its own origin only, the script it
+    # loads is served, the builds index moved to `/builds`, and a path outside its files is 404.
+    assert front[0] == 200 and b"benchhand \xc2\xb7 companion" in front[2]
+    assert (
+        "default-src 'none'" in front[1]["content-security-policy"]
+        and "'unsafe" not in front[1]["content-security-policy"]
+    )
+    assert (
+        script[0] == 200
+        and script[1]["content-type"].startswith("text/javascript")
+        and len(script[2]) > 100_000
+    )
+    assert builds[0] == 200 and b"companion" not in builds[2]
+    assert outside[0] == 404
     assert second == {"url": first["url"], "started": False}
     assert status == {"running": True, "url": first["url"]}
     assert (stopped, after, gone) == ({"stopped": True}, {"running": False, "url": None}, None)
