@@ -61,8 +61,10 @@ __all__ = [
     "CHECK_NOT_RUN",
     "MACHINE_MISSING",
     "MACHINE_NOT_NEEDED",
+    "PASSING",
     "PROJECT",
     "REUSE_UNBOUND",
+    "WAIVABLE",
     "ReleaseFacts",
     "Sorted",
     "as_listed",
@@ -82,8 +84,9 @@ MACHINE_PROCESSES = ("fdm", "sheet")
 AGGREGATES = frozenset({ReleaseCheckId.save_checks, ReleaseCheckId.build_checks})
 """The release checks whose result stands for the pairs it covers: a waiver names those pairs, not the check."""
 
-_PASSING = frozenset({CheckResultStatus.pass_, CheckResultStatus.not_applicable})
-_WAIVABLE = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown, "missing"})
+PASSING = frozenset({CheckResultStatus.pass_, CheckResultStatus.not_applicable})
+WAIVABLE = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown, "missing"})
+"""The statuses of a pair a waiver must name; ``PASSING`` needs none, and any other, ``fail``, no waiver covers."""
 
 
 @dataclass(frozen=True)
@@ -144,7 +147,7 @@ def _aggregate(check: ReleaseCheckId, pairs: Sequence[ReleasePair], what: str) -
     if not pairs:
         message = f"there are no {what} to judge, so nothing credits {check.value}"
         return release_result(check, PROJECT, CheckResultStatus.unknown, message, code=CHECK_NOT_RUN)
-    covers = [pair for pair in pairs if pair.status not in _PASSING]
+    covers = [pair for pair in pairs if pair.status not in PASSING]
     failing = sum(pair.status is CheckResultStatus.fail for pair in covers)
     if failing:
         status, message = CheckResultStatus.fail, f"{failing} of the {len(pairs)} {what} fail"
@@ -203,7 +206,7 @@ def _outputs_present(facts: ReleaseFacts) -> list[ReleaseResult]:
             status=result.status,
             reason=result.reason,
             message=result.message,
-            covers=[] if result.status in _PASSING else _pairs(found, CheckResultMilestone.release),
+            covers=[] if result.status in PASSING else _pairs(found, CheckResultMilestone.release),
         )
     ]
 
@@ -360,7 +363,7 @@ def sort_pairs(results: Iterable[ReleaseResult]) -> Sorted:
             key = (pair.check, pair.subject)
             if pair.status is CheckResultStatus.fail:
                 failed.setdefault(key, pair)
-            elif pair.status in _WAIVABLE:
+            elif pair.status in WAIVABLE:
                 waivable.setdefault(key, pair)
     for key in failed:
         waivable.pop(key, None)

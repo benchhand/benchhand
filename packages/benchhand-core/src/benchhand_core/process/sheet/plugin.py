@@ -30,7 +30,7 @@ from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, P
 from benchhand_core.process.sheet import checks
 from benchhand_core.process.sheet import unfold as flat
 from benchhand_core.process.sheet.materials import BUILTIN_MATERIALS
-from benchhand_core.process.sheet.unfold import KChoice
+from benchhand_core.process.sheet.unfold import KChoice, k_source
 
 __all__ = ["CHECKS", "CUT_MISSING", "SheetPlugin", "bends_role", "cut_roles", "dxf_role", "held"]
 
@@ -221,14 +221,6 @@ def k_values(bends: Sequence[Mapping[str, Any]]) -> str | float | None:
     if not ks:
         return None
     return ks[0] if len(ks) == 1 else f"{ks[0]:g} to {ks[-1]:g}"
-
-
-def k_source(choice: KChoice | None) -> tuple[str, str]:
-    """The convention and the source of the K the unfold used."""
-    if choice is None or choice.row is None:
-        return "din6935", "DIN 6935, generic"
-    source = choice.row.source
-    return choice.row.convention.value, f"{source.kind.value}: {source.ref}, {source.date}"
 
 
 def unfold_columns(output: Mapping[str, Any], choice: KChoice | None) -> dict[str, str | float | None]:

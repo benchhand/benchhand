@@ -332,6 +332,10 @@ export type ProjectVec33 = [number, number, number];
  */
 export type ReportInstancePath = string;
 /**
+ * no waiver needed: pass or not_applicable. waiver required: warn or unknown, which a release waives by its check and subject. no waiver clears it: fail
+ */
+export type ReportReleaseNeed = "no waiver needed" | "waiver required" | "no waiver clears it";
+/**
  * made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10)
  */
 export type ReportSourcing = "made" | "orderable" | "to drawing" | "not orderable";
@@ -383,6 +387,10 @@ export interface BuildReport {
    */
   steps: ReportStep[];
   document?: CheckResult4;
+  /**
+   * The sheet section (design-v8.7 §§6 Sheet metal, 10; M4.16): one entry per made part of the sheet process, in part-number order. It is empty when no made part is sheet
+   */
+  sheet: ReportSheetPart[];
 }
 /**
  * The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)
@@ -1357,6 +1365,212 @@ export interface CheckResult4 {
   report?: {
     [k: string]: unknown;
   };
+}
+/**
+ * One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order
+ */
+export interface ReportSheetPart {
+  /**
+   * A part number, such as LMP-0001
+   */
+  part: string;
+  /**
+   * Each matched sheet.* result of the part, in the plugin's check order: sheet.unfold, sheet.k_factor, sheet.min_flange, sheet.hole_to_bend, sheet.bend_relief, sheet.bend_sequence, sheet.other_rules
+   */
+  checks: ReportSheetCheck[];
+  flat?: ReportSheetFlat;
+  k?: ReportSheetK;
+  order?: ReportSheetOrder;
+}
+/**
+ * One matched sheet result and what a release needs of it (design-v8.7 §§5 Release, 10; O11, C-53). The report says only that a waiver is required: the waiver and its reason are in the release's manifest.json alone, so the report is the same whatever the approval
+ */
+export interface ReportSheetCheck {
+  result: CheckResult2;
+  release: ReportReleaseNeed;
+}
+/**
+ * The flat pattern of a sheet.unfold pass, as cut/<PN>.dxf and cut/<PN>.bends.json hold it; absent when the unfold isn't a pass
+ */
+export interface ReportSheetFlat {
+  /**
+   * The sheet thickness flatmat measured, in mm
+   */
+  thickness: number;
+  flat_size: CadAppUnfoldFlatSize;
+  /**
+   * The flat pattern's area with its holes taken out, in mm²
+   */
+  flat_area: number;
+  /**
+   * The bend table, one row per bend in flatmat's order
+   */
+  bends: CadAppUnfoldBend[];
+}
+/**
+ * The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf
+ */
+export interface CadAppUnfoldFlatSize {
+  x: number;
+  y: number;
+}
+/**
+ * One row of the bend table, from flatmat's bend table.
+ */
+export interface CadAppUnfoldBend {
+  /**
+   * flatmat's id of the bend, which `check` and the bend plan name it by.
+   */
+  id?: number;
+  kind: "bend" | "hem" | "sharp" | "joggle";
+  direction: "up" | "down";
+  /**
+   * The bend angle, in degrees: 90 for a right-angle bend, 180 for a hem.
+   */
+  angle: number;
+  /**
+   * The inner bend radius, in mm.
+   */
+  innerRadius: number;
+  kFactor: number;
+  /**
+   * The bend allowance, in mm.
+   */
+  bendAllowance: number;
+  /**
+   * The bend deduction, in mm; null where the setback is undefined, at 179 degrees and over.
+   */
+  bendDeduction: number | null;
+  /**
+   * The outside setback, in mm; null where it is undefined, at 179 degrees and over.
+   */
+  outsideSetback: number | null;
+}
+/**
+ * The K the bends were developed with; absent when sheet.k_factor judged none, as for a part with no bends or an unfold that isn't a pass
+ */
+export interface ReportSheetK {
+  /**
+   * The K: one figure, a range, or DIN 6935
+   */
+  k: string;
+  /**
+   * The press brake's bend-table row the K came from, or why no row matched
+   */
+  row: string;
+  /**
+   * ansi or din for a row, din6935 for DIN 6935
+   */
+  convention: "ansi" | "din" | "din6935";
+  /**
+   * Where the K came from: the row's source kind, reference and date, or DIN 6935
+   */
+  source: string;
+}
+/**
+ * The bend order flatmat proposes, which is never a pass of sheet.bend_sequence; absent when it proposes none
+ */
+export interface ReportSheetOrder {
+  /**
+   * The bends by id, in the order proposed
+   */
+  order: number[];
+  steps: CadAppUnfoldBendStep[];
+  /**
+   * The bends flatmat set aside, such as hems and joggles, which the order doesn't cover
+   */
+  unchecked: number[];
+  /**
+   * The nodes the search took
+   */
+  nodes: number;
+  /**
+   * What flatmat's model of the press brake leaves out
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  leaves_out: [string, ...string[]];
+}
+/**
+ * One step of a bend order.
+ */
+export interface CadAppUnfoldBendStep {
+  bend: number;
+  /**
+   * The part is turned over before this bend.
+   */
+  flip: boolean;
+  /**
+   * The part lies the other way round.
+   */
+  turned: boolean;
+}
+/**
+ * A verified flat pattern: what flatmat measured and the bend table it was unfolded with, as cut/<PN>.bends.json holds it
+ */
+export interface ReportSheetFlat1 {
+  /**
+   * The sheet thickness flatmat measured, in mm
+   */
+  thickness: number;
+  flat_size: CadAppUnfoldFlatSize;
+  /**
+   * The flat pattern's area with its holes taken out, in mm²
+   */
+  flat_area: number;
+  /**
+   * The bend table, one row per bend in flatmat's order
+   */
+  bends: CadAppUnfoldBend[];
+}
+/**
+ * The K a part's bends were developed with, as sheet.k_factor judged it
+ */
+export interface ReportSheetK1 {
+  /**
+   * The K: one figure, a range, or DIN 6935
+   */
+  k: string;
+  /**
+   * The press brake's bend-table row the K came from, or why no row matched
+   */
+  row: string;
+  /**
+   * ansi or din for a row, din6935 for DIN 6935
+   */
+  convention: "ansi" | "din" | "din6935";
+  /**
+   * Where the K came from: the row's source kind, reference and date, or DIN 6935
+   */
+  source: string;
+}
+/**
+ * The bend order flatmat found: a proposal, never a pass, because its model leaves things out (design-v8.7 §6 Bend sequence)
+ */
+export interface ReportSheetOrder1 {
+  /**
+   * The bends by id, in the order proposed
+   */
+  order: number[];
+  steps: CadAppUnfoldBendStep[];
+  /**
+   * The bends flatmat set aside, such as hems and joggles, which the order doesn't cover
+   */
+  unchecked: number[];
+  /**
+   * The nodes the search took
+   */
+  nodes: number;
+  /**
+   * What flatmat's model of the press brake leaves out
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  leaves_out: [string, ...string[]];
 }
 /**
  * The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check

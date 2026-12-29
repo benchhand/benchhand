@@ -134,6 +134,12 @@ bead = "M4.6"
 reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: release.compose writes the deterministic zip a recipient extracts with every entry and link, the same entries and manifest from a second clone or with the cache gone, release.missing_output naming a removed large output, and a large output composed in a linked worktree (M4.6, bhn-hdcaj.6)"
 
 [[module]]
+path = "packages/benchhand-core/tests/release/test_release_sheet.py"
+disposition = "port"
+bead = "M4.16"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a waived sheet-bracket release holds cut/BRK-0001.dxf and cut/BRK-0001.bends.json with the build's digests and the report's flat size, only manifest.json holds the waivers, two approvals with other waiver reasons give the same report.pdf, and bend.k_missing unwaived is release.blocked (M4.16, bhn-hdcaj.16)"
+
+[[module]]
 path = "packages/benchhand-core/tests/release/test_release_tag.py"
 disposition = "port"
 bead = "M4.6"

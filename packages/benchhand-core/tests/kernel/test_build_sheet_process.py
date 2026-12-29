@@ -62,9 +62,13 @@ def _dxf_of(round_: str) -> bytes:
 
 @dataclass
 class SheetFake(ProcessFake):
-    """:class:`ProcessFake` with ``sheet-flatmat``'s ``cad-app/unfold``, answering each round with its recorded reply.
-    ``unfold`` may replace the second round's outcome, and ``at_unfold`` runs on the job directory as the second
-    round returns. ``read`` holds the bytes of the STEP each round named, as it read them."""
+    """:class:`ProcessFake` with ``sheet-flatmat``'s ``cad-app/unfold``, answering each round with its recorded reply
+    of ``case``, and writing ``dxf`` as the second round's DXF when given. ``unfold`` may replace the second round's
+    outcome, and ``at_unfold`` runs on the job directory as the second round returns. ``read`` holds the bytes of the
+    STEP each round named, as it read them."""
+
+    case: str = "bracket-fixture-brake"
+    dxf: bytes | None = None
 
     unfold: Callable[[], HookOutcome | ProviderFailure] | None = None
     at_unfold: Callable[[Path], None] | None = None
@@ -80,11 +84,11 @@ class SheetFake(ProcessFake):
         found = recorded()
         given = {key: value for key, value in asked.items() if key not in {"step", "dxf"}}
         probe = given == found["probes"][f"{PN}.step"]["input"]
-        held = found["probes"][f"{PN}.step"] if probe else found["unfolds"]["bracket-fixture-brake"]
+        held = found["probes"][f"{PN}.step"] if probe else found["unfolds"][self.case]
         assert given == held["input"]  # the plugin's request, as the provider was recorded answering it
         if not probe and self.unfold is not None:
             return self.unfold()
-        data = _dxf_of("probe" if probe else "unfold")
+        data = _dxf_of("probe") if probe else self.dxf or _dxf_of("unfold")
         Path(asked["dxf"]).write_bytes(data)
         sha256 = hashlib.sha256(data).hexdigest()
         dxf = VerifiedArtifact(f"{PN}.dxf", "image/vnd.dxf", "dxf", len(data), sha256, data)
@@ -253,6 +257,29 @@ def test_a_cut_file_counts_only_as_the_bytes_this_build_published(
     assert _sheet(done) == {**SHEET_CHECKS, ("sheet.unfold", PN): ("unknown", "unfold.cut_missing")}
 
 
+def test_the_report_agrees_with_checks_json_when_the_dxf_is_replaced_once_published(
+    bracket: tuple[World, str, pygit2.Oid],
+) -> None:
+    """The report is drawn from the same sheet results ``checks.json`` holds: with the DXF replaced once published,
+    ``sheet.unfold`` reads ``unknown`` with ``unfold.cut_missing`` in both, and the report's row says a waiver is
+    required and shows no flat pattern. It passes once the build draws the report again from the results the final
+    measurement leaves (bhn-vuawl, #1489)."""
+    project, version, _ = bracket
+
+    done = _built(project, version, SheetFake(at_assemble=_replace(DXF)))
+
+    assert _sheet(done)[("sheet.unfold", PN)] == ("unknown", "unfold.cut_missing")
+    (part,) = _json(done.job.folder / "report" / "report.json")["sheet"]
+    unfold = part["checks"][0]
+    assert (unfold["result"]["check"], unfold["result"]["status"], unfold["result"].get("reason")) == (
+        "sheet.unfold",
+        "unknown",
+        "unfold.cut_missing",
+    )
+    assert unfold["release"] == "waiver required"
+    assert "flat" not in part
+
+
 WITHDRAWN = ("unknown", "build.output_changed")
 
 
@@ -260,6 +287,7 @@ WITHDRAWN = ("unknown", "build.output_changed")
     ("role", "withdrawn"),
     [
         pytest.param(BENDS, {("sheet.unfold", PN): WITHDRAWN}, id="bend table"),
+        pytest.param(DXF, {("sheet.unfold", PN): WITHDRAWN}, id="dxf"),
         pytest.param(f"step/{PN}.step", dict.fromkeys(SHEET_CHECKS, WITHDRAWN), id="step"),
     ],
 )
@@ -292,6 +320,13 @@ def test_a_file_removed_before_the_receipt_withdraws_the_sheet_results_judged_fr
     checks = {(each.check, each.subject): (each.status.value, each.reason) for each in done.checks}
     for found in (_sheet(done), checks):
         assert {key: found[key] for key in SHEET_CHECKS} == {**SHEET_CHECKS, **withdrawn}
+    (part,) = _json(done.job.folder / "report" / "report.json")["sheet"]
+    shown = {
+        (each["result"]["check"], PN): (each["result"]["status"], each["result"].get("reason"))
+        for each in part["checks"]
+    }
+    assert {key: shown[key] for key in SHEET_CHECKS} == {**SHEET_CHECKS, **withdrawn}
+    assert "flat" not in part
 
 
 def _outdated() -> ProviderFailure:

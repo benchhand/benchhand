@@ -34,12 +34,32 @@ Relationships in diagram 1:
 | ReportStep | association via `tool_reach` | check-result (process/check-result) | 0..1 |
 | report | composition via `steps` | ReportStep | 0..* |
 | report | association via `document` | check-result (process/check-result) | 0..1 |
+| report | composition via `sheet` | ReportSheetPart | 0..* |
 
-Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/assembly`](../project/assembly.md), [`project/part`](../project/part.md), [`record/common`](../record/common.md), [`solver/analysis`](../solver/analysis.md).
+### 2. `ReportSheetPart`
+
+![Diagram 2 of report/report, ReportSheetPart: the table below lists its relationships](report/reportsheetpart.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| ReportSheetCheck | association via `result` | check-result (process/check-result) | 1 |
+| ReportSheetPart | composition via `checks` | ReportSheetCheck | 0..* |
+| ReportSheetFlat | association via `flat_size` | CadAppUnfoldFlatSize (provider/protocol) | 1 |
+| ReportSheetFlat | association via `bends` | CadAppUnfoldBend (provider/protocol) | 0..* |
+| ReportSheetPart | composition via `flat` | ReportSheetFlat | 0..1 |
+| ReportSheetPart | composition via `k` | ReportSheetK | 0..1 |
+| ReportSheetOrder | association via `steps` | CadAppUnfoldBendStep (provider/protocol) | 0..* |
+| ReportSheetPart | composition via `order` | ReportSheetOrder | 0..1 |
+
+Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`process/fdm`](../process/fdm.md), [`project/assembly`](../project/assembly.md), [`project/part`](../project/part.md), [`provider/protocol`](../provider/protocol.md), [`record/common`](../record/common.md), [`solver/analysis`](../solver/analysis.md).
 
 ## Types
 
 ### `report`
+
+In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -55,8 +75,11 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | `infill` | `ReportInfill[]` | yes | The infill suggestion of each FDM part with a converged load case that a requirement's limit judges, in part-number order (design-v8.8 M6.5c). It is labelled a suggestion with unvalidated scaling, is never a check result or credit, and is empty when no part has one |
 | `steps` | `ReportStep[]` | yes | Each assembly operation in the assembly sequence, each assembly/\<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations |
 | `document` | `check-result` | no | The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts |
+| `sheet` | `ReportSheetPart[]` | yes | The sheet section (design-v8.7 §§6 Sheet metal, 10; M4.16): one entry per made part of the sheet process, in part-number order. It is empty when no made part is sheet |
 
 ### `ReportIdentity`
+
+In diagram 1.
 
 The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)
 
@@ -68,6 +91,8 @@ The product's identity from benchhand.toml [project]: a field it leaves out, or 
 | `licensor` | `string` | no |  |
 
 ### `ReportBomRow`
+
+In diagram 1.
 
 One row of the BOM roll-up and of report/bom.csv (design-v8.7 §10, C-30)
 
@@ -87,6 +112,8 @@ One row of the BOM roll-up and of report/bom.csv (design-v8.7 §10, C-30)
 
 ### `ReportFurnishedPart`
 
+In diagram 1.
+
 One existing part as customer-furnished equipment, with the ranges its part.toml [furnished] states, if any
 
 | Field | Type | Required | Description |
@@ -97,6 +124,8 @@ One existing part as customer-furnished equipment, with the ranges its part.toml
 | `ranges` | `PartFurnishedRange[]` | yes |  |
 
 ### `ReportAnalysisCase`
+
+In diagram 1.
 
 One load case the build expects of a made part: how its solve went, apart from the matched result of each FEA check on it. solve is absent when no solver report exists for the case, such as when the material or the solver is missing, and the solve then reads "not assessed"
 
@@ -111,6 +140,8 @@ One load case the build expects of a made part: how its solve went, apart from t
 
 ### `ReportFieldImage`
 
+In diagram 1.
+
 The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check
 
 | Field | Type | Required | Description |
@@ -120,6 +151,8 @@ The von Mises picture of one load case at its finest mesh level (design-v8.8 §M
 | `caption` | `ReportImageLine[1..8]` | yes | The lines the picture says, top to bottom: the mesh level, converged or not converged, the displacement scale factor and the model's label |
 
 ### `ReportSweep`
+
+In diagram 1.
 
 The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
 
@@ -131,6 +164,8 @@ The matched joint_sweep result of one side of a joint, or of a fixed joint, or o
 
 ### `ReportMount`
 
+In diagram 1.
+
 The matched mount result of a fixed joint, or of the project when a flow list names mount and no joint declares one. The result's message is the report line: whether the mount point lies on both parts, within the tolerance, and what it misses otherwise; it measures no quantity
 
 | Field | Type | Required | Description |
@@ -140,6 +175,8 @@ The matched mount result of a fixed joint, or of the project when a flow list na
 
 ### `ReportInfill`
 
+In diagram 1.
+
 The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none
 
 | Field | Type | Required | Description |
@@ -148,6 +185,8 @@ The infill suggestion of one FDM part: the lowest infill that meets the limits o
 | `suggestion` | `FdmInfillSuggestion` | yes |  |
 
 ### `ReportStep`
+
+In diagram 1.
 
 One assembly operation as the build guide sets it out: the record's fields a reader assembles by, as the assembly states them, and the part occurrences the step puts in place and takes out of the scene
 
@@ -169,12 +208,78 @@ One assembly operation as the build guide sets it out: the record's fields a rea
 | `removes` | `ReportInstancePath[]` | yes | The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once |
 | `tool_reach` | `check-result` | no | The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access` |
 
+### `ReportSheetPart`
+
+In diagram 2.
+
+One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `part` | `ProjectPartNumber` | yes |  |
+| `checks` | `ReportSheetCheck[]` | yes | Each matched sheet.* result of the part, in the plugin's check order: sheet.unfold, sheet.k_factor, sheet.min_flange, sheet.hole_to_bend, sheet.bend_relief, sheet.bend_sequence, sheet.other_rules |
+| `flat` | `ReportSheetFlat` | no | The flat pattern of a sheet.unfold pass, as cut/\<PN>.dxf and cut/\<PN>.bends.json hold it; absent when the unfold isn't a pass |
+| `k` | `ReportSheetK` | no | The K the bends were developed with; absent when sheet.k_factor judged none, as for a part with no bends or an unfold that isn't a pass |
+| `order` | `ReportSheetOrder` | no | The bend order flatmat proposes, which is never a pass of sheet.bend_sequence; absent when it proposes none |
+
+### `ReportSheetCheck`
+
+In diagram 2.
+
+One matched sheet result and what a release needs of it (design-v8.7 §§5 Release, 10; O11, C-53). The report says only that a waiver is required: the waiver and its reason are in the release's manifest.json alone, so the report is the same whatever the approval
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `result` | `check-result` | yes |  |
+| `release` | `ReportReleaseNeed = no waiver needed\|waiver required\|no waiver clears it` | yes |  |
+
+### `ReportSheetFlat`
+
+In diagram 2.
+
+A verified flat pattern: what flatmat measured and the bend table it was unfolded with, as cut/\<PN>.bends.json holds it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `thickness` | `number` | yes | The sheet thickness flatmat measured, in mm |
+| `flat_size` | `CadAppUnfoldFlatSize` | yes | The flat pattern's bounding box, in mm: the outline of cut/\<PN>.dxf |
+| `flat_area` | `number` | yes | The flat pattern's area with its holes taken out, in mm² |
+| `bends` | `CadAppUnfoldBend[]` | yes | The bend table, one row per bend in flatmat's order |
+
+### `ReportSheetK`
+
+In diagram 2.
+
+The K a part's bends were developed with, as sheet.k_factor judged it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `k` | `string` | yes | The K: one figure, a range, or DIN 6935 |
+| `row` | `string` | yes | The press brake's bend-table row the K came from, or why no row matched |
+| `convention` | `enum ansi\|din\|din6935` | yes | ansi or din for a row, din6935 for DIN 6935 |
+| `source` | `string` | yes | Where the K came from: the row's source kind, reference and date, or DIN 6935 |
+
+### `ReportSheetOrder`
+
+In diagram 2.
+
+The bend order flatmat found: a proposal, never a pass, because its model leaves things out (design-v8.7 §6 Bend sequence)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `order` | `integer[]` | yes | The bends by id, in the order proposed |
+| `steps` | `CadAppUnfoldBendStep[]` | yes |  |
+| `unchecked` | `integer[]` | yes | The bends flatmat set aside, such as hems and joggles, which the order doesn't cover |
+| `nodes` | `integer` | yes | The nodes the search took |
+| `leaves_out` | `nonblank_text[1..*]` | yes | What flatmat's model of the press brake leaves out |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
 
 | Enum | Values | Description |
 |---|---|---|
+| `ReportReleaseNeed` | `no waiver needed`, `waiver required`, `no waiver clears it` | no waiver needed: pass or not_applicable. waiver required: warn or unknown, which a release waives by its check and subject. no waiver clears it: fail |
 | `ReportSupply` | `make`, `buy` | The supply of a part that ships: an existing part never does |
 | `ReportSourcing` | `made`, `orderable`, `to drawing`, `not orderable` | made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10) |
 | `ReportSweepSide` | `low`, `high` | The side of a joint's nominal that a sweep covers |
