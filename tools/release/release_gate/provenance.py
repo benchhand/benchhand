@@ -95,14 +95,17 @@ def candidate_runs(repo: str, sha: str, runner: Runner) -> list[dict]:
 
 def _pypi_succeeded(repo: str, run: dict, runner: Runner) -> bool:
     """Whether the latest attempt of `run` has exactly one job named PYPI_JOB and it succeeded. Raises ValueError
-    when the run has no id, the jobs can't be read, or more than one job has that name."""
+    when the run has no id, the jobs can't be read, a job has no name, or more than one job has that name."""
     run_id = run.get("id")
     if not isinstance(run_id, int) or isinstance(run_id, bool):
         raise ValueError(f"a {RELEASE_WORKFLOW} run of {run.get('head_branch')} has no run id: {run_id!r}")
     url = f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page={PER_PAGE}&page="
-    named = [
-        job for job in _pages(url, "jobs", runner, f"jobs in run {run_id}") if job.get("name") == PYPI_JOB
-    ]
+    jobs = _pages(url, "jobs", runner, f"jobs in run {run_id}")
+    # A job without a string name could be a second pypi job, so uniqueness can't be established past it.
+    unnamed = [job for job in jobs if not isinstance(job.get("name"), str)]
+    if unnamed:
+        raise ValueError(f"run {run_id} has a job with no name; refusing to guess")
+    named = [job for job in jobs if job["name"] == PYPI_JOB]
     if len(named) > 1:
         raise ValueError(f"run {run_id} has more than one {PYPI_JOB} job; refusing to guess")
     return len(named) == 1 and named[0].get("conclusion") == "success"

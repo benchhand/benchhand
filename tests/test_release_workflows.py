@@ -150,7 +150,10 @@ print("version=0.3.0")
 """
 
 
-@pytest.mark.parametrize("kind_line", ["kind=beta", "kind=", "kind=RC", "kind=rc\nkind=stable", ""])
+@pytest.mark.parametrize(
+    "kind_line",
+    ["kind=beta", "kind=", "kind=RC", "kind=rc\nkind=stable", "kind=rc\nkind=", "kind=\nkind=rc", ""],
+)
 def test_validate_fails_unless_the_parsed_kind_is_exactly_rc_or_stable(
     kind_line: str, tmp_path: Path
 ) -> None:

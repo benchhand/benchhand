@@ -138,10 +138,13 @@ jobs:
           if [ "${EVENT}" = push ]; then tag="${PUSHED}"; publish=true; else tag="${GIVEN}"; publish=false; fi
           # Any other text than rc/vX.Y.Z-rc.N or vX.Y.Z fails here, so no later job runs for it.
           parsed="$(python3 -m release_gate tag "${tag}")"
-          # Every later job gates on the kind. A kind that is not exactly rc or stable fails the run here, before
-          # anything is written to GITHUB_OUTPUT, so a run whose later jobs were all skipped is never green.
+          # Every later job gates on the kind. Anything but exactly one kind line, reading kind=rc or kind=stable,
+          # fails the run here, before anything is written to GITHUB_OUTPUT, so a run whose later jobs were all skipped
+          # is never green. The count matters: `$(...)` drops trailing newlines, so "kind=rc" then "kind=" would read
+          # as rc while both lines reach GITHUB_OUTPUT.
+          kinds="$(grep -c '^kind=' <<< "${parsed}" || true)"
           kind="$(sed -n 's/^kind=//p' <<< "${parsed}")"
-          if [ "${kind}" != rc ] && [ "${kind}" != stable ]; then
+          if [ "${kinds}" != 1 ] || { [ "${kind}" != rc ] && [ "${kind}" != stable ]; }; then
             echo "::error::the tag ${tag} parsed to the kind '${kind}', neither rc nor stable; nothing runs for it"
             exit 1
           fi

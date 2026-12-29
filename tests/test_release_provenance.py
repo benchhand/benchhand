@@ -321,8 +321,21 @@ def test_a_green_release_yml_run_whose_pypi_job_did_not_succeed_proves_nothing(p
             ValueError,
             "more than one pypi job",
         ),
+        (
+            [{"name": "pypi", "conclusion": "success"}, {"conclusion": "success"}],
+            ValueError,
+            "a job with no name",
+        ),
+        ([{"name": "pypi", "conclusion": "success"}, {"name": 7}], ValueError, "a job with no name"),
     ],
-    ids=["request-failed", "not-json", "no-jobs-list", "two-pypi-jobs"],
+    ids=[
+        "request-failed",
+        "not-json",
+        "no-jobs-list",
+        "two-pypi-jobs",
+        "a-job-without-a-name",
+        "a-non-string-name",
+    ],
 )
 def test_an_unreadable_jobs_answer_is_refused(answer: object, error: type[Exception], reason: str) -> None:
     repo = Repo(runs={RC2_SHA: [release_yml_run()]}, jobs={RUN_ID: answer})
