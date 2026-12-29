@@ -1595,7 +1595,7 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
     check = step(PYPI, "package-contents")
     commands = [shlex.split(line) for line in check["run"].replace("\\\n", "").splitlines() if line.strip()]
 
-    # The tool's version and date pins are renovate's and `task pins-check`'s; this holds the shape of the step.
+    # The tool's version and date pins are renovate's; this holds the shape of the step.
     assert len(commands) == 2
     assert commands[0] == ["set", "-euo", "pipefail"]
     assert commands[1][:3] == ["uv", "tool", "run"]
