@@ -68,6 +68,7 @@ from test_drawing import (  # noqa: E402
     Built,
     _build,
     _ref,
+    _staged,
     compose_sheet,
     draw,
     refusal,
@@ -265,16 +266,17 @@ def _reply(tmp_path: Path, built: Built, table: dict[str, Any]) -> Result:
     reply."""
     (tmp_path / "project").mkdir(parents=True, exist_ok=True)
     (tmp_path / "tmp").mkdir(exist_ok=True)
+    staged = _staged(built, tmp_path / "project")
     request = {
         "operation": "draw_sheet",
         "pn": "BRK-0001",
-        "step": _ref(built.step),
-        "features": _ref(built.features),
+        "step": _ref(staged.step),
+        "features": _ref(staged.features),
         "drawing": table,
         "defaults": DEFAULTS,
         "title_block": TITLE,
     }
-    with provider(tmp_path / "project", tmp_path / "tmp") as host:
+    with provider(tmp_path, tmp_path / "tmp") as host:
         return host.inspect(tmp_path / "out", request)
 
 
@@ -682,18 +684,20 @@ def test_views_whose_svg_passes_what_one_sheet_carries_stop_at_the_view_that_pas
 def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
     brk_0001: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    (tmp_path / "project").mkdir()
+    staged = _staged(brk_0001, tmp_path / "project")
     request = KernelDrawSheetInput.model_validate(
         {
             "operation": "draw_sheet",
             "pn": "BRK-0001",
-            "step": _ref(brk_0001.step),
-            "features": _ref(brk_0001.features),
+            "step": _ref(staged.step),
+            "features": _ref(staged.features),
             "drawing": _table("BRK-0001"),
             "defaults": DEFAULTS,
             "title_block": TITLE,
         }
     )
-    shape, features = bd.import_step(str(brk_0001.step)), serve._features(request)
+    shape, features = bd.import_step(str(brk_0001.step)), serve._features(request, tmp_path)
     values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
     assert coverage.status.value == "pass"
     size = len(json.dumps(values, separators=(",", ":")).encode())
