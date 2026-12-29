@@ -40,7 +40,7 @@ test("text, inline code, code blocks and link addresses get the variables", () =
 });
 
 test("a name that is no release variable fails, naming the page", () => {
-  assert.throws(() => texts("{{unknwn}}"), /page\.md: \{\{unknwn\}\} is not a release variable/);
+  assert.throws(() => texts("{{nosuchvar}}"), /page\.md: \{\{nosuchvar\}\} is not a release variable/);
 });
 
 test("a candidate's version is PEP 440 as uv prints it, and its tag has the rc/ prefix; a stable one has neither", () => {
