@@ -10,7 +10,8 @@ tombstone for ``version.delete``. It is read from that ref once the failure is c
 holds, never from the step that failed, so a failure after the commit point, such as the B2 of the pending ref's
 delete after the release tag, is ``published: true``. A gc sweep publishes nothing, so its failures are always
 ``published: false``. A sync failure is ``store.sync_failed``; any other ``OSError`` of the write, such as ENOSPC on
-an object, is ``store.write_failed``."""
+an object or a libgit2 write failure (:class:`~benchhand_core.project.refs.GitWriteError`), is
+``store.write_failed``."""
 
 from __future__ import annotations
 

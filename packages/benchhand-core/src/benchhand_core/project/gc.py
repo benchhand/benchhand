@@ -149,7 +149,7 @@ def _swept(store: Store, project_id: str) -> Swept | Finding | WriteStopped:
     ``published: false``, and the gone state it left counts as live until the next sweep clears it."""
     try:
         return sweep_gone_worktrees(store, project_id)
-    except OSError as failed:  # RefSyncError included
+    except OSError as failed:  # RefSyncError and GitWriteError included
         outcome = (
             "gc stopped and removed no large file; the next gc clears the gone worktree state that is left"
         )

@@ -12,7 +12,8 @@ nothing. ``release.approve`` stores the user's approval with the exact ``manifes
 step, and an unsigned tag is ``ok`` with the warning ``release.unsigned``. Each runs at any flow stage: no release check reads the stage or a
 flow condition (design-v8.7 §5 Flow graph, O3). A refusal of the release, such as ``release.stale``,
 ``release.blocked`` or ``waiver.on_fail``, is ``refused`` with the next step; a record that can't be read, a busy
-lock or a failed sync is ``error``. ``release.withdraw`` deletes a pending release
+lock or a failed sync is ``error``. A compose that an ENOSPC, an EIO or a failed sync stopped is ``error`` with the
+payload ``ReleaseComposeStopped``, whose ``published`` says whether the release tag is in place. ``release.withdraw`` deletes a pending release
 (:func:`~benchhand_core.release.withdraw.withdraw`); each refusal, such as nothing pending, is ``error``."""
 
 from __future__ import annotations
@@ -183,8 +184,11 @@ def release_compose_body(session: ProjectSession | None = None) -> ToolBody:
         if isinstance(opened, Finding):
             return _failed([opened], "release.compose")
         composed = compose(opened, arguments.version)
-        if isinstance(composed, WriteStopped):
-            return _failed([composed.finding], "release.compose")
+        if isinstance(composed, WriteStopped):  # ReleaseComposeStopped: whether the release tag is in place
+            payload = {"published": composed.published}
+            return build(
+                ResultParts(status=EnvelopeStatus.error, payload=payload, findings=[composed.finding])
+            )
         if isinstance(composed, Finding):
             return _failed([composed], "release.compose")
         return _ok(_composed(composed), composed.findings)

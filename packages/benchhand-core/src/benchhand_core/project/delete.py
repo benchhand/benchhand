@@ -38,9 +38,10 @@ pause points ``delete.tombstoned`` (after D1's B2) and ``delete.untagged`` (afte
 fault point ``delete.recording`` (before the tombstone blob) the fault tests.
 
 An ENOSPC, EIO or failed sync is a :class:`~benchhand_core.project.write_stop.WriteStopped` (``store.sync_failed`` for
-a ref's B2, ``store.write_failed`` for any other write) whose ``published`` is true exactly when the tombstone is in
-place once the failure is caught, D1 being the commit point: a failed B2 of D2 or D3 is ``published: true``, and the
-next open settles the rest (design-v8.7 §3, What ``published`` means; M5.5)."""
+a ref's B2, ``store.write_failed`` for any other write) whose ``published`` is true exactly when a tombstone of this
+version, under the key ``tag_object`` names, is in place once the failure is caught, D1 being the commit point: a
+failed B2 of D2 or D3 is ``published: true``, and the next open settles the rest (design-v8.7 §3, What ``published``
+means; M5.5)."""
 
 from __future__ import annotations
 
@@ -55,7 +56,7 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.open import Opened, handle_site, recheck_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.refs import WorktreeState, create_ref, sync_ref, tombstone_ref
+from benchhand_core.project.refs import WorktreeState, create_ref, native_write, sync_ref, tombstone_ref
 from benchhand_core.project.store import Store
 from benchhand_core.project.sweep import sweep_gone_worktrees
 from benchhand_core.project.tombstones import (
@@ -234,7 +235,8 @@ def _tombstone(store: Store, project_id: str, record: TombstoneRecord) -> str:
     didn't read as a tombstone of its version, so it stops the call and is left as it is."""
     name = tombstone_ref(project_id, record.tag_object)
     fault_point("delete.recording")  # nothing written yet: the tombstone blob comes next
-    blob = store.repo.create_blob(canonical_json(record.model_dump(mode="json", by_alias=True)))
+    with native_write(f"the tombstone of {record.tag_name}"):
+        blob = store.repo.create_blob(canonical_json(record.model_dump(mode="json", by_alias=True)))
     try:
         create_ref(store, name, blob, publishes=True)
     except pygit2.AlreadyExistsError:
@@ -281,7 +283,7 @@ def delete_version(opened: Opened, version: str, tag_object: str) -> Deleted | F
             try:
                 changed = recheck_site(store, opened)
                 return changed if changed is not None else _delete_locked(store, opened, version, tag_object)
-            except OSError as failed:  # RefSyncError included; ENOSPC or EIO on an object or a ref
+            except OSError as failed:  # RefSyncError and GitWriteError included: ENOSPC or EIO on a write
                 return _stopped(store, opened.project_id, version, tag_object, failed)
     except _Stop as stopped:
         return stopped.finding
@@ -290,9 +292,11 @@ def delete_version(opened: Opened, version: str, tag_object: str) -> Deleted | F
 
 
 def _stopped(store: Store, project_id: str, version: str, tag_object: str, failed: OSError) -> WriteStopped:
-    """``failed`` with ``published`` read from the tombstone of ``tag_object``: under the lock, one there now is this
-    version's, since a tombstone under that key of another version, or one that can't be read, stops the call."""
-    published = store.repo.references.get(tombstone_ref(project_id, tag_object)) is not None
+    """``failed`` with ``published`` read from the tombstone of ``tag_object``: true only for one there now that can
+    be read and names ``version``, by its exact semver or tag name. A failure before the retry's check, such as the
+    sweep's, may come with a ``tag_object`` whose tombstone is another version's, and that version is no reply."""
+    found = tombstone_of(store.repo, project_id, tag_object)
+    published = isinstance(found, TombstoneRecord) and names_deleted(version, found)
     outcome = (
         f"{version} is deleted, and the next open or a rerun finishes it"
         if published

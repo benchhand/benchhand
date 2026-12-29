@@ -11,17 +11,19 @@ Bead bhn-dvcjf.5. Design-v8.7 §3 (What `published` means, VI-RI5), §5 Release 
 ## What landed
 
 - **`WriteStopped`** (`project/write_stop.py`). It holds a write's finding and a typed `published`. `release.compose`, `version.delete` and `gc.collect` return one for an ENOSPC, an EIO or a failed sync. The finding is `store.sync_failed` for a ref's B2 and `store.write_failed`, a new code, for any other write. A zip that can't be written keeps `release.exports_unusable`.
-- **`published` is read from the commit point's ref** under the lock, once the failure is caught, and never from the step that failed. For a release that ref is the release tag, and for a delete it's the tombstone. The gc sweep publishes nothing, so its value is always false.
+- **`published` is read from the commit point's ref** under the lock, once the failure is caught, and never from the step that failed. For a release that ref is a release tag that holds this approval (`issued_release`). For a delete it's a tombstone, under the key `tag_object` names, that can be read and names this version. The gc sweep publishes nothing, so its value is always false.
+- **libgit2's own write failures.** pygit2 raises a failure in the OS, such as a folder or lock file libgit2 can't make, as an `OSError` already. Any other generic failure, such as a `packed-refs` it can't parse when a ref's delete rewrites it, comes as `GitError`. `create_ref`, `update_ref`, `delete_ref`, the tag object writes and the tombstone blob raise it as `GitWriteError`, an `OSError`, so it is `store.write_failed`. A refusal libgit2 types, such as `AlreadyExistsError` or a moved ref, keeps its outcome.
 - **Fixed on the way.** Each of these gave a wrong or missing `published` on main:
   - The B2 of the pending ref's delete after the release tag gave "isn't issued yet", and so did the B2 of D2 or D3 after the tombstone ("isn't deleted yet"). Each now gives `published: true`.
   - An object write or a B1 failure escaped `compose` and `version.delete` as an exception.
   - A failed B2 in the sweep escaped `gc.collect` as an exception. It now stops the collection before any large file is removed.
+  - Review r1: a failed sweep in `version.delete`, called with another version's tombstoned tag object, gave `published: true` for a live version. A compose whose tag write failed after a fetch brought a tag of that name from another approval gave `published: true` too. A `GitError` from a ref delete escaped both as an exception.
 - **Fault points** `release.tagging` (the zip is synced and no tag object is written yet), `delete.recording` (before the tombstone blob) and `sweep.clearing` (before each delete of a gone worktree's ref). `ref.created` was there already.
-- **The tools.** `version.delete` and `release.compose` give `error` with the finding. The finding's message says whether the release is issued or the version is deleted.
+- **The tools.** `version.delete` and `release.compose` give `error` with the finding and a typed payload, `VersionDeleteStopped` or `ReleaseComposeStopped`, that holds only `published`. `version/delete` and `release/compose` move to 0.2.0: each payload is now a union of the success payload, unchanged, and the stopped one. A refusal carries no payload, as before.
 
 ## Acceptance
 
-Each test injects an `OSError` at a named fault point, or fails the `fsync` of the folder that a ref's B1 or B2 syncs. No test sleeps or checks a time.
+Each test injects an `OSError` at a named fault point, fails the `fsync` of the folder that a ref's B1 or B2 syncs, or makes libgit2's own write fail: a read-only folder, or a `packed-refs` it can't parse. No test sleeps or checks a time.
 
 | Acceptance | Test |
 |---|---|
@@ -29,11 +31,17 @@ Each test injects an `OSError` at a named fault point, or fails the `fsync` of t
 | ENOSPC and EIO after the release tag: `published: true`, the tag stands, and the open leaves nothing pending | `release/test_release_faults.py::test_enospc_and_eio_after_the_release_tag_are_published_and_the_open_leaves_nothing_pending` (the tag, the pending ref's delete and its B2), and `release/test_release_tag.py::test_a_release_tag_whose_sync_fails_keeps_the_pending_ref_until_its_sync_succeeds`, which now checks `published` |
 | ENOSPC and EIO before the tombstone: `published: false`, the version, its tag and its build whole, and a rerun deletes it | `project/test_delete_faults.py::test_enospc_and_eio_before_the_tombstone_are_unpublished_and_leave_the_version_for_a_rerun` (blob, B1) |
 | ENOSPC and EIO after the tombstone: `published: true`, every reader hides the version, the refs each kill-table row names are left, and the open settles them | `project/test_delete_faults.py::test_enospc_and_eio_after_the_tombstone_are_published_hide_the_version_and_the_open_settles_the_rest` (D1, D1's B2, D2's B2, D3's B2) |
+| A failed sweep with another version's tombstoned tag object: `published: false`, and every reader still lists the version | `project/test_delete_faults.py::test_a_failed_sweep_with_another_versions_tombstoned_object_is_unpublished_and_deletes_nothing` |
+| A tag of the release's name from another approval, then ENOSPC at `release.tagging`: `published: false`, the approval pending, and that tag untouched | `release/test_release_faults.py::test_a_foreign_tag_of_the_release_name_at_a_failed_tagging_is_unpublished_and_stays` |
+| libgit2's own failure: a read-only `objects/` or `refs/tags` before the commit point, a read-only pending-ref folder or a garbled `packed-refs` at a delete after it | the `*-libgit2` and `*-packed-refs-garbled` cases of the before and after tests of both modules |
+| The tools: the same finding code with opposite `published` before and after the commit point | `test_the_tool_gives_published_on_the_error_whose_finding_alone_doesnt_say` in both modules |
 | ENOSPC and EIO in a gc sweep: `published: false`, no large file removed, and the next gc clears the rest | `project/test_gc_faults.py::test_enospc_and_eio_in_the_sweep_are_unpublished_remove_no_large_file_and_the_next_gc_finishes` |
 
 These tests port two prototype cases. `KT/storage/test_atomic.py:90-134` checks that a failure before the commit point publishes nothing and leaves no temporary file. `KT/storage/test_publication.py:358-389` checks that a full disk after the commit point keeps the version for a retry. The save cases are M2.8's.
 
 Every case fails on origin/main (38f4818fb), 16 of 16, with only the `WriteStopped` type added there so the modules import. On main, compose and delete return a plain `Finding`, or raise `OSError`, and gc raises `RefSyncError` or ignores the new fault point. All 16 pass in each of 5 repeated runs.
+
+The review r1 cases fail on f8928090 with the r1 source and the r1 contracts: 8 of 13. The other five are the read-only folder cases, which pass there too: pygit2 raises libgit2's failures in the OS as `OSError`, which the earlier handler caught. They replace the case that stubbed out `delete_ref` with a failure in libgit2 itself. All 13 pass in each of 5 repeated runs.
 
 ## Verified against a copy of the real record
 
@@ -46,12 +54,11 @@ A copy of `tests/fixtures/lamp-fdm` was put in `<repo>/lamp-fdm`, opened with `i
 
 ## Decided where the design is open
 
-- **`published` comes from the ref, not the failing step.** A step's own flag can't tell an early failure from a cleanup failure after the commit point. Under the lock, a release tag or tombstone that is there at the failure is this call's: compose and delete both stop with a refusal first when another one holds the name or key.
+- **`published` comes from the ref, not the failing step.** A step's own flag can't tell an early failure from a cleanup failure after the commit point. The ref's presence alone doesn't say it either. Git commands take no benchhand lock, so a fetch can bring a tag of the release's name after the recheck. A failure before the delete's retry check, such as the sweep's, comes with a `tag_object` the call hasn't checked yet. So each reads the ref's contents: the release tag must hold this approval, and the tombstone must name this version.
 - **A failed delete of the pending ref after the tag** leaves the ref, or deletes it unsynced. The open treats it as the kill table's last row.
 
 ## Departures
 
-- **`published` is typed in the core, not in the tool payload.** `version.save` carries it in `VersionSaveStopped`. The `release/compose` and `version/delete` contracts have no error payload yet, so their replies state it in the finding's message. Adding the payload is a contract bump and is left to its own bead.
 - **Faults are injected exceptions, not SIGKILL.** The kill rows of the release and delete tables are M4.6's and M5.3's kill tests, which already kill a forked process at each pause point.
 
 ## Known gaps

@@ -2,7 +2,12 @@
 // Source: contracts/release/compose.tsp
 
 /**
- * Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposePayload
+ * What release.compose returns: ReleaseComposePayload on ok, the issued release, and ReleaseComposeStopped on the error of a write that stopped, which says whether the release tag is in place
+ */
+export type ReleaseComposeResult = ReleaseComposePayload | ReleaseComposeStopped;
+
+/**
+ * Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult
  */
 export interface ReleaseComposeArguments {
   /**
@@ -11,7 +16,7 @@ export interface ReleaseComposeArguments {
   version: string;
 }
 /**
- * What release.compose returns: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag
+ * What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag
  */
 export interface ReleaseComposePayload {
   /**
@@ -38,4 +43,13 @@ export interface ReleaseComposePayload {
    * Whether git signed the release tag
    */
   signed: boolean;
+}
+/**
+ * A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+ */
+export interface ReleaseComposeStopped {
+  /**
+   * Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it
+   */
+  published: boolean;
 }

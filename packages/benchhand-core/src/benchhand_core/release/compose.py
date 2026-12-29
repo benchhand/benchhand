@@ -36,9 +36,9 @@ kill tests, and the fault point ``release.tagging`` (the zip synced, no tag obje
 
 An ENOSPC, EIO or failed sync from the recheck on is a :class:`~benchhand_core.project.write_stop.WriteStopped`:
 ``release.exports_unusable`` for the zip, ``store.sync_failed`` for a ref's B2 and ``store.write_failed`` for any
-other write, with ``published`` true exactly when the release tag is in place once the failure is caught
-(design-v8.7 §3, What ``published`` means; M5.5). Before the tag the approval stays pending for a rerun; after it,
-the open or a rerun deletes the pending ref, as the kill table's last row says."""
+other write, with ``published`` true exactly when a release tag that holds this approval is in place once the
+failure is caught (design-v8.7 §3, What ``published`` means; M5.5). Before the tag the approval stays pending for a
+rerun; after it, the open or a rerun deletes the pending ref, as the kill table's last row says."""
 
 from __future__ import annotations
 
@@ -358,9 +358,9 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
     try:
         return _issue(store, opened, (tag, tree), pending, ref)
     except _Unwritten as failed:
-        raise _Unwritten(failed.finding, store.repo.references.get(ref) is not None) from None
-    except OSError as failed:  # RefSyncError included; ENOSPC or EIO on an object or a ref
-        published = store.repo.references.get(ref) is not None
+        raise _Unwritten(failed.finding, _released(store, ref, pending)) from None
+    except OSError as failed:  # RefSyncError and GitWriteError included; ENOSPC or EIO on an object or a ref
+        published = _released(store, ref, pending)
         outcome = (
             f"the release of {tag.version} is issued, and the next open or release.compose finishes it"
             if published
@@ -369,11 +369,18 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
         raise _Unwritten(write_stopped(failed, tag.version, published, outcome).finding, published) from None
 
 
+def _released(store: Store, ref: str, pending: _Pending) -> bool:
+    """Whether the release tag ``ref`` is in place and is this release's: it targets the approved build and holds this
+    very approval (:func:`~benchhand_core.release.pending.issued_release`). Git commands take no benchhand lock, so a
+    fetch may have brought a tag of that name from another approval since the recheck, and that tag is no reply."""
+    return issued_release(store.repo, ref, pending.raw) is not None
+
+
 def _issue(
     store: Store, opened: Opened, pinned: tuple[VersionTag, pygit2.Tree], pending: _Pending, ref: str
 ) -> Composed:
-    """Steps 2 to 6 from the recheck of an issued release on. The release tag ``ref`` is the commit point: it was
-    absent at the recheck, or holds this approval, so under the lock any tag there at a failure is this release's."""
+    """Steps 2 to 6 from the recheck of an issued release on. The release tag ``ref`` is the commit point: at a
+    failure, :func:`_released` reads whether a tag there holds this approval."""
     tag, tree = pinned
     issued = _issued(store, ref, pending, tag.version)
     if issued is not None:

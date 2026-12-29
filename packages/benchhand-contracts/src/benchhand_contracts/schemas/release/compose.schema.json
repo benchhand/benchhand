@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/release/compose.schema.json",
   "title": "benchhand release.compose arguments, provisional",
-  "description": "Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposePayload",
+  "description": "Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -24,8 +24,41 @@
     }
   ],
   "$defs": {
+    "ReleaseComposeResult": {
+      "description": "What release.compose returns: ReleaseComposePayload on ok, the issued release, and ReleaseComposeStopped on the error of a write that stopped, which says whether the release tag is in place",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReleaseComposePayload"
+        },
+        {
+          "$ref": "#/$defs/ReleaseComposeStopped"
+        }
+      ]
+    },
+    "ReleaseComposeStopped": {
+      "description": "A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "published"
+      ],
+      "properties": {
+        "published": {
+          "description": "Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it",
+          "type": "boolean"
+        }
+      },
+      "examples": [
+        {
+          "published": false
+        },
+        {
+          "published": true
+        }
+      ]
+    },
     "ReleaseComposePayload": {
-      "description": "What release.compose returns: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag",
+      "description": "What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag",
       "type": "object",
       "additionalProperties": false,
       "required": [
