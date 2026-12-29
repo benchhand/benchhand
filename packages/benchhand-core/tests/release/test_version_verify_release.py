@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import shutil
 import zipfile
 import zlib
@@ -359,7 +360,9 @@ def _member_replaced(name: str, edit: Callable[[bytes], bytes]) -> Callable[[byt
     def edited(data: bytes) -> bytes:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             members = {each: archive.read(each) for each in archive.namelist()}
-        members[name] = edit(members[name])
+        edited_member = edit(members[name])
+        assert edited_member != members[name], f"the edit left {name} as it was"
+        members[name] = edited_member
         out = io.BytesIO()
         archiving.write_zip(out, [(each, lambda held=held: held) for each, held in members.items()])
         return out.getvalue()
@@ -400,8 +403,12 @@ def test_an_issued_manifest_whose_gate_view_isn_t_the_approved_one_is_zip_manife
 
 @pytest.mark.parametrize(
     "edit",
-    [lambda held: held.replace(b"2026", b"2025"), lambda held: held + b'organization = "Someone"\n'],
-    ids=["a changed release_date", "an added field"],
+    [
+        lambda held: re.sub(rb'release_date = "[0-9-]+"', b'release_date = "2000-01-01"', held),
+        lambda held: held.replace(b'okhv = "2.4"\n', b'okhv = "2.4"\nlicensor = "Someone"\n'),
+        lambda held: held.replace(b"[benchhand]", b"[benchhand_x]"),
+    ],
+    ids=["a changed release_date", "an added field", "the partial mark renamed"],
 )
 def test_a_tampered_okh_toml_is_zip_okh_mismatch(
     lamp: tuple[World, str], edit: Callable[[bytes], bytes]

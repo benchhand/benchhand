@@ -10,9 +10,17 @@
           "version": "0.1.0",
           "release_date": "2026-12-24",
           "licensor": "Sjors Robroek",
-          "organization": "Example Workshop",
           "readme": "index.html",
-          "bom": "bom.csv"
+          "bom": "bom.csv",
+          "benchhand": {
+            "partial": true,
+            "source": "manifest.json",
+            "missing": [
+              "repo",
+              "license",
+              "function"
+            ]
+          }
         }
       ],
       "invalid": [
@@ -25,9 +33,17 @@
             "version": "0.1.0",
             "release_date": "2026-12-24",
             "licensor": "Sjors Robroek",
-            "organization": "Example Workshop",
             "readme": "index.html",
-            "bom": "bom.csv"
+            "bom": "bom.csv",
+            "benchhand": {
+              "partial": true,
+              "source": "manifest.json",
+              "missing": [
+                "repo",
+                "license",
+                "function"
+              ]
+            }
           }
         },
         {
@@ -40,9 +56,17 @@
             "version": "0.1.0",
             "release_date": "2026-12-24",
             "licensor": "Sjors Robroek",
-            "organization": "Example Workshop",
             "readme": "index.html",
             "bom": "bom.csv",
+            "benchhand": {
+              "partial": true,
+              "source": "manifest.json",
+              "missing": [
+                "repo",
+                "license",
+                "function"
+              ]
+            },
             "x-conformance-unknown": true
           }
         },
@@ -56,9 +80,17 @@
             "version": "0.1.0",
             "release_date": "2026-12-24",
             "licensor": "Sjors Robroek",
-            "organization": "Example Workshop",
             "readme": "index.html",
-            "bom": "bom.csv"
+            "bom": "bom.csv",
+            "benchhand": {
+              "partial": true,
+              "source": "manifest.json",
+              "missing": [
+                "repo",
+                "license",
+                "function"
+              ]
+            }
           }
         }
       ]

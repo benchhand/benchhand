@@ -3,14 +3,46 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 
 
+class MissingEnum(Enum):
+    name = "name"
+    repo = "repo"
+    license = "license"
+    licensor = "licensor"
+    function = "function"
+
+
+class OkhPartial(ContractModel):
+    """
+    The mark of a partial export. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    partial: Literal[True]
+    """
+    Always true: the file lacks fields OKH requires
+    """
+    source: Literal["manifest.json"]
+    """
+    The zip entry the file derives from, with the version's [project] table
+    """
+    missing: Annotated[list[MissingEnum], Field(max_length=5, min_length=3)]
+    """
+    The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them
+    """
+
+
 class OkhManifest(ContractModel):
     """
-    Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. name, version and release_date are always known, and every other field is present only when the release manifest or the project's [project] table holds its value. The object is closed
+    Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed
     """
 
     model_config = ConfigDict(
@@ -20,11 +52,13 @@ class OkhManifest(ContractModel):
     )
     okhv: Literal["2.4"]
     """
-    The OKH specification version the file follows
+    The OKH specification version whose field names the file uses; it doesn't say the file conforms to it
     """
-    name: Annotated[str, Field(max_length=400, min_length=1, pattern="^[^\\u0000-\\u001f\\u007f]+$")]
+    name: Annotated[
+        str | None, Field(max_length=400, min_length=1, pattern="^[^\\u0000-\\u001f\\u007f]+$")
+    ] = None
     """
-    The product's title, else the project's folder name, else project
+    The product's title, else the project's folder name; left out when neither is known
     """
     version: Annotated[
         str,
@@ -45,12 +79,6 @@ class OkhManifest(ContractModel):
     """
     Who licenses the design: [project] licensor
     """
-    organization: Annotated[
-        str | None, Field(max_length=400, min_length=1, pattern="^[^\\u0000-\\u001f\\u007f]+$")
-    ] = None
-    """
-    Who makes the product: [project] maker
-    """
     readme: Annotated[
         str | None, Field(max_length=400, min_length=1, pattern="^[^\\u0000-\\u001f\\u007f]+$")
     ] = None
@@ -62,4 +90,8 @@ class OkhManifest(ContractModel):
     ] = None
     """
     The zip entry that lists the parts: bom.csv, when the release lists it
+    """
+    benchhand: OkhPartial
+    """
+    Marks the file as a partial Benchhand export and names what it lacks
     """

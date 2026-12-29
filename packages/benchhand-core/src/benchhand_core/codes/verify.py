@@ -24,6 +24,6 @@ CODES: Mapping[str, str] = {
     "zip.entry_mismatch": "an entry of a release, in the issued zip or in the kept build and the version's tree it is composed from, isn't the path, sha256 and size its manifest lists",
     "zip.exports_unread": "the project's exports/ folder is a link or can't be read, so no zip in it is verified or listed",
     "zip.manifest_mismatch": "the issued zip's manifest.json isn't what the release tag's approval, the version's manifest and its kept build derive",
-    "zip.okh_mismatch": "the issued zip's okh.toml isn't what its manifest.json and the version's [project] table derive, or the zip holds none",
+    "zip.okh_mismatch": "the issued zip's okh.toml isn't what its manifest.json and the version's [project] table derive, or the zip holds none (an integrity check of the partial export, not an OKH conformance check)",
     "zip.recompose_differs": "the zip composed again holds every entry its manifest lists and differs from the issued zip in more than its deflate bytes, such as a member's header, the members' order or the archive's comment, so the issued zip isn't one release.compose writes",
 }

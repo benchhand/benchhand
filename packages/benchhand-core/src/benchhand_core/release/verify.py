@@ -37,7 +37,8 @@ row, in this order, and its findings:
   waivable pair of that view, none of whose pairs fails, as approval requires
   (:func:`~benchhand_core.release.approve.waivers_refused`). Else ``zip.manifest_mismatch``. Its ``okh.toml`` must be
   the bytes :func:`~benchhand_core.release.okh.okh_bytes` derives from that manifest and the version's ``[project]``
-  table, else ``zip.okh_mismatch``. The view is held to
+  table, else ``zip.okh_mismatch``. That is an integrity check of a partial export, never a check that the file
+  conforms to OKH. The view is held to
   the approval's digest, not judged again from the build. With no zip there, ``zip.absent`` (info) and the check is
   ``not_assessed``; an ``exports/`` that is a link or can't be read is ``zip.exports_unread``. It passes only with
   the release tag bound and the version's manifest and kept build read, else it is ``not_assessed`` with no error.

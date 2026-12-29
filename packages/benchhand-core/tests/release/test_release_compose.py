@@ -74,11 +74,15 @@ def no_signing_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def built(
-    tmp_path: Path, edit: Callable[[Path], None] | None = None, source: Path | None = None
+    tmp_path: Path,
+    edit: Callable[[Path], None] | None = None,
+    source: Path | None = None,
+    subfolder: str | None = FOLDER,
 ) -> tuple[World, str]:
-    """A saved, built and attached copy of the lamp (or ``source``) in ``<repo>/lamp-fdm``."""
+    """A saved, built and attached copy of the lamp (or ``source``) in ``<repo>/lamp-fdm``, or at the repository's
+    root with ``subfolder=None``."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    project = world(tmp_path, lamp=source is None, source=source, subfolder=FOLDER)
+    project = world(tmp_path, lamp=source is None, source=source, subfolder=subfolder)
     if edit is not None:
         edit(project.folder)
     version = saved(project.save("the lamp")).version

@@ -7,17 +7,17 @@
 export type OkhText = string;
 
 /**
- * Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. name, version and release_date are always known, and every other field is present only when the release manifest or the project's [project] table holds its value. The object is closed
+ * Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed
  */
 export interface OkhManifest {
   /**
-   * The OKH specification version the file follows
+   * The OKH specification version whose field names the file uses; it doesn't say the file conforms to it
    */
   okhv: "2.4";
   /**
-   * The product's title, else the project's folder name, else project
+   * The product's title, else the project's folder name; left out when neither is known
    */
-  name: string;
+  name?: string;
   /**
    * The release's version, as the version manifest names it
    */
@@ -31,10 +31,6 @@ export interface OkhManifest {
    */
   licensor?: string;
   /**
-   * Who makes the product: [project] maker
-   */
-  organization?: string;
-  /**
    * The zip entry that introduces the project: index.html, when the release lists it
    */
   readme?: string;
@@ -42,4 +38,81 @@ export interface OkhManifest {
    * The zip entry that lists the parts: bom.csv, when the release lists it
    */
   bom?: string;
+  benchhand: OkhPartial;
+}
+/**
+ * Marks the file as a partial Benchhand export and names what it lacks
+ */
+export interface OkhPartial {
+  /**
+   * Always true: the file lacks fields OKH requires
+   */
+  partial: true;
+  /**
+   * The zip entry the file derives from, with the version's [project] table
+   */
+  source: "manifest.json";
+  /**
+   * The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them
+   *
+   * @minItems 3
+   * @maxItems 5
+   */
+  missing:
+    | [
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function"
+      ]
+    | [
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function"
+      ]
+    | [
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function"
+      ];
+}
+/**
+ * The mark of a partial export. The object is closed
+ */
+export interface OkhPartial1 {
+  /**
+   * Always true: the file lacks fields OKH requires
+   */
+  partial: true;
+  /**
+   * The zip entry the file derives from, with the version's [project] table
+   */
+  source: "manifest.json";
+  /**
+   * The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them
+   *
+   * @minItems 3
+   * @maxItems 5
+   */
+  missing:
+    | [
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function"
+      ]
+    | [
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function"
+      ]
+    | [
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function",
+        "name" | "repo" | "license" | "licensor" | "function"
+      ];
 }
