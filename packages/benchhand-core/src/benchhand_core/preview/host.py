@@ -50,9 +50,9 @@ import contextlib
 import html
 import io
 import json
+import logging
 import mimetypes
 import select
-import logging
 import socket
 import sys
 import threading
