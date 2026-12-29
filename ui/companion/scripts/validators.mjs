@@ -27,7 +27,7 @@ let checked = false;
 function requireCurrent() {
   if (checked) return;
   try {
-    execFileSync("uv", ["run", "python", "-m", "contracts_gen", "validators", "--check", "--dir", validators], {
+    execFileSync("uv", ["run", "--package", "benchhand-contracts", "python", "-m", "contracts_gen", "validators", "--check", "--dir", validators], {
       cwd: repo,
       env: { ...process.env, PYTHONPATH: path.join(repo, "tools/gen") },
       stdio: ["ignore", "pipe", "pipe"],

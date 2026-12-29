@@ -555,7 +555,7 @@ tasks:
   contract-validators:
     desc: Generate the Ajv validators the companion page bundles and the tests run (ui/shared/.validators/), unless current.
     cmds:
-      - PYTHONPATH=tools/gen uv run python -m contracts_gen validators
+      - PYTHONPATH=tools/gen uv run --package benchhand-contracts python -m contracts_gen validators
 
   # The companion page (ui/companion), the front page of `benchhand serve` (design-v8.8-m6 M6.2): the record, the model and
   # the checks of a build. `companion` builds it into benchhand-core's package data, which the wheel ships and `serve`
