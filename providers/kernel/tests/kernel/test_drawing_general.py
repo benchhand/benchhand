@@ -27,6 +27,7 @@ from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
+from benchhand_kernel.drawing.general import MODEL_NOTE  # noqa: E402
 from benchhand_kernel.drawing.primitives import Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -135,15 +136,100 @@ GENERAL_REFUSED = (
 )
 
 
-def test_a_general_size_on_a_cylinder_of_less_than_a_turn_is_refused() -> None:
-    """The tab's rounded end is half a cylinder: a round's size is its radius, so the sheet adds no diameter."""
-    table = _table("end", features={"end": {"size": "general"}})
-    assert _refusal(TAB, TAB_FEATURES, table) == [("drawing.unsupported", f"feature end: {GENERAL_REFUSED}")]
+def _notes(sheet: Sheet, owner: str = "model") -> list[str]:
+    """The notes of ``owner`` as painted, without their numbers."""
+    return [
+        p.text.partition(". ")[2]
+        for p in sheet.annotations
+        if isinstance(p, Text) and p.role == "note" and p.owner == owner
+    ]
 
 
-def test_a_general_size_on_a_plane_is_refused() -> None:
-    table = _table(features={"top": {"size": "general"}})
+def test_a_general_size_on_a_cylinder_of_less_than_a_turn_is_covered_by_the_model_note() -> None:
+    """The tab's rounded end is half a cylinder, so the sheet adds no diameter for it: the model defines it under the
+    title block's general tolerance, and the sheet draws one note and no dimension (batch H(a), lead's D1(a))."""
+    sheet = _compose(TAB, TAB_FEATURES, _table("end", features={"end": {"size": "general"}}))
+    assert check_sheet(sheet) == []
+    assert sheet.model.model_defined == ("end",)
+    assert _notes(sheet) == [MODEL_NOTE]
+    assert sheet.model.dimensions == () and sheet.record.dimensions in (None, [])
+
+
+def test_a_general_size_on_a_plane_is_covered_by_the_model_note() -> None:
+    sheet = _compose(PLATE, PLATE_FEATURES, _table(features={"top": {"size": "general"}}))
+    assert check_sheet(sheet) == []
+    assert sheet.model.model_defined == ("top",)
+    assert _notes(sheet) == [MODEL_NOTE]
+    assert sheet.model.dimensions == ()
+
+
+def test_the_model_note_is_drawn_once_for_any_number_of_features_and_in_the_notes_area(plate: Sheet) -> None:
+    """Three features it covers, a whole bore that keeps its diameter, and a table note: one model note, after the
+    table's, and the bore is no part of it."""
+    features = {name: {"size": "general"} for name in ("top", "bottom", "right", "bore")}
+    table = _table(features=features, notes=[{"kind": "process", "text": "Remove burrs."}])
+    sheet = _compose(PLATE, PLATE_FEATURES, table)
+    assert check_sheet(sheet) == []
+    assert sheet.model.model_defined == ("bottom", "right", "top")
+    assert [d.id for d in sheet.model.dimensions] == ["bore_diameter"]
+    assert _notes(sheet) == [MODEL_NOTE]
+    assert _notes(sheet, "notes") == ["Dimensions in mm.", "Remove burrs."]
+    assert sheet.model.notes == ("Remove burrs.",), "the record's notes only: the model note isn't one of them"
+    assert _notes(plate) == [], "a sheet with no feature the model defines draws no model note"
+
+
+def test_the_model_note_is_checked_as_painted_exactly_once_and_only_when_a_feature_needs_it() -> None:
+    sheet = _compose(PLATE, PLATE_FEATURES, _table(features={"top": {"size": "general"}}))
+    missing = replace(sheet, annotations=[p for p in sheet.annotations if p.owner != "model"])
+    assert [f.code for f in check_sheet(missing)] == ["drawing.characteristic_missing"]
+    assert "model note" in check_sheet(missing)[0].message
+    twice = replace(sheet, annotations=[*sheet.annotations, *(p for p in sheet.annotations if p.owner == "model")])
+    assert [f.code for f in check_sheet(twice)] == ["drawing.characteristic_missing"]
+    unneeded = replace(sheet, model=replace(sheet.model, model_defined=()))
+    assert [f.code for f in check_sheet(unneeded)] == ["drawing.characteristic_missing"]
+
+
+def test_a_general_size_is_no_dimension_the_reconciliation_could_credit() -> None:
+    """The feature is covered by the note, not painted: the painted list holds the table's dimensions only."""
+    table = _table(
+        features={"top": {"size": "general"}, "bore": {"size": "general"}},
+        dimensions=[{"id": "bore_d", "operation": "diameter", "features": ["bore"]}],
+    )
+    sheet = _compose(PLATE, PLATE_FEATURES, table)
+    assert [d.id for d in sheet.model.dimensions] == ["bore_d"]
+    assert [d.id for d in sheet.record.dimensions or ()] == ["bore_d"]
+    assert sheet.model.model_defined == ("top",)
+
+
+def test_a_general_size_on_a_feature_the_record_doesn_t_name_is_unknown_not_covered() -> None:
+    table = _table(features={"bore": {"size": "general"}, "ghost": {"size": "general"}})
     assert _refusal(PLATE, PLATE_FEATURES, table) == [
+        ("drawing.feature_unknown", "feature ghost: features.json names no such feature of the part")
+    ]
+
+
+def test_the_note_covers_a_size_only_not_the_other_fields_of_a_feature() -> None:
+    table = _table(features={"top": {"size": "general", "tolerance_policy": "fine"}})
+    assert [code for code, _ in _refusal(PLATE, PLATE_FEATURES, table)] == ["drawing.unsupported"]
+
+
+def test_a_definition_other_than_model_and_drawing_leaves_the_size_refused() -> None:
+    """The note says the model defines what the drawing doesn't: it applies only under ``model_and_drawing``."""
+    other = DEFAULTS.model_copy(update={"definition": "drawing_only"})
+    asked = Asked(ProjectPartDrawing.model_validate(_table(features={"top": {"size": "general"}})), other)
+    with pytest.raises(DrawingRefused) as refusal:
+        compose(PLATE, PLATE_FEATURES, asked, TITLE)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        ("drawing.unsupported", f"feature top: {GENERAL_REFUSED}")
+    ]
+
+
+def test_a_general_size_a_fit_names_on_no_whole_axis_is_refused_not_covered() -> None:
+    """A fit has to be painted on a dimension, which the model note isn't."""
+    table = _table(features={"top": {"size": "general"}})
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(PLATE, PLATE_FEATURES, table, Fit("top", "IF-001", None, 8.0, -0.04, 0.04))
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
         ("drawing.unsupported", f"feature top: {GENERAL_REFUSED}")
     ]
 
@@ -234,13 +320,15 @@ def test_a_fitted_interface_size_on_no_whole_bore_or_shaft_is_refused(
     ]
 
 
-def test_a_general_size_on_a_bore_whose_wall_a_cut_opens_is_refused() -> None:
+def test_a_general_size_on_a_bore_whose_wall_a_cut_opens_is_covered_by_the_model_note_not_given_a_diameter() -> None:
     """The bore's cylinder face still spans a full turn of its angle at the seam, but its trims leave less than a turn
     at each end, so it is no whole bore and the sheet adds no diameter for the top arc it still shows (PR #1490 review
-    r1, P0)."""
-    assert _refusal(NOTCHED, NOTCHED_FEATURES, _table()) == [
-        ("drawing.unsupported", f"feature bore: {GENERAL_REFUSED}")
-    ]
+    r1, P0): the model defines it."""
+    sheet = _compose(NOTCHED, NOTCHED_FEATURES, _table())
+    assert check_sheet(sheet) == []
+    assert sheet.model.dimensions == ()
+    assert sheet.model.model_defined == ("bore",)
+    assert _notes(sheet) == [MODEL_NOTE]
 
 
 STACK = (
@@ -324,6 +412,9 @@ def test_two_opposite_copies_of_half_a_wall_are_no_whole_bore() -> None:
 
 
 def test_a_step_that_is_no_one_closed_solid_leaves_its_features_unsupported() -> None:
-    """Every feature a sheet reads on a STEP of faces and no solid is ``drawing.unsupported``, even one the faces hold."""
+    """Every feature a sheet reads on a STEP of faces and no solid is ``drawing.unsupported``, even one the faces hold,
+    and the model note doesn't cover a general size on one: the model isn't a sound one."""
     faces = bd.Compound(PLATE.faces())
     assert [code for code, _ in _refusal(faces, PLATE_FEATURES, _table())] == ["drawing.unsupported"]
+    table = _table(features={"top": {"size": "general"}})
+    assert [code for code, _ in _refusal(faces, PLATE_FEATURES, table)] == ["drawing.unsupported"]

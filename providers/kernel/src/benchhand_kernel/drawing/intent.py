@@ -12,8 +12,10 @@ is ever dropped and drawn as a plain dimension.
   by that fit (M4.15), and ``presentation = "auto"``. Either size holds only for a feature that one of the table's
   size dimensions measures (a diameter or radius of it, or a distance between planes that names it), because the
   sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a feature that none
-  measures is refused by its ``size``. Sizes check the table as ``general`` has added the diameter of each whole
-  bore or shaft to it, of a ``size = "general"`` feature (M4.15b) and of a fitted one (bead bhn-hdcaj.36, D2). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
+  measures is refused by its ``size``, but for a ``size = "general"`` feature that ``general.model_defined`` hands
+  over (batch H(a)): the 3D model defines it, and the sheet's one general note says so. Sizes check the table as
+  ``general`` has added the diameter of each whole bore or shaft to it, of a ``size = "general"`` feature (M4.15b)
+  and of a fitted one (bead bhn-hdcaj.36, D2). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
   location scheme, an axial location, a tolerance policy, a texture or edges of its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite`` (M4.15b), more than
@@ -86,8 +88,10 @@ def sized_features(drawing: ProjectPartDrawing) -> set[str]:
     }
 
 
-def _features(drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool) -> Iterator[str]:
-    sized = sized_features(drawing)
+def _features(
+    drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool, model_defined: Collection[str]
+) -> Iterator[str]:
+    sized = sized_features(drawing) | set(model_defined)
     for name, intent in (drawing.features or {}).items():
         yield from _size_messages(name, intent, name in sized, name in fitted, fit_diameters)
         if intent.presentation is not None and _value(intent.presentation) != "auto":
@@ -209,13 +213,14 @@ def refuse_unhonoured(
     defaults: ProjectProductDrawing,
     fitted: Collection[str] = (),
     fit_diameters: bool = False,
+    model_defined: Collection[str] = (),
 ) -> None:
     """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour, with
-    ``fitted`` the features the request's fits name and ``fit_diameters`` whether the host negotiated
-    ``fit-diameter``, and a ``drawing.table_invalid`` one for a view id that two views share, which no sheet could
+    ``fitted`` the features the request's fits name, ``fit_diameters`` whether the host negotiated
+    ``fit-diameter`` and ``model_defined`` the general sizes the model defines (``general.model_defined``), and a ``drawing.table_invalid`` one for a view id that two views share, which no sheet could
     honour."""
     findings = [
-        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters)),
+        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters, model_defined)),
         *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
         *(
             Finding(UNSUPPORTED, m)
