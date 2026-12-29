@@ -228,6 +228,8 @@ A folder outside the workspace has a package of its project when its `pyproject.
 
 A project of its own keeps its version from one release to the next until its folder bumps it. An unchanged one builds the same bytes, so the PyPI check skips it. A change to its code without a version bump gives other bytes under a name PyPI already holds, which stops the upload before any file goes up.
 
+`python -m release_gate check-published` finds that case before a cut, from the tree alone. For each project of its own (not a workspace member, not build-only), it builds the sdist and the wheel with `uv build <folder>`, as a tag build does, and asks PyPI's JSON API what it holds of that project's version. A file with another sha256, or a file of that version that the build lacks, is a problem. It names the project and version, the folder's `pyproject.toml` and the next patch version as an example of the bump it needs. A version PyPI doesn't hold has nothing to conflict with. The check exits 1 on a problem, and also when a build fails or PyPI can't be asked, so a check that couldn't run never passes. It reads PyPI and writes nothing. Run it before a cut; no workflow calls it yet. `tests/test_release_published.py` runs it against files in PyPI's JSON shape in `tests/fixtures/pypi-json/` and a stand-in build, never the live index.
+
 ### Known gaps
 
 - Four projects have no package on `main` yet, so a stable release fails the inventory check until they land. That failure is intended for 0.3.0:

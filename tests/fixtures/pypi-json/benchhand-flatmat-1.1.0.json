@@ -1,0 +1,41 @@
+{
+  "info": {
+    "name": "benchhand-flatmat",
+    "version": "1.1.0",
+    "yanked": false
+  },
+  "last_serial": 0,
+  "urls": [
+    {
+      "filename": "benchhand_flatmat-1.1.0-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "python_version": "py3",
+      "requires_python": ">=3.12",
+      "size": 4096,
+      "upload_time_iso_8601": "2026-12-30T09:00:00.000000Z",
+      "yanked": false,
+      "url": "https://files.pythonhosted.org/packages/source/b/benchhand_flatmat-1.1.0-py3-none-any.whl",
+      "digests": {
+        "blake2b_256": "e141f5cfa57e6aae78eea0acc01d2aadd91b2c93682767ba30ffefaf18569a2c",
+        "md5": "4f1484f02b8241fd6eec375d1c43ff39",
+        "sha256": "c92955cc3e6cc44bc0ab29e0d5d4f8f2c01f7c17234c780e8382b8e629693249"
+      }
+    },
+    {
+      "filename": "benchhand_flatmat-1.1.0.tar.gz",
+      "packagetype": "sdist",
+      "python_version": "source",
+      "requires_python": ">=3.12",
+      "size": 4096,
+      "upload_time_iso_8601": "2026-12-30T09:00:00.000000Z",
+      "yanked": false,
+      "url": "https://files.pythonhosted.org/packages/source/b/benchhand_flatmat-1.1.0.tar.gz",
+      "digests": {
+        "blake2b_256": "7799f59c89be911625b300a7eb9c491f50e900bd43a76b795a3e4eaf064804bd",
+        "md5": "7f4742da51cf4f15fc796c02a8e64187",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    }
+  ],
+  "vulnerabilities": []
+}
