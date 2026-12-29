@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from benchhand_core.kernel.scene import Built, load_scene
+
 from .support import findings, orderable_lamp, save_checks
 
 
@@ -116,6 +118,38 @@ def test_the_finding_names_the_file_that_holds_the_occurrence(tmp_path: Path) ->
     assert [(each["code"], each["path"]) for each in report["findings"]] == [
         ("assembly.occurrence_id_implicit", "assembly/arm.toml")
     ]
+
+
+def test_an_occurrence_under_a_placed_subassembly_is_not_refused_as_the_implicit_one(tmp_path: Path) -> None:
+    """The kernel compares the instance path, ``arm-1/lmp-0001``, with the part number, so the occurrence is valid."""
+    root = orderable_lamp(tmp_path)
+    text = (
+        subassembly("arm")
+        + '[occurrence.arm-1]\nsub = "arm"\n\n'
+        + '[occurrence.lmp-0001]\npn = "LMP-0001"\nparent = "arm"\n'
+    )
+    assert lint(root, text) == []
+    assert save_checks(root)["assembly_lint"].status.value == "pass"
+    built = load_scene(root, "lamp-fdm")
+    assert isinstance(built, Built)
+    assert [each.path for each in built.instances] == ["arm-1/lmp-0001"]
+
+
+def test_an_occurrence_in_an_unplaced_nested_subassembly_is_still_refused(tmp_path: Path) -> None:
+    text = (
+        subassembly("arm")
+        + subassembly("hand", "arm")
+        + '[occurrence.lmp-0001]\npn = "LMP-0001"\nparent = "hand"\n'
+    )
+    assert lint(orderable_lamp(tmp_path), text) == [("fail", "assembly.occurrence_id_implicit", "lmp-0001")]
+
+
+def test_the_fix_never_suggests_an_id_that_may_be_taken(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    lint(root, '[occurrence.lmp-0001]\npn = "LMP-0001"\n')
+    message = save_checks(root)["assembly_lint"].message
+    assert "choose an unused occurrence id" in message
+    assert "lmp-0001-1" not in message
 
 
 def test_an_occurrence_id_that_adds_a_suffix_to_the_part_number_is_not_refused(tmp_path: Path) -> None:
