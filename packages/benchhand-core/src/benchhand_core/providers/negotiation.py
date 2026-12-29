@@ -66,6 +66,10 @@ REACH_ENGAGEMENT = "reach-engagement"
 unit as obstacles past the engagement tolerance, and no deeper than it within it (provider protocol schema 2.26.0,
 bead bhn-bn3w.9.21; PR #1441 review r2, P0): a provider that doesn't list it is sent no `tool_reach` request, as one
 before 2.26.0 exempts the unit over the whole travel and could pass a reach that collides with it."""
+FIT_DIAMETER = "fit-diameter"
+"""The feature a kernel provider lists when its `draw_sheet` adds the diameter of a fitted feature no size dimension
+gives (provider protocol schema 2.30.0, bead bhn-hdcaj.36): a sheet that adds one under a connection without it is
+refused, `kernel.reply_invalid` (`kernel/sheet_stage.py`)."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 

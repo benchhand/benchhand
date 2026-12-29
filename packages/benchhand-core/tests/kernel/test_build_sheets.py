@@ -23,7 +23,7 @@ import shutil
 import socket
 import zlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -36,6 +36,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetI
 from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_core.drawing import paint_in_process, paint_sheet, sheet_text
 from benchhand_core.kernel import build_job
+from benchhand_core.kernel.assemble_stage import HostKernel
 from benchhand_core.kernel.attach import ATTACHED, FAILED_LOG, Attached, attach, build_ref, failed_refs
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.process_stage import Processes
@@ -88,13 +89,18 @@ class Drawing(Launching):
 
     drawings: list[tuple[Path, KernelDrawSheetInput]] = field(default_factory=list)
     answer: Callable[[KernelDrawSheetInput], KernelSheet] | None = None
+    negotiated: frozenset[str] = frozenset({"fit-diameter"})
+    """The features its provider negotiated with the host, stamped on each reply as ``HostKernel.draw_sheet`` does."""
 
     def draw_sheet(self, out_dir: Path, request: KernelDrawSheetInput) -> KernelSheet:
         self._dispatch("kernel-build123d")
         self.drawings.append((out_dir, request))
-        if self.answer is not None:
-            return self.answer(request)
-        return KernelSheet("kernel-build123d", sheet=drawn(request))
+        reply = (
+            self.answer(request)
+            if self.answer is not None
+            else KernelSheet("kernel-build123d", sheet=drawn(request))
+        )
+        return replace(reply, features=self.negotiated)
 
     @property
     def drawn_parts(self) -> list[str]:
@@ -379,7 +385,9 @@ def _capped(request: KernelDrawSheetInput) -> KernelSheet:
         "values": {"findings": findings},
     }
     return sheet_of(
-        "kernel-build123d", HookOutcome("fail", "the sheet is refused", result={"output": output})
+        "kernel-build123d",
+        HookOutcome("fail", "the sheet is refused", result={"output": output}),
+        frozenset(),
     )
 
 
@@ -915,7 +923,7 @@ def test_a_refused_sheet_reply_carries_the_sheet_s_own_findings() -> None:
     }
     outcome = HookOutcome("fail", "the sheet is refused", result={"output": output})
 
-    found = sheet_of("kernel-build123d", outcome)
+    found = sheet_of("kernel-build123d", outcome, frozenset())
 
     assert (found.sheet, found.refused) == (None, True)
     assert [(each.code, each.message) for each in found.findings] == [
@@ -928,7 +936,7 @@ def test_a_drawn_sheet_reply_gives_its_painted_list_as_the_reply_s_json() -> Non
     (output,) = [each for each in _examples(_DRAW_SHEET_OUTPUT) if "sheet" in each["values"]]
     outcome = HookOutcome("pass", None, result={"output": output})
 
-    found = sheet_of("kernel-build123d", outcome)
+    found = sheet_of("kernel-build123d", outcome, frozenset())
 
     assert (found.sheet, found.findings, found.refused) == (output["values"]["sheet"], (), False)
 
@@ -937,10 +945,52 @@ def test_a_drawn_sheet_whose_coverage_is_not_pass_gives_no_sheet() -> None:
     (output,) = [each for each in _examples(_DRAW_SHEET_OUTPUT) if "sheet" in each["values"]]
     outcome = HookOutcome("unknown", "the provider doesn't serve draw_sheet", result={"output": output})
 
-    found = sheet_of("kernel-cadquery", outcome)
+    found = sheet_of("kernel-cadquery", outcome, frozenset())
 
     assert found.sheet is None
     assert found.findings
+
+
+class _Lease:
+    """A leased provider that negotiated ``features`` and answers every call with ``outcome``."""
+
+    failure = None
+
+    def __init__(self, features: frozenset[str], outcome: HookOutcome) -> None:
+        self.features = features
+        self._outcome = outcome
+
+    def __enter__(self) -> _Lease:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def call(self, _hook: str, _params: dict[str, Any]) -> SimpleNamespace:
+        return SimpleNamespace(
+            result=lambda _timeout: self._outcome, uses=(), dispatched=True, cancel=lambda: None
+        )
+
+
+@pytest.mark.parametrize("features", [frozenset(), frozenset({"fit-diameter", "progress"})])
+def test_the_host_kernel_gives_the_sheet_the_features_its_provider_negotiated(
+    features: frozenset[str],
+) -> None:
+    (output,) = [each for each in _examples(_DRAW_SHEET_OUTPUT) if "sheet" in each["values"]]
+    lease = _Lease(features, HookOutcome("pass", None, result={"output": output}))
+    host = SimpleNamespace(
+        project_root=Path("/project"),
+        open_inputs=lambda _report, _names: (),
+        lease=lambda *_, **__: lease,
+        record_uses=lambda *_: None,
+    )
+    report = SimpleNamespace(context=SimpleNamespace(call_id="call"), provider=lambda _name: None)
+    kernel = HostKernel(host, report, lambda: False)  # type: ignore[arg-type]  # only what draw_sheet reaches
+    request = SimpleNamespace(model_dump=lambda **_: {"operation": "draw_sheet"})
+
+    found = kernel.draw_sheet(Path("/out"), request)  # type: ignore[arg-type]
+
+    assert (found.sheet, found.features) == (output["values"]["sheet"], features)
 
 
 _DRAW_SHEET_OUTPUT = (
