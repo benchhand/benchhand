@@ -140,6 +140,54 @@ def test_validate_refuses_any_text_but_a_release_tag_and_outputs_nothing(
     assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
 
 
+FAKE_PARSE = """\
+import sys
+if sys.argv[1:3] != ["-m", "release_gate"]:
+    sys.exit(f"fake python3: {sys.argv[1:]}")
+print("tag=" + sys.argv[4])
+print(__KIND__)
+print("version=0.3.0")
+"""
+
+
+@pytest.mark.parametrize("kind_line", ["kind=beta", "kind=", "kind=RC", "kind=rc\nkind=stable", ""])
+def test_validate_fails_unless_the_parsed_kind_is_exactly_rc_or_stable(
+    kind_line: str, tmp_path: Path
+) -> None:
+    # release_gate tag emits rc or stable today; the step still fails the run on anything else, so a run that built
+    # nothing never ends green.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = FAKE_PARSE.replace("__KIND__", repr(kind_line))
+    (bin_dir / "python3").write_text(f"#!{sys.executable}\n{fake}", encoding="utf-8")
+    (bin_dir / "python3").chmod(0o755)
+    parse = step(JOBS["validate"], "tag")
+    env = {
+        "EVENT": "push",
+        "PUSHED": "v0.3.0",
+        "GIVEN": "",
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+    }
+    done = run_step(parse["run"], env, tmp_path)
+    assert done.returncode != 0, done.stdout
+    assert "neither rc nor stable" in done.stdout
+    assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
+
+
+# The outputs each kind-gated job reads from validate, and the tag step's output each one comes from.
+VALIDATE_OUTPUTS = ("tag", "kind", "version", "prerelease", "publish")
+
+
+def test_validate_hands_on_the_tag_steps_outputs_and_every_job_that_reads_them_needs_it() -> None:
+    outputs = JOBS["validate"]["outputs"]
+    for key in VALIDATE_OUTPUTS:
+        assert outputs[key] == f"${{{{ steps.tag.outputs.{key} }}}}", key
+    readers = {name for name, job in JOBS.items() if "needs.validate." in json.dumps(job)}
+    assert readers == set(JOBS) - {"validate"}
+    for name in readers:
+        assert "validate" in job_needs(JOBS[name]), name
+
+
 def test_only_the_release_jobs_and_pypi_touch_a_release_each_for_its_kind() -> None:
     touching = {
         name for name, job in JOBS.items() if "gh release" in script(job) or "/releases" in script(job)
@@ -1887,12 +1935,20 @@ def test_the_plan_step_copies_only_what_pypi_lacks_and_says_whether_anything_goe
 
 # A GitHub Actions expression of the forms the release workflow's `if:` keys use: string literals, context names,
 # ==, !=, !, &&, || and parentheses, and the status functions. Precedence, from the tightest: !, then == and !=,
-# then &&, then ||. `&&` and `||` give one of their operands, as GitHub's do.
+# then &&, then ||. `&&` and `||` give one of their operands, and == compares strings ignoring case, as GitHub's
+# do. Actions' coercion between types (a number against a string) is not modelled: the workflow compares strings.
 EXPRESSION_TOKEN = re.compile(
     r"\s*(?:(?P<string>'[^']*')|(?P<op>&&|\|\||==|!=|!|\(|\))"
     r"|(?P<call>(?:success|failure|always|cancelled)\(\))|(?P<name>[A-Za-z_][A-Za-z0-9_.-]*))"
 )
 STATUS_CALLS = ("success()", "failure()", "always()", "cancelled()")
+
+
+def same(left: object, right: object) -> bool:
+    """Actions compares two strings ignoring case."""
+    if isinstance(left, str) and isinstance(right, str):
+        return left.casefold() == right.casefold()
+    return left == right
 
 
 class Expression:
@@ -1934,9 +1990,9 @@ class Expression:
     def compared(self) -> object:
         left = self.unary()
         if self.take("=="):
-            return left == self.unary()
+            return same(left, self.unary())
         if self.take("!="):
-            return left != self.unary()
+            return not same(left, self.unary())
         return left
 
     def unary(self) -> object:
@@ -1982,15 +2038,27 @@ def runs_job(job: dict, context: dict[str, str], results: dict[str, str], cancel
     return status["success()"] and (condition == "true" or evaluate(condition, known, status))
 
 
-def run_graph(event: str, kind: str, publish: str) -> set[str]:
-    """The jobs of release.yml that start when validate passes with `kind` and `publish`, every started job passing."""
-    context = {
-        "github.event_name": event,
-        "github.repository": "benchhand/benchhand",
-        "needs.validate.outputs.kind": kind,
-        "needs.validate.outputs.publish": publish,
-    }
-    results = {"validate": "success"}
+STEP_OUTPUT = re.compile(r"\$\{\{ steps\.(?P<step>[a-z-]+)\.outputs\.(?P<key>[a-z_]+) \}\}")
+
+
+def validate_outputs(step_outputs: dict[str, dict[str, str]]) -> dict[str, str]:
+    """validate's job outputs as later jobs read them, through the job's `outputs:` mapping of its steps' outputs."""
+    found = {}
+    for key, value in JOBS["validate"]["outputs"].items():
+        matched = STEP_OUTPUT.fullmatch(value)
+        if matched is not None:
+            found[f"needs.validate.outputs.{key}"] = step_outputs.get(matched["step"], {}).get(
+                matched["key"], ""
+            )
+    return found
+
+
+def run_graph(event: str, kind: str, publish: str, validate: str = "success") -> set[str]:
+    """The jobs of release.yml that start when validate ends as `validate`, its tag step having output `kind` and
+    `publish`, every started job passing."""
+    context = {"github.event_name": event, "github.repository": "benchhand/benchhand"}
+    context |= validate_outputs({"tag": {"kind": kind, "publish": publish}})
+    results = {"validate": validate}
     for name, job in JOBS.items():
         if name != "validate":
             results[name] = "success" if runs_job(job, context, results) else "skipped"
@@ -2000,6 +2068,12 @@ def run_graph(event: str, kind: str, publish: str) -> set[str]:
 PUBLISHING = {"provenance", "release-rc", "release", "pypi"}
 
 
+@pytest.mark.parametrize("kind", ["rc", "stable", "", "beta"])
+def test_a_failed_validate_starts_no_job(kind: str) -> None:
+    # validate fails on a kind that is neither rc nor stable (the tag step), so such a run is red and starts nothing.
+    assert run_graph("push", kind, "true", validate="failure") == set()
+
+
 @pytest.mark.parametrize(
     ("event", "kind", "publish", "started"),
     [
@@ -2007,14 +2081,10 @@ PUBLISHING = {"provenance", "release-rc", "release", "pypi"}
         ("push", "stable", "true", {"validate", "provenance", "build", "smoke", "release", "pypi"}),
         ("workflow_dispatch", "rc", "false", {"validate", "build", "smoke"}),
         ("workflow_dispatch", "stable", "false", {"validate", "build", "smoke"}),
-        ("push", "", "true", {"validate"}),
-        ("push", "beta", "true", {"validate"}),
     ],
-    ids=["rc-push", "stable-push", "rc-dispatch", "stable-dispatch", "no-kind", "unknown-kind"],
+    ids=["rc-push", "stable-push", "rc-dispatch", "stable-dispatch"],
 )
-def test_each_job_runs_for_its_tag_kind_and_an_unknown_kind_publishes_nothing(
-    event: str, kind: str, publish: str, started: set[str]
-) -> None:
+def test_each_job_runs_for_its_tag_kind(event: str, kind: str, publish: str, started: set[str]) -> None:
     assert run_graph(event, kind, publish) == started
     assert set(JOBS) == {"validate", "build", "smoke"} | PUBLISHING
 

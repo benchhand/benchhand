@@ -9,8 +9,15 @@ tag's tree, and a push run of a candidate workflow for that candidate tag, at th
 A squash merge keeps a tree, so a candidate cut from a release branch's head proves the merged commit too.
 
 The candidate workflows are release.yml, which builds candidates from rc.10 on, and release-candidate.yml, which
-built rc.1 to rc.9 and no longer exists. Its runs keep proving their candidates, so the runs are listed for the
-repository, not by workflow file, and then kept by path.
+built rc.1 to rc.9 and no longer exists. The runs are listed for the repository, not by workflow file, and then
+kept by path, so this checker still finds release-candidate.yml's runs. A stable tag on an older candidate's tree
+runs that tree's own checker, though, which asks the file-scoped endpoint; whether that endpoint still answers once
+the file is gone is not verified, and if it doesn't, the promotion is refused, never wrongly allowed.
+
+A release.yml run proves its candidate only when its ``pypi`` job succeeded too: the run's other jobs can all
+pass while that one is skipped, still waits for the owner's approval of its deployment, or was rejected, and a
+candidate that never reached PyPI proves nothing. A release-candidate.yml run had no such job, so its own
+conclusion is the proof.
 """
 
 from __future__ import annotations
@@ -21,9 +28,13 @@ from collections.abc import Callable, Sequence
 
 from .tags import RC_TAG, STABLE, parse_tag
 
-CANDIDATE_WORKFLOWS = (".github/workflows/release.yml", ".github/workflows/release-candidate.yml")
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
+CANDIDATE_WORKFLOWS = (RELEASE_WORKFLOW, ".github/workflows/release-candidate.yml")
 """The workflow files whose push runs on a candidate tag prove it: release.yml now, release-candidate.yml for the
 candidates it built before release.yml took candidate tags over."""
+PYPI_JOB = "pypi"
+"""The name the jobs API gives release.yml's PyPI upload job: its id, as it sets no `name:`
+(tests/test_release_provenance.py reads release.yml to check it)."""
 PER_PAGE = 100
 MAX_PAGES = 10
 
@@ -38,10 +49,11 @@ def run_command(argv: Sequence[str]) -> str:
     return done.stdout
 
 
-def _run_proves(run: dict, candidate: str, sha: str) -> bool:
+def _run_proves(run: dict, candidate: str, sha: str, repo: str, runner: Runner) -> bool:
     """A run proves a candidate only when it is a candidate workflow's push run of that tag at that commit. release.yml
-    runs on stable tags too, so the run's ref must be a candidate tag: a stable tag's run never proves."""
-    return (
+    runs on stable tags too, so the run's ref must be a candidate tag: a stable tag's run never proves. A release.yml
+    run also needs its pypi job to have succeeded (_pypi_succeeded)."""
+    passed = (
         run.get("conclusion") == "success"
         and run.get("status") == "completed"
         and run.get("event") == "push"
@@ -50,28 +62,50 @@ def _run_proves(run: dict, candidate: str, sha: str) -> bool:
         and RC_TAG.fullmatch(str(run.get("head_branch"))) is not None
         and run.get("path") in CANDIDATE_WORKFLOWS
     )
+    if not passed or run.get("path") != RELEASE_WORKFLOW:
+        return passed
+    return _pypi_succeeded(repo, run, runner)
+
+
+def _pages(url: str, key: str, runner: Runner, what: str) -> list[dict]:
+    """Every item of the `key` list of a paginated `url`, which must end with `&page=`. Raises ValueError when there
+    are more pages than it reads or a page isn't what the API returns."""
+    items: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        paged = f"{url}{page}"
+        try:
+            data = json.loads(runner(["gh", "api", paged]))
+        except json.JSONDecodeError as err:
+            raise ValueError(f"{paged}: output is not JSON ({err.msg})") from err
+        batch = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(batch, list) or not all(isinstance(item, dict) for item in batch):
+            raise ValueError(f"{paged}: no {key} list")
+        items += batch
+        if len(batch) < PER_PAGE:
+            return items
+    raise ValueError(f"more than {MAX_PAGES * PER_PAGE} {what}; refusing to guess")
 
 
 def candidate_runs(repo: str, sha: str, runner: Runner) -> list[dict]:
     """Every completed push run at `sha`, of any workflow, page by page; _run_proves keeps the candidate workflows'.
     Raises ValueError when there are more pages than it reads or a page isn't what the API returns."""
-    runs: list[dict] = []
-    for page in range(1, MAX_PAGES + 1):
-        url = (
-            f"repos/{repo}/actions/runs"
-            f"?head_sha={sha}&event=push&status=completed&per_page={PER_PAGE}&page={page}"
-        )
-        try:
-            data = json.loads(runner(["gh", "api", url]))
-        except json.JSONDecodeError as err:
-            raise ValueError(f"{url}: output is not JSON ({err.msg})") from err
-        batch = data.get("workflow_runs") if isinstance(data, dict) else None
-        if not isinstance(batch, list) or not all(isinstance(run, dict) for run in batch):
-            raise ValueError(f"{url}: no workflow_runs list")
-        runs += batch
-        if len(batch) < PER_PAGE:
-            return runs
-    raise ValueError(f"more than {MAX_PAGES * PER_PAGE} candidate runs at {sha}; refusing to guess")
+    url = f"repos/{repo}/actions/runs?head_sha={sha}&event=push&status=completed&per_page={PER_PAGE}&page="
+    return _pages(url, "workflow_runs", runner, f"candidate runs at {sha}")
+
+
+def _pypi_succeeded(repo: str, run: dict, runner: Runner) -> bool:
+    """Whether the latest attempt of `run` has exactly one job named PYPI_JOB and it succeeded. Raises ValueError
+    when the run has no id, the jobs can't be read, or more than one job has that name."""
+    run_id = run.get("id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool):
+        raise ValueError(f"a {RELEASE_WORKFLOW} run of {run.get('head_branch')} has no run id: {run_id!r}")
+    url = f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page={PER_PAGE}&page="
+    named = [
+        job for job in _pages(url, "jobs", runner, f"jobs in run {run_id}") if job.get("name") == PYPI_JOB
+    ]
+    if len(named) > 1:
+        raise ValueError(f"run {run_id} has more than one {PYPI_JOB} job; refusing to guess")
+    return len(named) == 1 and named[0].get("conclusion") == "success"
 
 
 def candidate_workflow_names() -> str:
@@ -108,10 +142,11 @@ def check_stable(tag: str, repo: str, event_sha: str, runner: Runner = run_comma
             problems.append(f"{candidate}: its tree differs from {tag}")
             continue
         sha = _rev(runner, f"refs/tags/{candidate}^{{commit}}")
-        if any(_run_proves(run, candidate, sha) for run in candidate_runs(repo, sha, runner)):
+        if any(_run_proves(run, candidate, sha, repo, runner) for run in candidate_runs(repo, sha, runner)):
             return candidate
         problems.append(
             f"{candidate}: no successful {candidate_workflow_names()} push run of that tag at {sha}"
+            f" (a {RELEASE_WORKFLOW.rsplit('/', 1)[1]} run also needs its {PYPI_JOB} job to have succeeded)"
         )
     raise ValueError("no passed candidate has the stable tag's tree: " + "; ".join(problems))
 
