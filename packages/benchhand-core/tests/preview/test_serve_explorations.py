@@ -182,4 +182,5 @@ def test_an_exploration_the_version_doesn_t_hold_is_404(lamp: Lamp) -> None:
     status, body = lamp.get("/api/explorations/EX-002")
 
     assert status == 404
-    assert json.loads(body)["findings"][0]["code"] == "serve.not_found"
+    (finding,) = json.loads(body)["findings"]
+    assert (finding["code"], finding["subject"]) == ("serve.not_found", "EX-002")
