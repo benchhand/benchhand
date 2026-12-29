@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `drawing/sheet.schema.json` 0.4.0 lets `SheetView.beside` be `rear`, for the view `opposite` the principal view (design-v8.7 §10 Part sheets; M4.15b; bug `bhn-b3skz`). The drawing layer has placed that view right of every other view since M4.15b, in both projection methods, but the contract left `rear` out, so `draw_sheet` refused the sheet it had drawn. The change is minor, because it adds an enum value. Migration note: additive over 0.3.0; a 0.3.0 sheet is a valid 0.4.0 sheet, and a reader that switches on `beside` must place `rear` too.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `drawing/sheet.schema.json` 0.3.0 adds section views on part sheets (design-v8.7 §10 Part sheets; M4.13, bead `bhn-hdcaj.13`). `DrawingSheet` gains the optional `sections`, one `SheetSection` per section view (defined in `drawing/section.tsp`: its view and parent view ids, its letter, its cutting plane and its cut faces' loops in sheet millimetres). `SheetRole` gains `hatch` (a cut face's lining or solid fill) and `section` (the cutting-plane line, its arrows and letters, and the view's label), and `SheetView.beside` gains `section` for a view placed clear of the others. The change is minor, because `sections` is optional. Migration note: additive over 0.2.0; a 0.2.0 sheet, with or without detail views, is a valid 0.3.0 sheet, and a reader that ignores `sections` still paints every item and view.
@@ -41,7 +47,7 @@ namespace Drawing.Sheet;
 /** Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingSheet")
 @id("https://benchhand.dev/contracts/drawing/sheet.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model DrawingSheet {
   format: "benchhand.sheet/1";
@@ -137,7 +143,8 @@ model SheetView {
     | "left"
     | "right"
     | "detail"
-    | "section";
+    | "section"
+    | "rear";
 
   /** From the part toward the viewer, a unit vector in the coordinates of the part's STEP */
   direction: SheetVec3;

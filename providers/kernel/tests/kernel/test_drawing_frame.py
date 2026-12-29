@@ -30,6 +30,7 @@ if SUITE != "build123d":
     pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
 
 import build123d as bd  # noqa: E402
+from benchhand_contracts.models.drawing.sheet_schema import DrawingSheet  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
@@ -38,7 +39,7 @@ from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa
 from benchhand_kernel.drawing.primitives import Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
-from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
+from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq"
@@ -554,6 +555,13 @@ def test_the_base_plate_s_plan_is_seen_down_its_frame_s_z_with_the_mount_slots_o
         (0.0, 1.0, 0.0),
         (0.0, 0.0, 1.0),
     )
+
+
+def test_the_view_from_the_rear_is_a_valid_painted_list(base_plate: Sheet) -> None:
+    """bhn-b3skz: the view ``opposite`` the principal goes beside it at ``rear``, and draw_sheet returns its painted
+    list through ``DrawingSheet``, so the contract must hold it."""
+    painted = DrawingSheet.model_validate(painted_list(base_plate))
+    assert {view.id: view.beside.value for view in painted.views}["underside"] == "rear"
 
 
 HEAD: dict[str, Any] = {

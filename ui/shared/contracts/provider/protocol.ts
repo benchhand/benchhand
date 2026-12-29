@@ -3667,7 +3667,7 @@ export interface SheetView {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section";
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section" | "rear";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
