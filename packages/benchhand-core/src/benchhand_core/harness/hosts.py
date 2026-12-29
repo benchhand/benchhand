@@ -24,8 +24,15 @@ The formats are the hosts' own, read from their documentation and not from memor
   ``claude_desktop_config.json``: ``~/Library/Application Support/Claude/`` on macOS, ``%APPDATA%\\Claude\\`` on
   Windows and ``~/.config/Claude/`` on Linux. The entry is ``command`` and ``args``. The docs name no startup
   timeout setting, so none is written (docs/client-support.md: it times out a call before 75 s).
+- Pi, its ``docs/mcp.md`` ("Configure servers"; Pi 1.12). The ``mcpServers`` object of ``~/.pi/agent/mcp.json``
+  for the user and of ``.pi/mcp.json`` for a project, in the same format as the other clients: a ``command`` selects a
+  stdio server, and ``command`` is one executable with its ``args``. Pi reads the project file only after the user
+  grants project trust, so an install can't make a project registration take effect by itself. The agent directory
+  moves with ``PI_CODING_AGENT_DIR`` (default ``~/.pi/agent``; ``--agent-dir`` overrides it for one run, which
+  an install can't see). A project entry replaces a user entry of the same name. Pi connects a server in the
+  background, and its per-server ``timeout`` limits a request, not the start, so no startup setting is written.
 
-Both hosts take one stdio entry as ``command`` and ``args``, so one entry shape serves both. The server's key is
+All three hosts take one stdio entry as ``command`` and ``args``, so one entry shape serves all. The server's key is
 ``benchhand``. The command is the installed program's absolute path, so a host never depends on its own ``PATH``."""
 
 from __future__ import annotations
@@ -40,6 +47,8 @@ from benchhand_contracts.models.harness.install_schema import Harness, Scope
 
 __all__ = [
     "CONFIG_DIR_VARIABLE",
+    "PI_AGENT_DIR_VARIABLE",
+    "PI_PROJECT_FILE",
     "PROJECT_FILE",
     "REMOTE_KEYS",
     "SERVERS_KEY",
@@ -62,6 +71,12 @@ SERVERS_KEY = "mcpServers"
 PROJECT_FILE = ".mcp.json"
 SERVE_FLAG = "--serve"
 """The option of ``benchhand mcp`` a registration ends with when the install asked for the serve beside it."""
+PI_PROJECT_FILE = ".pi/mcp.json"
+"""Pi's project file, relative to the project's root."""
+PI_AGENT_DIR_VARIABLE = "PI_CODING_AGENT_DIR"
+"""The variable that moves Pi's agent directory, its user ``mcp.json`` with it (module docstring)."""
+PI_FILE = "mcp.json"
+PI_AGENT_DIR = (".pi", "agent")
 USER_FILE = ".claude.json"
 DESKTOP_FILE = "claude_desktop_config.json"
 CONFIG_DIR_VARIABLE = "CLAUDE_CONFIG_DIR"
@@ -135,13 +150,30 @@ def desktop_file(places: HostPlaces) -> Path | None:
 
 def config_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
     """The file a registration of ``harness`` for ``scope`` is in, or None when its folder is unknown: no home, a
-    relative ``CLAUDE_CONFIG_DIR``, or no project for a project registration of Claude Code. Claude Desktop has only
-    the user's file."""
+    relative ``CLAUDE_CONFIG_DIR`` or ``PI_CODING_AGENT_DIR``, or no project for a project registration of Claude
+    Code or Pi. Claude Desktop has only the user's file."""
     if harness is Harness.claude_desktop:
         return desktop_file(places)
+    if harness is Harness.pi:
+        return pi_file(scope, places)
     if scope is Scope.project:
         return None if places.project_root is None else places.project_root / PROJECT_FILE
     return user_file(places)
+
+
+def pi_file(scope: Scope, places: HostPlaces) -> Path | None:
+    """Pi's ``mcp.json`` for ``scope``: the project's ``.pi/mcp.json``, or the user's, in ``PI_CODING_AGENT_DIR``
+    when that is set, else in ``~/.pi/agent``. None for no project or no home, or for a relative
+    ``PI_CODING_AGENT_DIR``, which names no file the install can be sure Pi reads."""
+    if scope is Scope.project:
+        return (
+            None if places.project_root is None else places.project_root.joinpath(*PI_PROJECT_FILE.split("/"))
+        )
+    moved = places.environ.get(PI_AGENT_DIR_VARIABLE)
+    if moved:
+        folder = Path(moved)
+        return folder / PI_FILE if folder.is_absolute() else None
+    return None if places.home is None else places.home.joinpath(*PI_AGENT_DIR, PI_FILE)
 
 
 def user_file(places: HostPlaces) -> Path | None:

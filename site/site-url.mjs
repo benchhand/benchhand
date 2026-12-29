@@ -18,11 +18,36 @@ if (!repoMatch) throw new Error('release.toml has no repo = "owner/name" line');
 export const repo = repoMatch[1];
 export const repoUrl = `https://github.com/${repo}`;
 
+// The latest release is the one place that names the version the install pages show: release-please's manifest,
+// which each release candidate's PR updates. A page writes {{version}}, {{version_pep440}}, {{tag}}, {{repo}} and {{docs}}
+// and src/remark-release-vars.mjs fills them in, so no page types a version by hand.
+const manifest = JSON.parse(readFileSync(new URL("../.release-please-manifest.json", import.meta.url), "utf8"));
+export const releaseVersion = String(manifest["."] ?? "");
+if (!/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(releaseVersion)) {
+  throw new Error(`.release-please-manifest.json "." is ${JSON.stringify(releaseVersion)}, not X.Y.Z or X.Y.Z-rc.N`);
+}
+
+/** The release's variables for the pages: the version as written in the manifest, as PEP 440 prints it (uv shows
+ * 0.3.0rc9 for 0.3.0-rc.9), the GitHub release tag (rc/vX.Y.Z-rc.N for a candidate, vX.Y.Z for a stable release;
+ * docs/release/candidates.md), the repository and the site's address. */
+export function releaseVars(version = releaseVersion) {
+  return {
+    version,
+    version_pep440: version.replace(/-rc\.(\d+)$/, "rc$1"),
+    tag: /-rc\./.test(version) ? `rc/v${version}` : `v${version}`,
+    repo,
+    docs: docsHref,
+  };
+}
+
 // The one config value for where the site is published: DOCS_URL, the full URL of the site root.
 // It defaults to the repository's GitHub Pages site, https://<owner>.github.io/<name>/.
 // A custom domain is DOCS_URL=https://docs.example.org/, and a local copy is DOCS_URL=http://localhost:4321/.
 const [owner, name] = repo.split("/");
 const docsUrl = new URL(process.env.DOCS_URL || `https://${owner}.github.io/${name}/`);
+
+// The site's own address with its trailing slash, for pages read away from the site, such as an agent's prompt.
+const docsHref = docsUrl.href.endsWith("/") ? docsUrl.href : `${docsUrl.href}/`;
 
 // Astro's `site` is the origin and its `base` the path below it, with a leading and a trailing slash.
 export const site = docsUrl.origin;

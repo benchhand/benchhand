@@ -136,7 +136,8 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/install.py#install
-    note: Built for claude-code and claude-desktop (bead bhn-dvcjf.9). The other hosts of ADR-0009 and the bootstrap skill,
+    note: Built for claude-code and claude-desktop (bead bhn-dvcjf.9) and pi, which writes the MCP registration only
+      (bead bhn-omsvj). The other hosts of ADR-0009 and the bootstrap skill,
       the agent profiles and the Pi package are not built.
   - name: install --container
     capability: distribution

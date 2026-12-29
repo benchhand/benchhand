@@ -11,6 +11,7 @@ from collections.abc import Mapping
 CODES: Mapping[str, str] = {
     "harness.config_changed": "the host's configuration changed while install was editing it, so nothing was written",
     "harness.config_linked": "the host's configuration is a link, so install wrote neither it nor what it points to",
+    "harness.config_outside_project": "the project's Pi configuration folder is a link that leaves the project, so install wrote nothing",
     "harness.config_unreadable": "the host's configuration can't be read as one JSON object that install keeps exactly, or its benchhand entry isn't an object, so install wrote nothing",
     "harness.config_unwritable": "the host's configuration can't be written, or would be past the size cap, so install wrote nothing",
     "harness.executable_missing": "the installed benchhand program was not found, so there is nothing to register",

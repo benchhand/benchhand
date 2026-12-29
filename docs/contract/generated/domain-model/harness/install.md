@@ -24,7 +24,7 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `harness` | `Harness = claude-code\|claude-desktop` | yes |  |
+| `harness` | `Harness = claude-code\|claude-desktop\|pi` | yes |  |
 | `scope` | `Scope = user\|project` | no | Where the registration is for. project needs the project folder the command names |
 | `dry_run` | `boolean` | no | Report the change and write nothing |
 | `serve` | `boolean` | no | Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1 |
@@ -35,7 +35,7 @@ The result of harness.install: where the registration is, what changed and what 
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `harness` | `Harness = claude-code\|claude-desktop` | yes |  |
+| `harness` | `Harness = claude-code\|claude-desktop\|pi` | yes |  |
 | `config_file` | `string` | yes | The host's configuration file, with ~ for the home folder (FR-065) |
 | `change` | `Change = created\|updated\|unchanged` | yes |  |
 | `dry_run` | `boolean` | yes | True when the change was only reported, and the file is as it was |
@@ -68,6 +68,6 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `Harness` | `claude-code`, `claude-desktop` | The agent hosts that benchhand install registers with in 0.3.0 |
+| `Harness` | `claude-code`, `claude-desktop`, `pi` | The agent hosts that benchhand install registers with in 0.4.0 |
 | `Scope` | `user`, `project` | user: the host's user-level configuration. project: one project's registration |
 | `Change` | `created`, `updated`, `unchanged` | created: the file or the entry was absent and is added. updated: the entry was there and is replaced. unchanged: the entry already holds what the install writes, so nothing is written |
