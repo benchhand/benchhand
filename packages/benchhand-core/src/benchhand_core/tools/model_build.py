@@ -59,6 +59,7 @@ from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
 from benchhand_core.kernel.drift_base import drift_of
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
+from benchhand_core.kernel.plate_stage import Plates
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.kernel.sheet_stage import Sheets
 from benchhand_core.middleware import (
@@ -163,6 +164,7 @@ class _Building:
             dynamics=kernel,
             drift=drift_of(self._opened, kernel, work.cancel.is_set),
             sheets=Sheets(kernel),
+            plates=Plates(kernel),
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

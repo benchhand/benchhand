@@ -162,6 +162,34 @@ export type KernelExportFormat = "stl" | "3mf";
  */
 export type ProjectVec3 = [number, number, number];
 /**
+ * A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
+ */
+export type KernelPlateName = string;
+/**
+ * A length on the bed, in millimetres: finite, 0 or more
+ */
+export type KernelBedMm = number;
+/**
+ * A file of a print plate: the 3MF of its items' meshes, or the STEP of their shapes
+ */
+export type KernelPlateFormat = "3mf" | "step";
+/**
+ * A field of a print plate that its readback found wrong
+ */
+export type KernelPlateField =
+  | "plate.read"
+  | "plate.items"
+  | "plate.transform"
+  | "plate.triangles"
+  | "plate.bed"
+  | "plate.placement"
+  | "plate.overlap"
+  | "plate.step";
+/**
+ * What a print-file readback found
+ */
+export type KernelReadbackStatus = "pass" | "fail" | "unknown";
+/**
  * A field of a print file that `fdm.print_readback` found wrong
  */
 export type KernelReadbackField =
@@ -179,10 +207,6 @@ export type KernelReadbackField =
   | "stl.triangles"
   | "stl.volume"
   | "stl.bodies";
-/**
- * What a print-file readback found
- */
-export type KernelReadbackStatus = "pass" | "fail" | "unknown";
 /**
  * What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
  */
@@ -1309,7 +1333,7 @@ export interface KernelPartDiagnostics {
   warnings: KernelText[];
 }
 /**
- * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+ * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format. A request of `plates` alone asks no format and no output; any other asks at least one of each
  */
 export interface KernelExportInput {
   /**
@@ -1342,28 +1366,27 @@ export interface KernelExportInput {
     }[]
   ];
   /**
-   * @minItems 1
+   * @minItems 0
    * @maxItems 2
    */
-  formats: [KernelExportFormat] | [KernelExportFormat, KernelExportFormat];
+  formats: [] | [KernelExportFormat] | [KernelExportFormat, KernelExportFormat];
   /**
    * Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
    *
-   * @minItems 1
+   * @minItems 0
    * @maxItems 10000
    */
-  outputs: [
-    {
-      pn: KernelPartNumber;
-      format: KernelExportFormat;
-      path: KernelAbsPath;
-    },
-    ...{
-      pn: KernelPartNumber;
-      format: KernelExportFormat;
-      path: KernelAbsPath;
-    }[]
-  ];
+  outputs: {
+    pn: KernelPartNumber;
+    format: KernelExportFormat;
+    path: KernelAbsPath;
+  }[];
+  /**
+   * The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, each once across the request, lying in their `rotation`
+   *
+   * @maxItems 1000
+   */
+  plates?: KernelExportPlate[];
 }
 /**
  * The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed`
@@ -1371,6 +1394,93 @@ export interface KernelExportInput {
 export interface ProjectRotation {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * A print plate of a `kernel/export` request (design-v8.8 §14 M6.6a): its `name`, the bed's X and Y in millimetres, the material its parts are printed in, written as its 3MF's material, its items in their order, at most the 64 build items a readback reads, and one destination of each format, under `outDir/exports/`. The 3MF holds one object per item, named for its part, and one build item each, in the items' order; the STEP holds one product named for the plate, a compound of each part's shape turned by its rotation and moved by its item's shift
+ */
+export interface KernelExportPlate {
+  name: KernelPlateName;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  bed_mm: [KernelBedMm, KernelBedMm];
+  material?: string;
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  items: [KernelPlateItem, ...KernelPlateItem[]];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  outputs: [
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+    },
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+    }
+  ];
+}
+/**
+ * One part on a print plate: `print`, the part's own 3MF as the host published it, whose one object, as modelled, is the item's object and whose build item's rotation is the item's, and `at_mm`, the X and Y on the bed where the low corner of the part's bounding box, turned by that rotation, goes. The provider rests the turned part's lowest point on the bed, the plane Z 0, and writes the item's transform as the rotation followed by that shift, at six decimals
+ */
+export interface KernelPlateItem {
+  pn: KernelPartNumber;
+  print: KernelFileRef;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  at_mm: [KernelBedMm, KernelBedMm];
+}
+/**
+ * One field of a print plate found wrong, the part whose item it is when it is one item's, and what was found
+ */
+export interface KernelPlateFailure {
+  field: KernelPlateField;
+  pn?: KernelPartNumber;
+  message: string;
+}
+/**
+ * A print plate read back (design-v8.8 §14 M6.6a): lib3mf reads the plate's 3MF and each item's own 3MF, and the kernel reads the STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when lib3mf isn't installed, as on Linux arm64, with no failure, or `readback.not_compared` when an item's coordinates are too large for lib3mf's 32-bit floats to hold it to 0.001 mm, with a `plate.read` entry naming its part, which is a finding and no failure. A `pass` with a `reason` is no pass
+ */
+export interface KernelPlateReadback {
+  status: KernelReadbackStatus;
+  /**
+   * @maxItems 256
+   */
+  failures: KernelPlateFailure[];
+  reason?: KernelCode;
+}
+/**
+ * A print plate as written: each file at its destination, also listed as an artifact, and its readback
+ */
+export interface KernelPlateResult {
+  name: KernelPlateName;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  files: [
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+      sha256: Sha256;
+      bytes: number;
+    },
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+      sha256: Sha256;
+      bytes: number;
+    }
+  ];
+  readback: KernelPlateReadback;
 }
 /**
  * One field of a print file found wrong, and what was found
@@ -1545,6 +1655,12 @@ export interface KernelExportOutput {
    * @maxItems 5000
    */
   readback?: KernelPrintReadback[];
+  /**
+   * One per plate of the request, in its order, once both of its files are written; a provider before 2.29.0 sends none
+   *
+   * @maxItems 1000
+   */
+  plates?: KernelPlateResult[];
 }
 export interface KernelMeasureInput {
   operation: "measure";

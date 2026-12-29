@@ -146,6 +146,7 @@ __all__ = [
     "rerun_stage",
     "resolved_machines",
     "resolved_materials",
+    "resolved_snapshots",
     "run_stage",
 ]
 
@@ -274,7 +275,15 @@ def resolved_machines(
     machine of the plugin's model under the published schema. A ``build.process_unrun`` warning for each snapshot that
     doesn't read so, or that the manifest lists and the source lacks: the plugin then gets no machine, so the checks
     that need one read unknown."""
-    machines: dict[str, BaseModel] = {}
+    snapshots, findings = resolved_snapshots(registry, source, saved)
+    return {key: snapshot.machine for key, snapshot in snapshots.items()}, findings
+
+
+def resolved_snapshots(
+    registry: ProcessRegistry, source: Path, saved: Mapping[str, str]
+) -> tuple[dict[str, MachineSnapshot], list[Finding]]:
+    """Each plugin's machine snapshot, the machine with its id, as :func:`resolved_machines` reads it."""
+    machines: dict[str, MachineSnapshot] = {}
     findings: list[Finding] = []
     for key, plugin in sorted(registry.plugins.items()):
         path = f"{SNAPSHOT_DIR}/{key}.json"
@@ -288,7 +297,7 @@ def resolved_machines(
             findings.append(warning(PROCESS_UNRUN, path, message[:_MESSAGE_MAX], subject=PROJECT))
             continue
         if snapshot is not None and isinstance(snapshot.machine, plugin.machine_model):
-            machines[key] = snapshot.machine
+            machines[key] = snapshot
     return machines, findings
 
 
