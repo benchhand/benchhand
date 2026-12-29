@@ -4,7 +4,7 @@
   "title": "benchhand version.list arguments, provisional",
   "description": "Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
   "x-status": "provisional",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "examples": [
@@ -44,6 +44,7 @@
             {
               "version": "0.1.0",
               "tag": "v0.1.0",
+              "tag_object": "1111111111111111111111111111111111111111",
               "version_commit": "2222222222222222222222222222222222222222",
               "previous": null,
               "message": "The first lamp",
@@ -53,6 +54,7 @@
             {
               "version": "0.1.1",
               "tag": "v0.1.1",
+              "tag_object": "3333333333333333333333333333333333333333",
               "version_commit": "4444444444444444444444444444444444444444",
               "previous": "0.1.0",
               "message": "Raise the knuckle radius to 9.5 mm",
@@ -76,12 +78,13 @@
       ]
     },
     "ListedVersion": {
-      "description": "One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version",
+      "description": "One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "version",
         "tag",
+        "tag_object",
         "version_commit",
         "previous",
         "message",
@@ -94,6 +97,9 @@
         },
         "tag": {
           "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "tag_object": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
         },
         "version_commit": {
           "$ref": "../store/intent.schema.json#/$defs/ObjectId"

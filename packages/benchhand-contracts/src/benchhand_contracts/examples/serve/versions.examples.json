@@ -9,6 +9,7 @@
             {
               "version": "0.1.0",
               "tag": "v0.1.0",
+              "tag_object": "1111111111111111111111111111111111111111",
               "version_commit": "2222222222222222222222222222222222222222",
               "previous": null,
               "message": "The first lamp",
@@ -29,6 +30,7 @@
             {
               "version": "0.2.0",
               "tag": "v0.2.0",
+              "tag_object": "6666666666666666666666666666666666666666",
               "version_commit": "4444444444444444444444444444444444444444",
               "previous": "0.1.0",
               "message": "Thicken the head wall\n\nLMP-0004's wall goes from 1.6 to 2 mm.",
@@ -74,6 +76,7 @@
               {
                 "version": "0.1.0",
                 "tag": "v0.1.0",
+                "tag_object": "1111111111111111111111111111111111111111",
                 "version_commit": "2222222222222222222222222222222222222222",
                 "previous": null,
                 "message": "The first lamp",
@@ -94,6 +97,7 @@
               {
                 "version": "0.2.0",
                 "tag": "v0.2.0",
+                "tag_object": "6666666666666666666666666666666666666666",
                 "version_commit": "4444444444444444444444444444444444444444",
                 "previous": "0.1.0",
                 "message": "Thicken the head wall\n\nLMP-0004's wall goes from 1.6 to 2 mm.",

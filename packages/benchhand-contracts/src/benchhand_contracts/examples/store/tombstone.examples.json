@@ -7,6 +7,7 @@
         {
           "format": "benchhand.tombstone/1",
           "version": "0.2.0",
+          "tag_name": "v0.2.0",
           "tag_object": "1111111111111111111111111111111111111111",
           "version_commit": "2222222222222222222222222222222222222222",
           "build_commit": null,
@@ -25,6 +26,7 @@
           "pointer": "/format",
           "instance": {
             "version": "0.2.0",
+            "tag_name": "v0.2.0",
             "tag_object": "1111111111111111111111111111111111111111",
             "version_commit": "2222222222222222222222222222222222222222",
             "build_commit": null,
@@ -43,6 +45,7 @@
           "instance": {
             "format": "benchhand.tombstone/1",
             "version": "0.2.0",
+            "tag_name": "v0.2.0",
             "tag_object": "1111111111111111111111111111111111111111",
             "version_commit": "2222222222222222222222222222222222222222",
             "build_commit": null,
@@ -62,6 +65,7 @@
           "instance": {
             "format": 12345,
             "version": "0.2.0",
+            "tag_name": "v0.2.0",
             "tag_object": "1111111111111111111111111111111111111111",
             "version_commit": "2222222222222222222222222222222222222222",
             "build_commit": null,

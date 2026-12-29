@@ -31,6 +31,10 @@ export interface ServeVersion {
   /**
    * A git object id: 40 lowercase hex digits
    */
+  tag_object: string;
+  /**
+   * A git object id: 40 lowercase hex digits
+   */
   version_commit: string;
   previous: string | null;
   message: string;

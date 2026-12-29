@@ -86,7 +86,9 @@ design/ on disk, and the no-repository copy too."""
 OPEN_GUIDE = ExpectedOutcome("ok", ())
 """``flow.guide`` in every git state: it reads the bound folder as ``project.open`` would open it, the same
 old-layout refusal before any git read, so it gives the open-project guide with no findings."""
-V8_VERSION_TOOLS = frozenset({"version.diff", "version.list", "version.restore", "version.save"})
+V8_VERSION_TOOLS = frozenset(
+    {"version.delete", "version.diff", "version.list", "version.restore", "version.save"}
+)
 V8_OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",))
 """The v8 version tools in every git state: the inspection of the seeded project, the prototype's layout (C-33),
 refuses before any git read."""

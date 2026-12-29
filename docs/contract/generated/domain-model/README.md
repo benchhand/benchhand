@@ -280,6 +280,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`release/compose`](release/compose.md) |
 | [`release/prepare`](release/prepare.md) |
 | [`release/view`](release/view.md) |
+| [`release/withdraw`](release/withdraw.md) |
 
 ### `report`
 
@@ -393,6 +394,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 | Contract |
 |---|
+| [`version/delete`](version/delete.md) |
 | [`version/diff`](version/diff.md) |
 | [`version/list`](version/list.md) |
 | [`version/parts`](version/parts.md) |

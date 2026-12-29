@@ -23,7 +23,7 @@ class VersionListInput(ContractModel):
 
 class ListedVersion(ContractModel):
     """
-    One saved version: its name, its tag, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version
+    One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version
     """
 
     model_config = ConfigDict(
@@ -42,6 +42,10 @@ class ListedVersion(ContractModel):
     tag: Annotated[str, Field(max_length=512, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
     """
     A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
+    """
+    tag_object: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    A git object id: 40 lowercase hex digits
     """
     version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """
