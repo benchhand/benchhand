@@ -191,7 +191,7 @@ def test_a_reconnect_with_a_last_event_id_older_than_the_ring_gets_resync_and_on
     lamp: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     queued: dict[str, tuple[str, str]] = {}
-    monkeypatch.setattr(events, "_jobs", lambda _folder: dict(queued))
+    monkeypatch.setattr(events, "_jobs", lambda _folder, _known=None: dict(queued))
     with _serving(lamp) as host:
         for count in (events.RING + 4, events.RING + 10):
             queued.update(_jobs(count))
@@ -237,7 +237,7 @@ def test_a_resync_leaves_the_stream_at_the_sequence_it_advertised(
     """A poll lands between the stream's admission and its first read: the resync carries the newer sequence, and
     nothing older follows it (bead bhn-a4rv2)."""
     queued: dict[str, tuple[str, str]] = {}
-    monkeypatch.setattr(events, "_jobs", lambda _folder: dict(queued))
+    monkeypatch.setattr(events, "_jobs", lambda _folder, _known=None: dict(queued))
     with _serving(lamp) as host, host.events.stream("another-run-1") as stream:
         assert stream is not None
         queued.update(_jobs(3))
@@ -257,7 +257,7 @@ def test_a_reconnect_after_a_restart_gets_resync_even_when_the_new_run_holds_its
     """The old host's id 3 names an event the new host's ring holds, as its own 3, too: it is another run's, so
     the client gets resync, never the new run's events after 3 as if it had read the first three."""
     queued: dict[str, tuple[str, str]] = {}
-    monkeypatch.setattr(events, "_jobs", lambda _folder: dict(queued))
+    monkeypatch.setattr(events, "_jobs", lambda _folder, _known=None: dict(queued))
     with _serving(lamp) as old:
         queued.update(_jobs(4))
         old.events.poll()
@@ -286,13 +286,13 @@ def _files(database: Path) -> dict[str, tuple[str, int]]:
     return found
 
 
-def _entry(job: str, status: str) -> str:
+def _entry(job: str, status: str, version: str = "0.1.0") -> str:
     return json.dumps(
         {
             "jobId": job,
             "tool": "model.build",
             "kind": "model/build",
-            "arguments": {"version": "0.1.0"},
+            "arguments": {"version": version},
             "status": status,
         }
     )
@@ -404,7 +404,7 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
     host's close can't race its request, is answered 503 with no thread of its own; once one holder closes, a GET
     is answered again."""
     monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - the holders must outlast the test
-    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 600.0)
+    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 600.0, raising=False)
     with _serving(lamp) as host:
         holders = [socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)]
         past = socket.create_connection((LOOPBACK, host.port), timeout=60)
@@ -455,7 +455,7 @@ def test_clients_that_send_their_headers_a_byte_at_a_time_are_closed_at_the_head
     deadline on the request line and headers as a whole frees their places (bead bhn-asfud). The probe is the
     first request the host answers again; the deadline is lowered so it comes within rounds, and the round
     count only bounds the loop, pytest-timeout ends a host that never frees a place."""
-    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 0.3)
+    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 0.3, raising=False)
     monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - no read of its own ends a client
     with _serving(lamp) as host:
         tricklers = [
@@ -504,15 +504,15 @@ def test_a_walk_past_the_ref_limit_reads_as_unreadable_and_tells_the_build_once_
     with _serving(project) as host:
         listener = _listen(host.port)
         assert attach(project.open(), _build(project, version))
-        monkeypatch.setattr(events, "MOST_REFS_WALKED", 1)
+        monkeypatch.setattr(events, "MOST_REFS_WALKED", 1, raising=False)
         host.events.poll()
-        cut = host.events.newest()
-        monkeypatch.setattr(events, "MOST_REFS_WALKED", 100_000)
+        cut = [data["type"] for _, data in listener.count(host.events.newest())]
+        monkeypatch.setattr(events, "MOST_REFS_WALKED", 100_000, raising=False)
         host.events.poll()
         _, attached = listener.until("build.attached")
         listener.close()
 
-    assert cut == 0
+    assert cut == ["feed.degraded"]  # told once, in place of the build and the refs it can't read
     assert attached["version"] == "0.1.0"
 
 
@@ -521,7 +521,7 @@ def test_a_poll_looks_at_the_first_new_refs_only_and_the_rest_are_told_by_the_po
 ) -> None:
     project = world(tmp_path, lamp=True)
     commits = {version: _save_again(project, version) for version in ("0.1.0", "0.2.0", "0.3.0")}
-    monkeypatch.setattr(events, "MOST_NEW_REFS", 1)
+    monkeypatch.setattr(events, "MOST_NEW_REFS", 1, raising=False)
     told = []
     with _serving(project) as host:
         for version, commit in commits.items():
@@ -592,25 +592,294 @@ def test_a_build_ref_nested_below_another_version_credits_that_version_with_no_b
     assert [data["type"] for _, data in listener.messages].count("build.attached") == 1
 
 
-def test_the_journal_read_takes_the_newest_rows_within_the_limit_and_skips_a_long_entry(
+def test_the_journal_read_looks_at_the_newest_rows_only_and_skips_a_long_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The limit is taken before the length is read: of the two newest rows the long one is no job, and the older
+    rows are not looked at, so the work of a read is bounded by the limit, not by the journal (bead bhn-86eah)."""
     project = world(tmp_path, lamp=True)
     writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
     try:
         jobs = [JOB.format(number) for number in range(5)]
         writer.executemany(
-            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)",
-            [(job, _entry(job, "queued")) for job in jobs],
+            "INSERT INTO jobs VALUES (?, NULL, 'succeeded', NULL, ?)",
+            [(job, _entry(job, "succeeded")) for job in jobs],
         )
         long = JOB.format(9)
         writer.execute(
-            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (long, _entry(long, "queued") + " " * 400)
+            "INSERT INTO jobs VALUES (?, NULL, 'succeeded', NULL, ?)",
+            (long, _entry(long, "succeeded") + " " * 400),
         )
-        monkeypatch.setattr(events, "ENTRY_MAX_CHARS", 300)
-        monkeypatch.setattr(events, "MOST_JOB_ROWS", 2)
+        monkeypatch.setattr(events, "ENTRY_MAX_CHARS", 300, raising=False)
+        monkeypatch.setattr(events, "MOST_JOB_ROWS", 2, raising=False)
         found = events._jobs(project.folder)  # noqa: SLF001 - the poller's read of the journal
     finally:
         writer.close()
 
-    assert found == {jobs[3]: ("queued", "0.1.0"), jobs[4]: ("queued", "0.1.0")}
+    assert found == {jobs[4]: ("succeeded", "0.1.0")}
+
+
+def test_a_live_build_is_read_whatever_newer_rows_the_journal_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that moves from queued to running keeps its place in the journal, so newer final rows don't hide it:
+    with room for one row of each kind, the running build is still read (bead bhn-86eah, PR #1541 r1)."""
+    project = world(tmp_path, lamp=True)
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        live, newer = JOB.format(1), JOB.format(2)
+        writer.execute("INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (live, _entry(live, "queued")))
+        writer.execute(
+            "INSERT INTO jobs VALUES (?, NULL, 'succeeded', NULL, ?)", (newer, _entry(newer, "succeeded"))
+        )
+        writer.execute(
+            "UPDATE jobs SET status = 'running', entry = ? WHERE job_id = ?", (_entry(live, "running"), live)
+        )
+        monkeypatch.setattr(events, "MOST_JOB_ROWS", 1, raising=False)
+        found = events._jobs(project.folder)  # noqa: SLF001 - the poller's read of the journal
+    finally:
+        writer.close()
+
+    assert found == {live: ("running", "0.1.0"), newer: ("succeeded", "0.1.0")}
+
+
+def test_a_repository_with_more_tags_than_the_limit_reads_no_versions_and_tells_the_save_once_it_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tags are counted by name before any tag's object or manifest is read; past :data:`~events.MOST_TAGS_WALKED`
+    the poll keeps the last state and tells nothing, and the save made meanwhile is told by the first poll that
+    fits (bead bhn-86eah)."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    monkeypatch.setattr(events, "MOST_TAGS_WALKED", 1, raising=False)
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        _save_again(project, "0.2.0")
+        host.events.poll()
+        cut = [data["type"] for _, data in listener.count(host.events.newest())]
+        monkeypatch.setattr(events, "MOST_TAGS_WALKED", 5_000, raising=False)
+        host.events.poll()
+        _, told = listener.until("version.saved")
+        listener.close()
+
+    assert cut == ["feed.degraded"]
+    assert told["version"] == "0.2.0"
+
+
+def test_a_build_ref_repaired_in_place_is_told_once_it_is_a_whole_build(tmp_path: Path) -> None:
+    """A poll that rejects a build ref remembers what the ref named, not that it exists: the same ref moved to the
+    version's real build, with no delete between, is a new ref and tells ``build.attached`` (bead bhn-86eah, PR
+    #1541 r1)."""
+    project = world(tmp_path, lamp=True)
+    commit = _save_again(project, "0.1.0")
+    assert attach(project.open(), _build(project, "0.1.0"))
+    ref = build_ref(project.open().project_id, commit)
+    build = project.git("rev-parse", ref).strip()
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        project.git("update-ref", ref, commit)  # in place: the version's own commit is no build of it
+        host.events.poll()
+        rejected = host.events.newest()
+        project.git("update-ref", ref, build)
+        host.events.poll()
+        told = host.events.newest()
+        assert (rejected, told) == (0, 1)  # before the wait, which an unrepaired ref would never end
+        _, attached = listener.until("build.attached")
+        listener.close()
+
+    assert attached == {"type": "build.attached", "version": "0.1.0", "build_commit": build}
+
+
+def _unrelated_tags(project: World, count: int) -> None:
+    """``count`` tags of other projects and releases: names under no prefix of this project."""
+    commit = project.git("rev-parse", "HEAD").strip()
+    for number in range(count):
+        project.git("update-ref", f"refs/tags/other-{number}", commit)
+
+
+def test_tags_of_other_projects_never_cross_the_tag_limit_so_the_build_is_followed_to_its_attachment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1563 r1 P0: the limit counted every tag of the repository, so a shared one silenced the tag and ref events
+    while the journal's ``build.started`` still came, and the band stayed on Building. Only the tags under this
+    project's prefix count: with room for two, five of others change nothing, and the save, the build's start and
+    end and its attachment are all told (bead bhn-86eah)."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    monkeypatch.setattr(events, "MOST_TAGS_WALKED", 2, raising=False)
+    _unrelated_tags(project, 5)
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        with _serving(project) as host:
+            listener = _listen(host.port)
+            commit = _save_again(project, "0.2.0")
+            job = JOB.format(1)
+            writer.execute(
+                "INSERT INTO jobs VALUES (?, NULL, 'running', NULL, ?)",
+                (job, _entry(job, "running", "0.2.0")),
+            )
+            host.events.poll()
+            assert attach(project.open(), _build(project, "0.2.0"))
+            writer.execute(
+                "UPDATE jobs SET status = 'succeeded', entry = ? WHERE job_id = ?",
+                (_entry(job, "succeeded", "0.2.0"), job),
+            )
+            host.events.poll()
+            _, attached = listener.until("build.attached")
+            degraded = host.events.degraded
+            listener.close()
+    finally:
+        writer.close()
+
+    assert not degraded
+    types = [data["type"] for _, data in listener.messages]
+    assert "feed.degraded" not in types
+    assert {"version.saved", "build.started", "build.finished", "build.attached"} <= set(types)
+    assert attached["version"] == "0.2.0"
+    assert commit == project.git("rev-parse", "v0.2.0^{commit}").strip()
+
+
+def test_a_feed_past_the_tag_limit_says_so_to_a_new_stream_and_ends_it_with_a_resync_when_it_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1563 r1 P0: past the limit the feed no longer goes quiet. It tells ``feed.degraded`` once, tells it to a
+    stream that opens meanwhile, and the first poll that reads the tags again tells the saves it missed and then
+    ``resync``, so a client drops what it showed from the feed and reads the routes."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    monkeypatch.setattr(events, "MOST_TAGS_WALKED", 1, raising=False)
+    with _serving(project) as host:
+        first = _listen(host.port)
+        _save_again(project, "0.2.0")
+        host.events.poll()
+        host.events.poll()  # told once, not once a poll
+        late = _listen(host.port)
+        _, opened = late.until("feed.degraded")
+        monkeypatch.setattr(events, "MOST_TAGS_WALKED", 5_000, raising=False)
+        host.events.poll()
+        first.until("resync")
+        first.until("version.saved")
+        recovered = host.events.degraded
+        first.close()
+        late.close()
+
+    assert [data["type"] for _, data in first.messages] == ["feed.degraded", "version.saved", "resync"]
+    assert opened == {"type": "feed.degraded"}
+    assert not recovered
+
+
+def test_a_serve_that_starts_past_the_limit_recovers_with_a_resync_not_a_silent_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1563 r1 P0: with the limit crossed as serve started, the first readable poll took the state as its
+    baseline and told nothing of the gap. It sends ``resync``, and a stream that opened before says ``feed.degraded``."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    _save_again(project, "0.2.0")
+    monkeypatch.setattr(events, "MOST_TAGS_WALKED", 1, raising=False)
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        _, told = listener.until("feed.degraded")
+        host.events.poll()
+        before = host.events.newest()
+        monkeypatch.setattr(events, "MOST_TAGS_WALKED", 5_000, raising=False)
+        host.events.poll()
+        _, resync = listener.until("resync")
+        listener.close()
+
+    assert told == {"type": "feed.degraded"}
+    assert before == 0  # nothing but the notice to the stream that opened
+    assert resync == {"type": "resync"}
+
+
+def test_a_known_live_builds_failure_is_told_whatever_newer_oversized_rows_the_journal_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1563 r1 P0: once the build failed in place its row fell into the window of final rows, where a newer
+    oversized row took the one place and was then dropped by its length, so ``build.failed`` was never told and
+    the band stayed on Building. A job the last poll saw live is read by its key (bead bhn-86eah)."""
+    project = world(tmp_path, lamp=True)
+    monkeypatch.setattr(events, "MOST_JOB_ROWS", 1, raising=False)
+    monkeypatch.setattr(events, "ENTRY_MAX_CHARS", 300, raising=False)
+    older, newer = JOB.format(1), JOB.format(2)
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        writer.execute(
+            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (older, _entry(older, "queued"))
+        )
+        with _serving(project) as host:
+            listener = _listen(host.port)
+            writer.execute(
+                "UPDATE jobs SET status = 'running', entry = ? WHERE job_id = ?",
+                (_entry(older, "running"), older),
+            )
+            host.events.poll()
+            listener.until("build.started")
+            writer.execute(
+                "INSERT INTO jobs VALUES (?, NULL, 'succeeded', NULL, ?)",
+                (newer, _entry(newer, "succeeded") + " " * 400),
+            )
+            writer.execute(
+                "UPDATE jobs SET status = 'failed', entry = ? WHERE job_id = ?",
+                (_entry(older, "failed"), older),
+            )
+            host.events.poll()
+            _, failed = listener.until("build.failed")
+            listener.close()
+    finally:
+        writer.close()
+
+    assert failed == {
+        "type": "build.failed",
+        "job": older,
+        "version": "0.1.0",
+        "reason": "serve.build_job_failed",
+    }
+
+
+def test_a_live_job_the_read_can_no_longer_reach_degrades_the_feed_rather_than_leaving_building_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1563 r1 P0: with more live jobs than are read by key, an older job that started, became the one a client
+    shows, and ended behind newer oversized final rows was never told, so Building stayed up. The feed says it can
+    no longer tell (``feed.degraded``, which clears Building), and ends it with a ``resync`` once the job is no
+    longer one it waits for (bead bhn-86eah)."""
+    project = world(tmp_path, lamp=True)
+    monkeypatch.setattr(events, "MOST_KNOWN_LIVE", 1, raising=False)
+    monkeypatch.setattr(events, "MOST_JOB_ROWS", 2, raising=False)
+    monkeypatch.setattr(events, "ENTRY_MAX_CHARS", 300, raising=False)
+    older, newer, big_a, big_b = (JOB.format(number) for number in (1, 2, 3, 4))
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        for job in (older, newer):
+            writer.execute(
+                "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (job, _entry(job, "queued"))
+            )
+        with _serving(project) as host:
+            listener = _listen(host.port)
+            writer.execute(
+                "UPDATE jobs SET status = 'running', entry = ? WHERE job_id = ?",
+                (_entry(older, "running"), older),
+            )
+            host.events.poll()
+            listener.until("build.started")
+            for job in (big_a, big_b):
+                writer.execute(
+                    "INSERT INTO jobs VALUES (?, NULL, 'succeeded', NULL, ?)",
+                    (job, _entry(job, "succeeded") + " " * 400),
+                )
+            writer.execute(
+                "UPDATE jobs SET status = 'failed', entry = ? WHERE job_id = ?",
+                (_entry(older, "failed"), older),
+            )
+            host.events.poll()
+            _, degraded = listener.until("feed.degraded")
+            host.events.poll()
+            _, resync = listener.until("resync")
+            listener.close()
+    finally:
+        writer.close()
+
+    assert degraded == {"type": "feed.degraded"}
+    assert resync == {"type": "resync"}
+    assert "build.failed" not in [data["type"] for _, data in listener.messages]

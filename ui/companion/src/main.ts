@@ -31,23 +31,38 @@ import { drawViewer, initViewer, onModelShown } from "./viewer";
 /** The version whose model the page will announce once it shows (viewer.ts `onModelShown`). */
 let announceWhenShown: string | null = null;
 
-/** Read the record again, one read at a time, then tell the views it gained or changed a version. */
+/** How many `feed.degraded` or `resync` events have arrived. A read of the record started before the newest of them
+ * answers an older state of the feed, so its result is not applied (`reread`). */
+let generation = 0;
+
+/** The builds the feed told running or queued, by job, oldest first: a build is over when its own job is. */
+const building = new Map<string, string>();
+function showBuilding(): void {
+  const newest = [...building.values()].at(-1);
+  set({ pending: newest ? { version: newest } : null });
+}
+
+/** Read the record again, one read at a time, then tell the views it gained or changed a version. The read's result is
+ * applied only while no newer `feed.degraded` or `resync` has arrived since it started; the value is whether it was. */
 let reading: Promise<void> = Promise.resolve();
-function reread(rec: RecordModel): Promise<void> {
-  reading = reading.then(async () => {
+function reread(rec: RecordModel): Promise<boolean> {
+  const read = reading.then(async () => {
+    const started = generation;
     await refreshRecord(rec);
+    if (started !== generation) return false;
     // An offer the refreshed record disproves (its build is gone, or the version) is withdrawn with its button.
     const offered = state.ready ? byLabel(rec, state.ready) : null;
     if (state.ready && !(offered && hasModel(offered))) set({ ready: null });
     set({ versions: true });
+    return true;
   });
-  return reading;
+  reading = read.then(() => undefined);
+  return read;
 }
 
 /** A version the server attached a build to: ready, offered or followed, only when it has a model to show. */
 async function attached(rec: RecordModel, label: string): Promise<void> {
-  await reread(rec);
-  set({ pending: state.pending?.version === label ? null : state.pending });
+  if (!(await reread(rec))) return;
   const v = byLabel(rec, label);
   if (!v || !hasModel(v)) return;
   if (label === state.version) {
@@ -62,38 +77,51 @@ async function attached(rec: RecordModel, label: string): Promise<void> {
 
 async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
   const l = copy.live;
+  if (e.type === "feed.degraded" || e.type === "resync") generation += 1;
   switch (e.type) {
     case "build.queued":
     case "build.started":
-      set({ pending: { version: e.version } });
+      // While the server can't read the project's refs it can't tell the end of a build either: show none running.
+      if (state.degraded) break;
+      building.delete(e.job);
+      building.set(e.job, e.version);
+      showBuilding();
       announce(l.announceBuild(e.version));
       break;
+    case "build.finished":
+      // This job is over; another of the same version may not be. Its attached build follows, or is read from the record.
+      building.delete(e.job);
+      showBuilding();
+      break;
+    case "feed.degraded":
+      building.clear();
+      set({ degraded: true, pending: null });
+      if (await reread(rec)) announce(l.announceDegraded);
+      break;
     case "build.failed":
-      set({ pending: null });
+      building.delete(e.job);
+      showBuilding();
       announce(l.failed(e.version, e.reason));
       break;
     case "build.attached":
       await attached(rec, e.version);
       break;
     case "version.saved":
-      await reread(rec);
-      announce(l.saved(e.version));
+      if (await reread(rec)) announce(l.saved(e.version));
       break;
     case "flow.stage_changed": {
-      await reread(rec);
-      announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
+      if (await reread(rec)) announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
       break;
     }
     case "release.composed":
       await reread(rec);
       break;
     case "resync":
-      await reread(rec);
+      if (!(await reread(rec))) break;
+      set({ degraded: false });
       announce(l.resync);
       await drawViewer(true);
       redrawPanel();
-      break;
-    case "build.finished":
       break;
   }
 }

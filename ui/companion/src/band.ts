@@ -35,9 +35,14 @@ function stage() {
 function live() {
   const l = copy.live;
   const c = state.connection;
-  const words = { open: l.open, closed: l.closed, connecting: l.connecting }[c];
-  const tip = c === "closed" ? l.closedTip : null;
-  const bits = [h(`span.live-dot.live-${c}`, { "aria-hidden": "true" }), tip ? term(words, tip) : h("span", {}, words)];
+  const unavailable = c === "open" && state.degraded; // open, but the server can't tell what it reads no more
+  const words = unavailable ? l.degraded : { open: l.open, closed: l.closed, connecting: l.connecting }[c];
+  const tip = c === "closed" ? l.closedTip : unavailable ? l.degradedTip : null;
+  const dot = unavailable ? "degraded" : c;
+  const bits = [
+    h(`span.live-dot.live-${dot}`, { "aria-hidden": "true" }),
+    tip ? term(words, tip) : h("span", {}, words),
+  ];
   if (state.pending) bits.push(h("span.live-build", {}, l.building(state.pending.version)));
   if (state.ready && state.ready !== state.version) {
     bits.push(
@@ -116,7 +121,8 @@ export function drawBand(): void {
 export function initBand(record: RecordModel): void {
   rec = record;
   subscribe((_s, patch) => {
-    if (["connection", "pending", "ready", "versions", "follow", "version"].some((k) => k in patch)) drawBand();
+    if (["connection", "degraded", "pending", "ready", "versions", "follow", "version"].some((k) => k in patch))
+      drawBand();
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();

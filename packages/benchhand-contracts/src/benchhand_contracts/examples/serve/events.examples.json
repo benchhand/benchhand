@@ -48,6 +48,9 @@
         },
         {
           "type": "resync"
+        },
+        {
+          "type": "feed.degraded"
         }
       ],
       "invalid": [
@@ -280,6 +283,15 @@
           "pointer": "/type",
           "instance": {
             "type": 12345
+          }
+        },
+        {
+          "example": 9,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "type": "feed.degraded",
+            "x-conformance-unknown": true
           }
         }
       ]

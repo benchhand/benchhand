@@ -449,6 +449,28 @@ def test_a_cache_folder_that_is_a_link_is_no_cache_and_nothing_is_written_throug
     assert list(outside.rglob("*")) == []
 
 
+def test_a_cache_reached_through_a_link_is_no_hit_and_is_computed_again(lamp: World, tmp_path: Path) -> None:
+    """The cache is read as it is written, with no link followed: a warm cache moved behind a linked
+    ``.benchhand/cache`` isn't given, and the kernel is asked again (bead bhn-86eah, PR #1541 r1)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    folder = lamp.folder / ".benchhand" / "cache"
+    moved = tmp_path / "moved"
+    link = Link()
+    with _serving(lamp, link) as port:
+        first = _compare(port, "0.1.0-0.2.0")
+        assert list(_cache(lamp).iterdir())  # warm
+        shutil.move(folder, moved)
+        folder.symlink_to(moved)
+        try:
+            again = _compare(port, "0.1.0-0.2.0")
+        finally:
+            folder.unlink()
+            shutil.move(moved, folder)
+
+    assert len(link.requests) == 2  # the linked cache was no hit  # noqa: PLR2004
+    assert again == first
+
+
 def test_a_linked_work_folder_is_a_structured_refusal_with_nothing_staged_or_sent(
     lamp: World, tmp_path: Path
 ) -> None:
