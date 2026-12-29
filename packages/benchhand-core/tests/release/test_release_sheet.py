@@ -8,7 +8,7 @@ Each case saves a copy of ``tests/fixtures/sheet-bracket`` whose press brake has
 BRK-0001's bends are searched (``process/sheet_support.py``), builds it with the sheet plugin on :class:`SheetLaunched`,
 attaches it, and prepares, approves and composes it with the real release tools. The kernel answers each unfold with
 the real provider's recorded reply, and writes the DXF ``sheet-flatmat`` wrote for that request,
-``providers/sheet-flatmat/tests/fixtures/BRK-0001.dxf``. That suite opens the same file with ezdxf and finds the
+``providers/flatmat/tests/fixtures/BRK-0001.dxf``. That suite opens the same file with ezdxf and finds the
 recorded flat size, 72.922123 x 30 mm, the size this zip's report states (``test_plugin_recordings.py``)."""
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ from release.test_release_tag import _kill_compose_at
 PN = "BRK-0001"
 DXF = f"cut/{PN}.dxf"
 BENDS = f"cut/{PN}.bends.json"
-FLATMAT_DXF = CHECKOUT / "providers" / "sheet-flatmat" / "tests" / "fixtures" / f"{PN}.dxf"
+FLATMAT_DXF = CHECKOUT / "providers" / "flatmat" / "tests" / "fixtures" / f"{PN}.dxf"
 SEQUENCE = ("sheet.bend_sequence", PN)
 FOLDER = "sheet-bracket"
 _DATA = '<script id="report-data" type="application/json">'

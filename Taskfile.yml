@@ -48,7 +48,7 @@ vars:
   # The directories `package:contents` builds. The root is the uv workspace (packages/*, providers/kernel and
   # providers/freecad); the other three are the uv projects of their own that the release builds from their folders
   # (`release_gate pypi-inventory`, kind `own`).
-  PACKAGE_CONTENTS_PATHS: . providers/sheet-flatmat providers/solver-calculix providers/topopt-scikit providers/dynamics-mujoco
+  PACKAGE_CONTENTS_PATHS: . providers/flatmat providers/solver-calculix providers/topopt-scikit providers/dynamics-mujoco
   # The same globs as ci.yml's `hygiene` job (exclude-paths), so a local run and CI give the same findings.
   HYGIENE_EXCLUDE: |
     reference/**
@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint lint-ast spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint lint-ast spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -745,11 +745,11 @@ tasks:
       - PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance {{.CLI_ARGS}}
 
   # The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
-  # workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.
-  provider-sheet-flatmat:
+  # workspace (providers/flatmat/README.md). They start the provider and drive it with the conformance kit.
+  provider-flatmat:
     desc: The sheet-flatmat provider's tests, in its own uv project.
     cmds:
-      - uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4 --dist loadgroup
+      - uv run --project providers/flatmat --locked pytest providers/flatmat/tests -n 4 --dist loadgroup
 
   # The solver-calculix provider's tests, in its own uv project: it runs gmsh and ccx as separate programs, and its
   # tests use stand-ins on PATH (providers/solver-calculix/README.md).

@@ -11,7 +11,7 @@ A candidate builds, tests and attests the workspace packages and the four provid
 | `rc/vX.Y.Z-rc.N` | `rc/v0.3.0-rc.1` | `X.Y.ZrcN`, here `0.3.0rc1` | A GitHub prerelease |
 | `vX.Y.Z` | `v0.3.0` | `X.Y.Z` | A GitHub release, then the wheels and sdists on PyPI, from `release.yml` (see [Stable releases](#stable-releases)) |
 
-N starts at 1 and has no leading zero. The tag is the only source of the package version. The committed `packages/*/pyproject.toml` files keep `version = "0.0.0"`. The release workflow stamps the tag's version into its own checkout (`python -m release_gate stamp`), so no commit carries a release version. The stamp also pins each dependency on another workspace package to that version, so the `benchhand` wheel of `0.3.0rc1` installs only with the `benchhand-core` wheel of `0.3.0rc1`. `benchhand-flatmat` is the exception: the sheet-flatmat provider's wheel keeps the version in `providers/sheet-flatmat/pyproject.toml`, which the stamp leaves as it is, so an older provider can meet a newer host.
+N starts at 1 and has no leading zero. The tag is the only source of the package version. The committed `packages/*/pyproject.toml` files keep `version = "0.0.0"`. The release workflow stamps the tag's version into its own checkout (`python -m release_gate stamp`), so no commit carries a release version. The stamp also pins each dependency on another workspace package to that version, so the `benchhand` wheel of `0.3.0rc1` installs only with the `benchhand-core` wheel of `0.3.0rc1`. `benchhand-flatmat` is the exception: the sheet-flatmat provider's wheel keeps the version in `providers/flatmat/pyproject.toml`, which the stamp leaves as it is, so an older provider can meet a newer host.
 
 release-please makes the candidate tags ([ADR-0027](../adr/0027-release-please.md)). `release-please-config.json` has one root package in candidate mode: release type `simple`, `versioning: prerelease`, `prerelease-type: rc`, component `rc` and `tag-separator: "/"`, so each tag it cuts is `rc/vX.Y.Z-rc.N`. `.release-please-manifest.json` holds the last candidate, for example `0.3.0-rc.1`. Each merge of a release PR adds 1 to N, for a `feat`, a `fix` or a breaking change alike (`bump-minor-pre-major`). The config has no `extra-files`, so the release PR changes only `CHANGELOG.md` and the manifest, and the pyproject files stay at `0.0.0`. To pick a version, put a `Release-As: X.Y.Z-rc.N` footer in the message of the commit that lands on `main`. With squash merges that is the pull request's squash message, so the footer must survive into it.
 
@@ -219,7 +219,7 @@ The owner reserved these 12 projects on PyPI, each with the trusted publisher fo
 | `benchhand-kernel` | `providers/kernel` | A workspace member, at the release version |
 | `benchhand-freecad` | `providers/freecad` | A workspace member, at the release version |
 | `benchhand-celcheck` | `tools/celcheck` | A uv project of its own, at its own version; build-only until Phase 7, so no release builds it |
-| `benchhand-flatmat` | `providers/sheet-flatmat` | A uv project of its own, at its own version |
+| `benchhand-flatmat` | `providers/flatmat` | A uv project of its own, at its own version |
 | `benchhand-solver-calculix` | `providers/solver-calculix` | A uv project of its own, at its own version |
 | `benchhand-topopt-scikit` | `providers/topopt-scikit` | A uv project of its own, at its own version |
 | `benchhand-dynamics-mujoco` | `providers/dynamics-mujoco` | A uv project of its own, at its own version |
@@ -230,8 +230,7 @@ A project of its own keeps its version from one release to the next until its fo
 
 ### Known gaps
 
-- Four projects have no package on `main` yet, so a stable release fails the inventory check until they land. That failure is intended for 0.3.0:
-  - `benchhand-flatmat`: `providers/sheet-flatmat/pyproject.toml` still names `benchhand-sheet-flatmat`. The rename to `benchhand-flatmat` lands with #1080.
+- Three projects have no package on `main` yet, so a stable release fails the inventory check until they land. That failure is intended for 0.3.0:
   - `benchhand-solver-calculix`: `providers/solver-calculix` lands with #1073.
   - `benchhand-topopt-scikit`: `providers/topopt-scikit` lands with #1043.
   - `benchhand-celcheck`: `tools/celcheck/pyproject.toml` builds the wheel for the building host's platform with a hatch hook, and CI's `celcheck-wheel` job checks what the wheel and the sdist ship, then installs and runs the wheel (`task celcheck-wheel`). The project is build-only until Phase 7 adds the release's wheel matrix, one wheel per supported target, and its upload.

@@ -17,7 +17,7 @@ so a wheelhouse of the release installs the lock as it is. From a source checkou
 built from the checkout, pinned by its sha256 (``benchhand_core.freecad.workspace.uv_lock_with_workspace_wheels``,
 for the distributions its ``CHECKOUT_PROVIDERS`` entry lists).
 
-``uv run --project providers/sheet-flatmat python providers/sheet-flatmat/lock.py`` writes both. A test checks that
+``uv run --project providers/flatmat python providers/flatmat/lock.py`` writes both. A test checks that
 both are current.
 """
 
@@ -42,7 +42,7 @@ OWN = {
 }
 """benchhand's own distributions the lock pins at the unpublished sha256, with the folder of each."""
 UNPUBLISHED_SHA256 = hashlib.sha256(b"").hexdigest()
-HEADER = "# The sheet-flatmat provider's lock, written by `lock.py` from providers/sheet-flatmat/uv.lock.\n"
+HEADER = "# The sheet-flatmat provider's lock, written by `lock.py` from providers/flatmat/uv.lock.\n"
 OWN_HEADER = (
     "# benchhand's own distributions. A release stamps each one's version and its release wheel's sha256. Until then\n"
     "# the sha256 is the empty file's, which no wheel has, and the environment build replaces each entry with a wheel\n"

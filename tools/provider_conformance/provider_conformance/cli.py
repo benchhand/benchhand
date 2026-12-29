@@ -135,7 +135,7 @@ def run_provider(
 
 
 OWN_PROJECT = {
-    "sheet-flatmat": "task provider-sheet-flatmat",
+    "sheet-flatmat": "task provider-flatmat",
     "solver-calculix": "task provider-solver-calculix",
     "topopt-scikit": "task provider-topopt-scikit",
     "dynamics-mujoco": "task provider-dynamics-mujoco",

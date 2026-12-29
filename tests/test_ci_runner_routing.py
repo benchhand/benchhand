@@ -56,7 +56,7 @@ HEAVY_ONLY = {"provider-conformance", "provider-dynamics-mujoco-host"}
 # runs here change none.
 PROVIDER_UNIT_TESTS = {"provider-unit-tests"}
 # The providers with a uv project of their own, in the order the plan lists them.
-OWN_PROJECT_PROVIDERS = ["sheet-flatmat", "solver-calculix", "topopt-scikit", "dynamics-mujoco"]
+OWN_PROJECT_PROVIDERS = ["flatmat", "solver-calculix", "topopt-scikit", "dynamics-mujoco"]
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
 # The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs make 16 to 18 jobs, so the
@@ -303,18 +303,18 @@ def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_th
 @pytest.mark.parametrize(
     ("changed", "providers"),
     [
-        (("providers/sheet-flatmat/src/benchhand_sheet_flatmat/__init__.py",), ["sheet-flatmat"]),
+        (("providers/flatmat/src/benchhand_flatmat/__init__.py",), ["flatmat"]),
         (("providers/solver-calculix/tests/test_render.py",), ["solver-calculix"]),
         (("providers/topopt-scikit/uv.lock",), ["topopt-scikit"]),
         # A change to the provider's host test also plans its unit tests: the folder is the unit of change.
         (("providers/dynamics-mujoco/host_tests/test_lamp_motion.py",), ["dynamics-mujoco"]),
         (
-            ("providers/topopt-scikit/pyproject.toml", "providers/sheet-flatmat/README.md"),
-            ["sheet-flatmat", "topopt-scikit"],
+            ("providers/topopt-scikit/pyproject.toml", "providers/flatmat/README.md"),
+            ["flatmat", "topopt-scikit"],
         ),
         (
             (
-                "providers/sheet-flatmat/a.py",
+                "providers/flatmat/a.py",
                 "providers/solver-calculix/a.py",
                 "providers/topopt-scikit/a.py",
                 "providers/dynamics-mujoco/a.py",
@@ -325,9 +325,9 @@ def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_th
         # mention of one in another path.
         (("providers/kernel/src/benchhand_kernel/__init__.py",), []),
         (("providers/freecad/lock/uv.lock",), []),
-        (("providers/sheet-flatmat-extra/a.py",), []),
-        (("providers/sheet-flatmat",), []),
-        (("docs/providers/sheet-flatmat/README.md",), []),
+        (("providers/flatmat-extra/a.py",), []),
+        (("providers/flatmat",), []),
+        (("docs/providers/flatmat/README.md",), []),
         (("packages/benchhand-sdk/src/benchhand_sdk/__init__.py",), []),
         (("packages/benchhand-provider-extra/a.py",), []),
         # Every provider project depends by path on benchhand-provider and benchhand-contracts, and the files that
@@ -372,7 +372,7 @@ def test_a_merge_group_runs_every_own_project_providers_unit_tests_whatever_the_
 def test_a_heavy_tier_run_plans_no_provider_unit_tests_because_provider_conformance_runs_them(
     tmp_path: Path, event: str
 ) -> None:
-    outputs = run_plan(tmp_path, event, "true", changed=("providers/sheet-flatmat/a.py", "uv.lock"))
+    outputs = run_plan(tmp_path, event, "true", changed=("providers/flatmat/a.py", "uv.lock"))
     plan = json.loads(outputs["plan"])
 
     assert json.loads(outputs["providers"]) == []
@@ -384,7 +384,7 @@ def test_a_heavy_tier_run_plans_no_provider_unit_tests_because_provider_conforma
 def test_no_other_event_plans_the_provider_unit_tests_even_for_a_provider_diff(
     tmp_path: Path, event: str
 ) -> None:
-    outputs = run_plan(tmp_path, event, "true", changed=("providers/sheet-flatmat/a.py",))
+    outputs = run_plan(tmp_path, event, "true", changed=("providers/flatmat/a.py",))
 
     assert json.loads(outputs["providers"]) == []
     assert json.loads(outputs["plan"])["provider-unit-tests"] is False
@@ -446,7 +446,7 @@ def test_the_provider_unit_tests_job_runs_every_provider_and_fails_at_the_end_if
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "PROVIDERS": "sheet-flatmat solver-calculix topopt-scikit",
+        "PROVIDERS": "flatmat solver-calculix topopt-scikit",
     }
 
     failed = subprocess.run(
@@ -454,7 +454,7 @@ def test_the_provider_unit_tests_job_runs_every_provider_and_fails_at_the_end_if
     )
     passed = subprocess.run(
         ["bash", "-e", "-c", test_step["run"]],
-        env={**env, "PROVIDERS": "sheet-flatmat topopt-scikit"},
+        env={**env, "PROVIDERS": "flatmat topopt-scikit"},
         capture_output=True,
         text=True,
         check=False,
@@ -463,7 +463,7 @@ def test_the_provider_unit_tests_job_runs_every_provider_and_fails_at_the_end_if
     assert failed.returncode == 1
     assert "the unit tests failed for: solver-calculix" in failed.stdout
     assert log.read_text(encoding="utf-8").splitlines()[:3] == [
-        "providers/sheet-flatmat",
+        "providers/flatmat",
         "providers/solver-calculix",
         "providers/topopt-scikit",
     ]

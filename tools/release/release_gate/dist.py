@@ -98,7 +98,7 @@ class OwnProvider:
         return tuple(sorted((*SHARED_PINS, self.project)))
 
 
-FLATMAT = OwnProvider("sheet-flatmat", "benchhand-flatmat", Path("providers/sheet-flatmat"))
+FLATMAT = OwnProvider("sheet-flatmat", "benchhand-flatmat", Path("providers/flatmat"))
 OWN_PROVIDERS = (
     FLATMAT,
     OwnProvider("solver-calculix", "benchhand-solver-calculix", Path("providers/solver-calculix")),

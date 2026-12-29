@@ -46,8 +46,8 @@ def test_the_inventory_lists_the_twelve_reserved_projects_and_each_workspace_mem
 
 
 def test_the_inventory_says_where_each_package_comes_from(tree: Path) -> None:
-    (tree / "providers/sheet-flatmat/pyproject.toml").write_text(
-        '[project]\nname = "benchhand-sheet-flatmat"\nversion = "1.0.0"\n', encoding="utf-8"
+    (tree / "providers/flatmat/pyproject.toml").write_text(
+        '[project]\nname = "benchhand-sheet"\nversion = "1.0.0"\n', encoding="utf-8"
     )
     (tree / "tools/celcheck/pyproject.toml").unlink()
     sources = {source.project: source for source in pypi.inventory(tree)}
@@ -56,7 +56,7 @@ def test_the_inventory_says_where_each_package_comes_from(tree: Path) -> None:
         "benchhand-solver-calculix", pypi.OWN, Path("providers/solver-calculix"), "0.1.0"
     )
     assert sources["benchhand-flatmat"].kind == pypi.NONE
-    assert "names benchhand-sheet-flatmat, not benchhand-flatmat" in sources["benchhand-flatmat"].why
+    assert "names benchhand-sheet, not benchhand-flatmat" in sources["benchhand-flatmat"].why
     assert sources["benchhand-celcheck"].why == "tools/celcheck/pyproject.toml doesn't exist"
 
 

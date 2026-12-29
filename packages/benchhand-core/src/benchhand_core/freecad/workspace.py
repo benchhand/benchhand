@@ -105,12 +105,12 @@ class CheckoutProvider:
 FLATMAT_MEMBERS: Mapping[str, Path] = MappingProxyType(
     {
         "benchhand-contracts": Path("packages/benchhand-contracts"),
-        "benchhand-flatmat": Path("providers/sheet-flatmat"),
+        "benchhand-flatmat": Path("providers/flatmat"),
         "benchhand-provider": Path("packages/benchhand-provider"),
     }
 )
 """The distributions the sheet-flatmat provider's built-in lock pins at the placeholder (design-v8.7 §6 Sheet metal,
-C-15). ``providers/sheet-flatmat`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
+C-15). ``providers/flatmat`` is a uv project of its own, outside the root workspace, but a checkout holds it."""
 CALCULIX_MEMBERS: Mapping[str, Path] = MappingProxyType(
     {
         "benchhand-contracts": Path("packages/benchhand-contracts"),

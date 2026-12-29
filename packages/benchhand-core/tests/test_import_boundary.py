@@ -194,7 +194,7 @@ def test_the_builtin_manifests_modules_are_in_the_forbidden_set() -> None:
     modules = {
         "benchhand_cad_app_freecad",
         "benchhand_dynamics_mujoco",
-        "benchhand_sheet_flatmat",
+        "benchhand_flatmat",
         "benchhand_solver_calculix",
         "benchhand_topopt_scikit",
     }

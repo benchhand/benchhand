@@ -43,7 +43,7 @@ extend-exclude = [
 [default]
 # Ledger bead ids (benchhand-<random> and bhn-<random>) and the heading hashes in docs/migration/issue-register.yaml.
 # `sweep.ful` is the flow loader test's misspelt check id, which the loader must refuse.
-# `bend.ba` is flatmat's bend allowance (providers/sheet-flatmat).
+# `bend.ba` is flatmat's bend allowance (providers/flatmat).
 # `E-Z LOK` is an insert maker that the lamp's LMP-0010 sourcing note names, as the reference has it.
 extend-ignore-re = [
   "benchhand-[a-z0-9]+(\\.[0-9]+)*",

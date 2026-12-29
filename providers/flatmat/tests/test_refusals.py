@@ -131,16 +131,16 @@ def test_a_bad_input_value_names_its_schema_path_in_the_error_detail(kit: Kit, t
 
 
 def test_the_kit_starts_the_manifests_own_command_with_this_interpreter_for_python() -> None:
-    assert launch_command({"command": ["python", "-m", "benchhand_sheet_flatmat"]}) == [
+    assert launch_command({"command": ["python", "-m", "benchhand_flatmat"]}) == [
         sys.executable,
         "-m",
-        "benchhand_sheet_flatmat",
+        "benchhand_flatmat",
     ]
     assert launch_command({"command": ["sheet-flatmat", "serve"]}) == ["sheet-flatmat", "serve"]
 
 
 def test_the_scratch_dxf_is_removed_when_closing_its_handle_fails(tmp_path: Path, monkeypatch) -> None:
-    from benchhand_sheet_flatmat import provider
+    from benchhand_flatmat import provider
 
     real_close = os.close
     handles: list[int] = []

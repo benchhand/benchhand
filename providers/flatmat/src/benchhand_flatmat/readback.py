@@ -51,7 +51,7 @@ from shapely.errors import GEOSException
 from shapely.geometry import LineString, Polygon
 from shapely.ops import polygonize_full
 
-from benchhand_sheet_flatmat import overlap
+from benchhand_flatmat import overlap
 
 MM = 4
 """The value of ``$INSUNITS`` for millimetres."""

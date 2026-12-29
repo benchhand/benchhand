@@ -27,7 +27,7 @@ from flatmat.dfm import DfmReport, DfmRules, Material
 from flatmat.sequence import BendPlan
 from flatmat.tooling import Tooling
 
-from benchhand_sheet_flatmat.refusals import invalid
+from benchhand_flatmat.refusals import invalid
 
 DECIMALS = 6
 _RULE_FIELDS = {field.name for field in dataclasses.fields(DfmRules)} - {"disabled"}

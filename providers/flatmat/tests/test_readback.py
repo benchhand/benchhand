@@ -18,9 +18,9 @@ from typing import Any
 
 import flatmat
 import pytest
-from benchhand_sheet_flatmat import readback
-from benchhand_sheet_flatmat.provider import coverage_of, rendered_dxf
-from benchhand_sheet_flatmat.readback import read_back
+from benchhand_flatmat import readback
+from benchhand_flatmat.provider import coverage_of, rendered_dxf
+from benchhand_flatmat.readback import read_back
 from ezdxf.filemanagement import read
 from ezdxf.math import Matrix44
 from flatmat.model import Arc, FlatPattern, Line, Loop2D

@@ -11,7 +11,7 @@ its bends are searched against tools flatmat knows; ``bracket-fixture-brake`` ke
 
 ``sheet_unfolds.json`` holds the answers of the real ``sheet-flatmat`` provider: for each folded part the request of the
 plugin's first round (a DIN 6935 ``probe``) and each case's second, with the reply to it, as ``cad-app/unfold`` gives
-it (``coverage`` and ``output``). ``providers/sheet-flatmat/tests/test_plugin_recordings.py`` unfolds the same parts
+it (``coverage`` and ``output``). ``providers/flatmat/tests/test_plugin_recordings.py`` unfolds the same parts
 again and holds the replies equal, so a flatmat bump that changes an answer fails there, and ``python -m
 process.sheet_support`` here rewrites the requests from the plugin. A test that runs the plugin hands it a recorded
 reply only for the request the plugin made, so the plugin and the provider are held to one another."""
@@ -76,7 +76,7 @@ CASES = {
     "zigzag": Case("zigzag", thickness=1.5),
     "joggle": Case("joggle"),
 }
-"""``zigzag`` is the provider's 24-bend strip (``providers/sheet-flatmat/tests/parts.py``, ``SLOW_SEARCH``) under the
+"""``zigzag`` is the provider's 24-bend strip (``providers/flatmat/tests/parts.py``, ``SLOW_SEARCH``) under the
 bracket's part file: its bend-order search runs to flatmat's 2,000 nodes. ``joggle`` is its two opposite bends 3 mm
 apart (``JOGGLE``), whose flange flatmat doesn't judge."""
 

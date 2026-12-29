@@ -59,11 +59,11 @@ from benchhand_provider import (
     contract,
 )
 
-from benchhand_sheet_flatmat.cancel import cancellable
-from benchhand_sheet_flatmat.check import checked_spec, rounded, run_check
-from benchhand_sheet_flatmat.kmodel import k_model
-from benchhand_sheet_flatmat.readback import OVER_BUDGET, read_back
-from benchhand_sheet_flatmat.refusals import invalid
+from benchhand_flatmat.cancel import cancellable
+from benchhand_flatmat.check import checked_spec, rounded, run_check
+from benchhand_flatmat.kmodel import k_model
+from benchhand_flatmat.readback import OVER_BUDGET, read_back
+from benchhand_flatmat.refusals import invalid
 
 NAME = "sheet-flatmat"
 RICH_UNFOLD = "rich-unfold"

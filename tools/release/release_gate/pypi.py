@@ -46,7 +46,7 @@ PROJECTS: dict[str, Path] = {
     "benchhand-kernel": Path("providers/kernel"),
     "benchhand-freecad": Path("providers/freecad"),
     "benchhand-celcheck": Path("tools/celcheck"),
-    "benchhand-flatmat": Path("providers/sheet-flatmat"),
+    "benchhand-flatmat": Path("providers/flatmat"),
     "benchhand-solver-calculix": Path("providers/solver-calculix"),
     "benchhand-topopt-scikit": Path("providers/topopt-scikit"),
     # M6.9b: the owner registered it on PyPI on 2026-12-25.

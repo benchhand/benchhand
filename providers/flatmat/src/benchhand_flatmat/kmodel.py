@@ -17,7 +17,7 @@ from typing import Any
 
 from flatmat.bendmodel import KDin6935, KTable
 
-from benchhand_sheet_flatmat.refusals import invalid
+from benchhand_flatmat.refusals import invalid
 
 K_FIELDS = ("kFactor", "kTable", "kStandard")
 TABLE_NAME = "K"

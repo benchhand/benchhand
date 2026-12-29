@@ -10,7 +10,7 @@ for each call's fresh folder. The cases it needs inputs for are:
 
 The run takes about 70 s, because the cancel, timeout, crash and exit cases each leave a 15 s call in flight and
 wait for the provider to stop it. That is far over the 5 s a PR test may take, so it runs only in the heavy tier,
-where ``task provider-sheet-flatmat`` runs (ci.yml's ``provider-conformance`` job, nightly and at a release
+where ``task provider-flatmat`` runs (ci.yml's ``provider-conformance`` job, nightly and at a release
 candidate): the contract it guards is that a cancelled call is answered within the grace, which a unit test of the
 cancel hook can't show against real flatmat. The module's tests share one run, so xdist keeps them on one worker.
 
