@@ -13,6 +13,7 @@ from collections.abc import Mapping
 CODES: Mapping[str, str] = {
     "assembly.depth": "a subassembly nests more than three levels below the top assembly, by parent or by an occurrence that places it",
     "assembly.input_invalid": "the assembly isn't readable or breaks its contract, so its structure isn't linted",
+    "assembly.occurrence_id_implicit": "an occurrence's id is its own part number in lower case, which is the id of that part's implicit occurrence, so the build refuses it",
     "assembly.reference_unknown": "an assembly entry names a part or a subassembly that the project doesn't hold",
     "assembly.split_suggested": "an assembly file holds more than 40 occurrences",
     "exploration.carry_missing": "a carried concept isn't in the next numbered round, by its id or in a concept's from",
