@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import shutil
 import time
 import tomllib
@@ -1162,3 +1163,69 @@ def test_version_list_past_its_cap_lists_the_newest_and_names_how_many_it_left_o
 
     assert [each["version"] for each in _ok(listed)["versions"]] == ["0.1.1", "0.1.2"]
     assert (_codes(listed), _ok(listed)["previous"]) == (["version.list_capped"], "0.1.2")
+
+
+# --- what isn't a file where the record keeps one (beads bhn-5pxe2, bhn-m4tnt) -------------------------------------
+
+
+def _all_refs(world: World) -> str:
+    return git(world.root, "for-each-ref", "refs/")
+
+
+def _damage(world: World, path: str, how: str) -> None:
+    """Put a folder, a FIFO or a link to ``elsewhere.toml`` where the file ``path`` was."""
+    target = world.root / path
+    target.unlink()
+    if how == "folder":
+        target.mkdir()
+        (target / "notes.txt").write_text("a file inside the folder\n", encoding="utf-8")
+    elif how == "fifo":
+        os.mkfifo(target)
+    else:
+        target.symlink_to(world.root / "elsewhere.toml")
+
+
+@pytest.mark.parametrize("how", ["folder", "fifo"])
+@pytest.mark.parametrize("path", [PART, "parts/P-0001/model.py", "materials.toml", "spec.md"])
+def test_a_saved_file_that_became_a_folder_or_a_fifo_is_refused_never_saved_as_absent(
+    world: World, path: str, how: str
+) -> None:
+    _ok(world.save("the first bracket"))
+    _damage(world, path, how)
+    refs = _all_refs(world)
+
+    result = world.save("the bracket without its file")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
+    assert _all_refs(world) == refs
+    assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
+
+
+def test_a_folder_named_as_a_record_file_the_project_never_held_is_refused(world: World) -> None:
+    (world.root / "interfaces.toml").mkdir()
+    refs = _all_refs(world)
+
+    result = world.save("the first bracket")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [
+        ("record.path_refused", "interfaces.toml")
+    ]
+    assert _all_refs(world) == refs
+
+
+@pytest.mark.parametrize("path", [PART, "materials.toml"])
+def test_a_project_file_that_became_a_link_is_refused_by_the_save_and_writes_nothing(
+    world: World, path: str
+) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / "elsewhere.toml").write_text((world.root / path).read_text(encoding="utf-8"))
+    _damage(world, path, "link")
+    refs = _all_refs(world)
+
+    result = world.save("the bracket through a link")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
+    assert _all_refs(world) == refs

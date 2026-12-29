@@ -127,7 +127,7 @@ from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.admission import admit
 from benchhand_core.project.branch_update import step8
-from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture
+from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture, linked_project_file
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.drafts import captured_project_id, draft_captured
@@ -617,6 +617,8 @@ class _Save:
         head = self._head()
         captured = self._capture(head, pin)
         source = _Source(self.repo, captured, self.prefix)
+        if (linked := linked_project_file(source.links)) is not None:
+            raise _Refused(linked)
         derived = self._derive(head, captured, source)
         self._check_checkout(pin, head, captured)
         crossed("checkout.checked")
