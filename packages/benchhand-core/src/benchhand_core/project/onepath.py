@@ -315,12 +315,9 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
     """Steps 2 and 3: classify, displace, check, install and complete. The flag says whether the write is done, so
     its ``tmp/write-<ulid>/`` goes; it is False only while a displaced entry the path held can't be put back, or a
     file it displaced stays in its slot behind a folder that became a link."""
-    try:
-        seen = observe_below(staged.folder, plan.path, write.limit)
-    except PathOutsideError:
-        return OnePathResult(False, (path_outside(plan.path),)), True
-    except OSError as failed:  # the path, or a folder on the way, that the system won't search or read
-        return OnePathResult(False, (_unreadable(plan.path, failed),)), True
+    seen = _observed_start(staged.folder, plan.path, write.limit)
+    if isinstance(seen, OnePathResult):
+        return seen, True
     if (settled := _classified(plan, write, seen)) is not None:
         return (_landed(staged.folder, plan.path) if settled.written else settled), True
     fault_point("classified")
@@ -338,6 +335,18 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
         return _check_and_install(staged, plan, slots)
     except PathOutsideError:
         return OnePathResult(False, (_outside_after(plan.path, slots),)), not slots
+
+
+def _observed_start(folder: Path, path: str, limit: int | None) -> Observed | OnePathResult:
+    """Step 2's read of what ``path`` holds, or the refusal that leaves it as it is: ``write.path_outside`` for a
+    folder on the way that is a link or not a folder, and ``record.unreadable`` for the path, or a folder on the way,
+    that the system won't search or read."""
+    try:
+        return observe_below(folder, path, limit)
+    except PathOutsideError:
+        return OnePathResult(False, (path_outside(path),))
+    except OSError as failed:
+        return OnePathResult(False, (_unreadable(path, failed),))
 
 
 def _unreadable(path: str, failed: OSError) -> Finding:
