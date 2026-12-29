@@ -21,7 +21,8 @@ configuration. The command parses the arguments and decides the scope:
 - Claude Code also gets the bootstrap skill, ``SKILL.md`` in the project's ``.claude/skills/benchhand/`` or, for
   ``--user``, in the user's ``skills`` folder of Claude Code's configuration directory. Codex, OpenCode and Kiro get
   it in their own skills folders, and one agent profile for each role in their agents folders (``harness.hosts``,
-  ``harness.agents``). Claude Desktop and Pi get neither.
+  ``harness.agents``). Claude Desktop and Pi get neither. A profile that differs from what an earlier install wrote
+  is a refusal (``harness.profile_edited``) unless ``--force`` replaces it; its old bytes are kept either way.
 - ``--user``, or no option for Claude Desktop, which has only a user-level file, is the host's user configuration.
 - Giving both options is a usage error, exit 2.
 - ``--serve`` registers ``benchhand mcp --serve``, so the host's server starts the bound project's ``benchhand
@@ -74,6 +75,17 @@ ServeOption = Annotated[
     ),
 ]
 
+ForceOption = Annotated[
+    bool,
+    typer.Option(
+        "--force",
+        help=(
+            "Replace an agent profile that differs from what an earlier install wrote, such as one you edited; "
+            "its old bytes are kept in the agents folder's .benchhand/recovered/."
+        ),
+    ),
+]
+
 _VERBS = {
     (False, "created"): "created",
     (False, "updated"): "updated",
@@ -116,6 +128,7 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
     project: InstallProjectOption = None,
     dry_run: DryRunOption = False,
     serve: ServeOption = False,
+    force: ForceOption = False,
     limit: LimitOption = None,
     json_output: JsonOption = False,
 ) -> None:
@@ -124,7 +137,9 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
     The host then starts `benchhand mcp`. Adds one `benchhand` server to the host's own configuration and keeps
     everything else in it. For Claude Code, Codex, OpenCode and Kiro it also writes the bootstrap skill, one file, and
     leaves every other skill alone; for the last three it writes one agent profile for each role too. A second run
-    changes nothing, and a file that isn't valid JSON (TOML for Codex) is refused untouched."""
+    changes nothing, and a file that isn't valid JSON (TOML for Codex) is refused untouched. An agent profile that
+    differs from what an earlier install wrote, such as one you edited, is refused untouched too, unless you give
+    --force, which replaces it and keeps its old bytes."""
     edge = ctx.find_object(Edge)
     if edge is None:
         raise typer.Exit(USAGE_EXIT)
@@ -134,7 +149,13 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
     else:
         edge.check_project_given(project)
     arguments = json.dumps(
-        {"harness": harness.value, "scope": scope.value, "dry_run": dry_run, "serve": serve}
+        {
+            "harness": harness.value,
+            "scope": scope.value,
+            "dry_run": dry_run,
+            "serve": serve,
+            "force": force,
+        }
     ).encode()
     envelope = edge.call(TOOL, arguments)
     raise typer.Exit(

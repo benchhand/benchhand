@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The agent profiles of an install: what is planned, refused and published (bead bhn-spbi9).
+
+A profile file is the host's, and a user may have edited it, so the install treats it as the bootstrap skill is
+treated (``harness.skill``): it is written by the one-path write, which keeps the bytes it replaces in the agents
+folder's ``.benchhand/recovered/``, and a file that changed since planning is left as it is.
+
+What the install replaces is limited by what it wrote. ``.benchhand/profiles.json`` in the agents folder records the
+sha256 of each profile the install wrote. A file is replaced without question when it is absent, already holds the
+new text, or holds exactly the bytes the record names (an earlier install's, unedited). A file that differs from
+that, one an editor changed or one the user made, is ``harness.profile_edited``, a refusal that names the file and
+writes nothing, the registration included, unless ``force`` is set: then it is replaced, its old bytes are kept in
+the recovery folder, and ``harness.profile_replaced`` says where. A record that can't be read names no bytes, so a
+file that differs from the new text is then refused too."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.harness.install_schema import Change, Harness
+
+from benchhand_core.harness.agents import PROFILES, profile_file, render
+from benchhand_core.harness.hosts import file_label
+from benchhand_core.harness.install import Refused, publish, read_file, refusal
+from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill
+from benchhand_core.project.onepath import sha256_of
+
+__all__ = ["EDITED", "REPLACED", "ProfilePlans", "plan_profiles", "publish_profiles"]
+
+EDITED = "harness.profile_edited"
+REPLACED = "harness.profile_replaced"
+RECORD_NAME = "profiles.json"
+RECORD_FOLDER = ".benchhand"
+_FORMAT = 1
+_RECOVERED = f"{RECORD_FOLDER}/recovered"
+
+
+@dataclass(frozen=True)
+class ProfilePlans:
+    """The profiles of an install, planned and checked, nothing written: one plan for each role, the plan of the
+    record of what was written, and the plans of the files that differ from what the install wrote and that
+    ``force`` replaces."""
+
+    plans: tuple[SkillPlan, ...]
+    record: SkillPlan
+    forced: tuple[SkillPlan, ...]
+    folder_label: str
+
+
+def plan_profiles(  # noqa: PLR0913 (where, for whom, what the entry is, and whether to force)
+    harness: Harness,
+    folder: Path,
+    root: Path,
+    home: Path | None,
+    entry: Mapping[str, object],
+    *,
+    force: bool,
+) -> ProfilePlans:
+    """The profiles of ``harness`` in the agents ``folder``, each planned like the skill (a link, or a folder that
+    leaves ``root``, is refused). A file that differs from what the install wrote and isn't replaced under ``force``
+    is refused (``harness.profile_edited``), the first in role order."""
+    recorded = _recorded(folder, home)
+    plans: list[SkillPlan] = []
+    forced: list[SkillPlan] = []
+    written: dict[str, str] = {}
+    for profile in PROFILES:
+        name = profile_file(harness, profile)
+        assert name is not None  # every host with a layout renders profiles
+        text = render(harness, profile, entry)
+        file = folder / name
+        plan = plan_skill(file, file_label(file, home), text, root)
+        written[name] = sha256_of(text.encode("utf-8"))
+        if plan.change is Change.updated and not _ours(plan, recorded.get(name)):
+            if not force:
+                raise _edited(plan.label)
+            forced.append(plan)
+        plans.append(plan)
+    record_file = folder / RECORD_FOLDER / RECORD_NAME
+    record = plan_skill(record_file, file_label(record_file, home), _record_text(written), root)
+    return ProfilePlans(tuple(plans), record, tuple(forced), file_label(folder, home))
+
+
+def publish_profiles(planned: ProfilePlans, after: Callable[[Callable[[], Any]], Any]) -> tuple[Finding, ...]:
+    """Write the profiles, then the record, each through ``after``, which words a refusal once the registration is
+    in place; the warnings of the writes, and ``harness.profile_replaced`` for each file that ``force`` replaced."""
+    warnings: list[Finding] = []
+    for plan in planned.plans:
+        warnings.extend(after(lambda plan=plan: publish_skill(plan)))
+    after(lambda: publish(planned.record))
+    warnings.extend(_replaced(plan, planned.folder_label) for plan in planned.forced)
+    return tuple(warnings)
+
+
+def _ours(plan: SkillPlan, recorded: str | None) -> bool:
+    """Whether the file the plan found holds the bytes the install recorded for it."""
+    return plan.snapshot is not None and recorded is not None and sha256_of(plan.snapshot) == recorded
+
+
+def _recorded(folder: Path, home: Path | None) -> dict[str, str]:
+    """The file names and sha256 of the profiles an earlier install wrote, or none for a record that is absent,
+    can't be read or isn't what the install writes: an unreadable record names no bytes."""
+    path = folder / RECORD_FOLDER / RECORD_NAME
+    try:
+        data = read_file(Path(os.path.realpath(path.parent)) / path.name, file_label(path, home), links=False)
+        found = json.loads(data.decode("utf-8")) if data is not None else {}
+    except (Refused, ValueError, RecursionError):
+        return {}
+    profiles = found.get("profiles") if isinstance(found, dict) and found.get("format") == _FORMAT else None
+    if not isinstance(profiles, dict):
+        return {}
+    return {name: sha for name, sha in profiles.items() if isinstance(name, str) and isinstance(sha, str)}
+
+
+def _record_text(written: Mapping[str, str]) -> str:
+    return json.dumps({"format": _FORMAT, "profiles": dict(sorted(written.items()))}, indent=2) + "\n"
+
+
+def _edited(label: str) -> Refused:
+    return refusal(
+        EDITED,
+        label,
+        f"{label} differs from what benchhand install wrote there, so it was left as it is and nothing was "
+        "written.",
+        f"Move {label} aside to keep it and run benchhand install again, or run it with --force to replace it; the "
+        f"old file is then kept in {_RECOVERED}/ of its folder.",
+    )
+
+
+def _replaced(plan: SkillPlan, folder_label: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": REPLACED,
+            "severity": Severity.info,
+            "subject": plan.label,
+            "message": f"{plan.label} differed from what benchhand install wrote, and --force replaced it; its old "
+            f"bytes are kept in {folder_label}/{_RECOVERED}/.",
+        }
+    )

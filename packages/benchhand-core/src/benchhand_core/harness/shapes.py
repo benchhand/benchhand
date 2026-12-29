@@ -28,6 +28,7 @@ install's result read any host the same way."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,7 @@ __all__ = [
     "DEFAULT_SHAPE",
     "OPENCODE_STARTUP_DEFAULT_MS",
     "Shape",
+    "finite_number",
     "shape_of",
 ]
 
@@ -87,7 +89,8 @@ def _same(entry: Entry, _existing: Mapping[str, object] | None) -> Entry:
 @dataclass(frozen=True)
 class Shape:
     """One host's entry: where the servers object lies in the file (``servers``), whether the file is TOML, which
-    ``(key, value)`` of an entry turns the server off (``off``), the aliases of a key install writes (``aliases``),
+    ``(key, value)`` of an entry turns the server off (``off``), the aliases of a key install writes (``aliases``)
+    and that key (``alias_of``),
     and the four functions that differ: ``desired`` makes the entry to write, ``settle`` keeps a larger timeout the
     user already set, ``command`` reads the program and arguments back, and ``remote`` names the keys that choose a
     transport other than a started command."""
@@ -96,6 +99,7 @@ class Shape:
     toml: bool = False
     off: tuple[str, bool] = ("enabled", False)
     aliases: tuple[str, ...] = ()
+    alias_of: str | None = None
     desired: Callable[[Path, Path | None, bool], Entry] = _plain
     settle: Callable[[Entry, Mapping[str, object] | None], Entry] = _same
     command: Callable[[Mapping[str, object]], tuple[str, list[str]] | None] = entry_command
@@ -113,9 +117,11 @@ class Shape:
         return (*remote, *(key for key in self.aliases if key in existing))
 
 
-def _number(value: object) -> float | None:
-    """``value`` when it is a number that isn't a bool, else None."""
-    return None if isinstance(value, bool) or not isinstance(value, int | float) else float(value)
+def finite_number(value: object) -> float | None:
+    """``value`` when it is a finite number that isn't a bool, else None: TOML's ``nan`` and ``inf`` are no duration."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    return float(value)
 
 
 def _whole(number: float) -> int | float:
@@ -131,9 +137,9 @@ def _codex_settle(entry: Entry, existing: Mapping[str, object] | None) -> Entry:
     """``entry`` with the timeouts the user already set kept where they are larger than the floor: a merge never
     shortens a limit. ``startup_timeout_ms`` counts as the startup timeout it is an alias of."""
     held = existing or {}
-    ms = _number(held.get("startup_timeout_ms"))
-    startup = [_number(held.get("startup_timeout_sec")), None if ms is None else ms / 1000]
-    tool = _number(held.get("tool_timeout_sec"))
+    ms = finite_number(held.get("startup_timeout_ms"))
+    startup = [finite_number(held.get("startup_timeout_sec")), None if ms is None else ms / 1000]
+    tool = finite_number(held.get("tool_timeout_sec"))
     floor = float(CODEX_FLOOR_SECONDS)
     return {
         **entry,
@@ -168,6 +174,7 @@ _SHAPES: Mapping[Harness, Shape] = {
         servers=("mcp_servers",),
         toml=True,
         aliases=("startup_timeout_ms",),
+        alias_of="startup_timeout_sec",
         desired=_codex_entry,
         settle=_codex_settle,
         remote=_present(_CODEX_REMOTE),

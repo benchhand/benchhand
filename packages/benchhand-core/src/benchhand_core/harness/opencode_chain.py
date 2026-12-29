@@ -1,0 +1,152 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The files OpenCode merges into one configuration, and what the merge leaves of the ``benchhand`` entry (bead
+bhn-spbi9). The doctor judges the result, since a registration that OpenCode doesn't use proves nothing.
+
+The sources are from OpenCode's documentation, https://opencode.ai/docs/config ("Locations") and
+https://opencode.ai/docs/mcp-servers ("Config", "Timeouts"), for the v2 layout (``mcp.servers``): each place holds
+``opencode.json`` and ``opencode.jsonc``, and the files apply from lowest to highest precedence:
+
+1. the global folder, ``$XDG_CONFIG_HOME/opencode`` or ``~/.config/opencode``;
+2. the ``opencode.json(c)`` of each folder from the filesystem root down to the project, the closest last;
+3. the ``.opencode/opencode.json(c)`` of each of those folders, in the same order, so every ``.opencode`` file
+   overrides every direct file;
+4. the system folder (``/etc/opencode``, ``/Library/Application Support/opencode``, ``%ProgramData%\\opencode``),
+   which overrides all of them.
+
+The docs say a higher-precedence file replaces the whole server object of the same name, so the ``benchhand`` entry
+that counts is the last one, whole, and not a merge of the files' entries. The settings that don't conflict merge, so
+``mcp.timeout.startup`` is the last file's that sets it. The docs name no order between the ``.json`` and the
+``.jsonc`` of one folder: two different entries there can't be ranked. Not read: the macOS managed preferences, the
+Windows registry key and the ``OPENCODE_CONFIG*`` variables, which the documentation of this layout doesn't list."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, NamedTuple
+
+from benchhand_contracts.models.harness.install_schema import Harness, Scope
+
+from benchhand_core.harness.hosts import HostPlaces, config_file
+from benchhand_core.harness.shapes import OPENCODE_STARTUP_DEFAULT_MS
+
+__all__ = [
+    "BAD",
+    "MISSING",
+    "NONE",
+    "Layer",
+    "effective_entry",
+    "layer_files",
+    "shared_startup",
+    "startup_of",
+]
+
+NONE: object = object()
+"""The ``entry`` of a layer whose file holds no ``benchhand`` server."""
+MISSING: object = object()
+"""A timeout that no file sets."""
+BAD: object = object()
+"""A timeout setting that is there and isn't an object that can hold one."""
+_NAMES = ("opencode.json", "opencode.jsonc")
+_DOT = ".opencode"
+
+
+class Layer(NamedTuple):
+    """One file of the chain: where it lies, which row of the doctor it belongs to (the user's folder, the project's
+    folders, or none, for a folder above the project and the system's), what it holds and whether it couldn't be read."""
+
+    file: Path
+    label: str
+    group: Scope | None
+    data: bytes | None = None
+    entry: object = NONE
+    document: Mapping[str, Any] = MappingProxyType({})
+    unreadable: bool = False
+
+    @property
+    def place(self) -> Path:
+        return self.file.parent
+
+
+def _system_folder(places: HostPlaces) -> Path | None:
+    if places.platform == "win32":
+        base = places.environ.get("ProgramData")
+        return Path(base) / "opencode" if base else None
+    if places.platform == "darwin":
+        return Path("/Library/Application Support/opencode")
+    return Path("/etc/opencode")
+
+
+def layer_files(places: HostPlaces) -> list[tuple[Path, Scope | None]]:
+    """The files OpenCode may read for the doctor's project, from the lowest precedence to the highest, each with the
+    row it belongs to. A path that two sources name is listed at its lowest place."""
+    found: list[tuple[Path, Scope | None]] = []
+    user = config_file(Harness.opencode, Scope.user, places)
+    if user is not None:
+        found += [(user.parent / name, Scope.user) for name in _NAMES]
+    if places.project_root is not None:
+        root = Path(os.path.abspath(places.project_root))
+        folders = list(reversed([root, *root.parents]))
+        found += [
+            (folder / name, Scope.project if folder == root else None)
+            for folder in folders
+            for name in _NAMES
+        ]
+        found += [
+            (folder / _DOT / name, Scope.project if folder == root else None)
+            for folder in folders
+            for name in _NAMES
+        ]
+    system = _system_folder(places)
+    if system is not None:
+        found += [(system / name, None) for name in _NAMES]
+    seen: set[Path] = set()
+    return [(path, group) for path, group in found if not (path in seen or seen.add(path))]
+
+
+def effective_entry(layers: list[Layer]) -> tuple[Layer | None, bool]:
+    """The layer whose ``benchhand`` entry OpenCode uses, the highest one that has an entry, and whether it can't
+    be told: the winning folder holds two entries that differ, in its ``.json`` and its ``.jsonc``."""
+    winner: Layer | None = None
+    ambiguous = False
+    for layer in layers:
+        if layer.entry is NONE:
+            continue
+        ambiguous = winner is not None and winner.place == layer.place and winner.entry != layer.entry
+        winner = layer
+    return winner, ambiguous
+
+
+def shared_startup(layers: list[Layer]) -> object:
+    """``mcp.timeout.startup`` after the merge: the last file's that sets it, ``MISSING`` when none does, and ``BAD``
+    when the last file that sets ``mcp.timeout`` makes it something that isn't an object."""
+    state: object = MISSING
+    for layer in layers:
+        mcp = layer.document.get("mcp")
+        if not isinstance(mcp, dict) or "timeout" not in mcp:
+            continue
+        timeout = mcp["timeout"]
+        if not isinstance(timeout, dict):
+            state = BAD
+            continue
+        state = MISSING if state is BAD else state
+        if "startup" in timeout:
+            state = timeout["startup"]
+    return state
+
+
+def startup_of(entry: Mapping[str, object], shared: object) -> object:
+    """The startup timeout OpenCode applies to ``entry``: its own ``timeout.startup``, else ``shared``, else the
+    30 s default, in milliseconds; ``BAD`` for a ``timeout`` of the entry that isn't an object."""
+    own = entry.get("timeout", MISSING)
+    if own is not MISSING:
+        if not isinstance(own, dict):
+            return BAD
+        if "startup" in own:
+            return own["startup"]
+    return OPENCODE_STARTUP_DEFAULT_MS if shared is MISSING else shared

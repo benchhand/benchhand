@@ -73,7 +73,7 @@ def read_json(path: Path) -> Any:
 
 
 def files_below(folder: Path) -> list[str]:
-    return sorted(path.name for path in folder.iterdir())
+    return sorted(path.name for path in folder.iterdir() if path.name != ".benchhand")
 
 
 # --- Codex ---------------------------------------------------------------------------------------------------
@@ -282,6 +282,135 @@ def test_codex_doctor_fails_a_disabled_entry_and_an_unreadable_file_is_unknown(
     )
 
 
+@pytest.mark.parametrize("command", [BENCHHAND, "/old/benchhand"])
+def test_codex_merge_keeps_every_comment_of_a_key_it_does_not_change_and_the_folded_alias_comment(
+    project: Path, make_edge: MakeEdge, command: str
+) -> None:
+    """Only the values that differ are set: an array that is already right keeps the comments inside it."""
+    existing = (
+        "# mine\n[mcp_servers.benchhand]\n"
+        f'command = "{command}"  # the program\n'
+        f'args = [\n  "mcp", # the verb\n  "--project", # the flag\n  "{project}", # the folder\n]\n'
+        "startup_timeout_ms = 300000 # cold start budget\n"
+        "tool_timeout_sec = 120 # tools may take long\n"
+    )
+    (project / ".codex").mkdir(exist_ok=True)
+    (project / ".codex" / "config.toml").write_text(existing, encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "codex", "--project", str(project))
+
+    text = (project / ".codex" / "config.toml").read_text(encoding="utf-8")
+    assert result.exit_code == 0
+    assert envelope["payload"]["change"] == "updated"
+    for comment in (
+        "# mine",
+        "# the program",
+        "# the verb",
+        "# the flag",
+        "# the folder",
+        "# tools may take long",
+    ):
+        assert comment in text
+    assert "startup_timeout_sec = 300 # cold start budget" in text
+    assert "startup_timeout_ms" not in text
+    assert text.count("tool_timeout_sec") == 1
+    assert tomllib.loads(text)["mcp_servers"]["benchhand"] == {
+        "command": BENCHHAND,
+        "args": ["mcp", "--project", str(project)],
+        "startup_timeout_sec": 300,
+        "tool_timeout_sec": 120,
+    }
+
+
+def test_codex_merge_of_a_registration_that_is_right_changes_not_one_byte(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    (project / ".codex").mkdir()
+    existing = (
+        "[mcp_servers.benchhand]\n"
+        f'command = "{BENCHHAND}" # a\n'
+        f'args = [\n  "mcp", # b\n  "--project", "{project}", # c\n]\n'
+        "startup_timeout_sec = 200.0 # d\ntool_timeout_sec = 120 # e\n"
+    )
+    (project / ".codex" / "config.toml").write_text(existing, encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "codex", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["change"] == "unchanged"
+    assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == existing
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+@pytest.mark.parametrize("key", ["startup_timeout_sec", "tool_timeout_sec", "startup_timeout_ms"])
+def test_codex_doctor_fails_a_timeout_that_is_not_a_finite_number(
+    project: Path, make_edge: MakeEdge, key: str, value: str
+) -> None:
+    run(make_edge, "--harness", "codex", "--project", str(project))
+    path = project / ".codex" / "config.toml"
+    kept = [line for line in path.read_text("utf-8").splitlines() if not line.startswith(f"{key} =")]
+    path.write_text("\n".join([*kept, f"{key} = {value}", ""]), "utf-8")
+    check = doctor_checks(make_edge)["host.codex_project"]
+
+    assert check["status"] == "fail"
+    assert "invalid" in check["reason"]
+
+
+def test_codex_install_replaces_a_timeout_that_is_not_a_finite_number(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    (project / ".codex").mkdir()
+    (project / ".codex" / "config.toml").write_text(
+        "[mcp_servers.benchhand]\nstartup_timeout_sec = nan\ntool_timeout_sec = inf\n", encoding="utf-8"
+    )
+
+    result, _ = run(make_edge, "--harness", "codex", "--project", str(project))
+
+    entry = tomllib.loads((project / ".codex" / "config.toml").read_text("utf-8"))["mcp_servers"]["benchhand"]
+    assert result.exit_code == 0
+    assert (entry["startup_timeout_sec"], entry["tool_timeout_sec"]) == (120, 120)
+    assert doctor_checks(make_edge)["host.codex_project"]["status"] == "pass"
+
+
+def test_codex_doctor_passes_a_startup_alias_in_milliseconds_alone(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """``startup_timeout_ms`` is the alias of the seconds key, so with no seconds key the alias is the timeout."""
+    run(make_edge, "--harness", "codex", "--project", str(project))
+    path = project / ".codex" / "config.toml"
+    path.write_text(
+        path.read_text("utf-8").replace("startup_timeout_sec = 120\n", "") + "startup_timeout_ms = 120000\n",
+        "utf-8",
+    )
+
+    check = doctor_checks(make_edge)["host.codex_project"]
+
+    assert (check["status"], check["facts"][2]) == ("pass", {"name": "startup_timeout_sec", "value": "120.0"})
+
+
+def test_codex_doctor_does_not_pass_a_project_the_user_marked_untrusted(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    """Codex reads ``.codex/config.toml`` of a trusted project only."""
+    run(make_edge, "--harness", "codex", "--project", str(project))
+    user = tmp_path / ".codex" / "config.toml"
+    user.parent.mkdir()
+    user.write_text(f'[projects."{project}"]\ntrust_level = "untrusted"\n', encoding="utf-8")
+    untrusted = doctor_checks(make_edge)["host.codex_project"]
+    user.write_text(f'[projects."{project}"]\ntrust_level = "trusted"\n', encoding="utf-8")
+    trusted = doctor_checks(make_edge)["host.codex_project"]
+    user.write_text(f'[projects."{project.parent}"]\ntrust_level = "untrusted"\n', encoding="utf-8")
+    other = doctor_checks(make_edge)["host.codex_project"]
+    user.write_text("[projects", encoding="utf-8")
+    unreadable = doctor_checks(make_edge)["host.codex_project"]
+
+    assert untrusted["status"] == "fail"
+    assert "untrusted" in untrusted["reason"] and "trust" in untrusted["fix"]
+    assert trusted["status"] == "pass"
+    assert other["status"] == "pass"  # another folder's trust level is not this project's
+    assert unreadable["status"] == "unknown"
+
+
 # --- OpenCode ------------------------------------------------------------------------------------------------
 
 
@@ -447,6 +576,191 @@ def test_opencode_doctor_fails_a_disabled_entry_and_a_command_that_is_not_an_arr
     assert (result.exit_code, envelope["payload"]["change"]) == (0, "unchanged")
     assert (disabled["status"], "disabled: true" in disabled["reason"]) == ("fail", True)
     assert string["status"] == "fail"
+
+
+def opencode_override(project: Path, name: str, text: str) -> None:
+    (project / name).parent.mkdir(parents=True, exist_ok=True)
+    (project / name).write_text(text, encoding="utf-8")
+
+
+def test_opencode_doctor_fails_a_user_entry_that_a_projects_opencode_jsonc_disables(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """OpenCode reads ``opencode.jsonc`` as it reads ``opencode.json``; the project's file wins over the user's."""
+    run(make_edge, "--harness", "opencode", "--user")
+    assert doctor_checks(make_edge)["host.opencode"]["status"] == "pass"
+    off = {
+        "mcp": {"servers": {"benchhand": {"type": "local", "command": [BENCHHAND, "mcp"], "disabled": True}}}
+    }
+    opencode_override(
+        project, "opencode.jsonc", "{\n  // keep it off here\n" + json.dumps(off)[1:-1] + ",\n}\n"
+    )
+
+    checks = doctor_checks(make_edge)
+
+    assert checks["host.opencode"]["status"] == "fail"
+    assert "disabled: true" in checks["host.opencode"]["reason"]
+    assert "opencode.jsonc" in checks["host.opencode"]["reason"]
+    assert checks["host.opencode_project"]["status"] == "fail"
+
+
+def test_opencode_doctor_fails_a_user_entry_that_a_project_entry_replaces_with_another_command(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """The project's server object replaces the user's whole, so a stale command there is what OpenCode starts."""
+    run(make_edge, "--harness", "opencode", "--user")
+    opencode_override(
+        project,
+        "opencode.json",
+        json.dumps(
+            {"mcp": {"servers": {"benchhand": {"type": "local", "command": ["/moved/benchhand", "mcp"]}}}}
+        ),
+    )
+
+    checks = doctor_checks(make_edge)
+
+    assert checks["host.opencode"]["status"] == "fail"
+    assert "opencode.json" in checks["host.opencode"]["reason"]
+    assert {"name": "effective_file", "value": "~/lamp-fdm/opencode.json"} in checks["host.opencode"]["facts"]
+    assert checks["host.opencode_project"]["status"] == "fail"
+
+
+def test_opencode_doctor_passes_a_user_entry_that_a_projects_own_valid_entry_replaces(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "opencode", "--user")
+    run(make_edge, "--harness", "opencode", "--project", str(project))
+
+    checks = doctor_checks(make_edge)
+
+    assert (checks["host.opencode"]["status"], checks["host.opencode_project"]["status"]) == ("pass", "pass")
+
+
+def test_opencode_doctor_fails_a_project_entry_that_the_dot_opencode_folder_or_the_system_file_disables(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """A file in a ``.opencode`` folder overrides every direct file."""
+    run(make_edge, "--harness", "opencode", "--project", str(project))
+    opencode_override(
+        project,
+        ".opencode/opencode.jsonc",
+        json.dumps(
+            {
+                "mcp": {
+                    "servers": {
+                        "benchhand": {"type": "local", "command": [BENCHHAND, "mcp"], "disabled": True}
+                    }
+                }
+            }
+        ),
+    )
+
+    check = doctor_checks(make_edge)["host.opencode_project"]
+
+    assert check["status"] == "fail"
+    assert ".opencode/opencode.jsonc" in check["reason"]
+
+
+def test_opencode_doctor_is_unknown_when_a_file_that_can_override_cannot_be_read(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "opencode", "--user")
+    opencode_override(project, "opencode.jsonc", '{"mcp": ')
+
+    checks = doctor_checks(make_edge)
+
+    assert checks["host.opencode"]["status"] == "unknown"
+    assert "opencode.jsonc" in checks["host.opencode"]["reason"]
+
+
+def test_opencode_doctor_is_unknown_when_json_and_jsonc_of_one_folder_disagree_on_the_entry(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """The docs name no order between the two files of one folder, so which entry wins can't be told."""
+    run(make_edge, "--harness", "opencode", "--project", str(project))
+    opencode_override(
+        project,
+        "opencode.jsonc",
+        json.dumps(
+            {"mcp": {"servers": {"benchhand": {"type": "local", "command": ["/moved/benchhand", "mcp"]}}}}
+        ),
+    )
+
+    check = doctor_checks(make_edge)["host.opencode_project"]
+
+    assert check["status"] == "unknown"
+
+
+def test_opencode_follows_xdg_config_home_for_install_and_doctor_and_not_the_inactive_home_file(
+    project: Path, tmp_path: Path, make_edge: MakeEdge, edge_environ: dict[str, str]
+) -> None:
+    run(make_edge, "--harness", "opencode", "--user")  # the good file of the home folder
+    assert doctor_checks(make_edge)["host.opencode"]["status"] == "pass"
+    edge_environ["XDG_CONFIG_HOME"] = str(tmp_path / "xdg")
+
+    inactive = doctor_checks(make_edge)
+    result, envelope = run(make_edge, "--harness", "opencode", "--user")
+
+    base = tmp_path / "xdg" / "opencode"
+    assert "host.opencode" not in inactive  # OpenCode no longer reads ~/.config/opencode
+    assert result.exit_code == 0
+    assert envelope["payload"]["config_file"] == "~/xdg/opencode/opencode.json"
+    assert read_json(base / "opencode.json")["mcp"]["servers"]["benchhand"]["command"] == [BENCHHAND, "mcp"]
+    assert (base / "skills" / "benchhand" / "SKILL.md").is_file()
+    assert files_below(base / "agents") == [f"{role}.md" for role in ROLES]
+    assert doctor_checks(make_edge)["host.opencode"]["status"] == "pass"
+    edge_environ["XDG_CONFIG_HOME"] = "relative"
+    refused, refusal = run(make_edge, "--harness", "opencode", "--user")
+    assert (refused.exit_code, [each["code"] for each in refusal["findings"]]) == (
+        1,
+        ["harness.no_config_folder"],
+    )
+
+
+@pytest.mark.parametrize("own", [None, True, 45000.5, 0, -1, "45s", [], {"startup": None}, {"startup": True}])
+def test_opencode_doctor_fails_a_server_timeout_that_is_not_a_positive_whole_number_of_milliseconds(
+    project: Path, make_edge: MakeEdge, own: object
+) -> None:
+    run(make_edge, "--harness", "opencode", "--project", str(project))
+    path = project / "opencode.json"
+    document = read_json(path)
+    document["mcp"]["servers"]["benchhand"]["timeout"] = own
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    check = doctor_checks(make_edge)["host.opencode_project"]
+
+    assert check["status"] == "fail"
+    assert {"name": "startup_timeout_ms", "value": "invalid"} in check["facts"]
+
+
+@pytest.mark.parametrize("shared", [None, True, "45s", [], {"startup": None}, {"startup": 0}])
+def test_opencode_doctor_fails_a_shared_timeout_that_is_not_a_positive_whole_number_of_milliseconds(
+    project: Path, make_edge: MakeEdge, shared: object
+) -> None:
+    run(make_edge, "--harness", "opencode", "--project", str(project))
+    path = project / "opencode.json"
+    document = read_json(path)
+    document["mcp"]["timeout"] = shared
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    assert doctor_checks(make_edge)["host.opencode_project"]["status"] == "fail"
+
+
+def test_opencode_doctor_takes_the_startup_timeout_from_the_highest_file_that_sets_it(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "opencode", "--user")
+    run(make_edge, "--harness", "opencode", "--project", str(project))
+    user = Path(project.parent / ".config" / "opencode" / "opencode.json")
+    document = read_json(user)
+    document["mcp"]["timeout"] = {"startup": 5000}
+    user.write_text(json.dumps(document), encoding="utf-8")
+    short = doctor_checks(make_edge)["host.opencode_project"]
+    opencode_override(project, "opencode.jsonc", '{"mcp": {"timeout": {"startup": 60000}}} // longer here')
+    longer = doctor_checks(make_edge)["host.opencode_project"]
+
+    assert (short["status"], short["facts"][2]["value"]) == ("fail", "5000")
+    assert (longer["status"], longer["facts"][2]["value"]) == ("pass", "60000")
 
 
 # --- Kiro ----------------------------------------------------------------------------------------------------
@@ -673,19 +987,106 @@ def test_a_linked_agent_file_is_refused_and_its_target_stays(
     assert not (project / "opencode.json").exists()
 
 
-def test_an_agent_file_that_exists_is_replaced_by_the_profile_and_reported_updated(
-    project: Path, make_edge: MakeEdge
-) -> None:
-    (project / ".kiro" / "agents").mkdir(parents=True)
-    (project / ".kiro" / "agents" / "cad-clerk.json").write_text('{"name": "mine"}', encoding="utf-8")
+AGENT_FILES = {
+    "codex": (".codex/agents", "cad-clerk.toml"),
+    "opencode": (".opencode/agents", "cad-clerk.md"),
+    "kiro": (".kiro/agents", "cad-clerk.json"),
+}
+"""One agent profile of each host, and the folder it lies in below the project."""
 
-    result, envelope = run(make_edge, "--harness", "kiro", "--project", str(project))
+
+def recovered_bytes(folder: Path) -> list[bytes]:
+    """The bytes of every file under ``folder``'s ``.benchhand/recovered/``, the slots a write keeps."""
+    return [path.read_bytes() for path in (folder / ".benchhand" / "recovered").rglob("*") if path.is_file()]
+
+
+def project_files(project: Path) -> dict[Path, bytes]:
+    """Every file below the project but the call's own ``.benchhand`` at its root, with its bytes."""
+    return {
+        path: path.read_bytes()
+        for path in project.rglob("*")
+        if path.is_file() and ".benchhand" not in path.relative_to(project).parts[:1]
+    }
+
+
+@pytest.mark.parametrize("host", ["codex", "opencode", "kiro"])
+def test_a_profile_that_differs_from_what_install_wrote_is_refused_until_force_and_then_kept_in_recovery(
+    project: Path, make_edge: MakeEdge, host: str
+) -> None:
+    folder, name = AGENT_FILES[host]
+    run(make_edge, "--harness", host, "--project", str(project))
+    profile = project / folder / name
+    edited = profile.read_bytes() + b"\nmy own rule\n"
+    profile.write_bytes(edited)
+    before = project_files(project)
+
+    refused, refusal = run(make_edge, "--harness", host, "--project", str(project), "--serve")
+    dry, dry_refusal = run(make_edge, "--harness", host, "--project", str(project), "--serve", "--dry-run")
+
+    assert refused.exit_code == 1
+    [finding] = refusal["findings"]
+    assert finding["code"] == "harness.profile_edited"
+    assert f"{folder}/{name}" in finding["message"]
+    assert "--force" in finding["action"]
+    assert (dry.exit_code, [each["code"] for each in dry_refusal["findings"]]) == (
+        1,
+        ["harness.profile_edited"],
+    )
+    assert project_files(project) == before  # the registration, with --serve, was not written either
+
+    forced, envelope = run(make_edge, "--harness", host, "--project", str(project), "--serve", "--force")
+
+    assert forced.exit_code == 0
+    assert profile.read_bytes() != edited
+    assert edited in recovered_bytes(profile.parent)
+    [replaced] = [each for each in envelope["findings"] if each["code"] == "harness.profile_replaced"]
+    assert f"{folder}/{name}" in replaced["message"]
+    assert ".benchhand/recovered" in replaced["message"]
+    again, second = run(make_edge, "--harness", host, "--project", str(project), "--serve")
+    assert again.exit_code == 0
+    assert {agent["change"] for agent in second["payload"]["agents"]} == {"unchanged"}
+
+
+@pytest.mark.parametrize("host", ["codex", "opencode", "kiro"])
+def test_an_agent_file_that_install_did_not_write_is_refused_and_force_replaces_it(
+    project: Path, make_edge: MakeEdge, host: str
+) -> None:
+    folder, name = AGENT_FILES[host]
+    (project / folder).mkdir(parents=True)
+    (project / folder / name).write_text("mine", encoding="utf-8")
+
+    refused, refusal = run(make_edge, "--harness", host, "--project", str(project))
+
+    assert refused.exit_code == 1
+    assert [finding["code"] for finding in refusal["findings"]] == ["harness.profile_edited"]
+    assert (project / folder / name).read_text(encoding="utf-8") == "mine"
+    assert not list(project.glob(".kiro/settings")) and not (project / "opencode.json").exists()
+
+    forced, envelope = run(make_edge, "--harness", host, "--project", str(project), "--force")
 
     changes = {agent["file"].rsplit("/", 1)[1]: agent["change"] for agent in envelope["payload"]["agents"]}
+    assert forced.exit_code == 0
+    assert changes[name] == "updated"
+    assert {change for each, change in changes.items() if each != name} == {"created"}
+    assert b"mine" in recovered_bytes(project / folder)
+    assert (project / folder / name).read_bytes() != b"mine"
+
+
+def test_a_profile_install_wrote_and_nobody_edited_is_replaced_when_it_changes_and_its_old_bytes_are_kept(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """Kiro's profile carries the registration, so ``--serve`` changes it; no edit, so no ``--force``."""
+    run(make_edge, "--harness", "kiro", "--project", str(project))
+    profile = project / ".kiro" / "agents" / "cad-clerk.json"
+    old = profile.read_bytes()
+
+    result, envelope = run(make_edge, "--harness", "kiro", "--project", str(project), "--serve")
+
     assert result.exit_code == 0
-    assert changes["cad-clerk.json"] == "updated"
-    assert {change for name, change in changes.items() if name != "cad-clerk.json"} == {"created"}
-    assert read_json(project / ".kiro" / "agents" / "cad-clerk.json")["name"] == "cad-clerk"
+    assert profile.read_bytes() != old
+    assert old in recovered_bytes(profile.parent)
+    assert envelope["payload"]["agents"][0]["change"] == "updated"
+    assert [each["code"] for each in envelope.get("findings", [])] == []
 
 
 def test_a_folder_that_is_no_project_is_refused_for_each_new_host(

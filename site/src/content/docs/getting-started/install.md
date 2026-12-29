@@ -55,7 +55,7 @@ For each host, the command writes the MCP registration, a short bootstrap skill,
 |---|---|---|---|---|
 | Claude Code | the plugin's `.mcp.json`, or the project's `.mcp.json` | plugin skill | plugin agents | also installs from the Claude Code plugin marketplace |
 | Claude Desktop | a `.mcpb` bundle that runs `uvx benchhand mcp` | none | none | the bundle asks for the FreeCAD path and whether to use the container |
-| Codex CLI and app | the Codex plugin, or `[mcp_servers.benchhand]` in `config.toml` | plugin skill | `.codex/agents/*.toml` | sets the startup and tool timeouts |
+| Codex CLI and app | the Codex plugin, or `[mcp_servers.benchhand]` in `config.toml` | `.agents/skills` | `.codex/agents/*.toml` | sets the startup and tool timeouts |
 | OpenCode | `mcp.servers.benchhand` in `opencode.json` | `.opencode/skills` | `.opencode/agents` | checks the startup timeout |
 | Kiro CLI | `mcp.json`, and `mcpServers` in the agent profile | `.kiro/skills` | `.kiro/agents` | none |
 | Pi | the benchhand Pi package, or `.pi/mcp.json` | package skill | none | the package's extension adds a gate dialog and opens preview URLs |

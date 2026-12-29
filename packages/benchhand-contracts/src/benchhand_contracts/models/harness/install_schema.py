@@ -77,6 +77,10 @@ class InstallInput(ContractModel):
     """
     Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1
     """
+    force: bool = False
+    """
+    Replace an agent profile that differs from what an earlier install wrote, such as one the user edited; its old bytes are kept in the agents folder's .benchhand/recovered. Without it such a profile is a refusal and nothing is written
+    """
 
 
 class InstalledSkill(ContractModel):

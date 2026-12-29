@@ -31,6 +31,10 @@ export interface InstallInput {
    * Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1
    */
   serve?: boolean;
+  /**
+   * Replace an agent profile that differs from what an earlier install wrote, such as one the user edited; its old bytes are kept in the agents folder's .benchhand/recovered. Without it such a profile is a refusal and nothing is written
+   */
+  force?: boolean;
 }
 /**
  * The result of harness.install: where the registration is, what changed and what the host will start. dry_run says nothing was written, and change what the write does or would do

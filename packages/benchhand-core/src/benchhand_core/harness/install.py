@@ -54,6 +54,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.harness.install_schema import Change
 
 from benchhand_core.harness.hosts import SERVER_KEY
+from benchhand_core.harness.jsonc import strip
 from benchhand_core.harness.shapes import DEFAULT_SHAPE, Shape
 from benchhand_core.storage.atomic import PublishedSyncError, make_dirs, write_atomic, write_new
 from benchhand_core.storage.inside import (
@@ -174,10 +175,11 @@ def _unreadable(label: str, message: str) -> Refused:
 
 
 def read_document(
-    path: Path, label: str, *, links: bool = False, toml: bool = False
+    path: Path, label: str, *, links: bool = False, toml: bool = False, jsonc: bool = False
 ) -> tuple[bytes | None, dict[str, Any]]:
     """The bytes of ``path`` and the JSON object they hold (the TOML table with ``toml``, a ``tomlkit`` document that
-    writes itself back byte for byte), or ``(None, {})`` for a file that isn't there. A link, unless ``links``, a file
+    writes itself back byte for byte; JSON with comments and trailing commas with ``jsonc``, which the doctor reads
+    and the install never writes), or ``(None, {})`` for a file that isn't there. A link, unless ``links``, a file
     that isn't regular text, is over ``MAX_BYTES``, isn't strict JSON this round trip keeps exactly
     (``parse_strict``) or valid TOML, or isn't an object is refused, naming ``label``."""
     data = read_file(path, label, links=links)
@@ -185,7 +187,7 @@ def read_document(
         return None, {}
     try:
         text = data.decode("utf-8")
-        document = tomlkit.parse(text) if toml else parse_strict(text)
+        document = tomlkit.parse(text) if toml else parse_strict(strip(text) if jsonc else text)
     except _Inexact as error:
         raise _unreadable(
             label, f"{label} can't be kept exactly: {error}, so nothing was written."
@@ -256,10 +258,41 @@ def merged(
             target = target.setdefault(key, {})
         target[SERVER_KEY] = updated
     else:
-        for key in removed:
-            del found[key]
-        found.update(wanted)
+        _edit(found, held, removed, wanted, shape)
     return Merge(document, Change.created if held is None else Change.updated, held, removed, updated)
+
+
+def _edit(
+    found: dict[str, Any],
+    held: dict[str, Any],
+    removed: tuple[str, ...],
+    wanted: dict[str, object],
+    shape: Shape,
+) -> None:
+    """Bring the ``benchhand`` table ``found`` (``held`` as plain data) to ``wanted`` by touching only what differs: a
+    key whose value is already right is not set again, so a TOML file keeps the comments on it and inside an array it
+    holds; a key that differs is set in place, which keeps the comment after it. A removed key that is the alias of
+    one that ``wanted`` sets hands its trailing comment to that key."""
+    for key in removed:
+        carried = _comment(found.get(key)) if shape.alias_of in wanted and key in shape.aliases else None
+        del found[key]
+        if carried and shape.alias_of is not None and shape.alias_of not in found:
+            found[shape.alias_of] = _with_comment(wanted[shape.alias_of], carried)
+    for key, value in wanted.items():
+        if key not in held or held[key] != value:
+            found[key] = value
+
+
+def _comment(item: object) -> str | None:
+    """The trailing comment of a ``tomlkit`` item, without its ``#``, or None for no comment or a JSON value."""
+    text = getattr(getattr(item, "trivia", None), "comment", None)
+    return text.removeprefix("#").strip() or None if isinstance(text, str) else None
+
+
+def _with_comment(value: object, comment: str) -> object:
+    item = tomlkit.item(value)
+    item.comment(comment)
+    return item
 
 
 def encoded(document: dict[str, Any], label: str, *, toml: bool = False) -> bytes:

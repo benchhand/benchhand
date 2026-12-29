@@ -14,7 +14,9 @@ or reports the change under ``dry_run``, is ``ok`` with the change; one that fin
 no project, no program to register, a host file with no folder, a Pi project file whose folder is a link out of the project, or a file that is a link or can't be read, parsed,
 kept exactly or written. For Claude Code, Codex, OpenCode and Kiro the bootstrap skill (``harness.skill``) is planned
 with the registration and written after it, and Codex, OpenCode and Kiro also get one agent profile for each role
-(``harness.agents``), written after the skill; a skill or profile that refuses once the registration is written says
+(``harness.agents``), written after the skill by the skill's recovery-backed writer (``harness.profiles``): a profile
+that differs from what an earlier install wrote is refused before anything is written, unless ``force``, which replaces it
+and keeps its old bytes; a skill or profile that refuses once the registration is written says
 that the registration stays, and the skill write's warnings, such as a slot that kept an editor's save, go on the
 ``ok`` envelope. A project registration refuses a configuration folder that resolves outside the project, for every
 host. The merge of each host's own file format is ``harness.shapes``."""
@@ -42,7 +44,6 @@ from pydantic import ValidationError
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.guide.bootstrap import render_skill
-from benchhand_core.harness.agents import PROFILES, profile_file, render
 from benchhand_core.harness.hosts import (
     LAYOUTS,
     HostPlaces,
@@ -53,6 +54,7 @@ from benchhand_core.harness.hosts import (
     skill_file,
 )
 from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
+from benchhand_core.harness.profiles import ProfilePlans, plan_profiles, publish_profiles
 from benchhand_core.harness.shapes import Shape, shape_of
 from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill
 from benchhand_core.middleware import CallState, Envelope, ToolBody
@@ -142,14 +144,15 @@ def _install(
     plan = plan_install(file, label, shape.desired(program, project, arguments.serve), shape)
     skill = _skill_plan(arguments, places)
     agents = _agent_plans(arguments, places, plan.merge.entry)
-    result = _result(arguments, label, plan.merge, skill, agents)
+    result = _result(arguments, label, plan.merge, skill, [] if agents is None else list(agents.plans))
     if arguments.dry_run:
         return result, ()
     publish(plan)
     registered = label if plan.data is not None else None
     warnings = () if skill is None else _after(registered, lambda: publish_skill(skill))
-    for agent in agents:
-        _after(registered, lambda agent=agent: publish(agent))
+    if agents is not None:
+        profile_warnings = publish_profiles(agents, lambda write: _after(registered, write))
+        warnings = (*warnings, *profile_warnings)
     return result, warnings
 
 
@@ -209,24 +212,18 @@ def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None
     return plan_skill(file, file_label(file, places.home), render_skill(), root or file.parent.parent)
 
 
-def _agent_plans(arguments: InstallInput, places: HostPlaces, entry: dict[str, Any]) -> list[SkillPlan]:
-    """The plans of the agent profiles of a host that gets them, one for each role, and none for one that doesn't.
+def _agent_plans(arguments: InstallInput, places: HostPlaces, entry: dict[str, Any]) -> ProfilePlans | None:
+    """The plans of the agent profiles of a host that gets them, one for each role, or None for one that doesn't.
     Each is a file in the host's agents folder, planned with the same containment as the skill: a link at the file,
-    or a folder on the way that leaves the project (or the agents folder, for ``--user``), is refused."""
+    or a folder on the way that leaves the project (or the agents folder, for ``--user``), is refused. A profile that
+    differs from what an earlier install wrote is refused unless ``force`` (``harness.profiles``)."""
     if arguments.harness not in LAYOUTS:
-        return []
+        return None
     folder = agents_folder(arguments.harness, arguments.scope, places)
     if folder is None:
         raise refusal("harness.no_config_folder", "agents", _NO_FOLDER_MESSAGE, _NO_FOLDER_FIX)
     root = places.project_root if arguments.scope is Scope.project else None
-    plans = []
-    for profile in PROFILES:
-        name = profile_file(arguments.harness, profile)
-        assert name is not None  # every host with a layout renders profiles
-        file = folder / name
-        text = render(arguments.harness, profile, entry)
-        plans.append(plan_skill(file, file_label(file, places.home), text, root or folder))
-    return plans
+    return plan_profiles(arguments.harness, folder, root or folder, places.home, entry, force=arguments.force)
 
 
 def _registration(entry: object, shape: Shape) -> Registration | None:

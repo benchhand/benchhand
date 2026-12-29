@@ -37,6 +37,7 @@ In diagram 1.
 | `scope` | `Scope = user\|project` | no | Where the registration is for. project needs the project folder the command names |
 | `dry_run` | `boolean` | no | Report the change and write nothing |
 | `serve` | `boolean` | no | Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1 |
+| `force` | `boolean` | no | Replace an agent profile that differs from what an earlier install wrote, such as one the user edited; its old bytes are kept in the agents folder's .benchhand/recovered. Without it such a profile is a refusal and nothing is written |
 
 ### `InstallResult`
 

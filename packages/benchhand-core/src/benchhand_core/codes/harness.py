@@ -17,4 +17,6 @@ CODES: Mapping[str, str] = {
     "harness.executable_missing": "the installed benchhand program was not found, so there is nothing to register",
     "harness.no_config_folder": "the host's configuration file has no folder to lie in, so install wrote nothing",
     "harness.no_project": "a project registration needs a project folder with a benchhand.toml",
+    "harness.profile_edited": "an agent profile differs from what benchhand install wrote there, such as one the user edited, so install wrote nothing until it is moved aside or --force replaces it",
+    "harness.profile_replaced": "--force replaced an agent profile that differed from what benchhand install wrote; its old bytes are kept in the agents folder's .benchhand/recovered/",
 }

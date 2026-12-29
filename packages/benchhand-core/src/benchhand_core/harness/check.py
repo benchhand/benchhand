@@ -52,10 +52,20 @@ from benchhand_core.harness.hosts import (
     file_label,
 )
 from benchhand_core.harness.install import CONFIG_UNREADABLE, Refused, read_document, refusal
+from benchhand_core.harness.opencode_chain import (
+    MISSING,
+    NONE,
+    Layer,
+    effective_entry,
+    layer_files,
+    shared_startup,
+    startup_of,
+)
 from benchhand_core.harness.shapes import (
     CODEX_FLOOR_SECONDS,
     OPENCODE_STARTUP_DEFAULT_MS,
     Shape,
+    finite_number,
     shape_of,
 )
 
@@ -66,6 +76,7 @@ _SKIP_FIX = (
     "Run benchhand install --harness HOST, with --user or --project DIR for every host but claude-desktop."
 )
 _MARKER = "benchhand.toml"
+_FIX_TRUST = "Fix the user's Codex config.toml so it is one TOML table, then run benchhand doctor again."
 OnRead = Callable[[str, bytes], None]
 
 
@@ -113,9 +124,11 @@ _ROWS = (
         _project_file(Harness.kiro),
     ),
 )
-_SWITCHED = {Harness.pi: "Pi", Harness.codex: "Codex", Harness.opencode: "OpenCode", Harness.kiro: "Kiro"}
-"""The hosts whose entry can be turned off (``Shape.off``) and whose project file overrides the user's, with the
-name the checks use for each."""
+_NAMES = {Harness.pi: "Pi", Harness.codex: "Codex", Harness.opencode: "OpenCode", Harness.kiro: "Kiro"}
+"""The hosts whose entry can be turned off (``Shape.off``), with the name the checks use for each."""
+_SWITCHED = {harness: name for harness, name in _NAMES.items() if harness is not Harness.opencode}
+"""The hosts whose project file overrides the user's by a plain read of the two files. OpenCode's is the whole chain
+of its files (``opencode_chain``)."""
 
 
 class _Read(NamedTuple):
@@ -126,9 +139,11 @@ class _Read(NamedTuple):
     entry: object
     unreadable: bool
     document: Mapping[str, Any] = MappingProxyType({})
+    shared: object = MISSING
+    """OpenCode's ``mcp.timeout.startup`` after the files are merged (``opencode_chain.shared_startup``)."""
 
 
-_NONE: object = object()
+_NONE: object = NONE
 """What ``_registered`` gives for a file with no ``benchhand`` entry."""
 _NO_FILE = _Read(None, _NONE, False)
 
@@ -152,10 +167,19 @@ class HostsCheck:
         self._executable = executable
         self._on_read = on_read
         self._projects: dict[Harness, _Read] = {}
+        self._chain: list[Layer] = []
+        self._codex_user: _Read = _NO_FILE
 
     def run(self) -> Sequence[DoctorCheck]:
         program = self._executable()
         self._projects = {harness: self._read_project(harness) for harness in _SWITCHED}
+        self._chain = self._read_chain()
+        codex_file = config_file(Harness.codex, Scope.user, self._places)
+        self._codex_user = (
+            _NO_FILE
+            if codex_file is None
+            else _read_file(codex_file, file_label(codex_file, self._places.home), shape_of(Harness.codex))
+        )
         found = [check for row in _ROWS if (check := self._row(row, program)) is not None]
         return found or [self._skipped()]
 
@@ -171,6 +195,8 @@ class HostsCheck:
         )
 
     def _row(self, row: _Row, program: Path | None) -> DoctorCheck | None:
+        if row.harness is Harness.opencode:
+            return self._opencode_row(row, program)
         file = config_file(row.harness, row.scope, self._places)
         if file is None:
             return None
@@ -187,7 +213,85 @@ class HostsCheck:
         unruled = (
             row.harness in _SWITCHED and row.scope is Scope.user and self._projects[row.harness].unreadable
         )
-        return _override_unknown(row, label) if unruled and checked.status is CheckStatus.pass_ else checked
+        if unruled and checked.status is CheckStatus.pass_:
+            return _override_unknown(row, label)
+        if (
+            row.harness is Harness.codex
+            and row.scope is Scope.project
+            and checked.status is CheckStatus.pass_
+        ):
+            return self._trusted(row, label, checked)
+        return checked
+
+    def _trusted(self, row: _Row, label: str, checked: DoctorCheck) -> DoctorCheck:
+        """``checked``, a Codex project registration that passes, unless the user's Codex configuration marks the
+        project untrusted, which Codex reads no ``.codex/config.toml`` of, or can't be read to tell."""
+        user = config_file(Harness.codex, Scope.user, self._places)
+        root = self._places.project_root
+        if user is None or root is None:
+            return checked
+        where = file_label(user, self._places.home)
+        if self._codex_user.unreadable:
+            reason = f"{where} can't be read, so whether Codex trusts this project, and reads {label}, can't be told."
+            return _checked(
+                row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, _FIX_TRUST
+            )
+        projects = self._codex_user.document.get("projects")
+        level = _trust_level(projects, root)
+        if level != "untrusted":
+            return checked
+        reason = f'{where} sets trust_level = "untrusted" for this project, so Codex reads no {label}.'
+        fix = f'Set trust_level = "trusted" under [projects."{root}"] in {where}, or answer Codex\'s trust prompt, then restart Codex.'
+        return _checked(row, CheckStatus.fail, [DoctorFact(name="file", value=label)], reason, fix)
+
+    def _read_chain(self) -> list[Layer]:
+        """Every file OpenCode may read, read once from the lowest precedence to the highest. A file in the project is
+        stamped for the call's provenance; a file above it, or the user's or system's, lies outside every root."""
+        root = self._places.project_root
+        layers = []
+        for file, group in layer_files(self._places):
+            label = file_label(file, self._places.home)
+            read = _read_file(file, label, shape_of(Harness.opencode), jsonc=True)
+            if root is not None and file.is_relative_to(root):
+                self._stamp(file.relative_to(root).as_posix(), read)
+            layers.append(Layer(file, label, group, read.data, read.entry, read.document, read.unreadable))
+        return layers
+
+    def _opencode_row(self, row: _Row, program: Path | None) -> DoctorCheck | None:
+        """The check of OpenCode's user or project registration: its entry as OpenCode merges every file it reads,
+        so the entry that counts is the highest file's, and an entry that file turns off, or replaces by one that
+        fails, fails this registration too."""
+        own = [layer for layer in self._chain if layer.group is row.scope]
+        held = [layer for layer in own if layer.unreadable or layer.entry is not NONE]
+        if not held:
+            return None
+        label = held[0].label
+        if (bad := next((layer for layer in self._chain if layer.unreadable), None)) is not None:
+            return _unreadable(row, label) if bad in own else _override_unknown(row, label, bad.label)
+        winner, ambiguous = effective_entry(self._chain)
+        if winner is None or ambiguous:
+            reason = (
+                f"{label[: label.rfind('/') + 1]} holds opencode.json and opencode.jsonc with different benchhand "
+                "entries, and OpenCode documents no order between them, so which one it uses can't be told."
+            )
+            return _checked(
+                row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, _fix(row)
+            )
+        if shape_of(Harness.opencode).says_off(winner.entry):
+            why = f"The benchhand entry of {winner.label} says disabled: true, so OpenCode keeps it and doesn't connect it."
+            return _disabled_check(row, label, why)
+        read = _Read(winner.data, winner.entry, False, {}, shared_startup(self._chain))
+        project = self._places.project_root if row.scope is Scope.project else None
+        checked = _judged(row, label, read, program, project)
+        if winner.group is row.scope:
+            return checked
+        facts = [*(checked.facts or []), DoctorFact(name="effective_file", value=winner.label)]
+        update: dict[str, Any] = {"facts": facts}
+        if checked.status is not CheckStatus.pass_:
+            update["reason"] = (
+                f"OpenCode uses the benchhand entry of {winner.label}, which replaces this one: {checked.reason}"
+            )
+        return checked.model_copy(update=update)
 
     def _read(self, row: _Row, file: Path, label: str) -> _Read:
         """The file of ``row`` read once: the project file of a host whose entry can be turned off is the snapshot
@@ -227,9 +331,9 @@ class HostsCheck:
         return None
 
 
-def _read_file(file: Path, label: str, shape: Shape) -> _Read:
+def _read_file(file: Path, label: str, shape: Shape, *, jsonc: bool = False) -> _Read:
     try:
-        data, document = read_document(file, label, links=True, toml=shape.toml)
+        data, document = read_document(file, label, links=True, toml=shape.toml, jsonc=jsonc)
         entry = _registered(document, label, shape)
     except Refused:
         return _Read(None, _NONE, True)
@@ -270,7 +374,7 @@ def _disabled_check(row: _Row, label: str, reason: str) -> DoctorCheck:
     if row.harness is Harness.pi:
         fix = "Enable benchhand in Pi's /mcp, then run /reload. benchhand install keeps enabled: false and doesn't clear it."
     else:
-        host = _SWITCHED[row.harness]
+        host = _NAMES[row.harness]
         fix = f"Remove {key} from the benchhand entry that sets it, then restart {host}. benchhand install keeps {key} and doesn't clear it."
     return _checked(row, CheckStatus.fail, [DoctorFact(name="file", value=label)], reason, fix)
 
@@ -287,11 +391,11 @@ def _unreadable(row: _Row, label: str) -> DoctorCheck:
     return _checked(row, CheckStatus.unknown, facts, reason, fix)
 
 
-def _override_unknown(row: _Row, label: str) -> DoctorCheck:
-    """The check of a user registration that would pass, but whose project file can't be read, so an entry there
-    that turns it off can't be ruled out."""
-    name = _project_file(row.harness)
-    reason = f"The project's {name} can't be read as the one object install reads, so a project entry that disables {label} can't be ruled out."
+def _override_unknown(row: _Row, label: str, name: str | None = None) -> DoctorCheck:
+    """The check of a registration that would pass, but whose project file (``name``, or the host's own) can't be
+    read, so an entry there that turns it off or replaces it can't be ruled out."""
+    name = name or _project_file(row.harness)
+    reason = f"{name} can't be read as the one object install reads, so an entry there that disables or replaces {label} can't be ruled out."
     fix = f"Fix {name} so it is one JSON object or TOML table, then run benchhand doctor again."
     return _checked(row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, fix)
 
@@ -322,23 +426,19 @@ def _starts_mcp(args: list[str], project: Path | None) -> bool:
     return len(args) == 3 and args[:2] == ["mcp", "--project"] and _a_project(args[2], project)
 
 
-def _seconds(entry: Mapping[str, object], key: str, default: float) -> float | None:
-    """The ``key`` of a Codex entry as seconds, ``default`` when it isn't there, None when it isn't a number."""
-    if key not in entry:
-        return default
-    value = entry[key]
-    return None if isinstance(value, bool) or not isinstance(value, int | float) else float(value)
-
-
 def _codex_limits(entry: Mapping[str, object]) -> tuple[list[DoctorFact], str | None]:
-    """Codex's startup and tool timeouts of ``entry``, as facts, and why they fail: each must be at least the 120 s
-    install writes, while Codex's own defaults are 10 s and 60 s. ``startup_timeout_ms`` is the startup timeout's
-    alias, so the shorter of the two counts."""
-    startup = [_seconds(entry, "startup_timeout_sec", 10.0)]
+    """Codex's startup and tool timeouts of ``entry``, as facts, and why they fail: each must be a finite number of
+    at least the 120 s install writes, while Codex's own defaults are 10 s and 60 s. ``startup_timeout_ms`` is the
+    startup timeout's alias, so it is the timeout when ``startup_timeout_sec`` is absent, and the shorter of the two
+    counts when both are there."""
+    startup: list[float | None] = []
+    if "startup_timeout_sec" in entry:
+        startup.append(finite_number(entry["startup_timeout_sec"]))
     if "startup_timeout_ms" in entry:
-        ms = _seconds(entry, "startup_timeout_ms", 0.0)
+        ms = finite_number(entry["startup_timeout_ms"])
         startup.append(None if ms is None else ms / 1000)
-    tool = _seconds(entry, "tool_timeout_sec", 60.0)
+    tool = finite_number(entry["tool_timeout_sec"]) if "tool_timeout_sec" in entry else 60.0
+    startup = startup or [10.0]
     known = [value for value in startup if value is not None]
     shown = str(min(known)) if len(known) == len(startup) else "invalid"
     facts = [
@@ -354,26 +454,12 @@ def _codex_limits(entry: Mapping[str, object]) -> tuple[list[DoctorFact], str | 
     )
 
 
-def _opencode_startup(entry: Mapping[str, object], document: Mapping[str, Any]) -> object:
-    """OpenCode's startup timeout for ``entry``: its own ``timeout.startup``, else the file's ``mcp.timeout.startup``,
-    else the default of 30 s, in milliseconds."""
-    own = entry.get("timeout")
-    if isinstance(own, dict) and "startup" in own:
-        return own["startup"]
-    shared = document.get("mcp")
-    timeouts = shared.get("timeout") if isinstance(shared, dict) else None
-    if isinstance(timeouts, dict) and "startup" in timeouts:
-        return timeouts["startup"]
-    return OPENCODE_STARTUP_DEFAULT_MS
-
-
-def _opencode_limits(
-    entry: Mapping[str, object], document: Mapping[str, Any]
-) -> tuple[list[DoctorFact], str | None]:
-    """OpenCode's startup timeout as a fact, and why it fails: a positive whole number of milliseconds under its
-    30 s default, or not a number, can't give a first start the time the default does."""
-    startup = _opencode_startup(entry, document)
-    whole = startup if isinstance(startup, int) and not isinstance(startup, bool) else None
+def _opencode_limits(entry: Mapping[str, object], shared: object) -> tuple[list[DoctorFact], str | None]:
+    """OpenCode's startup timeout as a fact, and why it fails: it is positive whole milliseconds (its docs,
+    "Timeouts"), and one under its 30 s default can't give a first start the time the default does. A setting that
+    is there and isn't a number, or isn't an object that can hold one, is invalid, not absent."""
+    startup = startup_of(entry, shared)
+    whole = startup if isinstance(startup, int) and not isinstance(startup, bool) and startup > 0 else None
     facts = [DoctorFact(name="startup_timeout_ms", value="invalid" if whole is None else str(whole))]
     if whole is not None and whole >= OPENCODE_STARTUP_DEFAULT_MS:
         return facts, None
@@ -381,6 +467,18 @@ def _opencode_limits(
         f"OpenCode's startup timeout is invalid or under its default of {OPENCODE_STARTUP_DEFAULT_MS // 1000} s, so "
         "it can give up on the first start of benchhand mcp."
     )
+
+
+def _trust_level(projects: object, root: Path) -> object:
+    """The ``trust_level`` the user's Codex configuration holds for ``root`` (``[projects."<path>"]``), or None for
+    none: the table of the exact folder, as given or with its links followed."""
+    if not isinstance(projects, dict):
+        return None
+    wanted = {root, root.resolve()}
+    for name, table in projects.items():
+        if isinstance(table, dict) and Path(name) in wanted:
+            return table.get("trust_level")
+    return None
 
 
 def _limits(row: _Row, read: _Read) -> tuple[list[DoctorFact], str | None]:
@@ -391,7 +489,7 @@ def _limits(row: _Row, read: _Read) -> tuple[list[DoctorFact], str | None]:
     if row.harness is Harness.codex:
         return _codex_limits(entry)
     if row.harness is Harness.opencode:
-        return _opencode_limits(entry, read.document)
+        return _opencode_limits(entry, read.shared)
     return [], None
 
 

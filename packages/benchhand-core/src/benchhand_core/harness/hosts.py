@@ -40,9 +40,10 @@ are in ``LAYOUTS`` below, each read from the host's documentation:
   are standalone TOML files in ``agents/`` of the same folders; skills are ``.agents/skills/<name>/SKILL.md`` of
   the project and ``~/.agents/skills`` of the user.
 - OpenCode, https://opencode.ai/docs/config, /docs/skills and /docs/agents. ``opencode.json`` at the project's root
-  and ``~/.config/opencode/opencode.json`` for the user (a ``.jsonc`` sibling is also read, so a project or user
-  with one is left to hand-registration); skills and Markdown agents are in ``.opencode/skills|agents`` of the
-  project and ``skills|agents`` of ``~/.config/opencode``.
+  and ``~/.config/opencode/opencode.json`` for the user, which is ``$XDG_CONFIG_HOME/opencode`` when that variable is
+  set (OpenCode's own lookup; a relative value names no folder). A ``.jsonc`` sibling is also read, so a project or
+  user with one is left to hand-registration; skills and Markdown agents are in ``.opencode/skills|agents`` of the
+  project and ``skills|agents`` of that user folder. The doctor reads the whole documented chain (``harness.check``).
 - Kiro, https://kiro.dev/docs/mcp/configuration/, /docs/skills/ and /docs/custom-agents/configuration-reference/.
   ``.kiro/settings/mcp.json`` of a workspace and ``~/.kiro/settings/mcp.json`` for the user; skills are
   ``.kiro/skills/<name>/SKILL.md`` and agents are JSON files in ``.kiro/agents``, in the project and under ``~``.
@@ -71,6 +72,7 @@ __all__ = [
     "SERVERS_KEY",
     "SERVER_KEY",
     "SERVE_FLAG",
+    "XDG_CONFIG_VARIABLE",
     "HostPlaces",
     "Layout",
     "agents_folder",
@@ -106,6 +108,8 @@ SKILL_NAME_PATH = ("benchhand", "SKILL.md")
 SKILL_PATH = ("skills", "benchhand", "SKILL.md")
 """Where Claude Code finds a skill, below its ``.claude`` folder (https://code.claude.com/docs/en/skills): the
 project's ``.claude/skills/<name>/SKILL.md``, and the user's ``~/.claude/skills/<name>/SKILL.md``."""
+XDG_CONFIG_VARIABLE = "XDG_CONFIG_HOME"
+"""The variable that moves OpenCode's configuration folder (its ``opencode`` folder is in it, else in ``~/.config``)."""
 CODEX_HOME_VARIABLE = "CODEX_HOME"
 """The variable that moves Codex's configuration folder, ``config.toml`` and ``agents`` with it."""
 STDIO = "stdio"
@@ -129,6 +133,11 @@ class Layout:
     user_agents: str
     user_skills: str
     moved_by: str | None = None
+    moved_below: tuple[str, str] | None = None
+    """A variable and a folder name: the user's folder is that folder in the variable's absolute path, when it is set
+    (OpenCode keeps its files in ``opencode`` of ``XDG_CONFIG_HOME``, else of ``~/.config``)."""
+    skills_in_user_folder: bool = False
+    """The user's skills folder is ``user_skills`` below the user's configuration folder, whichever way it moved."""
 
 
 LAYOUTS: Mapping[Harness, Layout] = {
@@ -149,7 +158,9 @@ LAYOUTS: Mapping[Harness, Layout] = {
         ".config/opencode",
         "opencode.json",
         "agents",
-        ".config/opencode/skills",
+        "skills",
+        moved_below=(XDG_CONFIG_VARIABLE, "opencode"),
+        skills_in_user_folder=True,
     ),
     Harness.kiro: Layout(
         ".kiro/settings/mcp.json",
@@ -171,6 +182,9 @@ def _user_folder(layout: Layout, places: HostPlaces) -> Path | None:
     if moved:
         folder = Path(moved)
         return folder if folder.is_absolute() else None
+    if layout.moved_below is not None and (base := places.environ.get(layout.moved_below[0])):
+        folder = Path(base)
+        return folder / layout.moved_below[1] if folder.is_absolute() else None
     return None if places.home is None else places.home.joinpath(*layout.user_folder.split("/"))
 
 
@@ -319,6 +333,9 @@ def _skill_in(layout: Layout, scope: Scope, places: HostPlaces) -> Path | None:
     if scope is Scope.project:
         root = places.project_root
         return None if root is None else root.joinpath(*layout.project_skills.split("/"), *SKILL_NAME_PATH)
+    if layout.skills_in_user_folder:
+        base = _user_folder(layout, places)
+        return None if base is None else base.joinpath(*layout.user_skills.split("/"), *SKILL_NAME_PATH)
     home = places.home
     return None if home is None else home.joinpath(*layout.user_skills.split("/"), *SKILL_NAME_PATH)
 
