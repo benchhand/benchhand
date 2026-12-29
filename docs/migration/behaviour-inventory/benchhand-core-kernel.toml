@@ -144,3 +144,15 @@ path = "packages/benchhand-core/tests/preview/test_serve_api.py"
 disposition = "port"
 bead = "M6.1"
 reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: the serve read API, one body per route of contracts/serve, read-only, answering while the project lock is held, with requirements following the release check list (M6.1a, bhn-bn3w.9.1)"
+
+[[module]]
+path = "packages/benchhand-core/tests/preview/test_serve_compare.py"
+disposition = "port"
+bead = "M6.1"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_attach.py: serve's compare route over two kept builds, LMP-0004 changed by the exact partition and every other part unchanged by hash, unknown with diff.budget_exceeded under no budget and with diff.no_geometry for a build with no STEP, and a cache whose deletion changes nothing else (M6.1b, bhn-bn3w.9.2)"
+
+[[module]]
+path = "packages/benchhand-core/tests/preview/test_serve_events.py"
+disposition = "port"
+bead = "M6.1"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_attach.py: serve's event stream, a save and a build as events of contracts/serve/events, 503 past 8 clients, resync for a Last-Event-ID the ring no longer holds, and the jobs journal's three files unchanged by its reads (M6.1c, bhn-bn3w.9.3)"
