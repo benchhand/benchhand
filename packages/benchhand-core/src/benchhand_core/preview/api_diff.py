@@ -23,16 +23,28 @@ A complete body of two kept builds is cached at ``.benchhand/cache/serve/diff/<b
 again while its sides and its budget are the request's and its rows still account for every part of the two pinned
 manifests once, with their presence and none unknown; its stored ``complete`` is never trusted. A cached file that
 doesn't read, doesn't fit the contract, names other sides or leaves a part out is ignored and replaced, and a cache that can't be written only loses the cache: deleting the
-folder changes nothing else, and the next request computes the same body again. The STEP files are read and hashed in
-memory, at most :data:`READ_MAX_BYTES` of them for one request, and a part past that is ``unknown`` with
-``diff.budget_exceeded``. Only the pairs the kernel's partition gets are written, when it runs: below a request root of
-``.benchhand/work/kernel/``, removed after the request, since the provider reads its inputs beneath the project. A
-miss with no budget or no kernel writes nothing in the project. Nothing of the record is written and no lock is
-taken."""
+folder changes nothing else, and the next request computes the same body again.
+
+What a request reads is bounded by the receipts, not by the build. A side's build is checked by its receipt alone
+(:func:`~benchhand_core.kernel.attach.attached_receipt`: its ref, parent, receipt, checks and tree inventory), so no
+output is read to answer a cache hit or a part with no STEP. A STEP is read and hashed in memory only once its
+receipt row's size fits what is left of :data:`READ_MAX_BYTES` for the request, both sides together, and a part past
+that is ``unknown`` with ``diff.budget_exceeded`` with nothing of its STEP read (bead bhn-asfud).
+
+What a request writes is two things, each in the project folder and neither of the record. The complete body is the
+cache file above, whatever the budget or the kernel, since the hashes alone can settle every part; it is written with
+each folder of its path opened from the project with no link followed, and a link or a file at one of them is no
+cache and no error. The pairs the kernel's partition gets, when it runs, are written below a request root of
+``.benchhand/work/kernel/``, since the provider reads its inputs beneath the project; a work folder that is a link
+or not a folder is ``serve.read_failed`` and nothing is written or sent. The request root is removed when the
+request ends, by the same ``finally`` that ends it; a host killed past that leaves the root behind, which nothing here
+collects, and a later request makes its own. A miss with no budget and no kernel that no hash settles writes nothing.
+No lock is taken."""
 
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -44,17 +56,17 @@ from benchhand_contracts.models.serve.diff_schema import ServeCompare
 from pydantic import ValidationError
 
 from benchhand_core.kernel import diffing
-from benchhand_core.kernel.attach import AttachedBuild, attached_output
+from benchhand_core.kernel.attach import AttachedBuild, attached_output, attached_receipt
 from benchhand_core.kernel.drift import STEP_CAP
 from benchhand_core.kernel.geometry_diff import PartStep, data_sha256, fast_rows, merged_rows, step_role
-from benchhand_core.kernel.link import KernelLink, request_root
+from benchhand_core.kernel.link import KernelLink, WorkRefusedError, request_root
 from benchhand_core.middleware import CallState
-from benchhand_core.preview.api_reply import BAD_REQUEST, NOT_FOUND, ApiError, Reply, json_reply
-from benchhand_core.preview.api_saved import RECORD_MAX_BYTES, Saved, find_attached, open_saved
+from benchhand_core.preview.api_reply import BAD_REQUEST, NOT_FOUND, READ_FAILED, ApiError, Reply, json_reply
+from benchhand_core.preview.api_saved import RECORD_MAX_BYTES, Saved, open_saved
 from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.version_diff import diff_payload, diff_tags
-from benchhand_core.storage.atomic import make_dirs, write_atomic
-from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.atomic import make_dirs, write_atomic_at
+from benchhand_core.storage.inside import LinkedFolderError, open_folder_below, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["CACHE", "Kernel", "compare"]
@@ -114,7 +126,7 @@ def compare(kept: KeptBuilds, named: str, kernel: Kernel | None) -> Reply:
         }
     )
     if cache is not None and body.complete:
-        _keep(cache, body)
+        _keep(kept.opened.folder, cache, body)
     return json_reply(body)
 
 
@@ -141,7 +153,7 @@ def _names(kept: KeptBuilds, named: str) -> tuple[str, str]:
 
 def _side(kept: KeptBuilds, version: str) -> _Side:
     saved = open_saved(kept, version)
-    found = find_attached(saved)
+    found = attached_receipt(saved.store, saved.project_id, saved.commit)
     return _Side(saved, found if isinstance(found, AttachedBuild) else None)
 
 
@@ -262,9 +274,13 @@ def _partitioned(
     if kernel is None:
         message = "serve runs with no kernel provider, so {pn}'s exact partition didn't run"
         return {pn: _unknown(pn, _PROVIDER, message.format(pn=pn)) for pn in pns}
-    with request_root(ProjectLayout(kept.opened.folder)) as out_dir:
-        pairs = [_staged(out_dir, pn, pending[pn]) for pn in pns]
-        answer = diffing.partition(kernel.call(), kernel.link, pairs, budget, out_dir)
+    try:
+        with request_root(ProjectLayout(kept.opened.folder)) as out_dir:
+            pairs = [_staged(out_dir, pn, pending[pn]) for pn in pns]
+            answer = diffing.partition(kernel.call(), kernel.link, pairs, budget, out_dir)
+    except WorkRefusedError as refused:
+        message = f"the compare's scratch folder can't be made, so nothing was staged or sent: {refused}"
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message[:4000], ".") from None
     return {row["pn"]: _compared(row, budget) for row in merged_rows({}, pns, answer.rows)}
 
 
@@ -322,10 +338,16 @@ def _accounts(rows: list[dict[str, Any]], a: _Side, b: _Side) -> bool:
     return True
 
 
-def _keep(path: Path, body: ServeCompare) -> None:
-    """Write ``body`` to the cache; a cache that can't be written loses only the cache."""
+def _keep(folder: Path, path: Path, body: ServeCompare) -> None:
+    """Write ``body`` to the cache at ``path``, each folder of its way from ``folder`` opened with no link followed
+    (a link or a file at one is no cache); a cache that can't be written loses only the cache."""
     try:
-        make_dirs(path.parent)
-        write_atomic(path, body.model_dump_json(by_alias=True, exclude_unset=True).encode())
-    except OSError:
+        fd = open_folder_below(folder, path.parent.relative_to(folder).parts, create=True)
+        if fd is None:
+            return
+        try:
+            write_atomic_at(fd, path.name, body.model_dump_json(by_alias=True, exclude_unset=True).encode())
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, LinkedFolderError):
         return

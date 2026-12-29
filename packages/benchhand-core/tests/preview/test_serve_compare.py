@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
+from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import attach
 from benchhand_core.kernel.geometry_diff import step_role
 from benchhand_core.middleware import CallState
@@ -378,3 +379,94 @@ def test_past_the_read_allowance_a_part_is_unknown_budget_exceeded_never_unchang
     assert {row["reason"] for pn, row in rows.items() if pn != first} == {"diff.budget_exceeded"}
     assert (document["complete"], link.requests) == (False, [])
     assert not _cache(lamp).exists() or list(_cache(lamp).iterdir()) == []
+
+
+class _Reads:
+    """The reads of a build's outputs that a request makes: the attach reader's, which hashes every output, and the
+    compare's own, which reads one STEP."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.whole: list[str] = []
+        self.one: list[str] = []
+        whole, one = attaching._committed_output, api_diff.attached_output  # noqa: SLF001 - the reads counted
+
+        def counted_whole(*args: Any) -> Any:
+            self.whole.append(args[-1]["role"])
+            return whole(*args)
+
+        def counted_one(*args: Any) -> Any:
+            self.one.append(args[3])
+            return one(*args)
+
+        monkeypatch.setattr(attaching, "_committed_output", counted_whole)
+        monkeypatch.setattr(api_diff, "attached_output", counted_one)
+
+
+def test_a_compare_reads_no_output_of_a_build_past_a_zero_read_allowance_or_on_a_cache_hit(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 256 MiB allowance bounds what a request reads only if the build's outputs aren't read first: each side
+    is checked by its receipt, never by hashing every output (bead bhn-asfud)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    reads = _Reads(monkeypatch)
+    with monkeypatch.context() as zero:
+        zero.setattr(api_diff, "READ_MAX_BYTES", 0)
+        with _serving(lamp, Link()) as port:
+            document = _compare(port, "0.1.0-0.2.0")
+    assert (reads.whole, reads.one) == ([], [])
+    assert {row["reason"] for row in document["parts"] if row["state"] == "unknown"} == {"diff.budget_exceeded"}
+
+    with _serving(lamp, Link()) as port:
+        _compare(port, "0.1.0-0.2.0")  # a miss: the STEPs are read, one at a time, and the cache is written
+        first = list(reads.one)
+        again = _compare(port, "0.1.0-0.2.0")
+    assert reads.whole == []
+    assert reads.one == first and first  # the cache hit read no output
+    assert again["complete"] is True
+
+
+def test_a_cache_folder_that_is_a_link_is_no_cache_and_nothing_is_written_through_it(
+    lamp: World, tmp_path: Path
+) -> None:
+    """The cache's folders are opened with no link followed: a linked ``.benchhand/cache`` sends no write outside
+    the project (bead bhn-asfud)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    folder = lamp.folder / ".benchhand" / "cache"
+    shutil.rmtree(folder, ignore_errors=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    folder.symlink_to(outside)
+    try:
+        with _serving(lamp, Link()) as port:
+            document = _compare(port, "0.1.0-0.2.0")
+    finally:
+        folder.unlink()
+
+    assert document["complete"] is True
+    assert list(outside.rglob("*")) == []
+
+
+def test_a_linked_work_folder_is_a_structured_refusal_with_nothing_staged_or_sent(
+    lamp: World, tmp_path: Path
+) -> None:
+    """The kernel work folder is a link: the partition's scratch isn't made, so the request answers
+    ``serve.read_failed`` as ``serve/error``, instead of leaving the handler to fail with no answer."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    work = lamp.folder / ".benchhand" / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    outside = tmp_path / "scratch"
+    outside.mkdir()
+    work.symlink_to(outside)
+    link = Link()
+    try:
+        with _serving(lamp, link) as port:
+            status, body = _get(port, "/api/diff/0.1.0-0.2.0")
+    finally:
+        work.unlink()
+
+    document = json.loads(body)
+    assert status == 500  # noqa: PLR2004
+    assert violations("https://benchhand.dev/contracts/serve/error.schema.json", document) == []
+    assert document["findings"][0]["code"] == "serve.read_failed"
+    assert "scratch folder" in document["findings"][0]["message"]
+    assert (link.requests, list(outside.rglob("*"))) == ([], [])
