@@ -56,6 +56,18 @@ class AxisFeature:
     faces: tuple[int, ...] = field(default=(), kw_only=True)
     """The indices of the feature's cylinder faces in the STEP's faces, in that order: more than one when a seam
     splits its cylinder. Empty when unknown."""
+    square_ends: bool = field(default=False, kw_only=True)
+    """Whether each end of its axis in the material, ``ends``, is a whole circle of its cylinder square to the axis:
+    the arcs of its faces there, read from each arc's own analytic circle, go once round together. A cylinder face
+    bounded by two such circles is the band between them, so nothing of it lies beyond either, and its length
+    between ``ends`` is exact. False when an end is trimmed at a slant or by another curved face, or unknown."""
+
+
+def floor_id(name: str) -> str:
+    """The id under which ``resolve.resolve_features`` gives the floor of blind bore ``name`` as a plane feature of
+    its own, for a thickness from it. A ``[drawing]`` id holds no dot (``semantic_id``), so it names no other
+    feature."""
+    return f"{name}.floor"
 
 
 Feature = PlaneFeature | AxisFeature

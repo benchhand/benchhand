@@ -33,14 +33,22 @@ two ``axis_distance`` dimensions of their own (``centre_id``), and the arc gets 
 does. A fillet's round, whose centre its tangent faces fix, gets neither. A ``depth`` is the distance between two parallel planes
 along their normal; planes that aren't parallel are refused with ``drawing.depth_not_parallel``.
 
-What the layer doesn't draw yet is refused with ``drawing.unsupported``: a stated dimension tolerance, a reference
-dimension, an operation or characteristic it has no rule for, and a position frame on anything but an axis with a
+A ``location`` of one plane with no ``datum_frame`` is its distance from the coordinate frame's origin plane parallel
+to it (the lead's ruling D9), a ``length`` of one bore or shaft is the distance between its ends, each a whole
+circle square to its axis, and a ``thickness`` from a blind bore is measured from the bore's floor
+(``measured_features``, bhn-hdcaj.36 batch D). A stated ``deviation_mm`` follows the size as its limit deviations
+(``fits.deviations``), as ``1 +0.1/0``.
+
+What the layer doesn't draw yet is refused with ``drawing.unsupported``: a tolerance policy of a dimension's own, a
+reference dimension, an operation or characteristic it has no rule for, and a position frame on anything but an axis
+with a
 cylindrical zone. An ``open`` surface texture draws the general note "Surface texture: not specified" in its place
 (M4.15), and a size on a feature that a fit names is followed by its fit (``fits``). ``intent`` refuses the record's
 other fields that the sheet wouldn't honour."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -65,6 +73,7 @@ from benchhand_kernel.drawing.findings import (
     Finding,
     refused,
 )
+from benchhand_kernel.drawing.frame import AXES, feature_of
 from benchhand_kernel.drawing.resolved import (
     PARALLEL_SIN,
     AxisFeature,
@@ -73,6 +82,7 @@ from benchhand_kernel.drawing.resolved import (
     Vector,
     cross,
     dot,
+    floor_id,
     sine,
     unit,
 )
@@ -81,7 +91,7 @@ FORM = {"flatness"}
 LOCATION = {"position"}
 RUNOUT = {"circular_runout"}
 DRAWN = FORM | LOCATION | RUNOUT
-BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth"}
+BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth", "location"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
 COUNT_SIGN = "x"  # 2x R3: the number of equal radii a count states
@@ -119,6 +129,12 @@ class Dimension:
     """For a diameter the layout draws across the outline in a section, on its feature's own wall there, not on a
     leader to a rim (``section_layout``); its feature is one of size all the same, whose centre lines every view
     draws."""
+    named: tuple[str, ...] = ()
+    """The record's features, when its value is measured between others (``measured_features``): a location's one
+    plane is measured from its origin plane, and a thickness from a bore from the bore's floor. Empty when
+    ``features`` are the record's."""
+    tolerance: str = ""
+    """The record's stated tolerance, as its limit deviations follow the size: +0.1/0 or ±0.05 (ISO 129-1)."""
 
     @property
     def text(self) -> str:
@@ -127,7 +143,8 @@ class Dimension:
         )
         if self.count > 1:
             value = f"{self.count}{COUNT_SIGN} {value}"
-        return f"{value} {self.fit}" if self.fit else value
+        after = self.fit or self.tolerance
+        return f"{value} {after}" if after else value
 
 
 @dataclass(frozen=True)
@@ -202,7 +219,7 @@ class Annotations:
                 {
                     "id": d.id,
                     "operation": d.operation,
-                    "features": list(d.features),
+                    "features": list(d.named or d.features),
                     "value_mm": round(d.value, 6) + 0.0,
                     "basic": d.basic,
                     "text": d.text,
@@ -306,11 +323,27 @@ def _plane_to_axis(plane: PlaneFeature, axis: AxisFeature) -> float:
     return abs(dot(delta, plane.normal))
 
 
-def _measure(dimension: DimensionRequest, features: dict[str, Feature]) -> float:
-    named = [features[f] for f in dimension.features]
+def _axis_length(dimension: DimensionRequest, axis: AxisFeature) -> float:
+    """A length of one axis feature, between its ends: each end must be a whole circle of its cylinder square to
+    the axis (``AxisFeature.square_ends``), so no part of the wall lies beyond either."""
+    if not axis.square_ends:
+        message = (
+            f"dimension {dimension.id}: length: {axis.id}'s wall doesn't end in a whole circle square to its axis at "
+            "each end, so no one length lies between its ends"
+        )
+        raise refused(UNSUPPORTED, message)
+    (a, b) = axis.ends
+    return math.dist(a, b)
+
+
+def _measure(dimension: DimensionRequest, names: tuple[str, ...], features: dict[str, Feature]) -> float:
+    """The dimension's value, measured between ``names``, the features ``measured_features`` gives."""
+    named = [features[f] for f in names]
     operation = _value(dimension.operation)
     if operation in BETWEEN_PLANES and len(named) == 2:
         return _between_planes(dimension, named[0], named[1])
+    if operation == "length" and len(named) == 1 and isinstance(named[0], AxisFeature):
+        return _axis_length(dimension, named[0])
     if operation == "diameter" and len(named) == 1 and isinstance(named[0], AxisFeature):
         return 2 * named[0].radius
     radius = _radius(dimension, named) if operation == "radius" else None
@@ -517,22 +550,112 @@ def _is_basic(
     return False
 
 
+def _origin_plane(dimension: Any, drawing: ProjectPartDrawing, features: dict[str, Feature]) -> str:
+    """The plane a location of one plane feature is measured from, with no ``datum_frame`` (the lead's ruling D9,
+    bhn-hdcaj.36): the coordinate frame's origin plane parallel to it. That is a plane of the origin's
+    ``intersection`` that an axis of the frame is ``normal_to``: the origin lies on it, and the frame's axis is square
+    to it, so it is the frame's own coordinate plane there. It must be parallel to the located plane by their
+    unrounded analytic normals (``_common_normal``), and not the located plane itself."""
+    (name,) = dimension.features
+    located = features[name]
+    if not isinstance(located, PlaneFeature):
+        raise refused(
+            UNSUPPORTED, f"dimension {dimension.id}: location: {name} is an axis; the sheet locates a plane"
+        )
+    spec = drawing.coordinate_frame
+    origin = getattr(getattr(spec, "origin", None), "intersection", None) or ()
+    normal_to = {
+        feature_of(axis.normal_to, drawing)
+        for axis in (getattr(spec, a, None) for a in AXES)
+        if axis is not None and isinstance(axis.normal_to, str)
+    }
+    for candidate in (feature_of(each, drawing) for each in origin):
+        plane = features.get(candidate)
+        if candidate not in normal_to or not isinstance(plane, PlaneFeature):
+            continue
+        if _common_normal(plane, located) is None:
+            continue
+        if candidate == name:
+            message = f"dimension {dimension.id}: location: {name} is the origin plane, so it has no location from it"
+            raise refused(UNSUPPORTED, message)
+        return candidate
+    message = (
+        f"dimension {dimension.id}: location: no plane of the coordinate frame's origin that an axis of the frame is "
+        f"normal to lies parallel to {name}, so no origin plane gives its location"
+    )
+    raise refused(UNSUPPORTED, message)
+
+
+def _floor_of(dimension: Any, name: str, features: dict[str, Feature]) -> str:
+    """The floor of bore ``name`` that a thickness is measured from (``resolve``, ``floor_id``)."""
+    if floor_id(name) not in features:
+        message = (
+            f"dimension {dimension.id}: thickness: {name} is a bore with no floor at one end of its own, so it gives "
+            "no plane to measure from"
+        )
+        raise refused(UNSUPPORTED, message)
+    return floor_id(name)
+
+
+def measured_features(
+    dimension: Any, drawing: ProjectPartDrawing, features: dict[str, Feature]
+) -> tuple[str, ...]:
+    """The features a dimension's value is measured between, which its painted lines reach: its own, except that a
+    ``location`` of one plane with no ``datum_frame`` is measured from its origin plane (``_origin_plane``), and a
+    ``thickness`` that names a blind bore is measured from the bore's floor (``_floor_of``). ``drawing.unsupported``
+    when that plane can't be proven."""
+    names = tuple(dimension.features)
+    operation = _value(dimension.operation)
+    if operation == "location" and len(names) == 1 and not dimension.datum_frame:
+        return (_origin_plane(dimension, drawing, features), names[0])
+    if operation == "thickness" and len(names) == 2:
+        return tuple(
+            _floor_of(dimension, name, features) if isinstance(features[name], AxisFeature) else name
+            for name in names
+        )
+    return names
+
+
+def stated_tolerance(dimension: DimensionRequest) -> str:
+    """The dimension's stated tolerance as its limit deviations follow the size (``fits.deviations``), or "" when it
+    states none. A tolerance policy of its own is ``drawing.unsupported``, and limits whose lower deviation isn't below
+    the upper are ``drawing.tolerance_invalid``: they state no zone."""
+    held = getattr(dimension.tolerance, "root", dimension.tolerance)
+    if held is None:
+        return ""
+    limits = getattr(held, "deviation_mm", None)
+    if limits is None:
+        message = f"dimension {dimension.id}: the sheet draws a tolerance stated as deviation_mm, not a policy of its own"
+        raise refused(UNSUPPORTED, message)
+    lower, upper = (float(getattr(limit, "root", limit)) + 0.0 for limit in limits)
+    if lower >= upper:
+        message = (
+            f"dimension {dimension.id}: tolerance: the lower deviation {exact(lower)} is not below the upper "
+            f"{exact(upper)}, so it states no zone"
+        )
+        raise refused(TOLERANCE_INVALID, message)
+    return fit_text.deviations(lower, upper)
+
+
 def _dimension(
     dimension: DimensionRequest,
+    drawing: ProjectPartDrawing,
     features: dict[str, Feature],
     frames: tuple[ToleranceFrame, ...],
-    declared: dict[str, str],
     details: dict[str, str],
 ) -> Dimension:
+    declared = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     basic = _is_basic(dimension, frames, declared)
     if basic and dimension.tolerance is not None:
         raise refused(TOLERANCE_INVALID, f"dimension {dimension.id}: a basic dimension carries no tolerance")
-    if dimension.tolerance is not None or dimension.reference or dimension.at or dimension.datum_frame:
+    if dimension.reference or dimension.at or dimension.datum_frame:
         raise refused(
             UNSUPPORTED,
-            f"dimension {dimension.id}: the sheet draws no tolerance, reference, at or datum_frame yet",
+            f"dimension {dimension.id}: the sheet draws no reference, at or datum_frame yet",
         )
-    value = _measure(dimension, features)
+    tolerance = stated_tolerance(dimension)
+    names = measured_features(dimension, drawing, features)
+    value = _measure(dimension, names, features)
     view = details.get(dimension.features[0]) if _value(dimension.presentation) == "detail" else None
     if _value(dimension.presentation) == "detail" and view is None:
         raise refused(
@@ -541,20 +664,35 @@ def _dimension(
     return Dimension(
         dimension.id,
         _value(dimension.operation),
-        tuple(dimension.features),
+        names,
         value,
         basic,
         view,
         count=len(dimension.features) if dimension.count else 1,
         centre=tuple(dimension.centre or ()),
+        named=tuple(dimension.features) if names != tuple(dimension.features) else (),
+        tolerance=tolerance,
     )
 
 
 def _fitted(
     measured: Dimension, dimension: DimensionRequest, fits: dict[str, list[fit_text.Fit]]
 ) -> Dimension:
-    """``measured`` followed by the fit of a feature it sizes, if any (``fits``)."""
-    fit = fit_text.dimension_fit(dimension, measured.operation, measured.value, fits)
+    """``measured`` followed by the fit of a feature it sizes, if any (``fits``). It sizes the features it is
+    measured between, so a thickness from a bore's floor takes no fit of the bore, nor a length of a bore or shaft,
+    whose fit is its diameter's. A size that states a tolerance and takes a fit too would paint two limits for one
+    size: ``drawing.table_invalid``."""
+    if (
+        measured.operation == "length" and len(measured.features) == 1
+    ):  # a bore's or shaft's, between its ends
+        return measured
+    fit = fit_text.dimension_fit(measured, measured.operation, measured.value, fits)
+    if fit and measured.tolerance:
+        message = (
+            f"dimension {dimension.id}: it states the tolerance {measured.tolerance}, and a fit on its features "
+            f"states {fit}, so the sheet would paint two limits for one size"
+        )
+        raise refused(TABLE_INVALID, message)
     return replace(measured, fit=fit) if fit else measured
 
 
@@ -692,7 +830,7 @@ def annotations_from_record(
         each
         for d in drawing.dimensions or ()
         for each in (
-            _fitted(_dimension(d, features, frames, declared, details), d, fitted),
+            _fitted(_dimension(d, drawing, features, frames, details), d, fitted),
             *_coordinates(d, features, declared),
         )
     )

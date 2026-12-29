@@ -15,7 +15,10 @@ no material across it within a bore's radius or beyond a shaft's, and no such na
 touches. The web between two bores drilled from opposite ends, a web with an orifice, a collar, a peg, or a shaft
 buried through a wall keeps the faces apart and refuses the feature (``_bridged``).
 It may hold plane faces too, when each is a floor square to its axis at one of its ends and
-has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
+has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). Its floors at one end are
+also resolved as a plane feature of their own, ``<id>.floor`` (``floor_id``), for a thickness from them, and its
+axis records whether each end is a whole circle square to it (``AxisFeature.square_ends``), for a length between its
+ends (bhn-hdcaj.36, batch D). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
 whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id;
 for a feature a groove interrupts, each of its edge-connected sets must, between its own ends. Faces joined end to end
@@ -48,7 +51,15 @@ from OCP.gp import gp_Ax3, gp_Trsf
 from OCP.TopExp import TopExp
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
-from benchhand_kernel.drawing.resolved import PARALLEL_SIN, AxisFeature, Feature, PlaneFeature, Vector, sine
+from benchhand_kernel.drawing.resolved import (
+    PARALLEL_SIN,
+    AxisFeature,
+    Feature,
+    PlaneFeature,
+    Vector,
+    floor_id,
+    sine,
+)
 
 WITNESS_MM = 1e-5
 """How far a witness point may be from the face it names, in the STEP this operation reads: the features writer
@@ -461,17 +472,40 @@ def _axis(name: str, faces: list[bd.Face], numbers: list[int], context: _Context
         (along[0], along[-1]),
     )
     start, end = (_vector(origin + direction * t) for t in (along[0], along[-1]))
+    span = (along[0], along[-1])
     return AxisFeature(
-        name, start, _vector(direction), round(radius, 9), (start, end), face=held[0], faces=held
+        name,
+        start,
+        _vector(direction),
+        round(radius, 9),
+        (start, end),
+        face=held[0],
+        faces=held,
+        square_ends=_square_ends(cylinders, (origin, direction), radius, span),
     )
 
 
-def _feature(context: _Context, name: str) -> Feature:
-    _, faces, features = context
-    entry = features.get(name)
-    if entry is None:
-        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    return _of_faces(name, context, _faces(name, faces, entry["locator"]["patches"]))
+def _floor(name: str, faces: list[bd.Face], numbers: list[int], feature: AxisFeature) -> PlaneFeature | None:
+    """The axis feature's floor as a plane feature of its own (``floor_id``): its plane faces, which ``_floors``
+    proved square to the axis at one of its ends, when they all lie at one end. None when it has none, or floors at
+    both ends, where no one floor is meant."""
+    planes = [
+        (n, face) for n, face in zip(numbers, faces, strict=True) if face.geom_type == bd.GeomType.PLANE
+    ]
+    if not planes:
+        return None
+    origin, direction = bd.Vector(*feature.point), bd.Vector(*feature.direction)
+    span = [(bd.Vector(*end) - origin).dot(direction) for end in feature.ends]
+    at = {
+        min((0, 1), key=lambda e: abs((face.center() - origin).dot(direction) - span[e]))
+        for _, face in planes
+    }
+    if len(at) != 1:
+        return None
+    try:
+        return _plane(floor_id(name), [face for _, face in planes], [n for n, _ in planes])
+    except _Unresolved:
+        return None
 
 
 def _of_faces(name: str, context: _Context, numbers: list[int]) -> Feature:
@@ -602,24 +636,50 @@ def _whole_circle(edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: floa
     """Whether the edge is one closed circle of the cylinder at ``at`` along its axis: its start and end are one
     vertex, and its curve is an analytic circle about the axis, at ``radius``, over its full turn. Several arcs that
     sum to a turn are none (PR #1528 review r1, P0); the circle's own definition is read, no point of it sampled."""
-    if edge.geom_type != bd.GeomType.CIRCLE:
+    curve = _circle_at(edge, axis, radius, at)
+    if curve is None:
         return False
     first, last = TopExp.FirstVertex_s(edge.wrapped, True), TopExp.LastVertex_s(edge.wrapped, True)
     if not first.IsSame(last):
         return False
+    return abs(curve.LastParameter() - curve.FirstParameter() - 2 * math.pi) <= TURN_PARAM
+
+
+def _circle_at(
+    edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: float, at: float
+) -> BRepAdaptor_Curve | None:
+    """The edge's curve when it is an arc of the cylinder's circle at ``at`` along its axis: an analytic circle
+    about the axis, at ``radius``, square to it and centred at ``at``, read from its own definition; None otherwise."""
+    if edge.geom_type != bd.GeomType.CIRCLE:
+        return None
     curve = BRepAdaptor_Curve(edge.wrapped)
-    if abs(curve.LastParameter() - curve.FirstParameter() - 2 * math.pi) > TURN_PARAM:
-        return False
     circle = curve.Circle()
     centre, direction = circle.Location(), circle.Axis().Direction()
     along, off = _axial(bd.Vector(centre.X(), centre.Y(), centre.Z()), axis)
     turned = axis[1].cross(bd.Vector(direction.X(), direction.Y(), direction.Z())).length
-    return (
+    square = (
         abs(circle.Radius() - radius) <= AXIS_MM
         and abs(along - at) <= AXIS_MM
         and off.length <= AXIS_MM
         and turned <= PARALLEL_SIN
     )
+    return curve if square else None
+
+
+def _square_ends(
+    cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float, span: tuple[float, float]
+) -> bool:
+    """``AxisFeature.square_ends``: at each end of ``span`` the faces' arcs of the cylinder's circle there
+    (``_circle_at``) go once round together, by their curves' own parameter intervals. An end trimmed at a slant, or
+    where another curved face meets the wall, leaves less than a turn of such arcs there."""
+    turns = [0.0, 0.0]
+    for face in cylinders:
+        for edge in face.edges():
+            for end, at in enumerate(span):
+                curve = _circle_at(edge, axis, radius, at)
+                if curve is not None:
+                    turns[end] += curve.LastParameter() - curve.FirstParameter()
+    return all(abs(turn - 2 * math.pi) <= TURN_RAD for turn in turns)
 
 
 def _whole_ring(
@@ -698,11 +758,28 @@ def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
     if findings:
         raise DrawingRefused(findings)
     context = (shape, list(shape.faces()), features)
+    floors: dict[str, Feature] = {}
     for name in sorted(ids):
         try:
-            resolved[name] = _feature(context, name)
+            resolved[name], floor = _with_floor(context, name)
         except _Unresolved as failure:
             findings.append(Finding(failure.code, str(failure)))
+            continue
+        if floor is not None:
+            floors[floor.id] = floor
     if findings:
         raise DrawingRefused(findings)
-    return resolved
+    return resolved | floors
+
+
+def _with_floor(context: _Context, name: str) -> tuple[Feature, PlaneFeature | None]:
+    """The feature ``name`` resolves to, and its floor when it is an axis feature with one (``_floor``)."""
+    _, faces, features = context
+    entry = features.get(name)
+    if entry is None:
+        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
+    numbers = _faces(name, faces, entry["locator"]["patches"])
+    feature = _of_faces(name, context, numbers)
+    if not isinstance(feature, AxisFeature):
+        return feature, None
+    return feature, _floor(name, [faces[n] for n in numbers], numbers, feature)

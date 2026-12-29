@@ -38,7 +38,17 @@ from benchhand_kernel.drawing.extension import (
     leaders,
 )
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, DrawingRefused, Finding, refused
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap, leader_direction, runs
+from benchhand_kernel.drawing.geometry import (
+    JOIN_GAP_MM,
+    Box,
+    Point,
+    Segment,
+    collinear_overlap,
+    distance_to_line,
+    distance_to_segment,
+    leader_direction,
+    runs,
+)
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
     Circle,
@@ -224,6 +234,10 @@ def linear_dimension(
     dimension: Dimension, place: LinearPlace | AlignedPlace, view: View, features: dict[str, Feature]
 ) -> Layout:
     outward = place.outward if isinstance(place, AlignedPlace) else OUTWARD[place.side]
+    axis = axis_length(dimension, features)
+    if axis is not None:
+        assert isinstance(place, LinearPlace)  # _length_places offers no slanted place
+        return length_dimension(dimension, place, view, axis)
     points = [_feature_point(view, features[f], outward, f == dimension.arc) for f in dimension.features]
     return _linear_between(dimension, points, place, view)
 
@@ -584,7 +598,11 @@ def _slant_outwards(view: View, dimension: Dimension, features: dict[str, Featur
 
 def carries(view: View, dimension: Dimension, features: dict[str, Feature]) -> bool:
     """Whether ``view`` can hold a linear dimension: it sees each of its planes edge-on and each of its axes
-    end-on, square to the sheet or at a slant."""
+    end-on, square to the sheet or at a slant; for a length of a bore or shaft, it proves the feature's own wall
+    from end to end (``length_ends``)."""
+    axis = axis_length(dimension, features)
+    if axis is not None:
+        return bool(length_ends(view, axis))
     return _measured_side(view, dimension, features) is not None or bool(
         _slant_outwards(view, dimension, features)
     )
@@ -593,6 +611,10 @@ def carries(view: View, dimension: Dimension, features: dict[str, Feature]) -> b
 def _linear_places(
     dimension: Dimension, views: dict[str, View], features: dict[str, Feature]
 ) -> Iterator[Place]:
+    axis = axis_length(dimension, features)
+    if axis is not None:
+        yield from _length_places(axis, views)
+        return
     for view in views.values():
         sides = _measured_side(view, dimension, features)
         if sides is None:
@@ -706,6 +728,83 @@ def _across_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Pla
         side = sheet_direction(view, feature.direction)
         choices = ("above", "below") if side in {"above", "below"} else ("left", "right")
         for chosen in _sides(view, list(views.values()), choices):
+            for tier in TIERS:
+                yield LinearPlace(view.plan.id, chosen, tier)
+
+
+# --- a length of one bore or shaft, between its ends, in a section -----------------------------------------------
+
+
+def axis_length(dimension: Dimension, features: dict[str, Feature]) -> AxisFeature | None:
+    """The bore or shaft a ``length`` is measured along, between its ends, or None for any other dimension."""
+    if dimension.operation != "length" or len(dimension.features) != 1:
+        return None
+    feature = features[dimension.features[0]]
+    return feature if isinstance(feature, AxisFeature) else None
+
+
+def length_ends(view: View, feature: AxisFeature) -> list[tuple[str, tuple[Point, Point]]]:
+    """Each side of the view a length of the feature can stand on, with the two points its extension lines leave: a
+    side of the feature's own wall in a section (``wall_sides``) that reaches both ends of its axis, each a corner of
+    one of that side's own wall segments where the end's whole circle meets the cut. The extension lines run square to
+    the axis, away from it, so the side names where the wall lies; each leaves its end, or the far end of the outline
+    that runs on from it along its line (``outline_reach``). A view of the whole part proves no wall, so it gives
+    none."""
+    sides = wall_sides(view, feature)
+    if sides is None:
+        return []
+    axis = _sheet_axis(view, feature)
+    across, radius = Point(-axis.y, axis.x), feature.radius * view.scale
+    found = []
+    for sign, side in zip((-1.0, 1.0), sides, strict=True):
+        outward = across.scaled(sign)
+        name = next((n for n, d in OUTWARD.items() if (d - outward).length() <= COLLINEAR_MM), None)
+        ends = (
+            view.to_sheet(feature.ends[0]) + outward.scaled(radius),
+            view.to_sheet(feature.ends[1]) + outward.scaled(radius),
+        )
+        corners = [p for s in side for p in (s.a, s.b)]
+        if name is not None and all(
+            any((p - end).length() <= ON_GEOMETRY_MM for p in corners) for end in ends
+        ):
+            found.append(
+                (name, (outline_reach(view, ends[0], outward), outline_reach(view, ends[1], outward)))
+            )
+    return found
+
+
+def outline_reach(view: View, end: Point, outward: Point) -> Point:
+    """Where the extension line from ``end`` toward ``outward`` leaves: ``end``, or, where a visible outline of the
+    view runs on from ``end`` along that line, the outline's far end, so the outline is that part of the extension
+    line (ISO 129-1 lets an outline serve as one) and no painted extension line lies on it. The outline is one
+    stretch of the view's visible segments on the line, joined only at model-space precision (``geometry.runs``), and
+    ``end`` lies on it, so a gap anywhere stops it."""
+    probe = Segment(end, end + outward)
+    on = [
+        s
+        for s in view.visible
+        if distance_to_line(s.a, probe) <= ON_GEOMETRY_MM and distance_to_line(s.b, probe) <= ON_GEOMETRY_MM
+    ]
+    for run in runs(on, ON_GEOMETRY_MM):
+        if distance_to_segment(end, run) > JOIN_GAP_MM:
+            continue
+        far = max((run.a, run.b), key=lambda p: _dot(p - end, outward))
+        if _dot(far - end, outward) > JOIN_GAP_MM:
+            return far
+    return end
+
+
+def length_dimension(dimension: Dimension, place: LinearPlace, view: View, feature: AxisFeature) -> Layout:
+    """A length of a bore or shaft in a section: extension lines square to its axis from the two ends of its own
+    wall on the place's side (``length_ends``), a dimension line along the axis beyond the view and its value."""
+    ends = dict(length_ends(view, feature))[place.side]  # a place is offered only where the view proves both
+    return _linear_between(dimension, [FeaturePoint(end, 0.0, feature.id) for end in ends], place, view)
+
+
+def _length_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Place]:
+    for view in views.values():
+        found = [side for side, _ in length_ends(view, feature)]
+        for chosen in _sides(view, list(views.values()), found):
             for tier in TIERS:
                 yield LinearPlace(view.plan.id, chosen, tier)
 
