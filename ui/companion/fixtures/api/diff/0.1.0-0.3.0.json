@@ -1,0 +1,61 @@
+{
+  "a": {
+    "version": "0.1.0",
+    "version_commit": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+    "build_commit": null
+  },
+  "b": {
+    "version": "0.3.0",
+    "version_commit": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+    "build_commit": null
+  },
+  "entities": {
+    "changes": [],
+    "machines": [],
+    "reasons": [],
+    "bump": null
+  },
+  "parts": [
+    {
+      "pn": "DLT-0001",
+      "state": "unknown",
+      "method": "unknown",
+      "reason": "diff.no_geometry",
+      "message": "a version in this compare has no kept build, so DLT-0001 has no geometry to compare"
+    },
+    {
+      "pn": "DLT-0002",
+      "state": "unknown",
+      "method": "unknown",
+      "reason": "diff.no_geometry",
+      "message": "a version in this compare has no kept build, so DLT-0002 has no geometry to compare"
+    },
+    {
+      "pn": "DLT-0003",
+      "state": "unknown",
+      "method": "unknown",
+      "reason": "diff.no_geometry",
+      "message": "a version in this compare has no kept build, so DLT-0003 has no geometry to compare"
+    },
+    {
+      "pn": "DLT-0004",
+      "state": "added"
+    },
+    {
+      "pn": "DLT-0101",
+      "state": "unknown",
+      "method": "unknown",
+      "reason": "diff.no_geometry",
+      "message": "a version in this compare has no kept build, so DLT-0101 has no geometry to compare"
+    },
+    {
+      "pn": "DLT-0901",
+      "state": "unknown",
+      "method": "unknown",
+      "reason": "diff.no_geometry",
+      "message": "a version in this compare has no kept build, so DLT-0901 has no geometry to compare"
+    }
+  ],
+  "budget_s": 25,
+  "complete": false
+}

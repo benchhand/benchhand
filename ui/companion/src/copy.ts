@@ -6,78 +6,35 @@
 // literals of their own: they take one from here and fill it with record fields. A template is a function
 // of record values; it adds no claim the record does not hold.
 
+import type { ServeCheckCounts } from "./adapter/contract";
+
 export const copy = {
   product: "benchhand",
-  docTitle: "benchhand · companion",
   skip: "Skip to the model",
   theme: { label: "Dark theme" },
 
-  phases: {
-    label: "Where the design stands",
-    openTip: (title: string) => `Open the ${title.toLowerCase()} page`,
-    titles: {
-      brief: "Brief",
-      choose: "Design",
-      develop: "Develop and verify",
-      issue: "Issue a revision",
-      make: "Make and test",
-    },
-    current: "Current",
-    done: "Done",
-    notReached: "Not reached",
-    off: "Off",
-    approved: (dr: string) => `Approved · ${dr}`,
-    chosen: (title: string, dr: string) => `${title} · ${dr}`,
-    stale: "Out of date",
-    staleTip: (decision: string, version: string, items: string) =>
-      `What ${decision} committed to changed on ${version}: ${items}. Confirm it again in chat.`,
-    staleList: (made: string, observed: string) => `Committed on ${made}. Changed on ${observed}:`,
-    staleAgain: "Confirm it again in chat.",
-    basisItem: (item: string) => {
-      const [kind, id] = item.includes(":") ? item.split(/:(.*)/s) : [null, item];
-      if (kind === "variant") return "The chosen variant";
-      if (kind === "scores") return `Scores of candidate ${id}`;
-      if (kind === "interface") return `Interface ${id}`;
-      if (kind === "requirement") return `Requirement ${id}`;
-      if (kind === "verification") return `Verification plan of ${id}`;
-      return item;
-    },
-  },
-
-  blocker: {
-    status: (gate: string) => `${gate} blocked`,
-    count: (n: number) => `${n} ${n === 1 ? "blocker" : "blockers"}`,
-    popTitle: (gate: string, version: string) => `${gate} · ${version}`,
-    lineLabel: (gate: string, check: string, severity: string | null, codes: string, version: string, n: number) =>
-      `${gate}: ${check}${severity ? `, ${severity}` : ""}, ${codes}, ${version}, ${n} ${n === 1 ? "finding" : "findings"}. Open in Checks`,
-    findings: (n: number) => `${n} ${n === 1 ? "finding" : "findings"}`,
-  },
-  milestones: { design_freeze: "Design freeze", release: "Issue" },
-  glossary: {
-    "Design freeze": "The version you commit as the design. It needs every full check to pass.",
-    Issue: "Releasing a frozen version with its files as a revision.",
+  band: {
+    stage: "Stage",
+    stageTip: "Where the flow stands. It is advice: no stage blocks the next.",
   },
 
   live: {
     label: "Live updates",
     open: "Live",
-    busy: "Live · receiving",
     closed: "Not connected",
-    closedTip: "No live updates. Reload the page to reconnect.",
-    replay: "Replay",
-    replaying: "Replay · playing",
-    replayTip: "A recorded build, played from the page's own files. No live stream is open.",
+    closedTip: "The live stream isn't connected. Reload the page to reconnect.",
     connecting: "Connecting",
     follow: "Follow latest",
-    followTip: "Show each new version as soon as the agent releases it.",
-    building: (v: string, pct: number) => `Building ${v} · ${pct}%`,
+    followTip: "Show each new version as soon as the server attaches its build.",
+    building: (v: string) => `Building ${v}`,
     announceBuild: (v: string) => `Building ${v}`,
-    released: (v: string) => `${v} is ready`,
+    failed: (v: string, reason: string) => `The build of ${v} failed: ${reason}`,
+    saved: (v: string) => `${v} saved`,
     ready: (v: string) => `${v} ready`,
-    checkDone: (family: string, v: string, result: string) => `${family} on ${v}: ${result}`,
-    checkFinished: (family: string, v: string) => `${family} on ${v} finished. Its result is in Checks.`,
-    announceRelease: (v: string) => `${v} released. The model now shows ${v}.`,
-    releasedNoModel: (v: string) => `${v} released with no model to show.`,
+    released: (v: string) => `${v} is ready`,
+    announceRelease: (v: string) => `${v} built. The model now shows ${v}.`,
+    stage: (title: string) => `The flow moved to ${title}`,
+    resync: "The live stream missed some changes, so the record was read again.",
   },
 
   viewer: {
@@ -91,6 +48,7 @@ export const copy = {
     noModel: (v: string) => `No 3D model for ${v}`,
     noModelNext: (v: string) => `Show ${v}`,
     noModelHint: (v: string) => `${v} is the nearest version with a model.`,
+    paintError: (v: string) => `What paints ${v} (its compare and checks) didn't load`,
     loading: (v: string) => `Loading ${v}`,
     error: (v: string) => `The ${v} model didn't load`,
     retry: "Try again",
@@ -128,8 +86,8 @@ export const copy = {
       warn: "Not verified",
       select: "Selected",
     },
-    paramChange: (from: string, to: string) => `${from} → ${to}`,
     change: { added: "added", removed: "removed" },
+    volume: (kind: "added" | "removed", mm3: string) => `${kind === "added" ? "Added" : "Removed"} ${mm3}`,
   },
 
   timeline: {
@@ -137,9 +95,18 @@ export const copy = {
     stepName: (v: string, parts: string[]) => `${v}, ${parts.join(", ")}`,
     model: "3D model",
     noModel: "no 3D model",
-    gate: (gate: string, state: string, dr: string | null) => `${gate} ${state} · ${dr}`,
     building: (v: string) => `${v}, building`,
     base: "compared",
+    noResult: "no kept build",
+    /** What a version's kept build recorded: a tally of its checks. It is not a verdict on the version. */
+    tally: (c: ServeCheckCounts) =>
+      [
+        `${c.pass} ${c.pass === 1 ? "check" : "checks"} passed`,
+        `${c.fail} failed`,
+        ...(c.warn ? [`${c.warn} warning`] : []),
+        ...(c.unknown ? [`${c.unknown} not verified`] : []),
+        ...(c.not_applicable ? [`${c.not_applicable} not applicable`] : []),
+      ].join(", "),
   },
 
   tabs: { label: "Record of the shown version", changes: "Changes", checks: "Checks", parts: "Parts", files: "Files" },
@@ -147,91 +114,46 @@ export const copy = {
   changes: {
     heading: (from: string, to: string) => `${from} → ${to}`,
     parts: "Parts",
-    noDiff: (from: string, to: string) => `No recorded diff between ${from} and ${to}`,
-    partSet: "Part list",
     noChange: (from: string, to: string) => `No part changed between ${from} and ${to}`,
-    samePartList: (from: string, to: string) => `${from} and ${to} list the same parts`,
     noBase: (v: string) => `No version before ${v}`,
     off: (v: string) => `${v} on its own. Choose a version in Compare with to see what changed.`,
     change: { changed: "Changed", added: "Added", removed: "Removed" },
-    records: "Record files",
-    fieldSep: "·",
-    empty: "none",
-    was: "was",
-    now: "now",
+    uncompared: "Not compared",
+    uncomparedNote: "The compare could not judge these parts. They are not shown as unchanged.",
+    incomplete: "The compare is not complete: some parts have no answer.",
+    mm3: (n: number) => `${Number(n.toFixed(1))} mm³`,
   },
 
   checks: {
     heading: (v: string) => `Checks on ${v}`,
-    families: {
-      "assembly-access": "Assembly access",
-      cad: "CAD validity",
-      fea: "Load simulation",
-      sweep: "Motion sweep",
-      process: "Process",
-      "stop-reaction": "Stop reaction",
-    },
-    familyTip: {
-      "assembly-access": "Can each part and tool reach its place in assembly order.",
-      cad: "Each solid is valid and closed.",
-      fea: "Stress and safety factor under the recorded loads.",
-      sweep: "Clearance between parts over each joint's range.",
-    },
-    outcome: { pass: "passed", fail: "failed", unknown: "not verified", not_applicable: "not applicable" },
-    passedOf: (n: number, total: number) => `${n} of ${total} passed`,
-    countsUnverified: "Outcome counts not verified: they don't add up to the check's outcomes, so none is counted",
-    doubt: {
-      no_outcomes: "The record gives no outcome total, so the pass isn't credited.",
-      no_expected: "The record gives no expected total, so the pass isn't credited.",
-      no_counts: "The record gives no outcome counts, so the pass isn't credited.",
-      counts: "The outcome counts don't agree with the result, so the result isn't credited.",
-      over_expected: "The record holds more outcomes than it expected, so the pass isn't credited.",
-      finding_failed: "A finding failed, so the check counts as failed whatever its result says.",
-      finding_unknown: "A finding isn't verified, so the pass isn't credited.",
-      duplicate: "The record holds this check more than once. It reads as its worst result, and no count is credited.",
-    },
-    noResult: (v: string) => `No result on ${v}`,
+    notBuilt: (v: string) => `${v} has no kept build, so no check has a result.`,
+    counts: (c: { pass: number; fail: number; warn: number; unknown: number; not_applicable: number }) =>
+      [
+        `${c.pass} passed`,
+        `${c.fail} failed`,
+        `${c.warn} warning`,
+        `${c.unknown} not verified`,
+        `${c.not_applicable} not applicable`,
+      ].join(" · "),
     none: (v: string) => `No check ran on ${v}`,
-    groups: {
-      blocked: "Insertion path blocked",
-      tool: "Tool envelope missing",
-      unproven: "Path not proven clear",
-      other: "Other findings",
-    },
-    segments: (n: string) => `${n} ${n === "1" ? "segment" : "segments"}`,
-    producer: (p: string) => `Run by ${p}`,
-    severity: { major: "Major", minor: "Minor", critical: "Critical" },
-    detail: {
-      subject: "Subject",
-      operation: "Operation",
-      code: "Finding",
-      message: "Uncertainty",
-      consequence: "Consequence",
-      remedy: "Remedy",
-      evidence: "Evidence",
-    },
-    evidenceOpen: (name: string) => `${name} in Files`,
-    findingsOf: (n: number) => `${n} ${n === 1 ? "finding" : "findings"}`,
+    milestone: { save: "Save", build: "Build", release: "Release" },
+    measured: (value: number, unit: string) => `${Number(value.toFixed(4))} ${unit}`,
   },
 
-  status: { fail: "Failed", incomplete: "Incomplete", warn: "Not verified", pass: "Passed", nodata: "No result" },
+  status: {
+    fail: "Failed",
+    caution: "Warning",
+    warn: "Not verified",
+    pass: "Passed",
+    nodata: "No result",
+    na: "Not applicable",
+  },
 
   parts: {
     heading: (v: string, n: number) => `Parts on ${v} · ${n}`,
     made: "Made",
     bought: "Bought",
-    reference: "Reference geometry",
-    referenceTip: "Customer equipment drawn for fit. Not supplied.",
-    params: "Parameters",
-    paramsOf: (v: string) => `Values on ${v}`,
-    noParams: "No parameters recorded",
-    material: "Material",
-    withUnit: (value: string | number, unit: string) => `${value} ${unit}`,
-    compared: (from: string, to: string) => `Changed from ${from} to ${to}`,
-    metrics: "Measured",
-    metricNames: { volume_mm3: "Volume", area_mm2: "Surface area", size: "Bounding box" },
-    units: { mm3: "mm³", mm2: "mm²", mm: "mm" },
-    size: (x: string | number, y: string | number, z: string | number) => `${x} × ${y} × ${z}`,
+    existing: "Existing",
     showAll: "Show all parts",
     showAllTip: "Show every part",
     hideAllTip: "Hide every part",
@@ -239,39 +161,22 @@ export const copy = {
     show: (pn: string) => `Show ${pn} on the model`,
     showTip: (pn: string) => `Show ${pn}`,
     hideTip: (pn: string) => `Hide ${pn}`,
-    details: (pn: string) => `Details of ${pn}`,
     selectTip: (title: string) => `${title}. Shift-click or Shift and an arrow key adds to the selection.`,
     selectedCount: (n: number) => `${n} selected`,
   },
 
   files: {
-    heading: (v: string) => `Files for ${v}`,
-    groups: { model: "Models", drawing: "Drawings", print: "Print plates", report: "Reports", guide: "Guides" },
+    heading: (v: string) => `Files of ${v}`,
     download: (name: string, size: string) => `Download ${name}, ${size}`,
-    open: (name: string) => `Open ${name}`,
     none: (v: string) => `No files recorded for ${v}`,
     all: "Download all",
-    allTip: (n: number, v: string, size: string) => `${n} files for ${v} in one zip, ${size} before packing`,
+    allTip: (n: number, v: string, size: string) => `${n} files of ${v} in one zip, ${size} before packing`,
     allName: (project: string, v: string) => `${project}-${v}.zip`,
     fetching: (done: number, total: number) => `Fetching ${done} of ${total}`,
     packing: "Packing the zip",
     saved: (name: string) => `${name} saved`,
-    failed: (name: string) => `${name} didn't download. Start the record server and try again.`,
-    notOpened: (name: string, why: string) => `${name} didn't open: ${why}.`,
+    failed: (name: string) => `${name} didn't download.`,
     notDownloaded: (name: string, why: string) => `${name} didn't download: ${why}.`,
-    retry: "Try again",
-  },
-
-  lightbox: {
-    open: (caption: string) => `Open ${caption}`,
-    close: "Close (Esc)",
-    prev: "Previous image",
-    next: "Next image",
-    position: (n: number, total: number) => `${n} of ${total}`,
-    actual: "Full size, 1:1 (Z)",
-    actualShort: "1:1",
-    fit: "Fit to window (Z)",
-    fitShort: "Fit",
   },
 
   pick: {
@@ -283,52 +188,6 @@ export const copy = {
   layout: {
     handle: "Record column width",
     handleTip: "Drag, or use the arrow keys, to resize. Double-click resets.",
-  },
-
-  page: {
-    back: "Workbench",
-    backTip: "Back to the model and the record (Esc)",
-    docTitle: (title: string) => `${title} · benchhand companion`,
-  },
-
-  brief: {
-    intent: "Intent",
-    purpose: "Purpose",
-    users: "Users",
-    decided: (dr: string | null, date: string) => `${dr} · ${date}`,
-    refs: "Refers to",
-    requirementsOf: (n: number) => `Requirements · ${n}`,
-    cols: { id: "Id", text: "Requirement", priority: "Priority", verified: "Verified by" },
-    priority: { must: "Must", should: "Should", may: "May" },
-    method: { T: "Test", A: "Analysis", I: "Inspection", D: "Demonstration" },
-  },
-
-  develop: {
-    heading: (n: number) => `Versions · ${n}`,
-    caption: "Each built version, newest first, with its check outcomes summed over its checks",
-    version: "Version",
-    cols: { pass: "Passed", fail: "Failed", unknown: "Not verified", not_applicable: "N/A" },
-    open: (v: string) => `Open ${v} in the workbench`,
-    noChecks: "No check results",
-    unverified: (n: number) => `${n} ${n === 1 ? "check's" : "checks'"} counts not verified`,
-  },
-
-  choose: {
-    heading: "Design",
-    designs: (n: number) => `Designs · ${n}`,
-    variants: (dr: string | null) => (dr ? `Variant gate · ${dr}` : "Variant gate"),
-    chosenIn: (dr: string | null) => (dr ? `Chosen · ${dr}` : "Chosen"),
-    notChosenIn: (dr: string | null) => (dr ? `Not chosen · ${dr}` : "Not chosen"),
-    undecided: "No decision yet",
-    keyFigures: (name: string) => `${name}: scores on the criteria that weigh most`,
-    outOf: (n: string | number) => `${n} of 5`,
-    study: (id: string) => `Concept study · ${id}`,
-    score: "Score",
-    scoreTip: "Each criterion scores 1 to 5. Weighted is weight × score ÷ 5. The weights add up to 100.",
-    scoreOf: (name: string) => `Score of ${name}`,
-    cols: { criterion: "Criterion", weight: "Weight", score: "Score", weighted: "Weighted" },
-    totalRow: "Total",
-    image: (name: string) => `Concept sketch: ${name}`,
   },
 
   load: {

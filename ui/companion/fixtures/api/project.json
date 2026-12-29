@@ -1,11 +1,8 @@
 {
-  "id": "demo-latch",
-  "use_case": {
-    "purpose": {
-      "value": "Hold the toolbox lid shut and release it with one hand."
-    },
-    "users": {
-      "value": "The owner, at the bench, with one hand free."
-    }
+  "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
+  "root": "/home/dev/demo-latch",
+  "units": "mm",
+  "identity": {
+    "title": "demo-latch"
   }
 }

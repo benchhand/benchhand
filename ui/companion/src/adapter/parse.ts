@@ -2,36 +2,25 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The adapter's boundary: every body is checked against the shape types.ts gives it before the page reads it, and
-// mapped to the page's own view where the two differ (a version's checks carry a status, status.ts). A body that
-// does not match throws with the path of the first field that is wrong, so the page shows an error instead of
-// reading a guess. An explicit null where the shape has no null, a bool where it wants a number, and a missing
-// required field are all refused; fields the shape does not name are left out.
-//
-// TODO(M6.1a0): replace these parsers with the generated validators of contracts/serve (#1230) once it lands on main,
-// keeping the mapping to the view types here.
+// The adapter's boundary: a body is checked before the page reads it, and what comes out is the contract's own type
+// (contract.ts), never a shape of the page's. The page has no validator of the contract's schema to run (the Ajv
+// validators are generated for tests, not shipped), so each parser checks the fields the page reads: a missing one, a
+// wrong type, an explicit null where the contract has none, or a count that is not a whole number throws with the path
+// of the first field that is wrong, and the page shows an error instead of reading a guess. The server validates
+// every body against its schema before it sends it, and a Python test validates the fixtures the same way
+// (packages/benchhand-core/tests/preview/test_companion_fixtures.py), so a field the page does not read is the
+// contract's.
 
-import { count, judge, worstStatus } from "../status";
 import type {
-  Assembly,
-  Check,
-  ConceptsBody,
-  DecisionsBody,
-  DiffBody,
-  EventsBody,
-  FilesBody,
-  Finding,
-  Flow,
-  MetricsBody,
-  PartBody,
-  PartsIndex,
-  Project,
-  RequirementsBody,
-  ScoreRow,
-  Value,
-  Version,
-  VersionsBody,
-} from "./types";
+  ServeChecks,
+  ServeCompare,
+  ServeEvent,
+  ServeFiles,
+  ServeFlow,
+  ServePartsIndex,
+  ServeProject,
+  ServeVersions,
+} from "./contract";
 
 export type Parser<T> = (x: unknown, at: string) => T;
 
@@ -45,12 +34,8 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 
 const str: Parser<string> = (x, at) => (typeof x === "string" ? x : fail(at, "a string"));
 const num: Parser<number> = (x, at) => (typeof x === "number" && Number.isFinite(x) ? x : fail(at, "a number"));
-const int: Parser<number> = (x, at) => (Number.isSafeInteger(x) ? (x as number) : fail(at, "a whole number"));
-const bool: Parser<boolean> = (x, at) => (typeof x === "boolean" ? x : fail(at, "true or false"));
-/** Anything: the status mapping judges it (status.ts). */
-const raw: Parser<unknown> = (x) => x;
-const value: Parser<Value> = (x, at) =>
-  x === null || typeof x === "string" || typeof x === "boolean" ? x : num(x, at);
+const count: Parser<number> = (x, at) =>
+  typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : fail(at, "a whole number of zero or more");
 const oneOf =
   <T extends string>(...values: T[]): Parser<T> =>
   (x, at) =>
@@ -68,211 +53,113 @@ const list =
   <T>(p: Parser<T>): Parser<T[]> =>
   (x, at) =>
     Array.isArray(x) ? x.map((item, i) => p(item, `${at}[${i}]`)) : fail(at, "a list");
-const dict =
-  <T>(p: Parser<T>): Parser<Record<string, T>> =>
-  (x, at) =>
-    isObject(x)
-      ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, p(v, `${at}.${k}`)]))
-      : fail(at, "an object");
 
-type Shape = Record<string, Parser<unknown>>;
-type Out<S extends Shape> = { [K in keyof S]: ReturnType<S[K]> };
+/** An object whose named fields pass their parsers. The object itself is what comes out. */
 const shape =
-  <S extends Shape>(fields: S): Parser<Out<S>> =>
+  (fields: Record<string, Parser<unknown>>): Parser<Record<string, unknown>> =>
   (x, at) => {
     if (!isObject(x)) return fail(at, "an object");
-    const out: Record<string, unknown> = {};
-    for (const [k, p] of Object.entries(fields)) {
-      const v = p(x[k], `${at}.${k}`);
-      if (v !== undefined) out[k] = v;
-    }
-    return out as Out<S>;
+    for (const [k, p] of Object.entries(fields)) p(x[k], `${at}.${k}`);
+    return x;
   };
 
-const outcome = oneOf("pass", "fail", "unknown", "not_applicable");
+/** A parser that checks `fields` and gives the body back as the contract type `T`.
+ *
+ * SAFETY: only the named fields are checked here. The rest of `T` holds because the server validates a body against
+ * its schema before it sends it, and the tests validate the fixtures the same way (the module comment). */
+const body =
+  <T>(fields: Record<string, Parser<unknown>>): Parser<T> =>
+  (x, at) =>
+    shape(fields)(x, at) as T;
 
-const finding: Parser<Finding> = shape({
-  id: str,
-  code: str,
-  severity: opt(oneOf("critical", "major", "minor")),
-  outcome,
-  subject: opt(shape({ assembly_operation: opt(str), part: opt(str) })),
-  uncertainty: opt(str),
-  message: opt(str),
-  consequence: opt(str),
-  remedy: opt(str),
-});
+const STATUS = oneOf("pass", "fail", "warn", "unknown", "not_applicable");
+const counts = shape({ pass: count, fail: count, warn: count, unknown: count, not_applicable: count });
 
-/** A check as the record holds it, mapped to the page's view: its status, the reason it reads short of its result,
- * and the counts it credits, from the whole evidence and its findings (status.ts). */
-const check: Parser<Check> = (x, at) => {
-  const c = shape({
-    family: str,
-    producer: opt(str),
-    findings: opt(list(finding)),
-    result: raw,
-    complete: raw,
-    outcomes: raw,
-    expected: raw,
-    outcome_counts: raw,
-  })(x, at);
-  const findings = c.findings ?? [];
-  const { status, doubt, counts } = judge({ ...c, findings });
-  const expected = count(c.expected);
-  return { family: c.family, status, doubt, producer: c.producer, findings, expected: expected || null, counts };
-};
-
-/** One check per family. A family the record holds more than once reads as its worst record, never better than
- * not verified, with no counts credited: the Checks row, the timeline and the blockers then read the same check. */
-function onePerFamily(checks: Check[]): Check[] {
-  const byFamily = new Map<string, Check[]>();
-  for (const c of checks) byFamily.set(c.family, [...(byFamily.get(c.family) ?? []), c]);
-  return [...byFamily.values()].flatMap(([first, ...rest]): Check[] => {
-    if (!first) return [];
-    if (!rest.length) return [first];
-    const same = [first, ...rest];
-    return [
-      {
-        family: first.family,
-        status: worstStatus([...same.map((c) => c.status), "unknown"]),
-        doubt: "duplicate",
-        producer: first.producer,
-        findings: same.flatMap((c) => c.findings),
-        expected: null,
-        counts: null,
-      },
-    ];
-  });
-}
-
-const version: Parser<Version> = (x, at) => {
-  const v = shape({
-    label: str,
-    number: int,
-    parts: list(str),
-    glb: nullable(str),
-    gate_events: list(shape({ decision: str, gate: str, state: str, version: str })),
-    sealed: bool,
-    checks: list(check),
-  })(x, at);
-  return { ...v, checks: onePerFamily(v.checks) };
-};
-
-export const versionsBody: Parser<VersionsBody> = shape({ latest: str, versions: list(version) });
-
-export const flowBody: Parser<Flow> = shape({
-  stage: str,
-  stages: list(shape({ id: str, index: int, title: str })),
-  phases: list(shape({ id: str, title: str, stages: list(str), optional: opt(bool), enabled: opt(bool) })),
-  milestones: opt(list(str)),
-  gates: list(
+export const versionsBody: Parser<ServeVersions> = body({
+  versions: list(
     shape({
-      id: str,
-      stage: str,
-      state: str,
-      history: list(shape({ decision: str, title: str, date: str, state: str, version: nullable(str) })),
+      version: str,
+      message: str,
+      summary: str,
+      build: nullable(shape({ build_commit: str, counts })),
     }),
   ),
-  commitments: opt(
-    list(
+  previous: nullable(str),
+});
+
+export const projectBody: Parser<ServeProject> = body({
+  project_id: str,
+  identity: shape({ title: opt(str) }),
+});
+
+export const flowBody: Parser<ServeFlow> = body({
+  current: str,
+  stages: list(shape({ id: str, title: str })),
+  transitions: list(shape({ from: str, to: str })),
+  conditions: list(shape({ to: str, message: str, next: str, result: oneOf("pass", "fail", "unknown") })),
+});
+
+export const partsIndexBody: Parser<ServePartsIndex> = body({
+  version: str,
+  parts: list(shape({ pn: str, title: str, supply: oneOf("make", "buy", "existing") })),
+});
+
+export const checksBody: Parser<ServeChecks> = body({
+  version: str,
+  build_commit: str,
+  checks: shape({
+    checks: list(
       shape({
-        decision: str,
-        version: str,
-        invalidations: opt(list(shape({ observed_on: str, changed: list(str) }))),
+        milestone: oneOf("save", "build", "release"),
+        check: str,
+        subject: str,
+        status: STATUS,
+        message: str,
+        measured: opt(shape({ quantity: str, value: num, unit: str })),
       }),
     ),
-  ),
+  }),
 });
 
-export const partsIndexBody: Parser<PartsIndex> = shape({
-  parts: list(shape({ PN: str, title: str, make_buy: str })),
+export const filesBody: Parser<ServeFiles> = body({
+  version: str,
+  files: list(shape({ path: str, size: count })),
 });
 
-export const partBody: Parser<PartBody> = shape({
-  part: shape({ PN: str, make_buy: str, material: opt(str) }),
-  params: opt(dict(value)),
+const ROW_STATE = oneOf("unchanged", "changed", "added", "removed", "error", "unknown");
+export const compareBody: Parser<ServeCompare> = body({
+  a: shape({ version: str }),
+  b: shape({ version: str }),
+  parts: list(shape({ pn: str, state: ROW_STATE })),
+  complete: (x, at) => (typeof x === "boolean" ? x : fail(at, "true or false")),
 });
 
-export const assemblyBody: Parser<Assembly> = shape({
-  subassemblies: list(shape({ id: str, title: str, parts: list(str) })),
-  occurrences: list(shape({ id: str, PN: str })),
-  operations: list(shape({ id: str, part: opt(str) })),
-});
-
-const said = opt(shape({ value: opt(str) }));
-export const projectBody: Parser<Project> = shape({
-  id: str,
-  use_case: opt(shape({ purpose: said, users: said })),
-});
-
-export const decisionsBody: Parser<DecisionsBody> = shape({
-  decisions: list(shape({ id: str, title: str, date: str, summary: opt(str), refs: opt(list(str)) })),
-});
-
-export const requirementsBody: Parser<RequirementsBody> = shape({
-  requirements: list(shape({ id: str, text: str, priority: str, verification: opt(shape({ method: opt(str) })) })),
-});
-
-const scoreRow: Parser<ScoreRow> = (x, at) => {
-  const row = dict((v, where) => (typeof v === "string" ? v : num(v, where)))(x, at);
-  return { ...row, criterion: str(row.criterion, `${at}.criterion`) };
+/** One event of the stream, from the JSON of a message's `data` line. An event of a type this page doesn't know is
+ * an error, since a type the contract adds should show up here rather than be dropped. */
+export const eventBody: Parser<ServeEvent> = (x, at) => {
+  if (!isObject(x)) return fail(at, "an object");
+  const type = oneOf(
+    "version.saved",
+    "build.queued",
+    "build.started",
+    "build.finished",
+    "build.attached",
+    "build.failed",
+    "release.composed",
+    "flow.stage_changed",
+    "resync",
+  )(x.type, `${at}.type`);
+  const fields: Record<string, Record<string, Parser<unknown>>> = {
+    "version.saved": { version: str },
+    "build.queued": { version: str, job: str },
+    "build.started": { version: str, job: str },
+    "build.finished": { version: str, job: str },
+    "build.attached": { version: str, build_commit: str },
+    "build.failed": { version: str, job: str, reason: str },
+    "release.composed": { version: str, tag: str },
+    "flow.stage_changed": { from: nullable(str), to: str },
+    resync: {},
+  };
+  // SAFETY: the type is one of the contract's, and the fields the page reads of it were checked.
+  return shape(fields[type] ?? {})(x, at) as unknown as ServeEvent;
 };
-
-export const conceptsBody: Parser<ConceptsBody> = shape({
-  study: opt(str),
-  images: opt(list(str)),
-  scoring: opt(list(scoreRow)),
-  handoff: opt(
-    shape({
-      variant: opt(shape({ label: str })),
-      alternatives: opt(list(shape({ label: str, disposition: str }))),
-    }),
-  ),
-});
-
-export const filesBody: Parser<FilesBody> = shape({
-  version: str,
-  files: list(
-    shape({
-      id: str,
-      name: str,
-      kind: str,
-      format: str,
-      stage: opt(str),
-      size: opt(int),
-      url: opt(str),
-      check: opt(str),
-      part: opt(str),
-    }),
-  ),
-});
-
-export const metricsBody: Parser<MetricsBody> = shape({
-  version: str,
-  parts: dict(shape({ volume_mm3: opt(num), area_mm2: opt(num), bbox_mm: opt(shape({ size: opt(list(num)) })) })),
-});
-
-const change = oneOf("added", "removed", "changed");
-export const diffBody: Parser<DiffBody> = shape({
-  from: str,
-  to: str,
-  parts: list(shape({ PN: str, change, params: opt(list(shape({ name: str, from: value, to: value }))) })),
-  record: list(shape({ file: str, count: int, changes: list(shape({ path: str, from: value, to: value })) })),
-});
-
-export const eventsBody: Parser<EventsBody> = shape({
-  build: list(
-    shape({
-      at: num,
-      type: str,
-      data: shape({
-        version: opt(str),
-        percent: opt(num),
-        step: opt(str),
-        kind: opt(str),
-        family: opt(str),
-        result: opt(str),
-      }),
-    }),
-  ),
-});

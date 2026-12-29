@@ -1,0 +1,59 @@
+{
+  "a": {
+    "version": "0.2.0",
+    "version_commit": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+    "build_commit": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c"
+  },
+  "b": {
+    "version": "0.4.0",
+    "version_commit": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+    "build_commit": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c"
+  },
+  "entities": {
+    "changes": [],
+    "machines": [],
+    "reasons": [],
+    "bump": null
+  },
+  "parts": [
+    {
+      "pn": "DLT-0001",
+      "state": "unchanged",
+      "method": "hash"
+    },
+    {
+      "pn": "DLT-0002",
+      "state": "unchanged",
+      "method": "hash"
+    },
+    {
+      "pn": "DLT-0003",
+      "state": "changed",
+      "method": "exact",
+      "shared_mm3": 1512,
+      "a_only_mm3": 33.6,
+      "b_only_mm3": 134.4
+    },
+    {
+      "pn": "DLT-0004",
+      "state": "unchanged",
+      "method": "hash"
+    },
+    {
+      "pn": "DLT-0101",
+      "state": "unchanged",
+      "method": "hash"
+    },
+    {
+      "pn": "DLT-0102",
+      "state": "added"
+    },
+    {
+      "pn": "DLT-0901",
+      "state": "unchanged",
+      "method": "hash"
+    }
+  ],
+  "budget_s": 25,
+  "complete": true
+}

@@ -1,0 +1,59 @@
+{
+  "version": "0.2.0",
+  "build_commit": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+  "checks": {
+    "format": "benchhand.checks/1",
+    "version_commit": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+    "checks": [
+      {
+        "milestone": "build",
+        "check": "cad.solid_valid",
+        "subject": "DLT-0001",
+        "status": "pass",
+        "message": "DLT-0001 is a valid closed solid"
+      },
+      {
+        "milestone": "build",
+        "check": "cad.solid_valid",
+        "subject": "DLT-0002",
+        "status": "pass",
+        "message": "DLT-0002 is a valid closed solid"
+      },
+      {
+        "milestone": "build",
+        "check": "cad.solid_valid",
+        "subject": "DLT-0003",
+        "status": "pass",
+        "message": "DLT-0003 is a valid closed solid"
+      },
+      {
+        "milestone": "build",
+        "check": "cad.solid_valid",
+        "subject": "DLT-0004",
+        "status": "pass",
+        "message": "DLT-0004 is a valid closed solid"
+      },
+      {
+        "milestone": "build",
+        "check": "fdm.min_feature",
+        "subject": "DLT-0002",
+        "status": "pass",
+        "basis": "calibrated",
+        "measured": {
+          "quantity": "min_wall",
+          "value": 3,
+          "unit": "mm"
+        },
+        "message": "3 mm wall, at least the 1.2 mm nozzle limit"
+      },
+      {
+        "milestone": "build",
+        "check": "fea.safety_factor",
+        "subject": "DLT-0002",
+        "status": "unknown",
+        "reason": "check.not_run",
+        "message": "no load simulation has run"
+      }
+    ]
+  }
+}

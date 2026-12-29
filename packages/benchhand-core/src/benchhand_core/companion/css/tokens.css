@@ -1,0 +1,178 @@
+/* SPDX-FileCopyrightText: 2026 Sjors Robroek
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * The companion page's only token carrier, in the kit style: a model-kit instruction sheet. White page, black
+ * linework, one kit-box red and one blue, square corners. Red marks a change; blue marks where you are.
+ * Components read these custom properties and hold no raw colour, spacing, radius, shadow or duration of their
+ * own. Each scale has one job, named where it is declared.
+ */
+
+/* IBM Plex Sans and IBM Plex Mono, latin subset, self-hosted (vendor/fonts, SIL OFL 1.1). */
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("../vendor/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap; src: url("../vendor/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("../vendor/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("../vendor/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("../vendor/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+
+:root {
+  color-scheme: light dark;
+
+  /* Type: one reading face for every word; a narrow mono for raw values in a value cell and file paths only. */
+  --font-ui: "IBM Plex Sans", "Helvetica Neue", "Segoe UI", "Arial", sans-serif;
+  --font-data: "IBM Plex Mono", "SF Mono", "Menlo", monospace;
+  --text-xs: 0.75rem;    /* 12: legend */
+  --text-label: 0.8125rem; /* 13: part labels on the model */
+  --text-sm: 0.875rem;   /* 14: rows, tables, controls */
+  --text-md: 0.9375rem;  /* 15: body */
+  --text-lg: 1.0625rem;  /* 17: panel headings */
+  --text-xl: 1.25rem;    /* 20: version title in the viewer */
+  --leading-tight: 1.3;
+  --leading-body: 1.5;
+  --measure: 68ch;       /* prose: decision summaries, requirement text */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+
+  /* Spacing: one 4/8 px scale (4, 8, 12, 16, 24, 32, 48). Every gap, padding and inset is a step of it. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Sizes that are layout, not rhythm. Desktop only: the page is designed from 1024 px. */
+  --size-target: 1.75rem;   /* 28: the smallest control (WCAG 2.5.8 asks 24) */
+  --size-step: 1.5rem;      /* 24: a timeline step, the WCAG 2.5.8 minimum */
+  --size-icon: 1rem;
+  --size-version: 2rem;     /* 32: a version circle on the timeline */
+  --size-panel: clamp(23.75rem, 30vw, 35rem); /* the record column: 380 to 560 px at 1280, growing with the root size */
+  --size-page-min: 64rem;   /* 1024: the narrowest supported width */
+
+  /* Radii: the sheet is square. */
+  --radius-1: 0;
+  --radius-2: 0;
+  --radius-pill: 999px;
+
+  /* Elevation: drawn rules, no shadows. */
+  --line-1: 1px;
+  --kit-rule: 2px;          /* the line weight of a drawn edge */
+  --kit-leader: 1.5px;      /* a label leader */
+  --kit-halo: 3px;          /* the surface-colour halo under a leader */
+  --shadow-float: none;
+
+  /* Motion: two durations, one easing. Reduced motion sets both to 0. */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* The sheet's two print colours. */
+  --kit-red: #d0101e;
+  --kit-blue: #0b4aa2;
+
+  /* Behind a modal dialog, in both themes. */
+  --color-scrim: rgb(0 0 0 / 0.6);
+
+  /* Colour, light. */
+  --color-ground: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-2: #f2f2f2;
+  --color-viewer: #ffffff;
+  --color-ink: #111111;
+  --color-ink-muted: #474747;
+  --color-line: #b8b8b8;
+  --color-line-strong: #111111;
+  --color-accent: #0b4aa2;
+  --color-accent-ink: #ffffff;
+  --color-focus: #0b4aa2;
+
+  /* State colours; each also has a shape and a word. */
+  --color-fail: #a8001b;
+  --color-warn: #7a5000;
+  --color-pass: #1d6a2b;
+  --color-nodata: #5c5c5c;
+  --color-stale: #7a5000;
+
+  /* Model paint. */
+  --color-changed: #d0101e;
+  --color-added: #1d6a2b;
+  --color-removed: #a8001b;
+  --color-ghost: #b5b5b5;
+  --color-select: #0b4aa2;
+
+  /* Tints behind state text. */
+  --color-fail-tint: #fbe3e3;
+  --color-warn-tint: #f6ecd6;
+  --color-changed-tint: #fbe6e6;
+}
+
+/* Dark: a mid-dark sheet. The ground is the darkest step, panels one step up, the viewer lighter still so the
+ * model reads against it. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --kit-red: #ff7070;
+    --kit-blue: #8fb4ff;
+    --color-ground: #1f2227;
+    --color-surface: #262a30;
+    --color-surface-2: #30353c;
+    --color-viewer: #2c3037;
+    --color-ink: #eef0f2;
+    --color-ink-muted: #b9bec6;
+    --color-line: #4f555e;
+    --color-line-strong: #e6e8eb;
+    --color-accent: #8fb4ff;
+    --color-accent-ink: #1f2227;
+    --color-focus: #8fb4ff;
+    --color-fail: #ff8a8a;
+    --color-warn: #e8bd63;
+    --color-pass: #8ad694;
+    --color-nodata: #a8a8a8;
+    --color-stale: #e8bd63;
+    --color-changed: #ff7070;
+    --color-added: #8ad694;
+    --color-removed: #ff8a8a;
+    --color-ghost: #7a808a;
+    --color-select: #8fb4ff;
+    --color-fail-tint: #4a2b2e;
+    --color-warn-tint: #45392a;
+    --color-changed-tint: #4a2b2e;
+  }
+}
+
+:root[data-theme="dark"] {
+  --kit-red: #ff7070;
+  --kit-blue: #8fb4ff;
+  --color-ground: #1f2227;
+  --color-surface: #262a30;
+  --color-surface-2: #30353c;
+  --color-viewer: #2c3037;
+  --color-ink: #eef0f2;
+  --color-ink-muted: #b9bec6;
+  --color-line: #4f555e;
+  --color-line-strong: #e6e8eb;
+  --color-accent: #8fb4ff;
+  --color-accent-ink: #1f2227;
+  --color-focus: #8fb4ff;
+  --color-fail: #ff8a8a;
+  --color-warn: #e8bd63;
+  --color-pass: #8ad694;
+  --color-nodata: #a8a8a8;
+  --color-stale: #e8bd63;
+  --color-changed: #ff7070;
+  --color-added: #8ad694;
+  --color-removed: #ff8a8a;
+  --color-ghost: #7a808a;
+  --color-select: #8fb4ff;
+  --color-fail-tint: #4a2b2e;
+  --color-warn-tint: #45392a;
+  --color-changed-tint: #4a2b2e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+  }
+}
