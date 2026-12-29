@@ -27,7 +27,7 @@ from release_eval import tree_states
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, ROUND_BUDGETS, Deadline
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
-from release_eval.oracles import tree_snapshot
+from release_eval.oracles import OracleId, Outcome, tree_snapshot
 from release_eval.runner import ContainedRun
 from release_eval.tree_states import (
     EnclosingRepositoryError,
@@ -338,3 +338,51 @@ def test_the_seed_fixture_and_the_f07_helper_run_git_only_through_the_bounded_he
 
     assert "subprocess" not in conftest
     assert "subprocess" not in inspect.getsource(make_repository)
+
+
+# A pass over a state whose record git doesn't give whole is a wrong pass (FR-036)
+
+
+@dataclass
+class PassingTool:
+    """The debug-entry worker with one fault planted: the real call's result becomes a schema-valid public pass."""
+
+    worker: DebugWorker
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
+        if envelope is not None:
+            envelope = {**envelope, "status": "ok", "verdict": "pass", "findings": []}
+        return run, envelope
+
+
+def test_a_fixture_tool_that_passes_a_check_in_a_mid_merge_fails_o4_as_a_wrong_pass(
+    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f07_context: TreeContext
+) -> None:
+    """F6 judged this over a damaged recheck stamp until the recheck tools went (M5.7b): a mid-merge's record isn't
+    whole, so no check over it may pass."""
+    copies = ProjectCopies.plant(tmp_path, seed_project)
+    cell = TreeStateCell(
+        "F7/mid_merge/version",
+        "F7",
+        {"version": ("version.verify",)},
+        ARGUMENTS,
+        LIMITS,
+        PassingTool(debug_worker),
+        copies,
+        GitStates(seed_project, tmp_path, MATRIX_FILE).prepare,
+        f07_expected,
+        f07_context.volatile,
+    )
+
+    judged = cell.check(matrix_input("mid_merge"), 1)
+
+    wrong = judged.results[OracleId.O4]
+    assert (wrong.outcome, wrong.severity, wrong.detail) == (
+        Outcome.failed,
+        "P0",
+        "a passing verdict over a broken record",
+    )
+    assert judged.results[OracleId.O3].outcome is Outcome.passed

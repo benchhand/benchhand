@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import importlib
 import re
-import subprocess
 import time
 from importlib.resources import files
 from pathlib import Path
@@ -21,7 +20,6 @@ from limit_measure.measure import (
     JournalRun,
     csv_data_rows,
     journal_holds,
-    recheck_set,
     scan_record,
     shipped_flows,
     summary,
@@ -51,7 +49,6 @@ def test_the_page_quotes_the_registry_and_the_fixed_constants_as_the_code_has_th
 @pytest.mark.parametrize(
     ("module", "pattern"),
     [
-        ("recheck.limits", r"RECHECK_[A-Z_]+"),
         ("record.impact.limits", r"IMPACT_[A-Z_]+"),
         ("record.rules.assembly", r"MAX_[A-Z_]+"),
         ("record.formats", r"MAX_[A-Z_]+"),
@@ -128,21 +125,11 @@ def test_a_multiline_csv_cell_is_one_row_and_the_header_is_no_row() -> None:
     assert csv_data_rows('a,"unterminated\n') is None
 
 
-def test_the_recheck_set_is_design_in_the_head_tree_and_a_design_only_project_is_measured(
-    tmp_path: Path,
-) -> None:
+def test_a_design_only_project_is_measured(tmp_path: Path) -> None:
     (tmp_path / "design").mkdir()
     (tmp_path / "design" / "product.yaml").write_text("a: 1\n", encoding="utf-8")
     (tmp_path / "other.txt").write_text("x" * 1000, encoding="utf-8")
-    assert recheck_set(tmp_path).note.startswith("not a Git repository")
-    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
-    subprocess.run([*git, "init", "-q"], check=True)
-    subprocess.run([*git, "add", "design/product.yaml"], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
 
-    found = recheck_set(tmp_path)
-
-    assert (found.files, found.total_bytes, found.note) == (1, 5, "")
     assert scan_record(tmp_path, ("design", "hw")).files == 1
 
 

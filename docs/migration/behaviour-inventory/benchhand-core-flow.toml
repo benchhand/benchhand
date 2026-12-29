@@ -243,8 +243,7 @@ reason = "a relaxation or auto mode needs a decision that approves, and one that
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_recheck_threshold.py"
 disposition = "retire"
-slice = "M5.7c"
-reason = "the lowered recheck threshold a transition applies; recheck is dropped (M5.7c)"
+reason = "the lowered recheck threshold a transition applies; recheck/ went in M5.7c, and the flow module goes in M5.7e"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_record_reconcile.py"

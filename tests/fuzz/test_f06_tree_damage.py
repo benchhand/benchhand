@@ -38,7 +38,7 @@ from hypothesis import given, settings
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, BudgetCounter, Deadline, target_budget
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
-from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
+from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
 from release_eval.runner import ContainedRun, OutsideScratchError
 from release_eval.tree_states import (
     CONTENT_DAMAGES,
@@ -111,17 +111,9 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "jobs.cancel": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
     "jobs.result": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
     "jobs.status": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
-    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
-    # fail.
-    "record.validate": ExpectedOutcome(
-        "ok",
-        (
-            "decision.transition_undeclared",
-            "decision.approval_missing",
-        ),
-        verdict="fail",
-        path="design/decisions/DR-099-ground-gate.md",
-    ),
+    # record.validate reads design/, which no damage touches, and the seed's record validates: the verdict is pass.
+    # Until M5.7c the seed also staged the gate decision DR-099 of the recheck stamp, which record.validate failed.
+    "record.validate": ExpectedOutcome("ok", (), verdict="pass"),
     # The four release tools open the call's project, and the seeded project is the prototype's layout (C-33), which
     # no open records, so each ends in release.no_project before it reads a version, a part file, a stamp or a lock,
     # or writes exports/, whatever is damaged. Their own cases run on a v8 project in packages/benchhand-core/tests/release.
@@ -494,17 +486,16 @@ def test_a_random_example_never_draws_damage_outside_the_matrix_s_targets(exampl
     assert {(DamageKind(item["kind"]), item["file"]) for item in example["damages"]} <= reaching
 
 
-# The oracles catch a tool that loses data or passes a damaged record (FR-036)
+# The oracles catch a tool that loses data (FR-036); F7 catches a pass over a broken record
 
 
 @dataclass
 class FixtureTool:
     """The debug-entry worker with one fault planted in each call: ``overwrite`` names a file the call writes over
-    after the real call, and ``passes`` turns the real result into a schema-valid public pass."""
+    after the real call."""
 
     worker: DebugWorker
     overwrite: str | None = None
-    passes: bool = False
     calls: list[str] = field(default_factory=list)
 
     def call_envelope(
@@ -514,8 +505,6 @@ class FixtureTool:
         run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
         if self.overwrite is not None:
             (project / self.overwrite).write_text("id: LMP-0001\n", encoding="utf-8")
-        if self.passes and envelope is not None:
-            envelope = {**envelope, "status": "ok", "verdict": "pass", "findings": []}
         return run, envelope
 
 
@@ -589,34 +578,6 @@ def test_a_fixture_tool_that_overwrites_a_damaged_file_and_refuses_is_still_p0_d
     assert judged.failure is not None
     assert (judged.failure.oracle, judged.failure.severity) == ("O5", "P0")
     assert judged.detail == f"the call changed {MATRIX_FILE}, which it must leave alone"
-
-
-def test_a_fixture_tool_that_passes_a_check_on_an_unreadable_stamp_fails_o4_as_a_wrong_pass(
-    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
-) -> None:
-    cell = fixture_cell(FixtureTool(debug_worker, passes=True), tmp_path, seed_project, f06_context)
-
-    judged = cell.check(matrix_input("unreadable", "record", 0), 1)
-
-    wrong = judged.results[OracleId.O4]
-    assert (wrong.outcome, wrong.severity, wrong.detail) == (
-        Outcome.failed,
-        "P0",
-        "a passing verdict over a broken record",
-    )
-    assert judged.results[OracleId.O3].outcome is Outcome.passed
-
-
-@ROOT_READS_ANY_FILE
-def test_the_real_tool_on_the_same_unreadable_stamp_gives_its_result_and_passes_o4(
-    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
-) -> None:
-    cell = fixture_cell(FixtureTool(debug_worker), tmp_path, seed_project, f06_context)
-
-    judged = cell.check(matrix_input("unreadable", "record", 0), 1)
-
-    assert judged.failure is None
-    assert judged.results[OracleId.O4].outcome is Outcome.passed
 
 
 # What each damage leaves on disk before the call (FR-032, FR-036)

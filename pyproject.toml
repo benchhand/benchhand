@@ -413,18 +413,12 @@ ignore_names = [
   "DOWNLOAD_MAX_BYTES",
   "EXTRACT_MAX_BYTES",
   "EXTRACT_MAX_ENTRIES",
-  # Spec 013's impact and recheck bounds (benchhand_core/record/impact/limits.py and benchhand_core/recheck/limits.py,
-  # FR-061); the impact payload and the recheck stamp and verify read them once they are built (B4, B6), and ADR-0024
-  # records their fixed values.
+  # Spec 013's impact bound (benchhand_core/record/impact/limits.py, FR-061); the impact payload reads it once it is
+  # built (B4), and ADR-0024 records its fixed value. The recheck bounds went with recheck/ (M5.7c).
   "IMPACT_MAX_ENTRIES",
-  "RECHECK_MAX_CHANGED_INPUTS",
-  "RECHECK_MAX_MANIFEST_ENTRIES",
-  "RECHECK_MAX_FILE_BYTES",
-  "RECHECK_MAX_READ_BYTES",
-  "RECHECK_DEADLINE_S",
-  "bench_arch",                   # parametrized by tests/benchmarks/conftest.py to label each benchmark
-  "socket_enabled",               # pytest-socket's fixture, requested so a local stub server may listen
-  "private_state",                # a fixture the FreeCAD provider tests import so pytest finds it
+  "bench_arch",         # parametrized by tests/benchmarks/conftest.py to label each benchmark
+  "socket_enabled",     # pytest-socket's fixture, requested so a local stub server may listen
+  "private_state",      # a fixture the FreeCAD provider tests import so pytest finds it
 ]
 
 [tool.coverage.run]

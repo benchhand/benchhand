@@ -42,13 +42,6 @@ modules = [
 ]
 
 [[deleted]]
-slice = "M5.7c"
-source = "recheck/ (section 13)"
-modules = [
-  "benchhand_core.recheck",
-]
-
-[[deleted]]
 slice = "M5.7d"
 source = "record/migrate/ (section 13)"
 modules = [
