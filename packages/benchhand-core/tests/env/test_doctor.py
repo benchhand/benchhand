@@ -1738,7 +1738,11 @@ def test_doctor_environment_check_does_not_pass_a_built_environment_whose_lock_t
     check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
     assert (check.status, check.required) == (F, True)
     assert "lock" in (check.reason or "")
-    assert check.fix
+    assert check.fix == (
+        "Restore the original lock the provider's manifest names. If the change is intended, update the lock's "
+        "sha256 in the provider's manifest to the new lock's digest, restart benchhand to pick up the manifest, "
+        "then run benchhand doctor again."
+    )
     assert facts_of(check)["code"] == refusal.code
     inspect.check_locks = lambda names: None
     assert only(ProviderEnvironmentCheck("beta", "beta", inspect)).status == P
