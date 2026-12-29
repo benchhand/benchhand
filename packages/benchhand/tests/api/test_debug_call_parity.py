@@ -15,14 +15,15 @@ the server's job tool, and ``sdk.describe``, which are Phase 4.
 A case starts from a project its setup makes, through a server that then ends. The project and the user's folders are
 then copied, so the two surfaces each run on a folder of their own with the same files, and neither sees the other's
 write. What the surfaces give is compared as the whole envelope: its status, verdict, findings, payload, next actions
-and provenance. Left out are the project's own paths, the job id and :data:`PER_CALL`. For a job tool the MCP side is the
-starting call followed by the retrieval of the final result (``jobs.result``); the debug side is the final result its
-wait prints. A result over spec 008's bound is cut on the MCP surface only, so a case that cut one fails here instead
+and provenance. Left out are the project's own paths, the job id, the port of a loopback URL and :data:`PER_CALL`. For a
+job tool the MCP side is the starting call followed by the retrieval of the final result (``jobs.result``); the debug
+side is the final result its wait prints. A result over spec 008's bound is cut on the MCP surface only, so a case that cut one fails here instead
 of comparing a part with a whole."""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -44,6 +45,7 @@ from test_server_tools import (  # noqa: F401 - the module fixtures `opened_proj
     CASES,
     Call,
     Session,
+    _listening,
     _session,
     opened_project,
     saved_project,
@@ -62,6 +64,8 @@ and tag object ``version.save`` made, which hash the time of the commit, and the
 MARK = "<per call>"
 PROJECT = "<project>"
 JOB = "<job>"
+PORT = re.compile(r"(?<=127\.0\.0\.1:)[0-9]+")
+"""The port of a loopback URL: ``serve.start`` binds a free one on each call."""
 OVER_BUDGET = 200
 """The bound on a call's arguments, in bytes, of the over-budget case: ``chain.max_arguments_bytes`` lowered from its
 1 MiB so the case needs no megabyte of text."""
@@ -173,6 +177,7 @@ def _normal(envelope: dict[str, Any], paths: Mapping[str, str], jobs: list[str])
         text = text.replace(path, name)
     for job in jobs:
         text = text.replace(job, JOB)
+    text = PORT.sub("<port>", text)
     normal: dict[str, Any] = _marked(json.loads(text))
     return normal
 
@@ -215,7 +220,7 @@ def prepare(
     return make
 
 
-@pytest.mark.parametrize("tool", v8_view())
+@pytest.mark.parametrize("tool", [_listening(tool) for tool in v8_view()])
 def test_each_tool_gives_the_same_result_over_debug_call_and_mcp(
     tool: str,
     prepare: Callable[[Call, Mapping[str, int]], Case],

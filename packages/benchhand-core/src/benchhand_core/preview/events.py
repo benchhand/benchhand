@@ -1,0 +1,412 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The event source of ``benchhand serve``, ``GET /api/events`` (design-v8.8-m6 §M6.1 Events; bead bhn-bn3w.9.3).
+
+One poller reads the project once a second (:data:`POLL_S`), read-only, and turns what changed since its last read
+into events of ``serve/events``:
+
+- the project's version tags: ``version.saved`` for a tag that wasn't there;
+- ``<P>/builds/<V>``: ``build.attached`` for a build ref that wasn't there, and ``<P>/build-failed/<V>/<ulid>``:
+  ``build.failed`` with the first finding of its log;
+- ``refs/tags/release/<tag>`` of a version tag: ``release.composed``;
+- the open's recorded flow stage: ``flow.stage_changed``;
+- the ``model/build`` jobs of the jobs journal: ``build.queued``, ``build.started``, ``build.finished`` and
+  ``build.failed`` as a job is first seen in, or moves to, each status.
+
+The journal isn't opened in place. SQLite's ``mode=ro`` still writes a WAL database's ``-shm`` index, and creates
+``-wal`` and ``-shm`` when they are absent (tested on Linux, bead bhn-bn3w.9.3), so serve would change the journal's
+files. Instead its file and ``-wal`` are copied, each at most :data:`JOURNAL_MAX_BYTES`, into a temporary folder and
+the copy is read; a copy whose files changed while it was taken is dropped, and that poll keeps the jobs it read
+before. A source that can't be read keeps its last state, so it never reports a change it didn't see.
+
+Events go into a ring of the newest :data:`RING` events, each with its id, counted from 1 for each run of the host.
+A stream starts at the newest event, or after its ``Last-Event-ID`` when the ring still holds it; an id it doesn't
+hold, older than the ring or of another run, gets ``resync`` first, and so does a client that fell behind the ring.
+At most :data:`MOST_CLIENTS` streams are open at once. Nothing is written in the project and no lock is taken."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+from collections import deque
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+import pygit2
+from benchhand_contracts import Finding
+from benchhand_contracts.models.serve.events_schema import ServeEvent
+from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
+from pydantic import ValidationError
+
+from benchhand_core.jobs.paths import DATABASE_NAME, STATE_FOLDER
+from benchhand_core.kernel.attach import FAILED_LOG
+from benchhand_core.preview.kept import KeptBuilds
+from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
+from benchhand_core.project.committed import read_blob
+from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.read import Refused
+from benchhand_core.project.refs import REF_ROOT
+from benchhand_core.storage.inside import read_regular
+
+__all__ = ["HEARTBEAT_S", "MOST_CLIENTS", "POLL_S", "RING", "EventSource", "Stream"]
+
+POLL_S: Final = 1.0
+"""How often the poller reads the project, in seconds (an estimate, design-v8.8-m6 §M6.1)."""
+HEARTBEAT_S: Final = 15.0
+"""The longest a stream goes without a line: a comment line when no event came."""
+MOST_CLIENTS: Final = 8
+"""The most streams open at once; another is refused with 503."""
+RING: Final = 256
+"""The most events kept for a client that reconnects with ``Last-Event-ID``."""
+JOURNAL_MAX_BYTES: Final = 64 * 1024 * 1024
+"""The most bytes of the journal's file, and of its ``-wal``, the poller copies; past it no job event is read."""
+BUILD_TOOL: Final = "model.build"
+_FAILED_JOB = "serve.build_job_failed"
+_INTERRUPTED_JOB = "serve.build_job_interrupted"
+_LOG_MAX_BYTES = 1024 * 1024
+_RELEASES = "refs/tags/release/"
+_STEPS: Final = {
+    "queued": ("queued",),
+    "running": ("queued", "running"),
+    "succeeded": ("queued", "running", "succeeded"),
+    "failed": ("queued", "running", "failed"),
+    "interrupted": ("queued", "interrupted"),
+    "cancelled": ("queued",),
+}
+"""The steps a job in each status took, each told once: an interrupted or cancelled job may never have started."""
+_JOB_EVENTS: Final = {
+    "queued": "build.queued",
+    "running": "build.started",
+    "succeeded": "build.finished",
+    "failed": "build.failed",
+    "interrupted": "build.failed",
+}
+
+
+@dataclass(frozen=True)
+class _State:
+    """What one poll read; a field is None when its source couldn't be read."""
+
+    tags: Mapping[str, tuple[str, str]] | None  # version -> (tag name, version commit)
+    refs: frozenset[str] | None  # every ref name of the project's builds and build failures, and release tags
+    stage: str | None
+    stage_read: bool
+    jobs: Mapping[str, tuple[str, str]] | None  # job id -> (status, version) of each model/build job
+
+
+@dataclass
+class _Ring:
+    events: deque[tuple[int, dict[str, Any]]] = field(default_factory=lambda: deque(maxlen=RING))
+    newest: int = 0
+
+
+class Stream:
+    """One open stream: what it sends next, from ``cursor`` on."""
+
+    def __init__(self, source: EventSource, cursor: int, resync: bool) -> None:
+        self._source = source
+        self.cursor = cursor
+        self.resync = resync
+
+    def next(self, wait_s: float) -> list[tuple[int, dict[str, Any]]] | None:
+        """The events after the cursor, waiting up to ``wait_s`` for one; ``[(newest, resync)]`` when the ring no
+        longer holds the cursor; None once the source stops."""
+        if self.resync:
+            self.resync = False
+            return [(self._source.newest(), {"type": "resync"})]
+        found = self._source.wait(self.cursor, wait_s)
+        if found is None:
+            return None
+        if found and found[0][0] != self.cursor + 1:
+            found = [(found[-1][0], {"type": "resync"})]
+        if found:
+            self.cursor = found[-1][0]
+        return found
+
+
+class EventSource:
+    """The poller of one project and the ring of its events."""
+
+    def __init__(self, kept: KeptBuilds) -> None:
+        self._kept = kept
+        self._ring = _Ring()
+        self._changed = threading.Condition()
+        self._stopping = threading.Event()
+        self._clients = 0
+        self._failed: set[str] = set()
+        self._polling = threading.Lock()
+        self._state = self._read()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Start the poller, from the state read when the source was made."""
+        self._thread = threading.Thread(target=self._run, name="serve-events", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the poller and end every stream."""
+        self._stopping.set()
+        with self._changed:
+            self._changed.notify_all()
+        if self._thread is not None:
+            self._thread.join(POLL_S * 10)
+
+    def newest(self) -> int:
+        with self._changed:
+            return self._ring.newest
+
+    @contextlib.contextmanager
+    def stream(self, last_event_id: str | None) -> Iterator[Stream | None]:
+        """A stream resuming after ``last_event_id``, for the length of the block; None when
+        :data:`MOST_CLIENTS` streams are open already."""
+        with self._changed:
+            if self._clients >= MOST_CLIENTS:
+                opened = None
+            else:
+                self._clients += 1
+                opened = Stream(self, *self._resumed(last_event_id))
+        try:
+            yield opened
+        finally:
+            if opened is not None:
+                with self._changed:
+                    self._clients -= 1
+
+    def _resumed(self, last_event_id: str | None) -> tuple[int, bool]:
+        """Where a stream starts: the newest event with no id, after the id the ring still holds, else resync."""
+        newest = self._ring.newest
+        if last_event_id is None:
+            return newest, False
+        try:
+            last = int(last_event_id.strip())
+        except ValueError:
+            return newest, True
+        oldest = self._ring.events[0][0] if self._ring.events else newest + 1
+        if last == newest or oldest - 1 <= last < newest:
+            return last, False
+        return newest, True
+
+    def wait(self, cursor: int, wait_s: float) -> list[tuple[int, dict[str, Any]]] | None:
+        """The events after ``cursor``, waiting up to ``wait_s`` for one; None once the source stops."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._stopping.is_set() or self._ring.newest > cursor, wait_s)
+            if self._stopping.is_set():
+                return None
+            return [each for each in self._ring.events if each[0] > cursor]
+
+    def poll(self) -> None:
+        """Read the project once and add the events of what changed."""
+        with self._polling:
+            found = self._read()
+            store = self._kept.store()
+            repo = None if isinstance(store, Finding) else store.repo
+            events = [each for each in _changes(self._state, found, repo) if self._first(each)]
+            self._state = _kept_state(self._state, found)
+            if not events:
+                return
+            for event in events:
+                ServeEvent.model_validate(event)
+            with self._changed:
+                for event in events:
+                    self._ring.newest += 1
+                    self._ring.events.append((self._ring.newest, event))
+                self._changed.notify_all()
+
+    def _run(self) -> None:
+        while not self._stopping.wait(POLL_S):
+            with contextlib.suppress(ValidationError, ValueError, OSError, pygit2.GitError, sqlite3.Error):
+                self.poll()
+
+    def _read(self) -> _State:
+        store = self._kept.store()
+        tags = refs = None
+        if not isinstance(store, Finding):
+            with contextlib.suppress(OSError, pygit2.GitError, ValueError):
+                tags = {
+                    tag.version: (tag.name, str(tag.commit))
+                    for tag in self._kept.tags(store)
+                    if tag.commit is not None
+                }
+                refs = frozenset(_refs(store.repo, self._kept.opened.project_id, tags))
+        opened = inspect_project(self._kept.opened.folder)
+        stage = opened.stage if isinstance(opened, Opened) else None
+        return _State(tags, refs, stage, isinstance(opened, Opened), _jobs(self._kept.opened.folder))
+
+    def _first(self, event: Mapping[str, Any]) -> bool:
+        """Whether ``event`` is news: a job's failure is told once, by the journal or by its failure ref."""
+        if event["type"] != "build.failed":
+            return True
+        if event["job"] in self._failed:
+            return False
+        self._failed.add(event["job"])
+        return True
+
+
+def _refs(repo: pygit2.Repository, project_id: str, tags: Mapping[str, tuple[str, str]]) -> Iterator[str]:
+    builds = f"{REF_ROOT}{project_id}/{BUILDS}/"
+    failed = f"{REF_ROOT}{project_id}/{BUILD_FAILED}/"
+    releases = {f"{_RELEASES}{name}" for name, _ in tags.values()}
+    for name in repo.references:
+        if name.startswith((builds, failed)) or name in releases:
+            yield name
+
+
+def _kept_state(old: _State, new: _State) -> _State:
+    """The state the next poll is compared with: each source as ``new`` read it, or as before when it couldn't."""
+    return _State(
+        new.tags if new.tags is not None else old.tags,
+        new.refs if new.refs is not None else old.refs,
+        new.stage if new.stage_read else old.stage,
+        new.stage_read or old.stage_read,
+        new.jobs if new.jobs is not None else old.jobs,
+    )
+
+
+def _changes(old: _State, new: _State, repo: pygit2.Repository | None) -> list[dict[str, Any]]:
+    """The events from ``old`` to ``new``: saves, job moves, attached and failed builds, releases, then the stage."""
+    events: list[dict[str, Any]] = []
+    tags = new.tags if new.tags is not None else old.tags or {}
+    if old.tags is not None and new.tags is not None:
+        for version in sorted(new.tags.keys() - old.tags.keys()):
+            name, commit = new.tags[version]
+            events.append(
+                {"type": "version.saved", "version": version, "tag": name, "version_commit": commit}
+            )
+    if old.jobs is not None and new.jobs is not None:
+        events.extend(_job_changes(old.jobs, new.jobs))
+    if old.refs is not None and new.refs is not None and repo is not None:
+        events.extend(_ref_changes(repo, sorted(new.refs - old.refs), tags))
+    if old.stage_read and new.stage_read and new.stage is not None and new.stage != old.stage:
+        events.append({"type": "flow.stage_changed", "from": old.stage, "to": new.stage})
+    return events
+
+
+def _job_changes(
+    old: Mapping[str, tuple[str, str]], new: Mapping[str, tuple[str, str]]
+) -> Iterator[dict[str, Any]]:
+    """Each step a ``model/build`` job took since the last poll, in order: a job first seen running was queued first,
+    and one first seen finished was queued and started."""
+    for job, (status, version) in sorted(new.items()):
+        seen = _STEPS.get(old.get(job, ("", ""))[0], ())
+        for step in _STEPS.get(status, ()):
+            if step in seen:
+                continue
+            event: dict[str, Any] = {"type": _JOB_EVENTS[step], "job": job, "version": version}
+            if step == "failed":
+                event["reason"] = _FAILED_JOB
+            elif step == "interrupted":
+                event["reason"] = _INTERRUPTED_JOB
+            yield event
+
+
+def _ref_changes(
+    repo: pygit2.Repository, names: list[str], tags: Mapping[str, tuple[str, str]]
+) -> Iterator[dict[str, Any]]:
+    by_commit = {commit: version for version, (_, commit) in tags.items()}
+    by_tag = {f"{_RELEASES}{name}": version for version, (name, _) in tags.items()}
+    for name in names:
+        if name in by_tag:
+            yield {
+                "type": "release.composed",
+                "version": by_tag[name],
+                "tag": name.removeprefix("refs/tags/"),
+            }
+            continue
+        kind, _, rest = name.removeprefix(REF_ROOT).partition("/")[2].partition("/")
+        version = by_commit.get(rest.partition("/")[0])
+        if version is None:
+            continue
+        found = _ref_event(repo, name, kind, version)
+        if found is not None:
+            yield found
+
+
+def _ref_event(repo: pygit2.Repository, name: str, kind: str, version: str) -> dict[str, Any] | None:
+    """The event of the new ref ``name`` of ``version``'s builds: attached, or failed with its log's job and first
+    error; None for a ref that doesn't read."""
+    try:
+        commit = repo.references[name].peel(pygit2.Commit)
+    except (KeyError, ValueError, pygit2.GitError):
+        return None
+    if kind == BUILDS:
+        return {"type": "build.attached", "version": version, "build_commit": str(commit.id)}
+    log = _failed_log(commit) if kind == BUILD_FAILED else None
+    if log is None:
+        return None
+    reason = next((each.code for each in log.findings if each.severity.value == "error"), _FAILED_JOB)
+    return {"type": "build.failed", "job": log.job_id, "version": version, "reason": reason}
+
+
+def _failed_log(commit: pygit2.Commit) -> BuildFailedLog | None:
+    try:
+        data = read_blob(commit.tree, FAILED_LOG, cap=_LOG_MAX_BYTES)
+        return None if isinstance(data, Refused) else BuildFailedLog.model_validate_json(data)
+    except (KeyError, ValueError, pygit2.GitError, ValidationError):
+        return None
+
+
+def _jobs(folder: Path) -> dict[str, tuple[str, str]] | None:
+    """Each ``model/build`` job of the journal, read from a copy of its files, or None when no whole copy was
+    taken. A project with no journal yet has no job."""
+    database = folder / STATE_FOLDER / DATABASE_NAME
+    wal = database.with_name(f"{DATABASE_NAME}-wal")
+    before = _identity(database), _identity(wal)
+    if before[0] is None:
+        return {}
+    with tempfile.TemporaryDirectory(prefix="benchhand-serve-") as scratch:
+        copy = Path(scratch) / DATABASE_NAME
+        try:
+            copy.write_bytes(read_regular(database, JOURNAL_MAX_BYTES))
+            if before[1] is not None:
+                copy.with_name(wal.name).write_bytes(read_regular(wal, JOURNAL_MAX_BYTES))
+        except (OSError, ValueError):
+            return None
+        if (_identity(database), _identity(wal)) != before:
+            return None
+        return _read_copy(copy)
+
+
+def _identity(path: Path) -> tuple[int, int, int] | None:
+    try:
+        found = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return found.st_ino, found.st_size, found.st_mtime_ns
+
+
+def _read_copy(copy: Path) -> dict[str, tuple[str, str]] | None:
+    try:
+        connection = sqlite3.connect(copy, isolation_level=None)
+    except sqlite3.Error:
+        return None
+    try:
+        rows = connection.execute("SELECT job_id, status, entry FROM jobs").fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+    found: dict[str, tuple[str, str]] = {}
+    for job, status, entry in rows:
+        version = _build_version(entry)
+        if version is not None:
+            found[str(job)] = (str(status), version)
+    return found
+
+
+def _build_version(entry: object) -> str | None:
+    try:
+        document = json.loads(entry) if isinstance(entry, str) else None
+    except ValueError:
+        return None
+    if not isinstance(document, dict) or document.get("tool") != BUILD_TOOL:
+        return None
+    version = (document.get("arguments") or {}).get("version")
+    return version if isinstance(version, str) else None

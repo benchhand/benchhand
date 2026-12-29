@@ -29,7 +29,8 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -66,7 +67,7 @@ from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
 
-__all__ = ["diff_body"]
+__all__ = ["Partition", "budget_after", "budget_of", "diff_body", "partition"]
 
 TOOL = "model.diff"
 _BUILD_FIRST = "Build the version with model.build, then call again."
@@ -84,9 +85,42 @@ def budget_of(call: CallState) -> float:
     """The budget in force for the call's exact partition, in seconds: ``kernel.diff_time_budget_s``, capped by what
     the call's long-call bound leaves after the link's cleanup reserve and ``kernel.diff_reply_headroom_s``; 0 when
     nothing is left. Each limit is the value in force for the call (a project's or the run's), else its default."""
-    left = call.facts.started + estimate.LONG_CALL_S - CLEANUP_RESERVE_S - time.monotonic()
+    return budget_after(time.monotonic() - call.facts.started)
+
+
+def budget_after(elapsed: float) -> float:
+    """The budget :func:`budget_of` gives a call ``elapsed`` seconds after it began."""
+    left = estimate.LONG_CALL_S - CLEANUP_RESERVE_S - elapsed
     headroom = in_force.value(ENTRIES["kernel.diff_reply_headroom_s"])
     return max(0.0, min(float(in_force.value(ENTRIES["kernel.diff_time_budget_s"])), left - headroom))
+
+
+@dataclass(frozen=True)
+class Partition:
+    """A diff reply of the kernel: its rows, None when it gave none that can be used, its findings, each a warning,
+    and the providers it used."""
+
+    rows: list[dict[str, Any]] | None
+    findings: list[Finding]
+    uses: tuple[Any, ...]
+
+
+def partition(
+    call: CallState,
+    link: KernelLink,
+    pairs: Sequence[tuple[PartStep, PartStep]],
+    budget: float,
+    out_dir: Path,
+) -> Partition:
+    """One ``kernel/inspect`` ``diff`` request of the exact partition of each pair, A's STEP and B's, run under
+    ``budget`` with ``out_dir`` as the folder the request's empty output folder goes in."""
+    asked = [{"pn": a.pn, "a": _geometry(a), "b": _geometry(b)} for a, b in pairs]
+    # empty: the host refuses a reply whose outDir holds files it doesn't list
+    kernel_out = out_dir / "kernel"
+    make_dirs(kernel_out)
+    reply = link.send(call, "inspect", kernel_out, {"operation": "diff", "budget_s": budget, "pairs": asked})
+    rows, findings = _answered(reply)
+    return Partition(rows, findings, reply.uses)
 
 
 def diff_body(link: KernelLink, versions: VersionReader, *, v8: bool) -> ToolBody:
@@ -235,15 +269,8 @@ def _compared(
         settled |= unknown_rows(pending, "budget")
         pending = []
     elif pending:
-        pairs = [{"pn": pn, "a": _geometry(a[pn]), "b": _geometry(b[pn])} for pn in pending]
-        kernel_out = (
-            out_dir / "kernel"
-        )  # empty: the host refuses a reply whose outDir holds files it doesn't list
-        make_dirs(kernel_out)
-        asked = {"operation": "diff", "budget_s": budget, "pairs": pairs}
-        reply = link.send(call, "inspect", kernel_out, asked)
-        answered, findings = _answered(reply)
-        uses = reply.uses
+        found = partition(call, link, [(a[pn], b[pn]) for pn in pending], budget, out_dir)
+        answered, findings, uses = found.rows, found.findings, found.uses
     rows = merged_rows(settled, pending, answered)
     complete = not any(
         row["state"] in ("unknown", "error") or row.get("method") == "approximate" for row in rows

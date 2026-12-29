@@ -17,6 +17,7 @@ no runnable tool skips, naming each tool's reason; any other missing tool fails.
 the ``provider`` family (``provider.cli``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the
 ``release`` family (``release.approve``, ``release.compose``, ``release.prepare`` and ``release.withdraw``), the ``record`` family (``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and
 ``record.write_decision``), the ``result`` family (``result.retrieve``), the ``sdk`` family (``sdk.describe``), the
+``serve`` family (``serve.start``, ``serve.status`` and ``serve.stop``), the
 ``version`` family (``version.delete``, ``version.diff``, ``version.list``, ``version.parts``, ``version.restore``, ``version.save``,
 ``version.seal`` and ``version.verify``) and the ``write`` family (``write.replay``) run."""
 
@@ -137,6 +138,11 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "release.compose": ExpectedOutcome("error", ("release.no_project",)),
     "release.prepare": ExpectedOutcome("error", ("release.no_project",)),
     "release.withdraw": ExpectedOutcome("error", ("release.no_project",)),
+    # serve.start stops at the inspection of the seeded project, the prototype's layout (C-33), before it binds a port
+    # or reads a part file, whatever is damaged; serve.status and serve.stop read no file and find none running.
+    "serve.start": ExpectedOutcome("error", ("project.old_layout",)),
+    "serve.status": ExpectedOutcome("ok", ()),
+    "serve.stop": ExpectedOutcome("ok", ()),
     # The seed's handle names no saved result in a fresh worker, whatever is damaged.
     "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
     # env.doctor reads only design/product.yaml of the project (its FEA check), which no damage touches, and takes no
@@ -410,6 +416,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "rules",
         "sdk",
         "selection",
+        "serve",
         "version",
         "write",
     ]
@@ -421,7 +428,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 132
+    assert len(MATRIX_CASES) == 138
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
@@ -461,6 +468,7 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
         "release": ("release.approve", "release.compose", "release.prepare", "release.withdraw"),
         "result": ("result.retrieve",),
         "sdk": ("sdk.describe",),
+        "serve": ("serve.start", "serve.status", "serve.stop"),
         "version": (
             "version.delete",
             "version.diff",

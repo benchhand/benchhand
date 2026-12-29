@@ -32,6 +32,7 @@ from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import attach, attached_build, build_ref
 from benchhand_core.kernel.build_evidence import SCAN_LIMIT
 from benchhand_core.kernel.build_job import BuildDone
+from benchhand_core.preview import host as preview_host
 from benchhand_core.preview.host import (
     LOOPBACK,
     PORT_UNAVAILABLE,
@@ -289,6 +290,37 @@ def test_serving_writes_nothing_in_the_project_or_the_repository(
 
     assert pages == [200, 200, 200, 200]
     assert _snapshot(project.root) == before
+
+
+@pytest.mark.timeout(30)
+def test_a_serving_loop_that_never_ends_is_stopped_within_its_wait_and_its_url_no_longer_answers(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A serving loop stuck in a step, here its per-turn ``service_actions`` that never returns: ``stop`` gives up
+    on it after its wait and closes the socket, so it returns and the URL is refused, where ``socketserver``'s
+    ``shutdown`` would wait for the loop for ever (bead bhn-bn3w.9.4)."""
+    monkeypatch.setattr(preview_host, "_STOP_WAIT_S", 0.5)
+    project, _, _ = lamp
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    stuck, release = threading.Event(), threading.Event()
+
+    def never_ends() -> None:
+        stuck.set()
+        release.wait(60)
+
+    monkeypatch.setattr(host._server, "service_actions", never_ends)  # noqa: SLF001 - the loop's own step
+    thread = threading.Thread(target=host.serve, daemon=True)
+    thread.start()
+    try:
+        assert stuck.wait(10)
+        host.stop()
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection((LOOPBACK, host.port), timeout=10).close()
+    finally:
+        release.set()
+        thread.join(10)
+    assert not thread.is_alive()
 
 
 def test_a_project_no_open_recorded_and_a_taken_port_are_refused_with_their_finding(
