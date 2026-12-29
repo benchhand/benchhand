@@ -54,7 +54,7 @@ from benchhand_core.kernel.geometry_diff import (
     unknown_rows,
 )
 from benchhand_core.kernel.limits import ENTRIES
-from benchhand_core.kernel.link import CLEANUP_RESERVE_S, KernelLink, KernelReply, request_root
+from benchhand_core.kernel.link import CLEANUP_RESERVE_S, KernelLink, KernelReply, with_request_root
 from benchhand_core.kernel.replies import answer_inspect
 from benchhand_core.kernel.versions import GEOMETRY_MISSING
 from benchhand_core.middleware import CallState, Envelope, ToolBody
@@ -99,13 +99,16 @@ def diff_body(link: KernelLink, versions: VersionReader, *, v8: bool) -> ToolBod
             return no_project()
         arguments = call.input
         assert isinstance(arguments, DiffInput)  # the body runs only on validated arguments
-        with request_root(ProjectLayout(root)) as out_dir:
+
+        def run(out_dir: Path) -> Envelope:
             try:
                 a = _side(call, (versions, v8), arguments.a, out_dir / "a")
                 b = _side(call, (versions, v8), arguments.b, out_dir / "b")
             except _Refused as refused:
                 return refused.envelope
             return _compared(call, link, (arguments, a, b), out_dir)
+
+        return with_request_root(ProjectLayout(root), TOOL, run)
 
     return body
 

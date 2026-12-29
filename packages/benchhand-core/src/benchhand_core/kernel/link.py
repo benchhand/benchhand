@@ -22,11 +22,15 @@ call returns by the 30 s whether the provider stops or ignores the cancel (its g
 grace, on the host's own timer).
 
 ``request_root`` makes the fresh folder a request's destinations lie under, below ``.benchhand/work/``, and removes
-it afterwards. The tool prepares each destination before it sends (``kernel.staging.prepare_destinations``)."""
+it afterwards. Each folder from the project folder down is opened with no link followed, so a linked ``.benchhand``,
+``work`` or ``kernel`` folder sends no scratch or provider output elsewhere: it is ``kernel.work_refused``, and
+nothing is made. ``with_request_root`` turns that refusal into the tool's error envelope. The tool prepares each
+destination before it sends (``kernel.staging.prepare_destinations``)."""
 
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
 import time
 from collections.abc import Callable, Iterator
@@ -35,12 +39,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from benchhand_core.kernel import estimate
+from benchhand_core.kernel.common import error_envelope
 from benchhand_core.kernel.staging import new_request_root
+from benchhand_core.middleware import Envelope
 from benchhand_core.middleware.step import CallState
 from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
-from benchhand_core.storage.atomic import make_dirs
+from benchhand_core.record.finding import error
+from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
@@ -50,7 +57,9 @@ __all__ = [
     "HostLink",
     "KernelLink",
     "KernelReply",
+    "WorkRefusedError",
     "request_root",
+    "with_request_root",
 ]
 
 KERNEL = "kernel"
@@ -79,16 +88,49 @@ class KernelLink(Protocol):
         ...
 
 
+class WorkRefusedError(Exception):
+    """A folder on the way to the kernel work folder is a link or not a folder: ``kernel.work_refused``."""
+
+
+def _work_folder(layout: ProjectLayout) -> Path:
+    """``.benchhand/work/kernel/`` of the project, each folder from the project folder down opened with no link
+    followed and a missing one made. ``WorkRefusedError`` for a link or a file at one of the names, before anything
+    is made below it."""
+    parent = layout.work(_WORK_UNIT)
+    try:
+        fd = open_folder_below(
+            layout.root, parent.relative_to(layout.root).parts, create=True, sync_above=True
+        )
+    except (ValueError, LinkedFolderError) as refused:
+        message = f"the kernel work folder isn't a folder below the project, with no link: {refused}"
+        raise WorkRefusedError(message[:4000]) from None
+    if fd is not None:  # None only for a missing folder, and each one was made
+        os.close(fd)
+    return parent
+
+
 @contextlib.contextmanager
 def request_root(layout: ProjectLayout) -> Iterator[Path]:
-    """A fresh, empty request root below ``.benchhand/work/kernel/``, removed on exit with what is in it."""
-    parent = layout.work(_WORK_UNIT)
-    make_dirs(parent)
-    folder = Path(new_request_root(parent))
+    """A fresh, empty request root below ``.benchhand/work/kernel/``, removed on exit with what is in it.
+    ``WorkRefusedError`` when a folder on the way is a link."""
+    folder = Path(new_request_root(_work_folder(layout)))
     try:
         yield folder
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def with_request_root(layout: ProjectLayout, tool: str, run: Callable[[Path], Envelope]) -> Envelope:
+    """``run`` over a fresh request root, or, when the work folder is a link, the error envelope of ``tool`` with
+    ``kernel.work_refused``: nothing was made and nothing is sent."""
+    with contextlib.ExitStack() as stack:
+        try:
+            out_dir = stack.enter_context(request_root(layout))
+        except WorkRefusedError as refused:
+            return error_envelope(
+                [error("kernel.work_refused", ".benchhand/work/kernel", str(refused), subject=tool)]
+            )
+        return run(out_dir)
 
 
 def _within_budget(call: CallState, pending: PendingCall) -> HookOutcome:
