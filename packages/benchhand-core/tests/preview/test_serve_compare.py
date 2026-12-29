@@ -414,7 +414,9 @@ def test_a_compare_reads_no_output_of_a_build_past_a_zero_read_allowance_or_on_a
         with _serving(lamp, Link()) as port:
             document = _compare(port, "0.1.0-0.2.0")
     assert (reads.whole, reads.one) == ([], [])
-    assert {row["reason"] for row in document["parts"] if row["state"] == "unknown"} == {"diff.budget_exceeded"}
+    assert {row["reason"] for row in document["parts"] if row["state"] == "unknown"} == {
+        "diff.budget_exceeded"
+    }
 
     with _serving(lamp, Link()) as port:
         _compare(port, "0.1.0-0.2.0")  # a miss: the STEPs are read, one at a time, and the cache is written

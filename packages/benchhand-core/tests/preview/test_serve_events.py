@@ -458,7 +458,9 @@ def test_clients_that_send_their_headers_a_byte_at_a_time_are_closed_at_the_head
     monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 0.3)
     monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - no read of its own ends a client
     with _serving(lamp) as host:
-        tricklers = [socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)]
+        tricklers = [
+            socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)
+        ]
         for each in tricklers:
             each.sendall(b"GET / HTTP/1.1\r\nX-Slow: ")
         status = None
@@ -546,7 +548,9 @@ def test_a_build_ref_that_is_no_whole_build_of_its_version_tells_no_build_attach
     ref = build_ref(project.open().project_id, commit)
     with _serving(project) as host:
         listener = _listen(host.port)
-        project.git("update-ref", ref, commit)  # the version's own commit: its parent is not the version commit
+        project.git(
+            "update-ref", ref, commit
+        )  # the version's own commit: its parent is not the version commit
         host.events.poll()
         bogus = host.events.newest()
         project.git("update-ref", "-d", ref)
@@ -569,7 +573,8 @@ def test_the_journal_read_takes_the_newest_rows_within_the_limit_and_skips_a_lon
     try:
         jobs = [JOB.format(number) for number in range(5)]
         writer.executemany(
-            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", [(job, _entry(job, "queued")) for job in jobs]
+            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)",
+            [(job, _entry(job, "queued")) for job in jobs],
         )
         long = JOB.format(9)
         writer.execute(

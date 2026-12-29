@@ -203,7 +203,9 @@ def _names(tree: pygit2.Tree, path: str, *, folders: bool, most: int) -> list[st
         return []
     if len(entry) > most:
         return None
-    return sorted(child.name for child in entry if child.name is not None and _is_wanted(child, folders=folders))
+    return sorted(
+        child.name for child in entry if child.name is not None and _is_wanted(child, folders=folders)
+    )
 
 
 def _is_wanted(child: pygit2.Object, *, folders: bool) -> bool:

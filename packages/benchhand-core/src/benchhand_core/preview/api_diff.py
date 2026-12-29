@@ -280,7 +280,9 @@ def _partitioned(
             answer = diffing.partition(kernel.call(), kernel.link, pairs, budget, out_dir)
     except WorkRefusedError as refused:
         message = f"the compare's scratch folder can't be made, so nothing was staged or sent: {refused}"
-        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message[:4000], ".") from None
+        raise ApiError.api_refusal(
+            HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message[:4000], "."
+        ) from None
     return {row["pn"]: _compared(row, budget) for row in merged_rows({}, pns, answer.rows)}
 
 
