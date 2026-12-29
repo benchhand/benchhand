@@ -30,8 +30,16 @@ host gets ``resync`` even when its old ``n`` is one the new run holds (bead bhn-
 
 One bad source never stops or silences the feed. A journal row that doesn't read as a ``model/build`` job is
 skipped, an event that doesn't fit the contract is dropped alone, with every other event of its poll kept, and a
-poll that fails in any other way keeps the last state and is tried again at the next. Nothing is written in the
-project and no lock is taken."""
+poll that fails in any other way keeps the last state and is tried again at the next.
+
+The work of one poll is bounded, whatever the project holds (bead bhn-asfud). The walk of the repository's refs reads
+at most :data:`MOST_REFS_WALKED` names and keeps at most :data:`MOST_REFS_KEPT`, and a repository past either has its
+refs read as unreadable, so the last state stays and no ref event is told, never a part of them; the journal's newest
+:data:`MOST_JOB_ROWS` rows are read, those of at most :data:`ENTRY_MAX_CHARS` characters; a poll looks at the
+:data:`MOST_NEW_REFS` first new refs, and the rest wait for the polls after it. So the events of one poll are at most three for each of
+those rows, the new tags, and :data:`MOST_NEW_REFS`. ``build.attached`` is told for a ref whose build
+is whole by its receipt (:func:`~benchhand_core.kernel.attach.attached_receipt`): a ref that is no whole build of its
+version tells nothing. Nothing is written in the project and no lock is taken."""
 
 from __future__ import annotations
 
@@ -44,7 +52,7 @@ import tempfile
 import threading
 from collections import OrderedDict, deque
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -55,16 +63,29 @@ from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from pydantic import ValidationError
 
 from benchhand_core.jobs.paths import DATABASE_NAME, STATE_FOLDER
-from benchhand_core.kernel.attach import FAILED_LOG
+from benchhand_core.kernel.attach import FAILED_LOG, attached_receipt
 from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
 from benchhand_core.project.committed import read_blob
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.read import Refused
 from benchhand_core.project.refs import REF_ROOT
+from benchhand_core.project.store import Store
 from benchhand_core.storage.inside import read_regular
 
-__all__ = ["HEARTBEAT_S", "MOST_CLIENTS", "POLL_S", "RING", "EventSource", "Stream"]
+__all__ = [
+    "ENTRY_MAX_CHARS",
+    "HEARTBEAT_S",
+    "MOST_CLIENTS",
+    "MOST_JOB_ROWS",
+    "MOST_NEW_REFS",
+    "MOST_REFS_KEPT",
+    "MOST_REFS_WALKED",
+    "POLL_S",
+    "RING",
+    "EventSource",
+    "Stream",
+]
 
 POLL_S: Final = 1.0
 """How often the poller reads the project, in seconds (an estimate, design-v8.8-m6 §M6.1)."""
@@ -78,6 +99,16 @@ _MOST_CURSOR_DIGITS: Final = 18
 """The most digits of an event number a resumed id may carry; the ring never holds a number so long."""
 JOURNAL_MAX_BYTES: Final = 64 * 1024 * 1024
 """The most bytes of the journal's file, and of its ``-wal``, the poller copies; past it no job event is read."""
+MOST_REFS_WALKED: Final = 100_000
+"""The most ref names one poll reads of the repository; past it the refs read as unreadable for that poll."""
+MOST_REFS_KEPT: Final = 20_000
+"""The most refs of the project's builds, build failures and releases one poll keeps; past it they read as unreadable."""
+MOST_NEW_REFS: Final = 64
+"""The most new refs one poll looks at (each is a Git read); the rest are looked at by the polls after it."""
+MOST_JOB_ROWS: Final = 10_000
+"""The most rows of the journal one poll reads, the newest by row number."""
+ENTRY_MAX_CHARS: Final = 64 * 1024
+"""The most characters of a journal row's entry; a row with a longer one is no job event."""
 BUILD_TOOL: Final = "model.build"
 _FAILED_JOB = "serve.build_job_failed"
 _INTERRUPTED_JOB = "serve.build_job_interrupted"
@@ -101,6 +132,10 @@ _JOB_EVENTS: Final = {
     "failed": "build.failed",
     "interrupted": "build.failed",
 }
+
+
+class _OverLimit(ValueError):
+    """A source holds more than one poll reads: it reads as unreadable, so the last state stays."""
 
 
 def _is_cursor(text: str) -> bool:
@@ -231,10 +266,10 @@ class EventSource:
         with self._polling:
             found = self._read()
             store = self._kept.store()
-            repo = None if isinstance(store, Finding) else store.repo
-            events = [
-                each for each in _changes(self._state, found, repo) if _fits(each) and self._first(each)
-            ]
+            held = None if isinstance(store, Finding) else store
+            found = _within_new_refs(self._state, found)
+            news = _changes(self._state, found, held, self._kept.opened.project_id)
+            events = [each for each in news if _fits(each) and self._first(each)]
             self._state = _kept_state(self._state, found)
             if not events:
                 return
@@ -289,12 +324,31 @@ def _fits(event: Mapping[str, Any]) -> bool:
 
 
 def _refs(repo: pygit2.Repository, project_id: str, tags: Mapping[str, tuple[str, str]]) -> Iterator[str]:
+    """The refs of the project's builds and build failures, and its releases; :class:`_OverLimit` once the walk read
+    :data:`MOST_REFS_WALKED` names or found :data:`MOST_REFS_KEPT`."""
     builds = f"{REF_ROOT}{project_id}/{BUILDS}/"
     failed = f"{REF_ROOT}{project_id}/{BUILD_FAILED}/"
     releases = {f"{_RELEASES}{name}" for name, _ in tags.values()}
-    for name in repo.references:
+    kept = 0
+    for walked, name in enumerate(repo.references, 1):
+        if walked > MOST_REFS_WALKED:
+            raise _OverLimit(f"more than {MOST_REFS_WALKED} refs")
         if name.startswith((builds, failed)) or name in releases:
+            kept += 1
+            if kept > MOST_REFS_KEPT:
+                raise _OverLimit(f"more than {MOST_REFS_KEPT} refs of the project's builds")
             yield name
+
+
+def _within_new_refs(old: _State, new: _State) -> _State:
+    """``new`` with only the first :data:`MOST_NEW_REFS` of its new refs: the rest are left out of its refs, so the
+    next poll finds them new again."""
+    if old.refs is None or new.refs is None:
+        return new
+    added = sorted(new.refs - old.refs)
+    if len(added) <= MOST_NEW_REFS:
+        return new
+    return replace(new, refs=new.refs - frozenset(added[MOST_NEW_REFS:]))
 
 
 def _kept_state(old: _State, new: _State) -> _State:
@@ -308,7 +362,7 @@ def _kept_state(old: _State, new: _State) -> _State:
     )
 
 
-def _changes(old: _State, new: _State, repo: pygit2.Repository | None) -> list[dict[str, Any]]:
+def _changes(old: _State, new: _State, store: Store | None, project_id: str) -> list[dict[str, Any]]:
     """The events from ``old`` to ``new``: saves, job moves, attached and failed builds, releases, then the stage."""
     events: list[dict[str, Any]] = []
     tags = new.tags if new.tags is not None else old.tags or {}
@@ -320,8 +374,8 @@ def _changes(old: _State, new: _State, repo: pygit2.Repository | None) -> list[d
             )
     if old.jobs is not None and new.jobs is not None:
         events.extend(_job_changes(old.jobs, new.jobs))
-    if old.refs is not None and new.refs is not None and repo is not None:
-        events.extend(_ref_changes(repo, sorted(new.refs - old.refs), tags))
+    if old.refs is not None and new.refs is not None and store is not None:
+        events.extend(_ref_changes(store, project_id, sorted(new.refs - old.refs), tags))
     if old.stage_read and new.stage_read and new.stage is not None and new.stage != old.stage:
         events.append({"type": "flow.stage_changed", "from": old.stage, "to": new.stage})
     return events
@@ -346,7 +400,7 @@ def _job_changes(
 
 
 def _ref_changes(
-    repo: pygit2.Repository, names: list[str], tags: Mapping[str, tuple[str, str]]
+    store: Store, project_id: str, names: list[str], tags: Mapping[str, tuple[str, str]]
 ) -> Iterator[dict[str, Any]]:
     by_commit = {commit: version for version, (_, commit) in tags.items()}
     by_tag = {f"{_RELEASES}{name}": version for version, (name, _) in tags.items()}
@@ -362,25 +416,39 @@ def _ref_changes(
         version = by_commit.get(rest.partition("/")[0])
         if version is None:
             continue
-        found = _ref_event(repo, name, kind, version)
+        found = _ref_event(store, project_id, (name, kind, version))
         if found is not None:
             yield found
 
 
-def _ref_event(repo: pygit2.Repository, name: str, kind: str, version: str) -> dict[str, Any] | None:
-    """The event of the new ref ``name`` of ``version``'s builds: attached, or failed with its log's job and first
-    error; None for a ref that doesn't read."""
+def _ref_event(store: Store, project_id: str, ref: tuple[str, str, str]) -> dict[str, Any] | None:
+    """The event of the new ref ``name`` of ``version``'s builds: attached, when its build is whole by its receipt
+    (:func:`~benchhand_core.kernel.attach.attached_receipt`: its commit's parent is the version's commit, and its
+    receipt, checks and tree hold together), or failed with its log's job and first error; None for a ref that
+    doesn't read, or whose build isn't whole."""
+    name, kind, version = ref
     try:
-        commit = repo.references[name].peel(pygit2.Commit)
-    except (KeyError, ValueError, pygit2.GitError):
+        commit = store.repo.references[name].peel(pygit2.Commit)
+        if kind == BUILDS:
+            return _attached_event(store, project_id, name, commit, version)
+    except (KeyError, ValueError, pygit2.GitError, OSError):
         return None
-    if kind == BUILDS:
-        return {"type": "build.attached", "version": version, "build_commit": str(commit.id)}
     log = _failed_log(commit) if kind == BUILD_FAILED else None
     if log is None:
         return None
     reason = next((each.code for each in log.findings if each.severity.value == "error"), _FAILED_JOB)
     return {"type": "build.failed", "job": log.job_id, "version": version, "reason": reason}
+
+
+def _attached_event(
+    store: Store, project_id: str, name: str, commit: pygit2.Commit, version: str
+) -> dict[str, Any] | None:
+    """``build.attached`` for the build ref ``name`` at ``commit``, None unless that is the whole build of the
+    version commit the ref's name ends in."""
+    whole = attached_receipt(store, project_id, pygit2.Oid(hex=name.rsplit("/", 1)[1]))
+    if isinstance(whole, Finding) or whole.commit != commit.id:
+        return None
+    return {"type": "build.attached", "version": version, "build_commit": str(commit.id)}
 
 
 def _failed_log(commit: pygit2.Commit) -> BuildFailedLog | None:
@@ -426,7 +494,10 @@ def _read_copy(copy: Path) -> dict[str, tuple[str, str]] | None:
     except sqlite3.Error:
         return None
     try:
-        rows = connection.execute("SELECT job_id, status, entry FROM jobs").fetchall()
+        rows = connection.execute(
+            "SELECT job_id, status, entry FROM jobs WHERE length(entry) <= ? ORDER BY rowid DESC LIMIT ?",
+            (ENTRY_MAX_CHARS, MOST_JOB_ROWS),
+        ).fetchall()
     except sqlite3.Error:
         return None
     finally:
