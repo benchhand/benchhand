@@ -32,9 +32,12 @@ if SUITE != "build123d":
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.drawing.sheet_schema import DrawingSheet  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
+from benchhand_kernel.drawing.annotations import annotations_from_record, named_features  # noqa: E402
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
+from benchhand_kernel.drawing.fits import Fit  # noqa: E402
+from benchhand_kernel.drawing.general import with_general_sizes  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features  # noqa: E402
@@ -709,3 +712,84 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
             "feature shade_profile: profile: the sheet draws no feature profile yet",
         ],
     }
+
+
+LAMP_FITS = {
+    "LMP-0001": (Fit("seat", "IF-001", None, 7.77, -0.04, 0.04),),
+    "LMP-0004": (
+        Fit("seat", "IF-003", None, 7.77, -0.04, 0.04),
+        Fit("insert_hole", "IF-005", None, 11.95, -0.05, 0.05, unconfirmed=True),
+    ),
+}
+"""The seat's and the insert hole's fits, with the limits ``lamp/interfaces.yaml`` states for them; IF-005's source
+isn't known."""
+
+
+def _fitted(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
+    title = Title(pn, "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
+    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, LAMP_FITS[pn])
+    return compose(shapes[pn], _entry(pn), asked, title)
+
+
+def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size_but_the_head_s_two_face_seat(
+    shapes: dict[str, Any],
+) -> None:
+    """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
+    seat and LMP-0004's insert hole are whole bores whose diameters the sheet adds. LMP-0004's seat is two faces of a
+    full turn each, joined at a circle, which the whole-wall test doesn't prove yet, so it is still refused, by its
+    size (bead bhn-hdcaj.36, batch A)."""
+    interface: dict[str, list[str]] = {}
+    for pn in ("LMP-0001", "LMP-0004"):
+        with pytest.raises(DrawingRefused) as refusal:
+            _fitted(shapes, pn, REFERENCE_BLOCKS[pn])
+        assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
+        interface[pn] = [f.message for f in refusal.value.findings if "size interface" in f.message]
+    assert interface == {
+        "LMP-0001": [],
+        "LMP-0004": [
+            "feature seat: size interface: no [drawing] dimension gives its size, and it is no whole bore or shaft "
+            "whose diameter the sheet adds, so the sheet can't paint it"
+        ],
+    }
+
+
+def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:
+    """``table`` with no dimension of ``feature``'s size, and ``feature`` an interface size, as the blocks have it."""
+    dimensions = [d for d in table.get("dimensions", []) if feature not in d["features"]]
+    features = table["features"] | {feature: {"size": "interface"}}
+    return {k: v for k, v in (table | {"dimensions": dimensions, "features": features}).items() if v != []}
+
+
+def test_the_head_s_fitted_insert_hole_is_drawn_as_its_diameter_with_its_unconfirmed_limits(
+    shapes: dict[str, Any],
+) -> None:
+    """The head's trimmed table with no dimension of the insert hole's size: the sheet adds its diameter on the real
+    part, follows it with IF-005's limits, drawn as unconfirmed, and passes every check. At 1:1 the plan holds no
+    place for the longer callout, so the sheet is drawn at 1:2, as ``auto`` puts the reference block."""
+    table = _interface_sized(HEAD, "insert_hole") | {"sheet": {"sizes": ["A2"], "scale": "1:2"}}
+    sheet = _fitted(shapes, "LMP-0004", table)
+    assert check_sheet(sheet) == []
+    assert _painted_values(sheet, "insert_hole_diameter") == ["\u230011.95 \u00b10.05 unconfirmed"]
+
+
+def test_the_base_plate_s_fitted_seat_gets_its_diameter_with_its_fit(shapes: dict[str, Any]) -> None:
+    """LMP-0001's seat with no dimension of its size: the sheet adds ``seat_diameter``, measured on the real part
+    and followed by IF-001's limits. No view places that callout yet, as none places the table's own seat diameter
+    with its fit (Known gaps of docs/phases/m4-15b-a-interface-sizes.md), so the sheet is refused by its placement,
+    never drawn without it."""
+    table = ProjectPartDrawing.model_validate(_interface_sized(BASE_PLATE, "seat"))
+    shape, entry = shapes["LMP-0001"], _entry("LMP-0001")
+    drawing = with_general_sizes(shape, entry, table, {"seat"})
+    features = resolve_features(shape, entry, named_features(drawing))
+    annotations = annotations_from_record(drawing, features, LAMP_FITS["LMP-0001"])
+    assert [(d.id, d.value, d.fit) for d in annotations.dimensions if d.features == ("seat",)] == [
+        ("seat_diameter", pytest.approx(7.77), "\u00b10.04")
+    ]
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0001", _interface_sized(BASE_PLATE, "seat"))
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.layout_unplaced",
+            "dimension seat_diameter: no placement on its views passes the overlap lint",
+        )
+    ]

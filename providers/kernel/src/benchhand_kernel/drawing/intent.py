@@ -12,8 +12,8 @@ is ever dropped and drawn as a plain dimension.
   by that fit (M4.15), and ``presentation = "auto"``. Either size holds only for a feature that one of the table's
   size dimensions measures (a diameter or radius of it, or a distance between planes that names it), because the
   sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a feature that none
-  measures is refused by its ``size``. ``general`` sizes check the table as ``general`` has added the diameter of
-  each whole bore or shaft to it (M4.15b). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
+  measures is refused by its ``size``. Sizes check the table as ``general`` has added the diameter of each whole
+  bore or shaft to it, of a ``size = "general"`` feature (M4.15b) and of a fitted one (bead bhn-hdcaj.36, D2). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
   location scheme, an axial location, a tolerance policy, a texture or edges of its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite`` (M4.15b), more than
@@ -105,13 +105,11 @@ def _size_messages(name: str, intent: Any, sized: bool, fitted: bool) -> Iterato
             f"feature {name}: size interface: no fit interface states an ISO 286 class or limits for it, so "
             "the sheet has no fit to draw"
         )
-    elif size == "general" and not sized:
+    elif size is not None and not sized:
         yield (
-            f"feature {name}: size general: no [drawing] dimension gives its size, and it is no whole bore or shaft "
+            f"feature {name}: size {size}: no [drawing] dimension gives its size, and it is no whole bore or shaft "
             "whose diameter the sheet adds, so the sheet can't paint it"
         )
-    elif size is not None and not sized:
-        yield f"feature {name}: size {size}: no [drawing] dimension gives its size, so the sheet can't paint it"
 
 
 def _selectors(view: Any) -> Iterator[str]:

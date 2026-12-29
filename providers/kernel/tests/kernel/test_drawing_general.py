@@ -156,15 +156,45 @@ def test_a_general_size_whose_added_id_the_table_already_uses_is_refused() -> No
     ]
 
 
-def test_a_general_size_a_fit_names_gets_no_diameter() -> None:
-    """A fit on the bore is drawn after a size the table gives, as core checks and reconciles it: the sheet adds no
-    diameter to carry it (PR #1490 review r1, P0)."""
-    asked = Asked(ProjectPartDrawing.model_validate(_table()), DEFAULTS, (Fit("bore", "IF-001", "H7"),))
-    with pytest.raises(DrawingRefused) as refusal:
-        compose(PLATE, PLATE_FEATURES, asked, TITLE)
-    assert [(f.code, f.message) for f in refusal.value.findings] == [
-        ("drawing.unsupported", f"feature bore: {GENERAL_REFUSED}")
+def _fitted(shape: Any, features: dict[str, Any], table: dict[str, Any], *fits: Fit) -> Sheet:
+    return compose(shape, features, Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, fits), TITLE)
+
+
+_FITTED = {
+    "general-limits": ("general", Fit("bore", "IF-001", None, 8.0, -0.04, 0.04), "\u23008 \u00b10.04"),
+    "interface-limits": ("interface", Fit("bore", "IF-001", None, 8.0, -0.04, 0.04), "\u23008 \u00b10.04"),
+    "interface-unconfirmed": (
+        "interface",
+        Fit("bore", "IF-001", None, 8.0, -0.04, 0.04, unconfirmed=True),
+        "\u23008 \u00b10.04 unconfirmed",
+    ),
+    "interface-class": ("interface", Fit("bore", "IF-001", "H7", 8.0), "\u23008 H7"),
+}
+
+
+@pytest.mark.parametrize(("size", "fit", "painted"), _FITTED.values(), ids=_FITTED.keys())
+def test_a_fitted_size_no_dimension_gives_on_a_whole_bore_is_drawn_as_its_diameter_with_its_fit(
+    size: str, fit: Fit, painted: str
+) -> None:
+    """A fit names the bore, whose size no dimension gives: the sheet adds ``bore_diameter``, follows it with the fit
+    as a table dimension would be, and passes every check (bead bhn-hdcaj.36, D2, reversing part two's "no added
+    diameter")."""
+    sheet = _fitted(PLATE, PLATE_FEATURES, _table(features={"bore": {"size": size}}), fit)
+    assert check_sheet(sheet) == []
+    assert [(d.id, d.operation, d.features) for d in sheet.record.dimensions or ()] == [
+        ("bore_diameter", "diameter", ["bore"])
     ]
+    assert _values(sheet, "bore_diameter") == [painted]
+
+
+def test_a_fit_whose_size_isn_t_the_added_diameter_s_is_refused() -> None:
+    """The fit states limits of a 7 mm size and the bore measures 8: they would shift the stated interval to another
+    size, so the sheet is refused, as on a table dimension."""
+    table = _table(features={"bore": {"size": "interface"}})
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(PLATE, PLATE_FEATURES, table, Fit("bore", "IF-001", None, 7.0, -0.04, 0.04))
+    assert [f.code for f in refusal.value.findings] == ["drawing.fit_mismatch"]
+    assert "the fit IF-001 states the size 7 mm" in refusal.value.findings[0].message
 
 
 NOTCHED = (
@@ -179,6 +209,27 @@ NOTCHED_FEATURES = PLATE_FEATURES | {
     "top": _patch("plane", (10.0, -5.0, 5.0), (0.0, 0.0, 1.0)),
     "right": _patch("plane", (20.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
 }
+
+
+INTERFACE_REFUSED = GENERAL_REFUSED.replace("size general", "size interface")
+
+
+@pytest.mark.parametrize(
+    ("shape", "features", "name"),
+    [(TAB, TAB_FEATURES, "end"), (NOTCHED, NOTCHED_FEATURES, "bore")],
+    ids=["half-cylinder", "wall-a-cut-opens"],
+)
+def test_a_fitted_interface_size_on_no_whole_bore_or_shaft_is_refused(
+    shape: Any, features: dict[str, Any], name: str
+) -> None:
+    """The tab's rounded end is half a cylinder, and the notched plate's bore is a wall a cut opens: neither is a
+    whole bore by its trims, so no diameter carries the fit, and the sheet is refused by the feature's size."""
+    table = _table(name, features={name: {"size": "interface"}})
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shape, features, table, Fit(name, "IF-001", None, 8.0, -0.04, 0.04))
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        ("drawing.unsupported", f"feature {name}: {INTERFACE_REFUSED}")
+    ]
 
 
 def test_a_general_size_on_a_bore_whose_wall_a_cut_opens_is_refused() -> None:
