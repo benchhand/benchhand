@@ -963,7 +963,7 @@ class _Lease:
     def __enter__(self) -> _Lease:
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         return None
 
     def call(self, _hook: str, _params: dict[str, Any]) -> SimpleNamespace:
