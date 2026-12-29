@@ -66,6 +66,7 @@ from benchhand_kernel.drawing.layout import (
     sees_rim,
     symbol,
     tolerance_frame,
+    wall_sides,
 )
 from benchhand_kernel.drawing.marks import texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View
@@ -427,6 +428,56 @@ def _boxed(sheet: Sheet, owner: str, value: Text) -> bool:
     )
 
 
+def _painted_across(sheet: Sheet, owner: str, measured: Dimension) -> bool:
+    """Whether an ordinary view's diameter is painted across an outline, with a dimension line and no leader, as a
+    section draws it: then it is held to its feature's own wall in a section (``_across_reaches``)."""
+    return (
+        measured.operation == "diameter"
+        and measured.detail is None
+        and bool(_owned(sheet.annotations, owner, Line, "dimension"))
+        and not leaders(sheet.annotations, owner)
+    )
+
+
+def _leaves_wall(extension: Segment, side: Sequence[Segment]) -> bool:
+    """Whether ``extension`` leaves one side of the feature's own wall: it lies on the line of one of the side's
+    segments and starts the extension gap beyond that segment's end, running away from it."""
+    for segment in side:
+        if segment.length() <= 0 or distance_to_line(extension.a, segment) > ON_GEOMETRY_MM:
+            continue
+        if distance_to_line(extension.b, segment) > ON_GEOMETRY_MM:
+            continue
+        gap = distance_to_segment(extension.a, segment)
+        if (
+            abs(gap - EXTENSION_GAP_MM) <= EXTENSION_TOLERANCE_MM
+            and distance_to_segment(extension.b, segment) > gap
+        ):
+            return True
+    return False
+
+
+def _across_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
+    """Whether a diameter painted across the outline stands on its feature's own wall in one section: two painted
+    extension lines, each leaving one side of the wall the section proves (``wall_sides``), the feature's own cylinder
+    faces cut in the kept side, so no coaxial bore's wall stands for it."""
+    if not isinstance(feature, AxisFeature):
+        return False
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
+    if len(extensions) != 2:
+        return False
+    for section in sheet.sections:
+        sides = wall_sides(section.view, feature)
+        if sides is None:
+            continue
+        first, second = sides
+        if any(
+            _leaves_wall(a, first) and _leaves_wall(b, second)
+            for a, b in (tuple(extensions), tuple(reversed(extensions)))
+        ):
+            return True
+    return False
+
+
 def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> str | None:
     measured = next((d for d in sheet.model.dimensions if d.id == request_id), None)
     if measured is None:
@@ -435,16 +486,21 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
     if [t.text for t in values] != [measured.text]:
         texts = [t.text for t in values]
         return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
-    drawn_as = "distance" if measured.detail else measured.operation  # a detail's diameter is drawn across
+    across = _painted_across(sheet, request_id, measured)
+    drawn_as = (
+        "distance" if measured.detail or across else measured.operation
+    )  # a detail's diameter is drawn across
     lacking = _drawn_as_dimension(sheet, request_id, drawn_as)
     if lacking is not None:
         return f"the sheet paints {lacking} for {measured.text}"
     if measured.basic and not _boxed(sheet, request_id, values[0]):
         return f"the sheet paints its basic value {measured.text} without its box"
-    leader = measured.operation in {"diameter", "radius"} and not measured.detail
+    leader = measured.operation in {"diameter", "radius"} and not measured.detail and not across
     if leader and not _shouldered(sheet, request_id, values[0]):
         return f"the sheet paints no shoulder under its value {measured.text}"
-    if not _on_its_features(sheet, request_id, features, measured):
+    if across and not _across_reaches(sheet, request_id, sheet.features[features[0]]):
+        return f"its painted extension lines don't leave {features[0]}'s own wall in a section"
+    if not across and not _on_its_features(sheet, request_id, features, measured):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
 
@@ -583,18 +639,16 @@ def _on_plane(sheet: Sheet, owner: str, feature: Feature) -> list[Polygon]:
     edge-on."""
     if not isinstance(feature, PlaneFeature):
         return []
-    return [
-        t
-        for t in _triangles(sheet, owner)
+    on_plane: list[Polygon] = []
+    for t in _triangles(sheet, owner):
+        base = (t.points[0] + t.points[1]).scaled(0.5)
         if any(
             edge_on(view, feature)
-            and any(
-                distance_to_segment((t.points[0] + t.points[1]).scaled(0.5), s) <= ON_GEOMETRY_MM
-                for s in _plane_segments(view, feature)
-            )
-            for view in sheet.views.values()
-        )
-    ]
+            and any(distance_to_segment(base, s) <= ON_GEOMETRY_MM for s in _plane_segments(view, feature))
+            for view in sheet.drawn_views  # a section draws a plane's edge on its own trace
+        ):
+            on_plane.append(t)
+    return on_plane
 
 
 def _on_size(sheet: Sheet, owner: str, feature: str) -> list[Polygon]:

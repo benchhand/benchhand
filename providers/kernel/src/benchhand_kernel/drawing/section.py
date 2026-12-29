@@ -175,6 +175,9 @@ class Cut:
     frame: Frame = MODEL_FRAME
     planes: tuple[PlaneFeature, ...] = ()
     """The sheet's plane features, each of whose own drawn edge the section records (``View.traces``)."""
+    axes: tuple[AxisFeature, ...] = ()
+    """The sheet's axis features, each of whose own wall the section records when its plane holds the axis
+    (``View.walls``)."""
 
 
 def _plane(view: Any, references: Sequence[Feature], frame: Frame) -> tuple[Vector, Vector]:
@@ -201,7 +204,8 @@ def cutting_plane(
     origin, normal = _plane(view, _references(view, features, datums), frame)
     normal = _sensed(normal, plans[0])
     planes = tuple(f for f in features.values() if isinstance(f, PlaneFeature) and f.faces)
-    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0], frame, planes)
+    axes = tuple(f for f in features.values() if isinstance(f, AxisFeature) and f.faces)
+    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0], frame, planes, axes)
 
 
 def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
@@ -449,6 +453,71 @@ def _traces(
     return tuple((f.id, _trace(pieces, faces, f, plane, view)) for f in planes)
 
 
+def _holds_axis(feature: AxisFeature, cut: Cut) -> bool:
+    """Whether the cutting plane holds the feature's axis: square to its normal and through its point."""
+    offset = _sub(feature.point, cut.origin)
+    return abs(dot(feature.direction, cut.normal)) <= PARALLEL and abs(dot(offset, cut.normal)) <= PLANE_MM
+
+
+def _wall_portion(piece: bd.Face, face: bd.Face) -> bool:
+    """Whether a face of the kept side is a portion of the part's cylinder ``face``: a cylinder every probe of whose
+    edges lies on ``face``. A coaxial bore's face of the same radius elsewhere lies off it."""
+    if piece.geom_type != bd.GeomType.CYLINDER:
+        return False
+    probes = (edge.position_at(t) for edge in piece.edges() for t in (0.0, 0.5, 1.0))
+    return all(face.distance_to(p) <= WITNESS_MM for p in probes)
+
+
+def _on_wall(edge: bd.Edge, feature: AxisFeature, cut: Cut) -> bool:
+    """Whether ``edge`` is a line of the feature's wall in the cutting plane: along the axis, every probe of it in
+    the plane and at the feature's radius from the axis."""
+    if edge.geom_type != bd.GeomType.LINE:
+        return False
+    a, b = _vec(edge.start_point()), _vec(edge.end_point())
+    run = _sub(b, a)
+    if _length(run) <= PLANE_MM or _length(cross(_unit(run), feature.direction)) > PARALLEL:
+        return False
+    for p in (a, _vec(edge.position_at(0.5)), b):
+        offset = _sub(p, feature.point)
+        radial = _sub(offset, _scaled(feature.direction, dot(offset, feature.direction)))
+        if abs(dot(offset, cut.normal)) > PLANE_MM or abs(_length(radial) - feature.radius) > PLANE_MM:
+            return False
+    return True
+
+
+def _wall(
+    kept: Sequence[bd.Face], shape_faces: Sequence[bd.Face], feature: AxisFeature, cut: Cut, view: View
+) -> tuple[Segment, ...]:
+    """The feature's own wall in the section, as sheet segments: the edges in the cutting plane of the kept side's
+    portions of the feature's own cylinder faces. Empty unless the plane holds the axis."""
+    if not _holds_axis(feature, cut):
+        return ()
+    segments: list[Segment] = []
+    for number in feature.faces:
+        face = shape_faces[number]
+        for piece in (p for p in kept if _wall_portion(p, face)):
+            for edge in piece.edges():
+                if _on_wall(edge, feature, cut):
+                    segments.append(
+                        Segment(
+                            view.to_sheet(_vec(edge.start_point())), view.to_sheet(_vec(edge.end_point()))
+                        )
+                    )
+    return tuple(segments)
+
+
+def _walls(
+    kept: bd.Shape, shape: bd.Shape, cut: Cut, view: View
+) -> tuple[tuple[str, tuple[Segment, ...]], ...]:
+    """Each axis feature's own wall in the section (``View.walls``) that the cut proves, so a diameter drawn across
+    the outline stands on the feature's own wall and on no coaxial bore's."""
+    if not cut.axes:
+        return ()
+    faces, pieces = list(shape.faces()), list(kept.faces())
+    found = ((f.id, _wall(pieces, faces, f, cut, view)) for f in cut.axes)
+    return tuple((name, segments) for name, segments in found if segments)
+
+
 def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: float) -> SectionView:
     """The section view drawn with the model origin at sheet (0, 0), unplaced, with the traces of ``cut.planes`` on
     its kept side. ``DrawingRefused`` with ``section.no_material`` when the plane cuts no material, and
@@ -459,6 +528,8 @@ def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: fl
     view = draw_view(
         kept, section_plan(record.id, cut.normal, cut.principal, cut.frame.z), scale, hidden_edges=False
     )
-    view = replace(view, traces=_traces(kept, shape, cut.planes, plane, view))
+    view = replace(
+        view, traces=_traces(kept, shape, cut.planes, plane, view), walls=_walls(kept, shape, cut, view)
+    )
     faces = tuple(_face(f, view) for f in cut_faces)
     return SectionView(record.id, letter, cut.parent.id, cut.origin, cut.normal, view, faces)
