@@ -242,7 +242,8 @@ class _BoundedServer(ThreadingHTTPServer):
 
     def handle_error(self, request: object, client_address: object) -> None:  # type: ignore[override]
         """A client that left mid-answer (a closed tab, a dropped stream) ends its connection quietly. Any other error
-        goes to the log, never to stderr, where the standard library prints it and a CLI reading stderr would see it."""
+        goes to the log with its traceback, in place of the standard library's direct print to stderr. With no handler
+        configured, logging's last resort still shows it on stderr, so a real handler bug stays visible."""
         if isinstance(sys.exception(), (BrokenPipeError, ConnectionResetError, TimeoutError)):
             return
         _LOG.warning("serve: a connection from %s ended with an error", client_address, exc_info=True)
