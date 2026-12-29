@@ -80,6 +80,18 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     # stops at the inspection before it reads a part file, a stamp or a lock, or starts a job, whatever is damaged.
     # Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
     "analysis.topopt": ExpectedOutcome("error", ("project.old_layout",)),
+    # model.build runs on a saved version of a v8 project, and the seeded project is the prototype's layout (C-33), so
+    # it stops at the inspection before it starts a job. The kernel tools read a built version, which the seeded
+    # project doesn't hold: each ends before it reads a part file, a stamp or a lock, whatever is damaged. Their own
+    # cases are tests/api/test_build_tools.py and test_model_tools.py in benchhand-core.
+    "model.build": ExpectedOutcome("error", ("project.old_layout",)),
+    "model.diff": NOT_SEALED,
+    "model.export": NOT_SEALED,
+    "model.inspect": NOT_SEALED,
+    "model.interference": NOT_SEALED,
+    "model.mass_props": NOT_SEALED,
+    "model.measure": NOT_SEALED,
+    "model.section": ExpectedOutcome("error", ("kernel.version_unknown",)),
     # record.read's seed reads design/product.yaml, so no damage reaches it.
     "record.read": ExpectedOutcome("ok", ()),
     # record.edit's seed names a v8 file, and the seeded project is the prototype's layout, which no open records
@@ -423,6 +435,16 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
         "flow": ("flow.advance", "flow.guide", "flow.loop_back"),
         "jobs": ("jobs.cancel", "jobs.result", "jobs.status"),
         "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
+        "model": (
+            "model.build",
+            "model.diff",
+            "model.export",
+            "model.inspect",
+            "model.interference",
+            "model.mass_props",
+            "model.measure",
+            "model.section",
+        ),
         "project": ("project.open",),
         "provider": ("provider.cli",),
         "recheck": ("recheck.stamp", "recheck.verify"),

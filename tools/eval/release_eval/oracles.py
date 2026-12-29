@@ -485,7 +485,7 @@ def volatile_fields(
     """The result locations O6 drops, per tool, as JSON pointers with ``*`` for an array item or a map value:
     wherever a tool's published output schema places a property whose format is ``date-time`` or one of
     ``pointers``, each pointer checked against its published schema. A location volatile in one tool stays
-    compared in another."""
+    compared in another. A tool that starts a job also drops the job id its next actions carry."""
     root = contracts or files("benchhand_contracts")
     volatile: set[tuple[str, str]] = set()
     for schema, pointer in pointers:
@@ -494,10 +494,20 @@ def volatile_fields(
         except (FileNotFoundError, KeyError) as error:
             raise VolatileFieldsError(f"{schema}#{pointer} isn't in the published schema") from error
         volatile.add(_bundled_property(schema, pointer))
-    return {
+    found = {
         tool: frozenset(_VolatileWalk(document, volatile).node(document, None))
         for tool, document in _output_schemas(root / "tools")
     }
+    return {
+        tool: locations | {_JOB_IN_NEXT_ACTIONS} if _JOB_HANDLE in locations else locations
+        for tool, locations in found.items()
+    }
+
+
+_JOB_HANDLE = "/job/jobId"
+_JOB_IN_NEXT_ACTIONS = "/next_actions/*/arguments/job_id"
+"""The job id a start's next action hands to ``jobs.status``: a tool that starts a job names it there too, in the
+arguments of the action that follows it, which no output schema types."""
 
 
 _OUTPUT_SCHEMA_SUFFIX = ".output.schema.json"
