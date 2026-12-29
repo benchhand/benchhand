@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# A release leaves the draft state in one place, release.yml's release jobs, after the check that its assets are the
+# uploaded bytes. Another workflow that sets `draft=false` (or `draft: false` for a release action) would publish
+# without that check. The rule replaced the `draft=false` half of
+# `test_only_the_stable_job_publishes_a_full_release_and_a_candidate_stays_a_prerelease`; the prerelease flag of each
+# publication is asserted on the real PATCH call by the publish-step tests.
+id: release-only-release-yml-publishes
+language: yaml
+severity: error
+message: Only release.yml publishes a release.
+note: Publish through release.yml's publish step, which compares the release's assets with the uploaded files first.
+files:
+  - .github/workflows/*.yml
+ignores:
+  - .github/workflows/release.yml
+rule:
+  any:
+    - any:
+        - kind: plain_scalar
+        - kind: double_quote_scalar
+        - kind: single_quote_scalar
+        - kind: block_scalar
+      regex: 'draft\s*=\s*false\b|\bdraft\s*:\s*false\b'
+    # A release action's `draft: false` input.
+    - kind: block_mapping_pair
+      all:
+        - has:
+            field: key
+            regex: '^["'']?draft["'']?$'
+        - has:
+            field: value
+            regex: '^["'']?false["'']?$'

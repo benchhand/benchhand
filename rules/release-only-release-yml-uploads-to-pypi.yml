@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# PyPI's trusted publishers name one workflow file, release.yml, and its `pypi` environment. Any other workflow that
+# runs the PyPI upload action would upload outside that gate, after no published release of its kind. The rule
+# replaced `test_only_release_yml_uploads_to_pypi`.
+id: release-only-release-yml-uploads-to-pypi
+language: yaml
+severity: error
+message: Only release.yml uploads to PyPI.
+note: Move the upload into release.yml's pypi job, which runs after the GitHub release of the tag's kind is published.
+files:
+  - .github/workflows/*.yml
+ignores:
+  - .github/workflows/release.yml
+rule:
+  any:
+    - kind: plain_scalar
+    - kind: double_quote_scalar
+    - kind: single_quote_scalar
+    - kind: block_scalar
+  regex: 'pypa/gh-action-pypi-publish|\btwine\s+upload\b|\buv\s+publish\b'
