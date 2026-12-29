@@ -9,8 +9,9 @@
 Then it binds the standard library's HTTP server to ``127.0.0.1`` only, on the port given, or on a free one the
 system picks; a port it can't bind is ``cli.port_unavailable``. :meth:`PreviewHost.serve` answers each request in a
 thread of its own until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns. Each read of a connection waits at
-most :data:`REQUEST_TIMEOUT_S`, so a client that stops sending can't hold the host; it is a timeout on each read,
-not on the whole request. At most :data:`MOST_HANDLERS` connections are answered at once, event streams
+most :data:`REQUEST_TIMEOUT_S`, so a client that stops sending can't hold the host, and the request line and the
+headers together must be in within :data:`HEADER_DEADLINE_S` of the connection's start, so a client that sends a
+byte at a time can't keep its place either (bead bhn-asfud). At most :data:`MOST_HANDLERS` connections are answered at once, event streams
 included; the host closes one past them with a bare 503 before it reads a byte, so no client, however many
 connections it opens, makes the host start more threads (bead bhn-a4rv2).
 
@@ -42,6 +43,7 @@ from __future__ import annotations
 
 import contextlib
 import html
+import io
 import json
 import mimetypes
 import select
@@ -52,7 +54,7 @@ from collections.abc import Callable, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 from urllib.parse import quote, unquote, urlsplit
 
 from benchhand_contracts import Finding
@@ -69,6 +71,7 @@ from benchhand_core.project.open import Opened, Refused, inspect_project
 from benchhand_core.record.finding import error
 
 __all__ = [
+    "HEADER_DEADLINE_S",
     "LOOPBACK",
     "OTHER_SITE",
     "PORT_UNAVAILABLE",
@@ -83,7 +86,12 @@ LOOPBACK: Final = "127.0.0.1"
 PORT_UNAVAILABLE: Final = "cli.port_unavailable"
 REQUEST_TIMEOUT_S: Final = 10
 """The most seconds each read of a connection waits, so one stalled client can't hold the host: a timeout on each
-read of the socket, not a deadline on the whole request."""
+read of the socket, not a deadline on the whole request; the request line and headers have :data:`HEADER_DEADLINE_S`
+besides."""
+HEADER_DEADLINE_S: Final = 10.0
+"""The most seconds a connection takes to send its request line and its headers, all of them, counted from when the
+host starts to read it: a client that sends a byte at a time, each inside :data:`REQUEST_TIMEOUT_S`, is closed at it,
+so it can't keep a place of :data:`MOST_HANDLERS` for long (bead bhn-asfud)."""
 MOST_HANDLERS: Final = 32
 """The most connections the host answers at once, each in a thread of its own: room for the
 :data:`~benchhand_core.preview.events.MOST_CLIENTS` event streams and a browser's page loads beside them."""
@@ -258,6 +266,31 @@ def version_url(version: str, role: str) -> str:
     return f"{_VERSIONS}{quote(version, safe='')}/{quote(role)}"
 
 
+class _DeadlineReader(io.RawIOBase):
+    """The raw read side of a connection: each read waits at most the handler's ``timeout``, and, while a
+    ``deadline`` (a ``time.monotonic`` instant) is set, no longer than what is left of it; past it the read is a
+    ``TimeoutError``, which the request handler ends the connection on."""
+
+    def __init__(self, connection: socket.socket, timeout: float | None) -> None:
+        super().__init__()
+        self._connection = connection
+        self._timeout = timeout
+        self.deadline: float | None = None
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        wait = self._timeout
+        if self.deadline is not None:
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the request's line and headers weren't all in within their deadline")
+            wait = left if wait is None else min(wait, left)
+        self._connection.settimeout(wait)
+        return self._connection.recv_into(buffer)
+
+
 class _Handler(BaseHTTPRequestHandler):
     kept: KeptBuilds
     kernel: Kernel | None
@@ -266,6 +299,32 @@ class _Handler(BaseHTTPRequestHandler):
     port: int
     timeout = REQUEST_TIMEOUT_S
     server_version = "benchhand-serve"
+
+    def setup(self) -> None:
+        """The connection's streams, with the read side under :data:`HEADER_DEADLINE_S` until the headers are in."""
+        super().setup()
+        self.rfile.close()  # the makefile one, so the socket closes when this connection does
+        self._reader = _DeadlineReader(self.connection, self.timeout)
+        self.rfile = io.BufferedReader(self._reader)
+
+    def handle_one_request(self) -> None:
+        self._reader.deadline = time.monotonic() + HEADER_DEADLINE_S
+        try:
+            super().handle_one_request()
+        finally:
+            self._end_deadline()
+
+    def parse_request(self) -> bool:
+        """The request line and the headers, once read, end the deadline: the rest is each read's own timeout."""
+        try:
+            return super().parse_request()
+        finally:
+            self._end_deadline()
+
+    def _end_deadline(self) -> None:
+        self._reader.deadline = None
+        with contextlib.suppress(OSError):
+            self.connection.settimeout(self.timeout)
 
     def do_GET(self) -> None:  # noqa: N802  (http.server's name)
         self._respond(head=False)

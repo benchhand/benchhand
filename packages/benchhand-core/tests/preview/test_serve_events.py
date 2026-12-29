@@ -404,6 +404,7 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
     host's close can't race its request, is answered 503 with no thread of its own; once one holder closes, a GET
     is answered again."""
     monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - the holders must outlast the test
+    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 600.0)
     with _serving(lamp) as host:
         holders = [socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)]
         past = socket.create_connection((LOOPBACK, host.port), timeout=60)
@@ -431,3 +432,52 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
     assert head.splitlines()[0] == b"HTTP/1.0 503 Service Unavailable"
     assert body == b"serve answers its most connections at once; try it again\n"
     assert status == 200  # noqa: PLR2004
+
+
+def _probe(port: int) -> int | None:
+    """The status of a ``GET /``, None when the connection failed."""
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=60)
+    try:
+        connection.request("GET", "/")
+        answer = connection.getresponse()
+        answer.read()
+        return answer.status
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
+
+
+def test_clients_that_send_their_headers_a_byte_at_a_time_are_closed_at_the_header_deadline(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """:data:`MOST_HANDLERS` clients each send a byte every round, so none of their reads ever times out: only a
+    deadline on the request line and headers as a whole frees their places (bead bhn-asfud). The probe is the
+    first request the host answers again; the deadline is lowered so it comes within rounds, and the round
+    count only bounds the loop, pytest-timeout ends a host that never frees a place."""
+    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 0.3)
+    monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - no read of its own ends a client
+    with _serving(lamp) as host:
+        tricklers = [socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)]
+        for each in tricklers:
+            each.sendall(b"GET / HTTP/1.1\r\nX-Slow: ")
+        status = None
+        for _ in range(100_000):
+            for each in tricklers:
+                with contextlib.suppress(OSError):  # a closed one is the deadline's
+                    each.sendall(b"a")
+            status = _probe(host.port)
+            if status == 200:  # noqa: PLR2004
+                break
+            time.sleep(0.02)
+        closed = []
+        for each in tricklers:
+            each.settimeout(60)
+            try:
+                closed.append(each.recv(4096) == b"")
+            except OSError:
+                closed.append(True)  # reset: the host closed it with the rest of its bytes unread
+            each.close()
+
+    assert status == 200  # noqa: PLR2004
+    assert all(closed)
