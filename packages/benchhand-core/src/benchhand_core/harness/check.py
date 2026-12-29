@@ -34,6 +34,7 @@ from benchhand_contracts.models.harness.install_schema import Harness, Scope
 from benchhand_core.env.probe import Probe
 from benchhand_core.harness.hosts import (
     PROJECT_FILE,
+    SERVE_FLAG,
     SERVER_KEY,
     SERVERS_KEY,
     HostPlaces,
@@ -179,7 +180,10 @@ def _a_project(text: str, project: Path | None) -> bool:
 
 def _starts_mcp(args: list[str], project: Path | None) -> bool:
     """Whether ``args`` start ``benchhand mcp`` as ``install`` registers it: ``mcp`` alone, or ``mcp --project DIR``
-    on a project, the given one when that isn't None."""
+    on a project, the given one when that isn't None, either one ending with ``--serve`` when the install asked
+    for the serve beside it."""
+    if args[-1:] == [SERVE_FLAG]:
+        args = args[:-1]
     if args == ["mcp"]:
         return True
     return len(args) == 3 and args[:2] == ["mcp", "--project"] and _a_project(args[2], project)
@@ -203,7 +207,8 @@ def _judged(row: _Row, label: str, entry: object, program: Path | None, project:
         reason = "The registration doesn't start this benchhand's program."
     elif not _starts_mcp(args, project):
         reason = (
-            "The registration's args aren't mcp, or mcp --project on a folder that holds a benchhand.toml."
+            "The registration's args aren't mcp, or mcp --project on a folder that holds a benchhand.toml, "
+            "each with --serve or without."
         )
     else:
         return _checked(row, CheckStatus.pass_, facts)

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand install --harness X [--user|--project DIR] [--dry-run]`` through Typer and the chain (spec 009, FR-003;
+"""``benchhand install --harness X [--user|--project DIR] [--serve] [--dry-run]`` through Typer and the chain (spec 009, FR-003;
 spec 41, FR-003; bead bhn-dvcjf.9). Each case runs the command on a scratch home and a copy of ``lamp-fdm``, and reads
 what the host's configuration holds afterwards. The installed-wheel run, with a scripted MCP client started as the
 registration says, is ``tests/test_acceptance_install.py``."""
@@ -82,6 +82,33 @@ def test_claude_code_project_writes_the_registration_that_starts_mcp_on_the_proj
         "registration": entry(project),
         "skill": {"file": f"~/lamp-fdm/{SKILL}", "change": "created"},
     }
+
+
+def test_serve_registers_mcp_serve_which_doctor_passes_and_a_rerun_without_it_takes_back(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """``--serve`` is the client-profile setting of ``benchhand mcp --serve`` (bead bhn-bwoeb): the registration
+    ends with it, ``doctor`` passes it as install's own, and an install without it registers plain ``mcp`` again."""
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project), "--serve")
+    served = {"command": BENCHHAND, "args": ["mcp", "--project", str(project), "--serve"]}
+    written = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
+    check = doctor_checks(make_edge)["host.claude_code_project"]["status"]
+    _, again = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert (result.exit_code, envelope["payload"]["registration"]) == (0, served)
+    assert written == {"mcpServers": {"benchhand": served}}
+    assert check == "pass"
+    assert (again["payload"]["change"], again["payload"]["registration"]) == ("updated", entry(project))
+
+
+def test_a_user_install_with_serve_registers_mcp_serve(
+    tmp_path: Path, project: Path, make_edge: MakeEdge
+) -> None:
+    result, envelope = run(make_edge, "--harness", "claude-code", "--user", "--serve")
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["registration"] == {"command": BENCHHAND, "args": ["mcp", "--serve"]}
+    assert doctor_checks(make_edge)["host.claude_code"]["status"] == "pass"
 
 
 def test_a_second_run_changes_nothing(project: Path, make_edge: MakeEdge) -> None:

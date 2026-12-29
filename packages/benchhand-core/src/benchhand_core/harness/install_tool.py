@@ -110,7 +110,7 @@ def _install(
             _NO_FOLDER_FIX,
         )
     label = file_label(file, inputs.home)
-    plan = plan_install(file, label, desired_entry(program, project))
+    plan = plan_install(file, label, desired_entry(program, project, serve=arguments.serve))
     skill = _skill_plan(arguments, places)
     result = _result(arguments, label, plan.merge, skill)
     if arguments.dry_run:

@@ -27,6 +27,7 @@ Relationships in diagram 1:
 | `harness` | `Harness = claude-code\|claude-desktop` | yes |  |
 | `scope` | `Scope = user\|project` | no | Where the registration is for. project needs the project folder the command names |
 | `dry_run` | `boolean` | no | Report the change and write nothing |
+| `serve` | `boolean` | no | Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1 |
 
 ### `InstallResult`
 
@@ -45,7 +46,7 @@ The result of harness.install: where the registration is, what changed and what 
 
 ### `Registration`
 
-What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder
+What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
