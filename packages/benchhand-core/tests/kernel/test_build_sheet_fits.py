@@ -410,6 +410,24 @@ def test_a_fit_on_a_bore_whose_only_size_is_its_length_is_credited_on_the_diamet
     assert result["report"]["painted"] == "\u23006 +0.012/0"
 
 
+def test_a_bare_length_of_a_fitted_bore_with_no_size_intent_is_never_credited(tmp_path: Path) -> None:
+    """PR #1537 delta review, P0: the table names the hole only by its length between its ends and states no size
+    intent for it, so neither a table dimension nor a diameter the kernel adds carries its fit. A reply that paints
+    the length bare is a reply that lost the request's fit: ``kernel.reply_invalid``, never ``drawing.sheet: pass``."""
+    project = _project(tmp_path, FIT)
+    length = '  { id = "hole_length", operation = "length", features = ["hole"] },\n'
+    _edit(project, "parts/BRK-0001/part.toml", _HOLE_DIAMETER, length)
+    _edit(project, "parts/BRK-0001/part.toml", 'hole = { size = "general" }\n', "")
+    _fit(project, _limits(_KNOWN))
+
+    done, _ = _built(project, _painting(None))
+
+    sheet = _checks(done, "drawing.sheet")["BRK-0001"]
+    assert (sheet["status"], sheet["reason"]) == ("fail", "kernel.reply_invalid")
+    assert "names only by its length hole_length, and no diameter carries the fit" in sheet["message"]
+    assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
+
+
 def test_a_thickness_from_a_bore_s_floor_gives_the_bore_no_size_and_the_plane_its_own() -> None:
     """PR #1537 review r1, P0: the hole is an axis by its features.json cylinder patch, so a thickness from its
     floor to the base's bottom face gives the hole no size, as the provider measures it from the floor, and its fit

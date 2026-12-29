@@ -796,13 +796,15 @@ def outline_reach(view: View, end: Point, outward: Point) -> Point:
     """Where the extension line from ``end`` toward ``outward`` leaves: ``end``, or, where a visible outline of the
     view runs on from ``end`` along that line, the outline's far end, so the outline is that part of the extension
     line (ISO 129-1 lets an outline serve as one) and no painted extension line lies on it. The outline is a chain of
-    the view's visible segments, each holding the point where the last ended and each lying on the line through ``end`` along
-    ``outward``, both to model-space precision (``JOIN_GAP_MM`` in the model, so times the view's scale on the
-    sheet): a connected, exactly collinear continuation of the wall's end. A gap, an offset or a kink anywhere stops
-    it, so the extension line never moves onto another edge that only lies near the line (PR #1537 review r1)."""
+    the view's visible straight edges of the part (``View.lines``), never a sampled chord of a curved one, each
+    holding the point where the last ended and each lying on the line through ``end`` along ``outward``, both to
+    model-space precision (``JOIN_GAP_MM`` in the model, so times the view's scale on the sheet): a connected,
+    exactly collinear continuation of the wall's end. A gap, an offset, a kink or a curve anywhere stops it, so the
+    extension line never moves onto another edge that only lies near the line (PR #1537 review r1 and delta
+    review)."""
     exact = JOIN_GAP_MM * view.scale
     line = Segment(end, end + outward)
-    on = [s for s in view.visible if all(distance_to_line(p, line) <= exact for p in (s.a, s.b))]
+    on = [s for s in view.lines if all(distance_to_line(p, line) <= exact for p in (s.a, s.b))]
     here = end
     while True:
         step = next(

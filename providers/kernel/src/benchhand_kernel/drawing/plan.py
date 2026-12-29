@@ -184,6 +184,10 @@ class View:
     there, meets no material (``detail_draw.with_plane_edges``). A stroke the view draws over a hidden corner is
     another face's, as a foreground step's edge over a floor's projection is, so it never stands for the plane's.
     None when unprobed, where a plane seen edge-on is drawn along its projected corners."""
+    lines: tuple[Segment, ...] = field(default=(), kw_only=True)
+    """The view's visible straight edges of the part, each as the one exact sheet segment between its ends, never a
+    sampled chord of a curved edge: only such an edge may serve as part of an extension line
+    (``layout.outline_reach``). Empty when not drawn by ``views.draw_view``."""
     walls: tuple[tuple[str, tuple[Segment, ...]], ...] = field(default=(), kw_only=True)
     """For a section whose cutting plane holds an axis feature's axis: the feature's own wall in the cut, the edges
     in the cutting plane of the kept faces that descend, by the split's own history, from the feature's own cylinder
@@ -236,6 +240,7 @@ class View:
             traces=None
             if self.traces is None
             else tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.traces),
+            lines=tuple(shift(s) for s in self.lines),
             walls=tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.walls),
             edges=None
             if self.edges is None

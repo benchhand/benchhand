@@ -724,9 +724,9 @@ def _fitted(
     intents: Mapping[str, Any],
 ) -> Dimension:
     """``measured`` followed by the fit of a feature it sizes, if any (``fits``). It sizes the features it is
-    measured between, so a thickness from a bore's floor takes no fit of the bore, nor a length of a bore or shaft,
-    whose fit is its diameter's. A size that states a tolerance and takes a fit too would paint two limits for one
-    size: ``drawing.table_invalid``."""
+    measured between, so a thickness from a bore's floor takes no fit of the bore, whose fit is its diameter's, but
+    takes one of its other plane (PR #1537 delta review, P0); a length of a bore or shaft takes none. A size that
+    states a tolerance and takes a fit too would paint two limits for one size: ``drawing.table_invalid``."""
     bore = _fit_elsewhere(measured, fits)
     if bore is not None and (bore not in intents or intents[bore].size is None):
         message = (
@@ -735,7 +735,7 @@ def _fitted(
             "intent or a diameter"
         )
         raise refused(UNSUPPORTED, message)
-    if bore is not None or (measured.operation == "length" and len(measured.features) == 1):
+    if measured.operation == "length" and len(measured.features) == 1:
         return measured
     fit = fit_text.dimension_fit(measured, measured.operation, measured.value, fits)
     if fit and measured.tolerance:

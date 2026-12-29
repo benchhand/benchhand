@@ -68,6 +68,7 @@ from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, DrawingRef
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
 from benchhand_kernel.drawing.general import MODEL_NOTE, is_model_note
 from benchhand_kernel.drawing.geometry import (
+    JOIN_GAP_MM,
     Box,
     Point,
     Segment,
@@ -568,16 +569,21 @@ def _length_reaches(sheet: Sheet, owner: str, feature: AxisFeature) -> bool:
     for view in sheet.drawn_views:
         for side, ends in length_ends(view, feature):
             outward = OUTWARD[side]
-            met = [{i for i, e in enumerate(extensions) if _leaves_end(e, end, outward)} for end in ends]
+            met = [
+                {i for i, e in enumerate(extensions) if _leaves_end(e, end, outward, view.scale)}
+                for end in ends
+            ]
             if all(met) and len(met[0] | met[1]) >= 2:
                 return True
     return False
 
 
-def _leaves_end(extension: Segment, end: Point, outward: Point) -> bool:
+def _leaves_end(extension: Segment, end: Point, outward: Point, scale: float) -> bool:
     """Whether ``extension`` starts the extension gap from ``end`` along ``outward`` and runs that way, on the line
     through ``end`` along ``outward``: the wall end's own line, since the outline ``end`` may lie at the far end of
-    continues it exactly (``outline_reach``)."""
+    continues it exactly (``outline_reach``). Both its ends lie on that line to model-space precision
+    (``JOIN_GAP_MM`` times the view's ``scale``), as the placer paints it, not merely within the sampled edges'
+    0.01 mm: a line slid 0.008 mm sideways leaves no end of the wall (PR #1537 delta review, P0)."""
     start = end + outward.scaled(EXTENSION_GAP_MM)
     run = extension.b - extension.a
     along = run.x * outward.x + run.y * outward.y
@@ -585,7 +591,7 @@ def _leaves_end(extension: Segment, end: Point, outward: Point) -> bool:
     return (
         (extension.a - start).length() <= EXTENSION_TOLERANCE_MM
         and along > 0
-        and all(distance_to_line(p, line) <= ON_GEOMETRY_MM for p in (extension.a, extension.b))
+        and all(distance_to_line(p, line) <= JOIN_GAP_MM * scale for p in (extension.a, extension.b))
     )
 
 

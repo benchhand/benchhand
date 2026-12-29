@@ -54,9 +54,6 @@ RIM_INSET_MM = (
     1e-4  # the rays start this far inside the rim, toward the axis: a hundredth of the circle's match
 )
 RAYS = 8  # round the rim, for a detail's parent
-PLANE_LIFT_MM = 1e-4
-"""How far off a plane, on its outward side, the ray from its corner starts: a ray started on the plane runs along
-a coplanar face beside it, as the other half of an end face a notch splits, and would read that face as material."""
 RAY_MET_MM = 1e-6  # a ray that runs through more material than this is blocked
 ON_FACE_MM = 1e-4  # a point this near a face of the part is on it
 ON_RIM_MM = 1e-3  # the face of a feature's cylinder is tested this far back from its rim
@@ -246,14 +243,13 @@ def with_plane_edges(
 
 
 def _drawn_corners(shape: bd.Shape, view: View, plane: PlaneFeature) -> tuple[Point, ...]:
-    """The plane's projected corners the view draws as its own: each whose ray toward the viewer, from the plane's
-    own corner nearest the viewer that projects there, ``PLANE_LIFT_MM`` off the plane on its outward side, meets no
-    material of the part (``_ray_clear``), so its own
-    edge is the visible stroke there; or, behind material, where the view draws a hidden stroke on it and no visible
-    one, so its own hidden edge is the only stroke there. A visible stroke over a hidden corner is another face's,
-    as a foreground step's edge over a floor's projection is (PR #1537 review r1, P0)."""
+    """The plane's projected corners the view draws as its own: each where no material lies between the plane's own
+    corner nearest the viewer that projects there and the viewer, within the attachment tolerance of the corner on the
+    plane's outward side (``_attachment_clear``), so its own edge is the visible stroke there; or, behind material,
+    where the view draws a hidden stroke on it and no visible one, so its own hidden edge is the only stroke there. A
+    visible stroke over a hidden corner is another face's, as a foreground step's edge over a floor's projection is
+    (PR #1537 review r1, P0), and so is one a hair above it (PR #1537 delta review, P0)."""
     direction = view.plan.direction
-    lift = bd.Vector(*plane.normal) * PLANE_LIFT_MM
     nearest: list[tuple[Point, Vector]] = []
     for corner in plane.vertices:
         point = view.to_sheet(corner)
@@ -262,12 +258,31 @@ def _drawn_corners(shape: bd.Shape, view: View, plane: PlaneFeature) -> tuple[Po
             nearest.append((point, corner))
         elif dot(corner, direction) > dot(nearest[at][1], direction):
             nearest[at] = (nearest[at][0], corner)
+    band = ON_GEOMETRY_MM / view.scale
     return tuple(
         p
         for p, corner in nearest
-        if _ray_clear(shape, bd.Vector(*corner) + lift, direction)
+        if _attachment_clear(shape, corner, (plane.normal, direction), band)
         or (_on_any(p, view.hidden) and not _on_any(p, view.visible))
     )
+
+
+def _attachment_clear(shape: bd.Shape, corner: Vector, axes: tuple[Vector, Vector], band: float) -> bool:
+    """Whether no material of the part lies between ``corner`` and the viewer within ``band`` of it: in the box from
+    the corner toward the viewer along ``direction``, ``band`` deep along the plane's outward ``normal`` (``axes``)
+    and ``band`` either side square to both. A stroke the reconciliation would attach to lies within ``band`` of the
+    corner on the sheet, so material there could draw it instead of the plane's own edge: a pad 5e-5 mm above the
+    plane in front of it hides the corner and paints its own edge there. Material on the plane's inward side, below
+    the plane, hides none of it, and a coplanar face beside it, as the other half of an end face a notch splits,
+    takes none of the box's volume."""
+    normal, direction = axes
+    across = cross(direction, normal)
+    reach = 2 * shape.bounding_box().diagonal + 1.0
+    origin = bd.Vector(*corner) - bd.Vector(*across) * band
+    box = bd.Solid.make_box(2 * band, reach, band, bd.Plane(origin, x_dir=across, z_dir=normal))
+    met = shape.intersect(box)
+    volume = sum(solid.volume for solid in met.solids()) if met is not None else 0.0
+    return volume <= 2 * band * RAY_MET_MM * RAY_MET_MM
 
 
 def _on_any(point: Point, segments: tuple[Segment, ...]) -> bool:

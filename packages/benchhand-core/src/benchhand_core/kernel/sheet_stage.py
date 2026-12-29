@@ -374,7 +374,7 @@ def _fit_on_unsized(
             )
         else:
             continue
-        message = f"{pn}: the sheet isn't drawn: {feature} has no size dimension of the table, and {why}"
+        message = f"{pn}: the sheet isn't drawn: {feature} has no diameter dimension of the table, and {why}"
         report = {"interface": interface, "feature": feature}
         return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
     return None
@@ -611,7 +611,32 @@ def _painted_fits(
         if why is not None:
             return why, {}
         painted |= {(fit.interface, fit.feature): values[dimension.id][0] for fit in found}
-    return None, painted
+    carried = {feature for dimension in dimensions for feature in fits.sized_by(dimension, axes)}
+    why = _fit_uncarried(asked.drawing, named, carried)
+    return (why, {}) if why is not None else (None, painted)
+
+
+def _fit_uncarried(
+    drawing: ProjectPartDrawing, named: Mapping[str, Any], carried: Collection[str]
+) -> str | None:
+    """Why a fit the request sends on a feature its table names only by a size that carries no fit is painted
+    nowhere, or None: a ``length`` of the feature between its ends, or a ``thickness`` from its floor, whose fit
+    follows the feature's diameter, and no dimension of the request or diameter the kernel adds sizes it
+    (``carried``). A provider that paints the length or the thickness bare is never credited with the fit (PR #1537
+    delta review, P0)."""
+    for dimension in drawing.dimensions or ():
+        for feature in dimension.features:
+            if (
+                feature in named
+                and feature not in carried
+                and _operation(dimension) in ("length", "thickness")
+            ):
+                interfaces = ", ".join(sorted({fit.interface for fit in named[feature]}))
+                return (
+                    f"a sheet for the fit {interfaces} on {feature}, which the request names only by its "
+                    f"{_operation(dimension)} {dimension.id}, and no diameter carries the fit"
+                )
+    return None
 
 
 def _added_unbound(

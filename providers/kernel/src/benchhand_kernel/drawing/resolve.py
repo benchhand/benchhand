@@ -893,3 +893,56 @@ def _with_floor(context: _Context, name: str) -> tuple[Feature, PlaneFeature | N
     if not isinstance(feature, AxisFeature):
         return feature, None
     return feature, _floor(name, [faces[n] for n in numbers], numbers, feature)
+
+
+FILLED_MM = 1e-6  # the axis from a floor to its opposite plane is filled when no more than this of it is air
+
+
+def _on_axis(axis: AxisFeature, plane: PlaneFeature) -> float | None:
+    """Where the axis meets the plane, as a distance along it from its point; None when it runs along the plane."""
+    normal, point = plane.analytic
+    across = sum(d * n for d, n in zip(axis.direction, normal, strict=True))
+    if abs(across) <= PARALLEL_SIN:
+        return None
+    return sum((q - p) * n for p, q, n in zip(axis.point, point, normal, strict=True)) / across
+
+
+def _filled(shape: bd.Shape, axis: AxisFeature, span: tuple[float, float]) -> bool:
+    """Whether the part's material fills the axis between the two distances of ``span`` along it."""
+    ends = [bd.Vector(*axis.point) + bd.Vector(*axis.direction) * t for t in span]
+    met = shape.intersect(bd.Edge.make_line(*ends))
+    inside = sum(edge.length for edge in met.edges()) if met is not None else 0.0
+    return inside >= abs(span[1] - span[0]) - FILLED_MM
+
+
+def _floor_gap(shape: bd.Shape, dimension: Any, features: Mapping[str, Feature]) -> str | None:
+    """Why no material path joins the floor a thickness is measured from to its other plane, or None: the
+    dimension is no thickness from one floor (``floor_of``), or the part's material fills the bore's axis from the
+    floor to where it meets the other plane."""
+    names = tuple(dimension.features)
+    floors = [n for n in names if getattr(features[n], "floor_of", None)]
+    if dimension.operation != "thickness" or len(names) != 2 or len(floors) != 1:
+        return None
+    floor, (other,) = features[floors[0]], (n for n in names if n != floors[0])
+    opposite = features[other]
+    assert isinstance(floor, PlaneFeature) and isinstance(opposite, PlaneFeature) and floor.floor_of
+    axis = features[floor.floor_of]
+    assert isinstance(axis, AxisFeature)
+    start, end = _on_axis(axis, floor), _on_axis(axis, opposite)
+    if start is not None and end is not None and _filled(shape, axis, (start, end)):
+        return None
+    gap = abs(end - start) if start is not None and end is not None else 0.0
+    return (
+        f"dimension {dimension.id}: thickness: along {axis.id}'s axis, material doesn't fill the {gap:g} mm "
+        f"from its floor to {other}'s plane, so no thickness of the floor lies between them"
+    )
+
+
+def refuse_floor_gaps(shape: bd.Shape, dimensions: Sequence[Any], features: Mapping[str, Feature]) -> None:
+    """``DrawingRefused`` with ``drawing.unsupported`` for each thickness measured from a blind bore's floor to a
+    plane that no material path joins it to (``_floor_gap``): along the bore's axis, the part's material must fill the
+    whole way from the floor to where the axis meets the other plane. A plane that only faces away from the floor
+    beyond it, across a relief cut under the floor, bounds no thickness of it (PR #1537 delta review, P0)."""
+    gaps = [m for dimension in dimensions if (m := _floor_gap(shape, dimension, features)) is not None]
+    if gaps:
+        raise DrawingRefused([Finding(UNSUPPORTED, m) for m in gaps])

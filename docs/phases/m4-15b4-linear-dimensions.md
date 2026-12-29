@@ -36,9 +36,9 @@ and `resolved.py` for what a bore's trims prove. All are under `providers/kernel
   wall (batch F, `View.walls`) on a side that reaches both ends of the axis. The extension lines run square to the axis,
   away from it. A visible outline of the section may run on from the wall's end along an extension line's own line.
   Then the outline serves as that part of the extension line, and the painted line leaves the outline's far end
-  (`layout.outline_reach`). The outline is a chain of visible segments, each holding the point where the last
-  ended and each on the line through the wall's end, both to 1e-6 mm in model space, so a gap, an offset or a kink
-  stops it. A side whose extension lines both leave the wall's own ends is placed before one that reuses an outline,
+  (`layout.outline_reach`). The outline is a chain of the view's visible straight edges of the part (`View.lines`),
+  never a sampled chord of a curved one, each holding the point where the last ended and each on the line through
+  the wall's end, both to 1e-6 mm in model space, so a gap, an offset, a kink or a curve stops it. A side whose extension lines both leave the wall's own ends is placed before one that reuses an outline,
   so the dimension starts visibly at the feature where it can. ISO 129-1 permits an outline as an extension line
   (assumption, not checked against the standard's text). Without this, LMP-0001's lower extension line would lie on the bed face's outline, and the
   fatal extension check would refuse it. A length that no view proves is `drawing.unsupported`.
@@ -48,7 +48,9 @@ and `resolved.py` for what a bore's trims prove. All are under `providers/kernel
   boundary; and its outward normal points into the bore. A through counterbore's shoulder is an annulus, and a
   shaft's end cap closes a shaft, so neither is a floor. No `[drawing]` id holds a dot, so that id names no other
   feature. A `thickness` that names one bore is measured from its floor to a plane opposite it on its material side,
-  one that faces away from the floor and lies beyond it, away from the mouth (`annotations._from_floor`). The section places it on the floor's own trace. A floor lies inside the part, so an orthographic view
+  one that faces away from the floor and lies beyond it, away from the mouth (`annotations._from_floor`), and that
+  the part's material joins it to: along the bore's axis, material fills the whole way from the floor to where the
+  axis meets the other plane (`resolve.refuse_floor_gaps`). The section places it on the floor's own trace. A floor lies inside the part, so an orthographic view
   draws it hidden, if at all: only a section's trace is its edge (`PlaneFeature.floor_of`, `layout.edge_on`). The
   annotation model's `features` list the record's own ids, `insert_hole` and `cap_top`, never the floor's internal id.
   A bore with no floor is `drawing.unsupported`.
@@ -57,7 +59,9 @@ and `resolved.py` for what a bore's trims prove. All are under `providers/kernel
   the core hold one rule, `sized_by`: a length of one feature sizes none, and a thickness of two sizes neither that is
   an axis. A feature is an axis when its `features.json` locator holds a cylinder patch (`fits.axis_features`), the
   test the resolver's face matching implies. So such a bore with a size intent gets its diameter added to carry its
-  fit, and the core expects the fit there and not on the length or thickness. Before the build the core reads no
+  fit, and the core expects the fit there and not on the length or thickness. A fit on a thickness's other plane
+  follows the thickness. The core refuses a reply for a fit on a feature the table names only by a length or a
+  thickness from its floor when no dimension or added diameter carries the fit (`sheet_stage._fit_uncarried`). Before the build the core reads no
   `features.json` and takes a thickness to size both; the feature is fitted either way. A fit on such a bore with no
   size intent would be painted nowhere, so it is `drawing.unsupported`.
 - **A stated tolerance** (`annotations.stated_tolerance`). A `deviation_mm` follows the size as its limit deviations
@@ -68,7 +72,7 @@ and `resolved.py` for what a bore's trims prove. All are under `providers/kernel
   is measured between (`annotations.measured_features`): a location reaches its origin plane and its plane, and a
   floor's thickness reaches the floor's trace and the other plane. A length needs two extension lines in one
   section. Each leaves one end of a side of the feature's own wall, or that end's outline, 1 mm beyond it and square
-  to the axis, and the two leave two different ends. The painted value must end with the tolerance the record
+  to the axis, on that end's line to 1e-6 mm in model space, and the two leave two different ends. The painted value must end with the tolerance the record
   states, read from the record, so a model and a painting that both drop it don't hide it.
 
 ## Acceptance
@@ -110,6 +114,22 @@ GPT r1 found five P0s and a P2. Each regression fails on `f79470fa`, the reviewe
 | An interface bore sized only by its length or a floor thickness lost its fit | L `test_an_interface_bore_sized_only_by_its_length_gets_its_fitted_diameter_added`, `test_an_interface_bore_whose_floor_s_thickness_is_its_only_size_gets_its_fitted_diameter_added`, `test_a_size_from_a_fitted_bore_with_no_size_intent_is_unsupported`; core `test_a_fit_on_a_bore_whose_only_size_is_its_length_is_credited_on_the_diameter_the_kernel_adds`, `test_a_thickness_from_a_bore_s_floor_gives_the_bore_no_size_and_the_plane_its_own`; F `test_the_head_s_locations_cap_depth_and_floor_thickness_are_drawn_with_their_tolerances` adds the insert hole's diameter |
 | (P2) No edge-on view gave `layout_unplaced` | L `test_a_location_or_a_floor_thickness_no_view_sees_edge_on_is_unsupported` |
 
+## Delta review (PR #1537, fix1)
+
+GPT's delta review found four more P0 false credits. Where ownership or visibility is ambiguous within a tolerance,
+the sheet now refuses with `drawing.unsupported`. Each regression fails on `80703000d`, the reviewed head, and on its
+re-cut `db41473bc`.
+
+| Finding | Regression |
+|---|---|
+| A ray lifted 1e-4 mm off the plane cleared a pad 5e-5 mm higher in front of it, whose stroke then stood for the plane's edge | L `test_a_location_whose_plane_a_pad_a_hair_higher_hides_in_a_view_of_the_whole_part_is_unsupported` |
+| An extension line slid 0.008 sheet mm sideways passed, and a sampled chord of a curve served as an outline | L `test_a_length_whose_mouth_extension_line_slid_sideways_off_the_outline_s_line_is_characteristic_missing`, `test_a_sampled_chord_of_a_curved_edge_on_the_extension_line_serves_as_no_outline` |
+| A floor's thickness was measured to a plane across a relief cut, with no material between them | L `test_a_thickness_from_a_floor_to_a_face_no_material_joins_it_to_is_unsupported` |
+| A fit on a thickness's other plane was dropped, and the core credited a bare length of a fitted bore with no size intent | L `test_a_fit_on_the_plane_a_floor_s_thickness_is_measured_to_follows_the_thickness`; core `test_a_bare_length_of_a_fitted_bore_with_no_size_intent_is_never_credited` |
+
+The two outline cases of review r1 now tamper `View.lines`, which the reach reads. A fitted feature that no
+dimension sizes is now told to take a diameter dimension, not a size dimension.
+
 The section's centre-line check took a length of one bore for a diameter across the outline; it now reads only a
 `diameter` (`checks._section_centre_findings`).
 
@@ -136,11 +156,13 @@ The section's centre-line check took a length of one bore for a diameter across 
   and runs into the cable run above. So neither end is a whole circle square to its axis, and its 28.17 is only the
   lowest corner of an intersection curve. A depth from `cable_entry_floor`, or a ruling on what the record means,
   would draw it.
-- **A plane's edge in a view of the whole part is proven corner by corner.** A ray toward the viewer from the
-  plane's corner nearest the viewer, 1e-4 mm off the plane on its outward side, must meet no material; or, behind
-  material, the view must draw a hidden stroke there and no visible one. The lift keeps the ray off a coplanar
-  face, such as the other half of the end face that the notch of `bracket-sheet-fillets` splits. A face off the
-  plane that runs along the ray still blocks it, so such a plane is refused even though its edge is drawn.
+- **A plane's edge in a view of the whole part is proven corner by corner.** No material may lie between the
+  plane's corner nearest the viewer and the viewer, within the attachment tolerance (0.01 sheet mm) of the corner on
+  the plane's outward side and either side of it (`detail_draw._attachment_clear`); or, behind material, the view
+  must draw a hidden stroke there and no visible one. A coplanar face beside the corner, such as the other half of
+  the end face that the notch of `bracket-sheet-fillets` splits, takes none of that box. Material in it that hides
+  none of the edge still refuses the plane, as does a face that runs along the view at the corner, even though its
+  edge is drawn.
 - **The core reads `features.json` only once a sheet is drawn.** Its plans before the build take a thickness to size
   the bore it names, which credits the same limits.
 - **A location from a `datum_frame`** is still `drawing.unsupported`. D9 covers a location with none.

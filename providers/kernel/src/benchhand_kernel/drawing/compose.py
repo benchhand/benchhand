@@ -87,7 +87,12 @@ from benchhand_kernel.drawing.primitives import (
     line,
     text_at,
 )
-from benchhand_kernel.drawing.resolve import refuse_unlocated, resolve_centres, resolve_features
+from benchhand_kernel.drawing.resolve import (
+    refuse_floor_gaps,
+    refuse_unlocated,
+    resolve_centres,
+    resolve_features,
+)
 from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
@@ -721,6 +726,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         annotations_from_record(drawing, features, fits), model_defined=tuple(sorted(model))
     )
     prove_axis_datums(shape, features_entry, annotations.datums, features)
+    refuse_floor_gaps(shape, annotations.dimensions, features)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}

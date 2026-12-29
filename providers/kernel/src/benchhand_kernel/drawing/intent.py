@@ -105,7 +105,7 @@ def _size_messages(name: str, intent: Any, sized: bool, fitted: bool, fit_diamet
     elif size is not None and not sized and fitted and not fit_diameters:
         yield (
             f"feature {name}: size {size}: no [drawing] dimension gives its size, and the host doesn't offer "
-            f"{FIT_DIAMETER}, so the sheet adds no diameter to carry its fit; give it a size dimension"
+            f"{FIT_DIAMETER}, so the sheet adds no diameter to carry its fit; give it a diameter dimension"
         )
     elif size is not None and not sized:
         yield (

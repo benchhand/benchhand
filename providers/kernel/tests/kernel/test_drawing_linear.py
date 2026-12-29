@@ -208,7 +208,7 @@ def test_an_outline_serves_as_an_extension_line_only_where_it_continues_the_wall
     (section,) = sheet.sections
     view = dataclasses.replace(
         section.view,
-        visible=(Segment(Point(0.0, 0.0), Point(10.0, 0.0)), Segment(Point(10.0, 0.008), Point(30.0, 0.008))),
+        lines=(Segment(Point(0.0, 0.0), Point(10.0, 0.0)), Segment(Point(10.0, 0.008), Point(30.0, 0.008))),
     )
     assert outline_reach(view, Point(0.0, 0.0), Point(1.0, 0.0)) == Point(10.0, 0.0)
 
@@ -235,14 +235,21 @@ def test_a_length_whose_extension_line_leaves_an_edge_that_only_lies_near_the_ou
         key=lambda p: _along(reach - p, outward),
     )
     on_line = [
-        s for s in section.view.visible if abs(s.a.y - reach.y) <= 0.05 and abs(s.b.y - reach.y) <= 0.05
+        s
+        for s in (*section.view.visible, *section.view.lines)
+        if abs(s.a.y - reach.y) <= 0.05 and abs(s.b.y - reach.y) <= 0.05
     ]
     near = Segment(reach + Point(0.0, 0.008), reach + Point(0.0, 0.008) + outward.scaled(10.0))
     moved = Segment(
         near.b + outward.scaled(EXTENSION_GAP_MM), near.b + outward.scaled(EXTENSION_GAP_MM + 3.0)
     )
     kept = tuple(s for s in section.view.visible if s not in on_line)
-    view = dataclasses.replace(section.view, visible=(*kept, Segment(wall, reach), near))
+    lines = tuple(s for s in section.view.lines if s not in on_line)
+    view = dataclasses.replace(
+        section.view,
+        visible=(*kept, Segment(wall, reach), near),
+        lines=(*lines, Segment(wall, reach), near),
+    )
     annotations = [
         dataclasses.replace(p, segment=moved)
         if isinstance(p, Line) and p.owner == "bore_depth" and p.segment == mouth
@@ -640,3 +647,100 @@ def test_a_size_from_a_fitted_bore_with_no_size_intent_is_unsupported(dimension:
             "a size intent or a diameter",
         )
     ]
+
+
+def test_a_location_whose_plane_a_pad_a_hair_higher_hides_in_a_view_of_the_whole_part_is_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pad 5e-5 mm thick on the step face's front 4 mm, across its whole width, rises in front of the rest of the
+    step face in the front view: the step face's own corners lie behind the pad, and the pad's top edge is the stroke
+    within the attachment tolerance of them. A ray lifted 1e-4 mm off the plane clears the pad and would credit the
+    pad's stroke as the step face's edge; the visibility is proven at the corner itself, so the location is
+    unsupported (PR #1537 delta review, P0). A like pad at the back keeps the step face's centre, which the frame's
+    x axis points toward, on y 0."""
+    pad = bd.Box(10, 4, 0.00005)
+    padded = _block() + bd.Pos(15, -8, 15.000025) * pad + bd.Pos(15, 8, 15.000025) * pad
+    monkeypatch.setattr(f"{__name__}._block", lambda cross=False: padded)
+    table = _table([STEP_HEIGHT])
+    table["views"] = [table["views"][0], {"id": "front", "kind": "orthographic", "normal_to": "front_face"}]
+    assert _refusal(table) == [
+        (
+            "drawing.unsupported",
+            "dimension step_height: location: no view of the sheet draws the edges of bed_face and step_face: a "
+            "section draws a plane's edge only where its cut meets the plane's own faces, a view of the whole part "
+            "only where no material hides it, and the sheet draws no auxiliary view yet",
+        )
+    ]
+
+
+def test_a_length_whose_mouth_extension_line_slid_sideways_off_the_outline_s_line_is_characteristic_missing(
+    sheet: Sheet,
+) -> None:
+    """The mouth's painted extension line moved 0.008 sheet mm square to its run, not along it: it still starts
+    within the extension gap's tolerance of the outline's far end and lies within the sampled edges' 0.01 mm, but it
+    no longer lies on the line it continues, so it leaves no end of the bore's own wall (PR #1537 delta review,
+    P0)."""
+    extensions = sorted(
+        (line.segment for line in _owned(sheet, "bore_depth", Line, "extension")), key=lambda s: s.a.y
+    )
+    mouth = extensions[0]
+    run = (mouth.b - mouth.a).unit()
+    by = Point(-run.y, run.x).scaled(0.008)
+    moved = Segment(mouth.a + by, mouth.b + by)
+    annotations = [
+        dataclasses.replace(p, segment=moved)
+        if isinstance(p, Line) and p.owner == "bore_depth" and p.segment == mouth
+        else p
+        for p in sheet.annotations
+    ]
+    assert [
+        (f.code, f.message) for f in checks.reconcile(dataclasses.replace(sheet, annotations=annotations))
+    ] == [
+        (
+            "drawing.characteristic_missing",
+            "dimension bore_depth: its painted extension lines don't leave the ends of bore's own wall in a section",
+        )
+    ]
+
+
+def test_a_sampled_chord_of_a_curved_edge_on_the_extension_line_serves_as_no_outline(sheet: Sheet) -> None:
+    """A shallow arc leaves a wall end along the extension line: its first sampled chord lies on that line, and the
+    next turns off it. A chord is no edge of the part, so the reach stops at the wall's end (PR #1537 delta
+    review, P0)."""
+    (section,) = sheet.sections
+    end = Point(-1000.0, -1000.0)
+    arc = [end + Point(10.0 * i, 0.0 if i < 2 else 0.01 * (i - 1) ** 2) for i in range(5)]
+    chords = tuple(Segment(a, b) for a, b in zip(arc, arc[1:], strict=False))
+    view = dataclasses.replace(section.view, visible=(*section.view.visible, *chords))
+    assert outline_reach(view, end, Point(1.0, 0.0)) == end
+
+
+def test_a_thickness_from_a_floor_to_a_face_no_material_joins_it_to_is_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relief cut up to z 3 across x -6 to 6 under the floor at z 8 leaves a 5 mm web there; the bed face, on the
+    feet either side, still faces away from the floor below it, and the section traces both. But the bore's axis
+    runs from the floor through 5 mm of material and then 3 mm of air to the bed face's plane: no material path
+    joins the floor to it, so 8 is no thickness of the floor (PR #1537 delta review, P0)."""
+    relieved = _block() - bd.Pos(0, 0, 1.5) * bd.Box(12, 20, 3)
+    monkeypatch.setattr(f"{__name__}._block", lambda cross=False: relieved)
+    assert _refusal(_table([FLOOR_THICKNESS])) == [
+        (
+            "drawing.unsupported",
+            "dimension floor_thickness: thickness: along bore's axis, material doesn't fill the 8 mm from its floor "
+            "to bed_face's plane, so no thickness of the floor lies between them",
+        )
+    ]
+
+
+def test_a_fit_on_the_plane_a_floor_s_thickness_is_measured_to_follows_the_thickness() -> None:
+    """The bore's fit follows the diameter the sheet adds, and a fit on the bed face, the thickness's other plane,
+    follows the thickness itself: both fits are painted (PR #1537 delta review, P0)."""
+    table = _table([FLOOR_THICKNESS]) | {"features": {"bore": {"size": "interface"}}}
+    bed_fit = Fit("bed_face", "IF-003", None, 8.0, -0.1, 0.1)
+    sheet = _compose(table, fits=(BORE_FIT, bed_fit), fit_diameters=True)
+    assert checks.check_sheet(sheet) == []
+    assert {d.id: d.text for d in sheet.model.dimensions} == {
+        "floor_thickness": "8 \u00b10.1",
+        "bore_diameter": "\u230010 \u00b10.05",
+    }

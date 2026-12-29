@@ -1483,7 +1483,7 @@ def test_a_fitted_whole_bore_no_dimension_sizes_gets_its_diameter_only_for_a_hos
             (
                 "drawing.unsupported",
                 "feature hole: size interface: no [drawing] dimension gives its size, and the host doesn't offer "
-                "fit-diameter, so the sheet adds no diameter to carry its fit; give it a size dimension",
+                "fit-diameter, so the sheet adds no diameter to carry its fit; give it a diameter dimension",
             )
         ]
         return
