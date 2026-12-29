@@ -194,6 +194,36 @@ def test_a_floor_tilted_a_thousandth_of_a_degree_is_depth_not_parallel_and_draws
     ]
 
 
+HALF_NANORAD = 5.75e-10  # each plane turned this far about x from atan2(3, 4), the other way
+
+
+def test_a_wedge_that_rounding_to_nine_places_hides_is_still_depth_not_parallel(tmp_path: Path) -> None:
+    """The ramp at atan2(3, 4) + 5.75e-10 rad and the floor at atan2(3, 4) - 5.75e-10: after the STEP's read-back
+    their analytic normals are 1.15e-9 apart, past the parallel bound, though both round to (0, 0.6, 0.8) at nine
+    places. The test reads the unrounded normals, so the depth is ``drawing.depth_not_parallel`` and no sheet is
+    painted (PR #1512 review r2, P0)."""
+    middle = math.atan2(3, 4)
+    ramp_deg, tilt_deg = math.degrees(middle + HALF_NANORAD), math.degrees(-2 * HALF_NANORAD)
+    wedge = _build(tmp_path / "wedge", ramp_deg=ramp_deg, floor_tilt_deg=tilt_deg)
+    entry = json.loads(wedge.features.read_text(encoding="utf-8"))["parts"]["BRK-0001"]["features"]
+    shape = bd.import_step(str(wedge.step))
+    resolved = resolve_features(shape, entry, {"ramp_face", "pocket_floor"})
+    ramp, floor = resolved["ramp_face"], resolved["pocket_floor"]
+    assert isinstance(ramp, PlaneFeature) and isinstance(floor, PlaneFeature)
+    assert ramp.normal == floor.normal == (0.0, 0.6, 0.8)
+    faces = list(shape.faces())
+    ramp_normal, floor_normal = (faces[f.faces[0]].normal_at() for f in (ramp, floor))
+    assert ramp_normal.cross(floor_normal).length == pytest.approx(2 * HALF_NANORAD, rel=1e-3)
+    result = draw(tmp_path / "drawn", "BRK-0001", wedge, TABLE, defaults=DEFAULTS)
+    assert refusal(result) == [
+        (
+            "drawing.depth_not_parallel",
+            "dimension pocket_depth: depth: ramp_face and pocket_floor aren't parallel, so no one distance along "
+            "their normal separates them",
+        )
+    ]
+
+
 def test_an_orthographic_view_that_sees_both_planes_edge_on_holds_the_depth_at_a_slant(
     brk_0001: Built,
 ) -> None:
@@ -277,6 +307,104 @@ def test_a_refusal_past_the_reply_s_findings_keeps_a_hard_finding_after_a_thousa
     assert {code for code, _ in found[:-1]} == {"drawing.unsupported"}
     assert found[-1][0] == "drawing.feature_unknown"
     assert "zz_missing" in found[-1][1]
+
+
+# --- two pads on a rail: a section holds only what its kept side draws --------------------------------------------
+
+
+def _plane_patch(
+    point: tuple[float, ...], normal: tuple[float, ...], support: str = "plane"
+) -> dict[str, Any]:
+    return {
+        "locator": {"patches": [{"support_type": support, "point_mm": list(point), "normal": list(normal)}]}
+    }
+
+
+def _rail(bores: bool = False) -> bd.Shape:
+    """Two 10 x 10 x 10 mm pads, A at x 0..10 and B at x -20..-10, their front faces at y 0, joined behind them to a
+    common rail at x -20..20, y 10..15. With ``bores``, a blind ⌀4 bore 4 deep opens toward +x in each pad, the two
+    on one axis at y 5, z 5."""
+    shape = (
+        bd.Pos(0, 12.5, 5) * bd.Box(40, 5, 10)
+        + bd.Pos(5, 5, 5) * bd.Box(10, 10, 10)
+        + bd.Pos(-15, 5, 5) * bd.Box(10, 10, 10)
+    )
+    if bores:
+        for opening in (10.0, -10.0):
+            shape -= bd.Pos(opening - 2, 5, 5) * bd.Rot(0, 90, 0) * bd.Cylinder(2, 4)
+    return shape
+
+
+RAIL_FEATURES = {
+    "rail_rear": _plane_patch((0.0, 15.0, 5.0), (0.0, 1.0, 0.0)),
+    "a_front": _plane_patch((5.0, 0.0, 5.0), (0.0, -1.0, 0.0)),
+    "a_bore": _plane_patch((8.0, 7.0, 5.0), (0.0, -1.0, 0.0), "cylinder"),
+}
+
+
+def _rail_table(through: str, dimension: dict[str, Any]) -> dict[str, Any]:
+    """A rear view, looking along y, and a section normal to x through the centre of ``through``."""
+    table = {
+        key: copy.deepcopy(TABLE[key]) for key in ("type", "tolerance_policy", "edges", "surface_texture")
+    }
+    return table | {
+        "views": [
+            {"id": "rear", "kind": "orthographic", "normal_to": "rail_rear"},
+            {"id": "section_a", "kind": "section", "through": [through], "normal_axis": "x"},
+        ],
+        "dimensions": [dimension],
+        "sheet": {"sizes": ["A3"], "orientation": "landscape", "scale": "2:1"},
+    }
+
+
+def _rail_compose(shape: bd.Shape, table: dict[str, Any]) -> Sheet:
+    asked = Asked(ProjectPartDrawing.model_validate(table), ProjectProductDrawing.model_validate(DEFAULTS))
+    return compose(shape, RAIL_FEATURES, asked, TITLE)
+
+
+RAIL_DEPTH = {"id": "pad_depth", "operation": "depth", "features": ["rail_rear", "a_front"]}
+
+
+def test_a_pad_s_front_the_cut_only_touches_from_the_removed_side_has_no_edge_in_the_section() -> None:
+    """Cut at x 0, the section keeps the rail's x < 0 and B. A's front face ends at the cut, on the side it removes,
+    and B's front edge projects onto that boundary: the section draws no part of A, so the depth from the rail's rear
+    to A is ``drawing.unsupported`` and no sheet is drawn (PR #1512 review r2, P0)."""
+    with pytest.raises(DrawingRefused) as raised:
+        _rail_compose(_rail(), _rail_table("rail_rear", RAIL_DEPTH))
+    assert [(f.code, f.message) for f in raised.value.findings] == [
+        (
+            "drawing.unsupported",
+            "dimension pad_depth: depth: no view of the sheet draws the edges of rail_rear and a_front: a section "
+            "draws a plane's edge only where its cut meets the plane's own faces, and the sheet draws no auxiliary "
+            "view yet",
+        )
+    ]
+
+
+def test_a_cut_through_the_pad_holds_its_depth_from_the_rail_s_rear() -> None:
+    """The positive control: cut at x 5, through A's middle, the section keeps half of A, and holds the depth, 15."""
+    sheet = _rail_compose(_rail(), _rail_table("a_front", RAIL_DEPTH))
+    assert checks.check_sheet(sheet) == []
+    (placed,) = [d for d in sheet.dimensions if d.id == "pad_depth"]
+    assert placed.view == "section_a"
+    values = [p.text for p in sheet.annotations if isinstance(p, Text) and p.owner == "pad_depth"]
+    assert values == ["15"]
+
+
+def test_an_axis_distance_only_a_section_holds_is_unsupported_so_a_kept_bore_s_rim_earns_none() -> None:
+    """Coaxial bores open toward +x in A and B; cut at x 0, the section keeps B's and draws its rim where A's would
+    project. Asked for the distance from the rail's rear to A's bore, which only the section looks along, the sheet
+    can't prove the circle is A's own, so it is ``drawing.unsupported`` (PR #1512 review r2, P0)."""
+    distance = {"id": "bore_offset", "operation": "axis_distance", "features": ["rail_rear", "a_bore"]}
+    with pytest.raises(DrawingRefused) as raised:
+        _rail_compose(_rail(bores=True), _rail_table("rail_rear", distance))
+    assert [(f.code, f.message) for f in raised.value.findings] == [
+        (
+            "drawing.unsupported",
+            "dimension bore_offset: axis_distance: only a section view sees it, and a section holds a depth only: "
+            "it can't yet prove that a circle it draws is the named feature's own rim",
+        )
+    ]
 
 
 # --- the reconciliation -------------------------------------------------------------------------------------------

@@ -41,7 +41,6 @@ other fields that the sheet wouldn't honour."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -66,7 +65,17 @@ from benchhand_kernel.drawing.findings import (
     Finding,
     refused,
 )
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, cross, dot
+from benchhand_kernel.drawing.resolved import (
+    PARALLEL_SIN,
+    AxisFeature,
+    Feature,
+    PlaneFeature,
+    Vector,
+    cross,
+    dot,
+    sine,
+    unit,
+)
 
 FORM = {"flatness"}
 LOCATION = {"position"}
@@ -223,26 +232,14 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
-PARALLEL_SIN = 1e-9
-"""How far apart two planes' normals may turn and still count as parallel: the sine of the angle between the
-normalised analytic directions, the magnitude of their cross product, within about 6e-8 degrees. Two planes a
-thousandth of a degree apart are a wedge, not a depth: no one distance along a normal separates them. A cosine test
-near 1 can't tell them apart, because it changes with the square of the angle."""
-
-
-def _unit(v: Vector) -> Vector:
-    size = math.sqrt(dot(v, v))
-    return (v[0] / size, v[1] / size, v[2] / size)
-
-
 def _common_normal(first: PlaneFeature, second: PlaneFeature) -> Vector | None:
-    """The planes' common unit normal when their normalised directions are parallel within ``PARALLEL_SIN``, the
+    """The planes' common unit normal when their unrounded analytic normals are parallel within ``PARALLEL_SIN``, the
     two averaged with the second turned to face the first; None when they aren't parallel."""
-    a, b = _unit(first.normal), _unit(second.normal)
-    if math.sqrt(sum(c * c for c in cross(a, b))) > PARALLEL_SIN:
+    a, b = unit(first.analytic[0]), unit(second.analytic[0])
+    if sine(a, b) > PARALLEL_SIN:
         return None
     sign = 1.0 if dot(a, b) >= 0 else -1.0
-    return _unit((a[0] + sign * b[0], a[1] + sign * b[1], a[2] + sign * b[2]))
+    return unit((a[0] + sign * b[0], a[1] + sign * b[1], a[2] + sign * b[2]))
 
 
 def _between_planes(dimension: DimensionRequest, first: Feature, second: Feature) -> float:
@@ -259,7 +256,7 @@ def _between_planes(dimension: DimensionRequest, first: Feature, second: Feature
             )
             raise refused(DEPTH_NOT_PARALLEL, message)
         raise refused(UNSUPPORTED, f"dimension {dimension.id}: the planes are not parallel")
-    delta = tuple(b - a for a, b in zip(first.point, second.point, strict=True))
+    delta = tuple(b - a for a, b in zip(first.analytic[1], second.analytic[1], strict=True))
     return abs(dot(delta, normal))
 
 

@@ -82,7 +82,7 @@ from benchhand_kernel.drawing.primitives import (
 )
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features
 from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
-from benchhand_kernel.drawing.section import build_section, cutting_plane, with_traces
+from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
     plane_marks,
@@ -312,8 +312,7 @@ def _sections(part: _Part, placed: Mapping[str, View], scale: float) -> Iterator
     for record in drawing.views or ():
         if _is_section(record):
             plane = cutting_plane(record, features, datums, plans, frame)
-            drawn = build_section(shape, record, lettered[record.id], plane, scale)
-            yield with_traces(drawn, shape, features)
+            yield build_section(shape, record, lettered[record.id], plane, scale)
 
 
 def _directions(part: _Part) -> list[Vector]:

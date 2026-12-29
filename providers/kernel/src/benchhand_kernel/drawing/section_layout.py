@@ -5,9 +5,11 @@
 """Linear dimensions in section views, and a depth that no view of the sheet shows (design-v8.8 §M6.4c; bead
 bhn-bn3w.9.13).
 
-A linear dimension goes to a section view only when no orthographic view holds it (``layout.carries``) and a section
-view does: a depth between two parallel planes inclined to the principal views is seen edge-on in the section that
-cuts across them, and nowhere else. Such dimensions are placed once the sections are arranged, by the same placer and
+A ``depth`` goes to a section view only when no orthographic view holds it (``layout.carries``) and a section view
+does: a depth between two parallel planes inclined to the principal views is seen edge-on in the section that cuts
+across them, and nowhere else. Any other linear dimension that only a section holds is ``drawing.unsupported``: a
+section can't yet prove that a circle it draws is the named bore's own rim (PR #1512 review r2, P0). Such depths are
+placed once the sections are arranged, by the same placer and
 the same drawing as every linear dimension, against everything already painted and every view's edges, and are laid
 out again with the same choices once the sheet is centred.
 
@@ -40,14 +42,28 @@ def _linear(dimension: Dimension) -> bool:
     return dimension.detail is None and dimension.operation not in LEADER_OPERATIONS
 
 
+def _refuse_section_only(moved: Sequence[Dimension]) -> None:
+    """``drawing.unsupported`` for the first of ``moved``, the dimensions only a section view holds, that is no
+    ``depth``."""
+    for dimension in moved:
+        if dimension.operation != "depth":
+            message = (
+                f"dimension {dimension.id}: {dimension.operation}: only a section view sees it, and a section holds "
+                "a depth only: it can't yet prove that a circle it draws is the named feature's own rim"
+            )
+            raise refused(UNSUPPORTED, message)
+
+
 def split(
     annotations: Annotations,
     local: dict[str, View],
     sections: Sequence[SectionView],
     features: dict[str, Feature],
 ) -> tuple[Annotations, Annotations]:
-    """The annotations the orthographic views hold, and the linear dimensions only a section view holds.
-    ``drawing.unsupported`` for a ``depth`` that no drawn view holds (``refuse_undrawn_depth``)."""
+    """The annotations the orthographic views hold, and the depths only a section view holds.
+    ``drawing.unsupported`` for a ``depth`` that no drawn view holds (``refuse_undrawn_depth``), and for any other
+    linear dimension that only a section view could hold: a section can't yet prove that a circle it draws is the
+    named bore's own rim and not a coaxial bore's that the cut keeps, so it holds a depth only."""
     refuse_undrawn_depth(annotations, [*local.values(), *(s.view for s in sections)], features)
     moved = [
         d
@@ -56,6 +72,7 @@ def split(
         and not any(carries(view, d, features) for view in local.values())
         and any(carries(section.view, d, features) for section in sections)
     ]
+    _refuse_section_only(moved)
     if not moved:
         return annotations, replace(annotations, dimensions=(), frames=(), datums=())
     ids = {d.id for d in moved}
