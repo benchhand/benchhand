@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from typing import Any
 
 import pytest
@@ -162,6 +163,29 @@ def nudged(shape: Any, kind: str, by_mm: float) -> Any:
     return shape
 
 
+NUDGE_MM = 0.3
+"""How far ``nudged`` moves a node off the surface in the cases that read the bound's own statement."""
+
+
+def densest_deviation_at_nudged_node(face: Any, steps: int = 10) -> float:
+    """The largest distance from the face to any point of the triangles at the node ``nudged`` moved, found by
+    OCCT's own distance on a barycentric grid of ``steps`` a side: no part of the bound is used."""
+    found, node = inner_node(face)
+    worst = 0.0
+    for index in range(1, found.NbTriangles() + 1):
+        corners = found.Triangle(index).Get()
+        if node not in corners:
+            continue
+        first, second, third = (found.Node(each).XYZ() for each in corners)
+        for i in range(steps + 1):
+            for j in range(steps + 1 - i):
+                weighted = first.Multiplied(i / steps).Added(second.Multiplied(j / steps))
+                at = gp_Pnt(weighted.Added(third.Multiplied((steps - i - j) / steps)))
+                distance = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(at).Vertex(), face)
+                worst = max(worst, distance.Value())
+    return worst
+
+
 def test_the_reviews_unit_sphere_triangle_cant_clear_the_reach_though_its_centre_lies_within_it() -> None:
     """The triangle ``(0.8, ±0.6, 0)``, ``(1, 0, 0)`` has its corners on a unit sphere and its centre 0.133 mm from
     it, within the 0.155 mm reach, so a check of centres passes it; its long edge's midpoint lies 0.200 mm away. The
@@ -240,25 +264,32 @@ def test_the_bound_holds_each_kind_it_closes_for_as_meshed(shape: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    ("shape", "kind", "lies"),
-    [
-        (nurbs_torus_patch(), "BSplineSurface", "0.304"),
-        (revolved(parabola_profile()), "SurfaceOfRevolution", "0.301"),
-    ],
+    ("shape", "kind"),
+    [(nurbs_torus_patch(), "BSplineSurface"), (revolved(parabola_profile()), "SurfaceOfRevolution")],
     ids=["rational-bspline", "revolution"],
 )
 def test_a_node_moved_off_a_b_spline_or_a_revolution_leaves_its_shell_unvouched(
-    shape: Any, kind: str, lies: str
+    shape: Any, kind: str
 ) -> None:
     """A B-spline's and a surface of revolution's own meshes are held within the reach, so a correct file passes;
     one node moved 0.3 mm off the surface, as a mesher that missed its deflection would leave it, lies past the
-    reach, and the bound sees it: the shell isn't vouched for, and its file can't pass (bhn-l0vrv)."""
+    reach, and the bound sees it: the shell isn't vouched for, and its file can't pass (bhn-l0vrv).
+
+    The bound it states is held to the deviation measured densely on the B-rep, never to a float: the mesh BRepMesh
+    gives, and so the rounded bound, moves with the platform. It is at least the deviation, and past it by no more
+    than the second-order term of the finest triangles, which each split cuts to a quarter."""
     assert doubts(shape) == (None,)
-    (doubt,) = doubts(nudged(shape, kind, 0.3))
+    (doubt,) = doubts(nudged(shape, kind, NUDGE_MM))
     assert doubt is not None
-    assert (
-        f"face 1 ({kind}) of the STEP's shell: a triangle of its mesh lies up to {lies} mm from it" in doubt
-    )
+    assert f"face 1 ({kind}) of the STEP's shell: a triangle of its mesh lies up to " in doubt
+    stated = float(re.search(r"lies up to (\d+\.\d+) mm", doubt)[1])  # type: ignore[index]
+    face = faces_of(shape, kind)[0]
+    measured = densest_deviation_at_nudged_node(face)
+    assert measured == pytest.approx(NUDGE_MM, abs=1e-3)
+    coarsest = print_bound.face_bound(face, 1e9)
+    printed = 5e-4  # the message prints three decimals
+    assert stated + printed >= measured
+    assert stated - printed <= measured + coarsest / 4**print_bound.DEPTH
 
 
 def test_a_face_of_a_kind_the_bound_doesnt_close_for_leaves_its_shell_unvouched_before_any_is_bounded() -> (
