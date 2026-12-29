@@ -23,14 +23,20 @@ protocol version changes.
     read from each face's exact geometry, moved into the axis's frame and boxed by its analytic bounds
     (`BRepBndLib.AddOptimal`, no triangulation).
   - **A chain across the gap** (`_bridge`). A chain of shared B-rep edges, through faces of the part that lie wholly
-    inside the gap, joins the two sets.
-  - **No named feature between.** No other named feature holds a face of that chain, by its witness points. A
-    feature of a kind that only shapes the surface (`surface`, `round`, `chamfer`) doesn't count. LMP-0004's groove
-    is two cones that `shade_profile`, a surface, names.
-  - **The open side** (`_open_side`). For a bore, a boolean common finds no material of the part within its radius
-    across the gap. For a shaft, a boolean cut finds no face of the chain beyond its radius.
+    inside the gap, joins the two sets. The chain only shows that the sets join; the next two checks don't read it
+    alone.
+  - **The open side** (`_open_side`). The gap's slab runs between the two sets' spans. A boolean common of the part
+    with the slab's closed side finds no material there: within a bore's nominal radius, or beyond a shaft's. The
+    test uses the nominal radius and gap, not a core shrunk inside them, and doesn't depend on which faces the chain
+    visits, so a peg hung from the groove still counts.
+  - **No named feature between.** The gap's interruption is the void of the slab on the open side, within a shaft's
+    radius or beyond a bore's, in the parts that reach the cylinder. No other named feature holds a face of the chain
+    or a face that touches the interruption, by its witness points. A feature of a kind that only shapes the surface
+    (`surface`, `round`, `chamfer`) doesn't count. LMP-0004's groove is two cones that `shade_profile`, a surface,
+    names.
 
-  A web across a bore, a web with an orifice, a collar on a shaft and a shaft buried through a wall fail a check, and
+  A web across a bore, a web with an orifice, a collar or a peg on a shaft and a shaft buried through a wall fail a
+  check, and
   the feature is `drawing.unsupported`. Where no chain joins the sets, or their spans overlap, the message is part
   one's: `its N cylinder faces are not one edge-connected surface, so they are no one bore or shaft`.
 - **A whole wall over the union** (`_whole_wall`). A feature a groove interrupts is whole when each of its
@@ -59,6 +65,9 @@ build123d parts.
 | A sized feature in the groove keeps the faces apart; a profile there doesn't | `test_a_sized_feature_in_the_groove_keeps_the_faces_apart_but_a_profile_does_not` | fails: part one's message |
 | A web with an orifice across a bore keeps its faces apart | `test_a_web_with_an_orifice_across_a_bore_keeps_its_faces_apart` | fails: part one's message |
 | A collar on a shaft keeps its faces apart | `test_a_collar_on_a_shaft_keeps_its_faces_apart` | fails: part one's message |
+| A peg from the groove out past the shaft's radius keeps its faces apart, and the shaft isn't whole | `test_a_peg_from_the_groove_out_past_the_shaft_keeps_its_faces_apart` | fails: part one's message |
+| A pin top in the groove that no chain reaches: a `plane_face` keeps the faces apart, unnamed or a `surface` doesn't | `test_a_named_pin_top_in_the_groove_keeps_the_faces_apart_though_no_chain_reaches_it[plane_face]`, `[surface]`, `[None]` | fail: part one's refusal |
+| A lip 7.5e-7 mm thick inside a bore's nominal radius keeps its faces apart | `test_a_lip_inside_a_bore_s_nominal_radius_keeps_its_faces_apart` | fails: part one's message |
 | The head draws along the cap and passes every check | `test_the_head_is_seen_along_its_cap_from_the_cap_top_and_along_its_seat_from_the_knuckle` and the `head` fixture's other tests | errors: the cap is refused |
 | Part one's guards: bores from opposite ends, wide cavities round a thin web, an oblique web, the seam-split control | the four tests of part one, unchanged | pass |
 
@@ -82,7 +91,8 @@ probe ran on this branch in the kernel-build123d environment:
 - **The neck** stays refused (above), and so does its general size.
 - **Datum C on the cap** needs an axis datum on a part that isn't turned (batch B) and a size for the cap (batch H).
 - **A named feature inside the cap** at the groove's height, such as `boss_face` at z 50, isn't counted as between
-  the faces. It lies inside the shaft's envelope, and no chain across the gap reaches it.
+  the faces. It lies in the cap's hollow, a void of the slab that doesn't reach the cap's cylinder, so it isn't the
+  groove's interruption.
 - **Kinds the check doesn't know.** Any kind other than `surface`, `round` and `chamfer` counts as a sized feature,
   so a `slot`, `taper` or `engraving` in a groove keeps the faces apart. That is stricter than D5, which names bore,
   shaft and plane face.

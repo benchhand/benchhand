@@ -11,9 +11,9 @@ each face sharing a B-rep edge with another. Edge-connected sets apart along the
 groove interrupts it (design decision D5, bhn-hdcaj.36): the sets lie one after another with a gap between each two,
 a chain of shared edges through faces wholly inside the gap joins them, no other named feature holds a face of that
 chain unless it only shapes the surface (a profile, round or chamfer, ``FORM_KINDS``), and the gap is on the open side:
-no material within a bore's radius, no face of the chain beyond a shaft's. The web between two bores drilled from
-opposite ends, a web with an orifice, a collar, or a shaft buried through a wall keeps the faces apart and refuses the
-feature (``_bridged``).
+no material across it within a bore's radius or beyond a shaft's, and no such named feature on a face its void there
+touches. The web between two bores drilled from opposite ends, a web with an orifice, a collar, a peg, or a shaft
+buried through a wall keeps the faces apart and refuses the feature (``_bridged``).
 It may hold plane faces too, when each is a floor square to its axis at one of its ends and
 has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
@@ -275,7 +275,8 @@ FORM_KINDS = frozenset({"surface", "round", "chamfer"})
 other kind with a face between an axis feature's cylinder faces is a feature of its own there, so the faces stay
 apart (D5)."""
 VOLUME_MM3 = 1e-9
-"""How much material, or face area, a boolean may leave where the gap must hold none."""
+"""How much material a boolean may leave where the gap must hold none: far below any real feature, above a boolean's
+sliver where faces only touch."""
 
 
 def _extent(face: bd.Face, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
@@ -320,16 +321,16 @@ def _bridge(
     return reached if any(_touch(face.edges(), second) for face in reached) else None
 
 
-def _named_between(name: str, bridge: Sequence[bd.Face], features: Mapping[str, Any]) -> str | None:
-    """The first other named feature, by id, not of a form kind (``FORM_KINDS``) with a witness on a face of the
-    bridge, or None."""
+def _named_between(name: str, faces: Sequence[bd.Face], features: Mapping[str, Any]) -> str | None:
+    """The first other named feature, by id, not of a form kind (``FORM_KINDS``) with a witness on one of ``faces``,
+    or None."""
     for other in sorted(features):
         entry = features[other]
         if other == name or entry.get("kind") in FORM_KINDS:
             continue
         for patch in entry["locator"]["patches"]:
             point = bd.Vector(*patch["point_mm"])
-            if any(face.distance_to(point) <= WITNESS_MM for face in bridge):
+            if any(face.distance_to(point) <= WITNESS_MM for face in faces):
                 return other
     return None
 
@@ -354,41 +355,49 @@ def _tube(axis: tuple[bd.Vector, bd.Vector], radius: float, gap: tuple[float, fl
     return bd.Solid.make_cylinder(radius, gap[1] - gap[0], bd.Plane(origin=base, z_dir=direction))
 
 
-def _total(result: bd.Shape | list[bd.Shape] | None, measure: str) -> float:
-    """The volume or area a boolean leaves, whether it gives none, one shape or a list of them."""
+def _volume(result: bd.Shape | list[bd.Shape] | None) -> float:
+    """The volume a boolean leaves, whether it gives none, one shape or a list of them."""
     if result is None:
         return 0.0
     parts = result if isinstance(result, list) else [result]
-    return sum(float(getattr(part, measure)) for part in parts)
+    return sum(float(part.volume) for part in parts)
 
 
 def _open_side(
     name: str,
     shape: bd.Shape,
-    bridge: Sequence[bd.Face],
     bore: bool,
     cylinder: tuple[tuple[bd.Vector, bd.Vector], float, tuple[float, float]],
-) -> None:
-    """``_Unresolved`` unless the gap lies on the feature's open side: for a bore, no material of the part within its
-    radius across the gap (a boolean common); for a shaft, no face of the bridge beyond its radius (a boolean cut),
-    as a groove in either leaves it."""
+) -> list[bd.Solid]:
+    """The gap's interruption: the void of the slab across the gap on the feature's open side, within a shaft's radius
+    or beyond a bore's, in the parts that reach the cylinder, as a groove's does. ``_Unresolved`` when the slab holds
+    material of the part on the closed side, beyond a shaft's radius or within a bore's, by a boolean common with the
+    nominal radius and gap, whatever face it hangs from."""
     axis, radius, gap = cylinder
-    if bore:
-        inner = (gap[0] + AXIS_MM, gap[1] - AXIS_MM)
-        if _total(shape.intersect(_tube(axis, radius - AXIS_MM, inner)), "volume") > VOLUME_MM3:
-            raise _Unresolved(
-                UNSUPPORTED,
-                f"feature {name}: material of the part lies within its radius between its cylinder faces, so they are "
-                "no one bore",
-            )
-        return
-    tube = _tube(axis, radius + AXIS_MM, (gap[0] - 1.0, gap[1] + 1.0))
-    for face in bridge:
-        if _total(face.cut(tube), "area") > VOLUME_MM3:
-            raise _Unresolved(
-                UNSUPPORTED,
-                f"feature {name}: a face between its cylinder faces lies beyond its radius, so they are no one shaft",
-            )
+    inner = _tube(axis, radius, gap)
+    box = shape.bounding_box()
+    outer = _tube(axis, radius + box.diagonal + (box.center() - axis[0]).length, gap).cut(inner)
+    closed, opened = (inner, outer) if bore else (outer, inner)
+    if _volume(shape.intersect(closed)) > VOLUME_MM3:
+        where, what = ("within", "bore") if bore else ("beyond", "shaft")
+        raise _Unresolved(
+            UNSUPPORTED,
+            f"feature {name}: material of the part lies {where} its radius between its cylinder faces, so they are no "
+            f"one {what}",
+        )
+    wall = next(face for face in inner.faces() if face.geom_type == bd.GeomType.CYLINDER)
+    return [void for void in opened.cut(shape).solids() if void.distance_to(wall) <= AXIS_MM]
+
+
+def _in_gap(
+    everything: Sequence[bd.Face], bridge: Sequence[bd.Face], interruption: Sequence[bd.Solid]
+) -> list[bd.Face]:
+    """The faces of the part in the gap: the bridge's, and every face that touches the interruption, whether or not a
+    chain of shared edges reaches it."""
+    touching = [
+        face for face in everything if any(face.distance_to(void) <= WITNESS_MM for void in interruption)
+    ]
+    return [*bridge, *touching]
 
 
 def _bridged(
@@ -399,9 +408,10 @@ def _bridged(
 ) -> None:
     """``_Unresolved`` unless the cylinder faces are one bore or shaft that a groove interrupts (D5): their
     edge-connected sets lie one after another along the axis, with a gap between each two; a chain of shared edges
-    through faces wholly inside each gap joins them (``_bridge``); no other named feature, other than one that only
-    shapes the surface, holds a face of that chain; and the gap lies on the feature's open side (``_open_side``). Two
-    bores drilled from opposite ends, a web across a bore, a shaft through a wall or a collar on it stay two features."""
+    through faces wholly inside each gap joins them (``_bridge``); the slab across the gap holds no material on the
+    feature's closed side (``_open_side``); and no other named feature, other than one that only shapes the surface,
+    holds a face of the chain or one the gap's interruption touches (``_in_gap``). Two bores drilled from opposite
+    ends, a web across a bore, a shaft through a wall, a collar or a peg on it stay two features."""
     shape, everything, features = context
     axis, radius = cylinder
     groups = [[cylinders[i] for i in group] for group in _groups(cylinders)]
@@ -420,13 +430,13 @@ def _bridged(
         bridge = _bridge(everything, cylinders, (groups[here], groups[there]), gap, axis)
         if bridge is None:
             raise _not_one_surface(name, len(cylinders))
-        other = _named_between(name, bridge, features)
+        interruption = _open_side(name, shape, bore, (axis, radius, gap))
+        other = _named_between(name, _in_gap(everything, bridge, interruption), features)
         if other is not None:
             raise _Unresolved(
                 UNSUPPORTED,
                 f"feature {name}: feature {other} lies between its cylinder faces, so they are two features",
             )
-        _open_side(name, shape, bridge, bore, (axis, radius, gap))
 
 
 def _axis(name: str, faces: list[bd.Face], numbers: list[int], context: _Context) -> AxisFeature:
