@@ -105,7 +105,7 @@ for (const status of OUT_OF_CONTRACT) {
     await page.goto(`${site.url}?version=0.6.0&tab=checks`);
     const panel = page.locator("#panel-body");
     await expect(panel).toContainText("didn't load");
-    await expect(panel).toContainText("not one of pass, fail, warn, unknown, not_applicable");
+    await expect(panel).toContainText("/checks/checks/0/status must be equal to one of the allowed values");
     await expect(panel.locator("li.check")).toHaveCount(0);
     expect(await wearing(page, await passColour(page))).toEqual([]);
   });

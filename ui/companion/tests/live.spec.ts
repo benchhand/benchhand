@@ -55,9 +55,9 @@ test("the band says Live while the stream is open and shows a build in progress"
   await expect(page.locator(".live-build")).toHaveText("Building 0.7.0");
   await expect(page.locator(".step.is-pending")).toHaveCount(1);
 
-  site.emit({ type: "build.failed", version: "0.7.0", job: "job-1", reason: "the kernel stopped" });
+  site.emit({ type: "build.failed", version: "0.7.0", job: "job-1", reason: "build.kernel_stopped" });
   await expect(page.locator(".live-build")).toHaveCount(0);
-  await expect(page.locator("#announce")).toHaveText("The build of 0.7.0 failed: the kernel stopped");
+  await expect(page.locator("#announce")).toHaveText("The build of 0.7.0 failed: build.kernel_stopped");
 });
 
 test("a build the server attaches moves the view when Follow latest is on", async ({ page }) => {

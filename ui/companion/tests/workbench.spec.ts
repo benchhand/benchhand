@@ -276,6 +276,21 @@ test.describe("a part's parameters", () => {
     await expect(detail(page)).not.toContainText("This part has no parameters");
   });
 
+  test("never read as none when the part's body breaks its contract, with its parameters omitted too", async ({
+    page,
+  }) => {
+    // A part that makes names the process that makes it: without one the body is not a part of the contract, and its
+    // omitted `parameters` is not the part's word that it has none.
+    const body = (await fixture("parts/LMP-0004@0.2.0", "lamp")) as { part: Record<string, unknown> };
+    expect(body.part.supply).toBe("make");
+    delete body.part.process;
+    delete body.part.parameters;
+    await answerPart(page, "0.2.0", "LMP-0004", { status: 200, body });
+    await opened(page, "version=0.2.0&compare=none&tab=parts");
+    await expect(detail(page)).toContainText("didn't load");
+    await expect(detail(page)).not.toContainText("This part has no parameters");
+  });
+
   test("says none for a part whose body omits its parameters", async ({ page }) => {
     const body = (await fixture("parts/LMP-0004@0.2.0", "lamp")) as { part: Record<string, unknown> };
     delete body.part.parameters;
@@ -292,6 +307,26 @@ test.describe("a part's parameters", () => {
     await opened(page, "version=0.2.0&compare=0.1.0&tab=parts");
     await expect(detail(page)).toContainText("didn't load");
     await expect(detail(page)).not.toContainText("not in 0.1.0");
+  });
+});
+
+test.describe("a compared version's index of parts", () => {
+  test("never reads as not in the compared version when it lists the part under a malformed number", async ({
+    page,
+  }) => {
+    const body = (await fixture("parts/index@0.1.0", "lamp")) as { parts: { pn: string }[] };
+    const row = body.parts.find((p) => p.pn === "LMP-0004");
+    if (!row) throw new Error("the fixture's 0.1.0 index lists LMP-0004");
+    row.pn = row.pn.toLowerCase();
+    await page.route(
+      (url) => url.pathname.endsWith("/api/parts/index") && url.searchParams.get("version") === "0.1.0",
+      (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }),
+    );
+    await open(page, "version=0.2.0&compare=0.1.0&tab=parts");
+    await page.locator('[data-key="expand:LMP-0004"]').click();
+    const detail = page.locator('[data-detail="LMP-0004"]');
+    await expect(detail).toContainText("didn't load");
+    await expect(detail).not.toContainText("not in 0.1.0");
   });
 });
 

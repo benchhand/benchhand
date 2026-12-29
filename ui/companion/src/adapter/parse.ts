@@ -2,14 +2,15 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The adapter's boundary: a body is checked before the page reads it, and what comes out is the contract's own type
-// (contract.ts), never a shape of the page's. The page has no validator of the contract's schema to run (the Ajv
-// validators are generated for tests, not shipped), so each parser checks the fields the page reads: a missing one, a
-// wrong type, an explicit null where the contract has none, or a count that is not a whole number throws with the path
-// of the first field that is wrong, and the page shows an error instead of reading a guess. The server validates
-// every body against its schema before it sends it, and a Python test validates the fixtures the same way
-// (packages/benchhand-core/tests/preview/test_companion_fixtures.py), so a field the page does not read is the
-// contract's.
+// The adapter's boundary: a body is checked against the schema of its serve contract before the page reads any field
+// of it, and what comes out is the contract's own type (contract.ts), never a shape of the page's. The check is the
+// generated Ajv validator of the contract (ui/shared/contracts/serve/*.validate, ADR-0017), the same one the contract
+// tests run, so the page and the server hold a body to one rule: a missing field, a wrong type, an explicit null where
+// the contract has none, a pattern a part number or a version must match, or a part that makes without a process all
+// fail, and a body that fails is "didn't load", never a claim that something is absent or empty. The validators are not
+// committed: `task contract-validators` generates them into ui/shared/.validators/, and the build (scripts/build.mjs)
+// and the unit tests (vitest.config.ts) resolve the `.validate.js` imports there. Every body the page reads has a
+// validator, so there is no hand-check here.
 
 import type {
   ServeChecks,
@@ -22,160 +23,56 @@ import type {
   ServeProject,
   ServeVersions,
 } from "./contract";
+import { validate as checks } from "../../../shared/contracts/serve/checks.validate.js";
+import { validate as diff } from "../../../shared/contracts/serve/diff.validate.js";
+import { validate as events } from "../../../shared/contracts/serve/events.validate.js";
+import { validate as files } from "../../../shared/contracts/serve/files.validate.js";
+import { validate as flow } from "../../../shared/contracts/serve/flow.validate.js";
+import { validate as part } from "../../../shared/contracts/serve/part.validate.js";
+import { validate as partsIndex } from "../../../shared/contracts/serve/parts-index.validate.js";
+import { validate as project } from "../../../shared/contracts/serve/project.validate.js";
+import { validate as versions } from "../../../shared/contracts/serve/versions.validate.js";
 
 export type Parser<T> = (x: unknown, at: string) => T;
 
 /** A body, or a field of one, that does not have the shape the page reads. */
 export class ShapeError extends Error {}
-const fail = (at: string, want: string): never => {
-  throw new ShapeError(`${at} is not ${want}`);
-};
 
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+/** What the page uses of a generated validator: a verdict, and the errors of the last call. */
+interface Violation {
+  instancePath: string;
+  message?: string;
+}
+interface Check {
+  (data: unknown): boolean;
+  errors?: readonly Violation[] | null;
+}
 
-const str: Parser<string> = (x, at) => (typeof x === "string" ? x : fail(at, "a string"));
-const num: Parser<number> = (x, at) => (typeof x === "number" && Number.isFinite(x) ? x : fail(at, "a number"));
-const count: Parser<number> = (x, at) =>
-  typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : fail(at, "a whole number of zero or more");
-const oneOf =
-  <T extends string>(...values: T[]): Parser<T> =>
-  (x, at) =>
-    values.includes(x as T) ? (x as T) : fail(at, `one of ${values.join(", ")}`);
-const nullable =
-  <T>(p: Parser<T>): Parser<T | null> =>
-  (x, at) =>
-    x === null ? null : p(x, at);
-/** An optional field: absent is fine, an explicit null is not. */
-const opt =
-  <T>(p: Parser<T>): Parser<T | undefined> =>
-  (x, at) =>
-    x === undefined ? undefined : p(x, at);
-const list =
-  <T>(p: Parser<T>): Parser<T[]> =>
-  (x, at) =>
-    Array.isArray(x) ? x.map((item, i) => p(item, `${at}[${i}]`)) : fail(at, "a list");
-
-/** An object whose named fields pass their parsers. The object itself is what comes out. */
-const shape =
-  (fields: Record<string, Parser<unknown>>): Parser<Record<string, unknown>> =>
-  (x, at) => {
-    if (!isObject(x)) return fail(at, "an object");
-    for (const [k, p] of Object.entries(fields)) p(x[k], `${at}.${k}`);
-    return x;
-  };
-
-/** A parser that checks `fields` and gives the body back as the contract type `T`.
+/** A parser that gives the body back as the contract type `T` when `validate` accepts it, and throws a ShapeError
+ * naming the route and the first place the body breaks the contract when it doesn't.
  *
- * SAFETY: only the named fields are checked here. The rest of `T` holds because the server validates a body against
- * its schema before it sends it, and the tests validate the fixtures the same way (the module comment). */
-const body =
-  <T>(fields: Record<string, Parser<unknown>>): Parser<T> =>
-  (x, at) =>
-    shape(fields)(x, at) as T;
-
-const STATUS = oneOf("pass", "fail", "warn", "unknown", "not_applicable");
-const counts = shape({ pass: count, fail: count, warn: count, unknown: count, not_applicable: count });
-
-export const versionsBody: Parser<ServeVersions> = body({
-  versions: list(
-    shape({
-      version: str,
-      message: str,
-      summary: str,
-      build: nullable(shape({ build_commit: str, counts })),
-    }),
-  ),
-  previous: nullable(str),
-});
-
-export const projectBody: Parser<ServeProject> = body({
-  project_id: str,
-  identity: shape({ title: opt(str) }),
-});
-
-export const flowBody: Parser<ServeFlow> = body({
-  current: str,
-  stages: list(shape({ id: str, title: str })),
-  transitions: list(shape({ from: str, to: str })),
-  conditions: list(shape({ to: str, message: str, next: str, result: oneOf("pass", "fail", "unknown") })),
-});
-
-export const partsIndexBody: Parser<ServePartsIndex> = body({
-  version: str,
-  parts: list(shape({ pn: str, title: str, supply: oneOf("make", "buy", "existing") })),
-});
-
-export const partBody: Parser<ServePart> = body({
-  version: str,
-  pn: str,
-  // `parameters` may be absent (a part with none), never null: an absent map is the part's own word that it has none.
-  part: shape({ title: str, supply: oneOf("make", "buy", "existing"), parameters: opt(shape({})) }),
-});
-
-export const checksBody: Parser<ServeChecks> = body({
-  version: str,
-  build_commit: str,
-  checks: shape({
-    checks: list(
-      shape({
-        milestone: oneOf("save", "build", "release"),
-        check: str,
-        subject: str,
-        status: STATUS,
-        message: str,
-        basis: opt(oneOf("machine", "calibrated", "generic")),
-        reason: opt(str),
-        measured: opt(shape({ quantity: str, value: num, unit: str })),
-      }),
-    ),
-  }),
-});
-
-export const filesBody: Parser<ServeFiles> = body({
-  version: str,
-  files: list(shape({ path: str, size: count })),
-});
-
-const ROW_STATE = oneOf("unchanged", "changed", "added", "removed", "error", "unknown");
-export const compareBody: Parser<ServeCompare> = body({
-  a: shape({ version: str }),
-  b: shape({ version: str }),
-  entities: shape({
-    changes: list(
-      shape({ kind: str, key: str, field: opt(str), index: opt(count), op: oneOf("added", "removed", "changed") }),
-    ),
-    machines: list(shape({ process: str, field: str, op: oneOf("added", "removed", "changed") })),
-  }),
-  parts: list(shape({ pn: str, state: ROW_STATE })),
-  complete: (x, at) => (typeof x === "boolean" ? x : fail(at, "true or false")),
-});
-
-/** One event of the stream, from the JSON of a message's `data` line. An event of a type this page doesn't know is
- * an error, since a type the contract adds should show up here rather than be dropped. */
-export const eventBody: Parser<ServeEvent> = (x, at) => {
-  if (!isObject(x)) return fail(at, "an object");
-  const type = oneOf(
-    "version.saved",
-    "build.queued",
-    "build.started",
-    "build.finished",
-    "build.attached",
-    "build.failed",
-    "release.composed",
-    "flow.stage_changed",
-    "resync",
-  )(x.type, `${at}.type`);
-  const fields: Record<string, Record<string, Parser<unknown>>> = {
-    "version.saved": { version: str },
-    "build.queued": { version: str, job: str },
-    "build.started": { version: str, job: str },
-    "build.finished": { version: str, job: str },
-    "build.attached": { version: str, build_commit: str },
-    "build.failed": { version: str, job: str, reason: str },
-    "release.composed": { version: str, tag: str },
-    "flow.stage_changed": { from: nullable(str), to: str },
-    resync: {},
+ * SAFETY: `validate` is the generated validator of the contract that `T` is generated from. */
+const validated =
+  <T>(validate: Check): Parser<T> =>
+  (x, at) => {
+    if (validate(x)) return x as T;
+    // Of a union (an event), every branch reports, and the one that got furthest into the body says the most.
+    const first = (validate.errors ?? []).reduce<Violation | undefined>(
+      (best, e) => (!best || e.instancePath.length > best.instancePath.length ? e : best),
+      undefined,
+    );
+    const where = first?.instancePath ? ` ${first.instancePath}` : "";
+    throw new ShapeError(`${at}:${where} ${first?.message ?? "does not match its contract"}`);
   };
-  // SAFETY: the type is one of the contract's, and the fields the page reads of it were checked.
-  return shape(fields[type] ?? {})(x, at) as unknown as ServeEvent;
-};
+
+export const versionsBody: Parser<ServeVersions> = validated(versions);
+export const projectBody: Parser<ServeProject> = validated(project);
+export const flowBody: Parser<ServeFlow> = validated(flow);
+export const partsIndexBody: Parser<ServePartsIndex> = validated(partsIndex);
+export const partBody: Parser<ServePart> = validated(part);
+export const checksBody: Parser<ServeChecks> = validated(checks);
+export const filesBody: Parser<ServeFiles> = validated(files);
+export const compareBody: Parser<ServeCompare> = validated(diff);
+/** One event of the stream, from the JSON of a message's `data` line. An event of a type the contract doesn't have is
+ * an error, since a type the contract adds should show up here rather than be dropped. */
+export const eventBody: Parser<ServeEvent> = validated(events);

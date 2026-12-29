@@ -549,17 +549,27 @@ tasks:
     cmds:
       - pnpm --dir ui lint
 
+  # The page checks every body it reads with the generated Ajv validators of the serve contracts, bundled into it. They
+  # are not committed (tools/gen/contracts_gen/validators.py): this writes them into ui/shared/.validators/ unless they are
+  # current, which the build, its check and the page's tests need.
+  contract-validators:
+    desc: Generate the Ajv validators the companion page bundles and the tests run (ui/shared/.validators/), unless current.
+    cmds:
+      - PYTHONPATH=tools/gen uv run python -m contracts_gen validators
+
   # The companion page (ui/companion), the front page of `benchhand serve` (design-v8.8-m6 M6.2): the record, the model and
   # the checks of a build. `companion` builds it into benchhand-core's package data, which the wheel ships and `serve`
   # serves at `/`. The bundle is committed, like the viewer's, so a wheel needs no Node; the build is reproducible, and
   # `companion-check` fails when the committed folder differs from a fresh build.
   companion:
     desc: Build the companion page into benchhand-core's package data (benchhand_core/companion).
+    deps: [contract-validators]
     cmds:
       - pnpm --dir ui --filter @benchhand/companion run build
 
   companion-check:
     desc: Fail when the committed companion bundle differs from a fresh build.
+    deps: [contract-validators]
     cmds:
       - |
         fresh=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-companion.XXXXXX")
@@ -574,6 +584,7 @@ tasks:
   # `pnpm --dir ui --filter @benchhand/companion exec playwright install chromium` fetches the browser once.
   test-ui:
     desc: The companion page's tests (vitest, then Playwright in headless Chromium).
+    deps: [contract-validators]
     cmds:
       - pnpm --dir ui test
 
