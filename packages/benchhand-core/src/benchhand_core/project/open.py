@@ -36,8 +36,9 @@ opens of one folder that start before it has an id or a repository settle on one
    worktree goes on without asking, and another worktree or clone asks once for itself.
 4. **Under the store lock** (:func:`~benchhand_core.storage.lock.hold_store_lock`): the worktree id, written on the
    first open, then ``<W>/location``, checked again for ``project.moved``. Only then does ``init`` write
-   ``benchhand.toml``, then ``flow.toml`` with the shipped check lists when the folder holds none (design-v8.7 §2;
-   bead bhn-uapln), and the first open create the location.
+   ``benchhand.toml``, then ``flow.toml`` with the shipped check lists when the folder holds none, a retried init of
+   a project a kill left with no ``flow.toml`` included (design-v8.7 §2; beads bhn-uapln, bhn-xyvgk), and the first
+   open create the location.
 
 :func:`inspect_project` runs the same checks and writes nothing, for a reader such as ``flow.guide``.
 
@@ -861,7 +862,7 @@ def _open_locked(
     if isinstance(edited, Finding):
         return Refused(edited)
     edit_findings, settings_write = edited
-    if asked.init and examined.project_id is None:
+    if asked.init:
         edit_findings = (*edit_findings, *_write_flow_lists(examined.folder))
     with _pinned_folder(examined.folder) as pinned:
         changed = _site_changed(store, state, examined, asked, where)
@@ -1124,7 +1125,8 @@ def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
     """An init's ``flow.toml``: the shipped check lists of each milestone (``flow/data/lists.toml``; design-v8.7
     §2, Checks per milestone, and §22, "``flow.toml``'s shipped ``[build]`` list"), created by a one-path write when
     the folder holds no ``flow.toml``, so a new project's first build expects ``outputs_present`` and can be
-    attached (bead bhn-uapln). A file already there, the user's own included, is left as it is. A write refused
+    attached (bead bhn-uapln). An init that finds the project's id already there writes it too, since a kill between
+    the two writes leaves an id and no ``flow.toml`` (bead bhn-xyvgk). A file already there, the user's own included, is left as it is. A write refused
     because a file appeared meanwhile is a warning, since the open already wrote the project's id: the file there
     stays, and the warning names the lists to add."""
     if os.path.lexists(folder / FLOW_FILE):
