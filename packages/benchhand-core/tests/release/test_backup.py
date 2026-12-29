@@ -102,7 +102,9 @@ def released(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Released]:
     """One release of the lamp, with its viewer a large output, and the restore over the edit, for the module: each
     case backs up and restores a copy of it."""
     tmp_path = tmp_path_factory.mktemp("released")
-    with pytest.MonkeyPatch.context() as patch:  # an empty home: git finds no signing key of the machine's user
+    with (
+        pytest.MonkeyPatch.context() as patch
+    ):  # an empty home: git finds no signing key of the machine's user
         home = tmp_path / "home"
         home.mkdir()
         patch.setenv("HOME", str(home))
@@ -172,7 +174,9 @@ def test_a_backup_holding_a_released_large_output_and_a_recovered_file_restored_
 
     code, envelope = benchhand_verify(folder, tmp_path / "verifier")
 
-    manifest = ReleaseManifest.model_validate_json(entries((folder / released.zip).read_bytes())["manifest.json"])
+    manifest = ReleaseManifest.model_validate_json(
+        entries((folder / released.zip).read_bytes())["manifest.json"]
+    )
     viewer = next(entry for entry in manifest.entries if entry.path == "viewer.html")
     assert viewer.size >= LARGE and viewer.sha256 in released.large
     assert _large_files(folder) == released.large
