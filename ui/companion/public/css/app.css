@@ -495,4 +495,3 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .band-top .brand { margin-right: var(--space-2); }
 
 .counts .count { white-space: nowrap; }
-
