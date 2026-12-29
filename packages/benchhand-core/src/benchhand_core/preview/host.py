@@ -50,9 +50,11 @@ import contextlib
 import html
 import io
 import json
+import logging
 import mimetypes
 import select
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -75,6 +77,8 @@ from benchhand_core.preview.events import HEARTBEAT_S, EventSource, Stream
 from benchhand_core.preview.kept import ATTACHED, KeptBuild, KeptBuilds, SavedVersion
 from benchhand_core.project.open import Opened, Refused, inspect_project
 from benchhand_core.record.finding import error
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "HEADER_DEADLINE_S",
@@ -235,6 +239,14 @@ class _BoundedServer(ThreadingHTTPServer):
         except BaseException:
             self._ended(request)
             raise
+
+    def handle_error(self, request: object, client_address: object) -> None:  # type: ignore[override]
+        """A client that left mid-answer (a closed tab, a dropped stream) ends its connection quietly. Any other error
+        goes to the log with its traceback, in place of the standard library's direct print to stderr. With no handler
+        configured, logging's last resort still shows it on stderr, so a real handler bug stays visible."""
+        if isinstance(sys.exception(), (BrokenPipeError, ConnectionResetError, TimeoutError)):
+            return
+        _LOG.warning("serve: a connection from %s ended with an error", client_address, exc_info=True)
 
     def process_request_thread(self, request: socket.socket, client_address: object) -> None:  # type: ignore[override]
         try:
