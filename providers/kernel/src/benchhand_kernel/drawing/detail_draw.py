@@ -7,15 +7,18 @@ M4.14). What a detail view is, and what the checks read of it, is ``detail``, wh
 
 A detail's parent is the first view that shows its feature: one that looks along the axis, draws a visible edge on
 the feature's circle, and sees the feature's own rim. ``rim_seen`` tests the rim on the part: a ray toward the viewer
-from the rim itself, ``RIM_INSET_MM`` toward the axis at the end nearest the viewer, meets no material. The ray
+from the rim edge itself, at the end nearest the viewer, meets no material. The ray
 starts on the rim, so a wall between the rim and the viewer blocks it however thin. So a hole behind another hole's
 rim on the same circle is never credited with that rim, even when the two diameters differ by less than the 0.01 mm
-the drawn circle is matched within. The parent view is then drawn again at the detail's scale and cut at the circle
+the drawn circle is matched within. A face the rim bounds must be seen beside it too (``_rim_face_seen``), so a rear
+bore whose opening is clear through a nearer coaxial bore of its diameter, but whose rim that bore's hides, is never
+credited with the nearer rim. The parent view is then drawn again at the detail's scale and cut at the circle
 (``detail.clipped_svg``).
 
 An ordinary view's diameter or radius leader ends where the view sees its feature's own rim at the leader's tip:
 ``with_rims`` tests, under the tip of each leader angle, that one of the feature's own STEP faces (``AxisFeature.faces``)
-is there and casts the same ray from its rim, for the leader targets only, within ``MAX_RIM_PROBES`` (``rim_budget``);
+is there and the feature's own rim is seen from the rim edge (``_rim_clear``), for the leader targets only, within
+``MAX_RIM_PROBES`` (``rim_budget``);
 the placer and the reconciliation read what it found (``View.rims``), and an arc centre's coordinate holds a tag
 only where the view also draws a visible edge along the circle under it (``extension.drawn_rim``)."""
 
@@ -73,26 +76,87 @@ def _sum(a: Vector, b: Vector) -> Vector:
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
-def _clear(shape: bd.Shape, feature: AxisFeature, direction: Vector, across: Vector) -> bool:
-    """Whether a ray toward the viewer along ``direction``, from the rim at the axis end nearest the viewer, on the
-    unit ``across`` square to the axis and ``RIM_INSET_MM`` inside the rim, meets no material of the part. The ray
-    starts on the rim itself, so a wall however thin between the rim and the viewer blocks it."""
-    near = max(feature.ends, key=lambda end: dot(end, direction))
-    off_axis = max(feature.radius - RIM_INSET_MM, 0.0)
-    start = bd.Vector(*near) + bd.Vector(*across) * off_axis
+def _ray_clear(shape: bd.Shape, start: bd.Vector, direction: Vector) -> bool:
+    """Whether a ray from ``start`` toward the viewer along ``direction`` meets no material of the part."""
     reach = 2 * shape.bounding_box().diagonal + 1.0
     met = shape.intersect(bd.Edge.make_line(start, start + bd.Vector(*direction) * reach))
     return met is None or sum(e.length for e in met.edges()) <= RAY_MET_MM
 
 
+def _clear(shape: bd.Shape, feature: AxisFeature, direction: Vector, across: Vector) -> bool:
+    """Whether a ray toward the viewer along ``direction``, from the rim itself at the axis end nearest the viewer, on
+    the unit ``across`` square to the axis, meets no material of the part. The ray starts on the rim edge, not beside
+    it, so a wall between the rim and the viewer blocks it however thin, and however little of the rim it covers: an
+    annulus a hundredth of the circle's match wide over the rim hides it (PR #1490 review r2, P0)."""
+    near = max(feature.ends, key=lambda end: dot(end, direction))
+    return _ray_clear(shape, bd.Vector(*near) + bd.Vector(*across) * feature.radius, direction)
+
+
+FACING = (
+    1e-3  # a face whose normal is nearer square to the view than this is seen edge-on, as a bore's wall is
+)
+
+
+def _boxes(shape: bd.Shape) -> list[tuple[bd.Face, bd.BoundBox]]:
+    return [(face, face.bounding_box()) for face in shape.faces()]
+
+
+def _near(box: bd.BoundBox, point: bd.Vector) -> bool:
+    low, high = box.min, box.max
+    return all(
+        getattr(low, a) - ON_FACE_MM <= getattr(point, a) <= getattr(high, a) + ON_FACE_MM for a in "XYZ"
+    )
+
+
+def _rim_face_seen(
+    shape: bd.Shape,
+    faces: list[tuple[bd.Face, bd.BoundBox]],
+    feature: AxisFeature,
+    rim: tuple[Vector, Vector],
+) -> bool:
+    """Whether the viewer sees a face the rim bounds, beside the rim: on a face of the part through the rim point on
+    the unit ``across`` at the axis end nearest the viewer along ``direction`` (``rim``), the point nearest one
+    ``RIM_INSET_MM`` off the rim across the axis, either side, faces the viewer and its ray toward the viewer meets no
+    material. A bore's wall, seen edge-on, is no such face. So a rim is seen only where its own edge is drawn, not
+    where a nearer coaxial bore's rim of the same circle hides it and only its opening is clear (PR #1490 review r1,
+    P0)."""
+    direction, across = rim
+    near = max(feature.ends, key=lambda end: dot(end, direction))
+    point = bd.Vector(*near) + bd.Vector(*across) * feature.radius
+    view = bd.Vector(*direction)
+    touching = [face for face, box in faces if _near(box, point) and face.distance_to(point) <= ON_FACE_MM]
+    for side in (1.0, -1.0):
+        probe = point + bd.Vector(*across) * (side * RIM_INSET_MM)
+        for face in touching:
+            _, on, _ = face.distance_to_with_closest_points(probe)
+            if (on - point).length < RIM_INSET_MM / 2 or face.normal_at(on).dot(view) <= FACING:
+                continue
+            if _ray_clear(shape, on, direction):
+                return True
+    return False
+
+
+def _rim_clear(
+    shape: bd.Shape,
+    faces: list[tuple[bd.Face, bd.BoundBox]],
+    feature: AxisFeature,
+    rim: tuple[Vector, Vector],
+) -> bool:
+    """Whether the viewer sees the feature's own rim at ``rim``: its opening is clear (``_clear``) and a face it
+    bounds is seen beside it (``_rim_face_seen``)."""
+    direction, across = rim
+    return _clear(shape, feature, direction, across) and _rim_face_seen(shape, faces, feature, rim)
+
+
 def rim_seen(shape: bd.Shape, feature: AxisFeature, direction: Vector) -> bool:
     """Whether a viewer along ``direction`` (from the part toward the viewer) sees the feature's own rim anywhere:
-    one of eight rays round the rim (``_clear``) meets no material of the part."""
+    at one of eight points round the rim, its opening is clear and a face it bounds is seen (``_rim_clear``)."""
     first, second = _across(feature.direction)
+    faces = _boxes(shape)
     for index in range(RAYS):
         angle = 2 * math.pi * index / RAYS
         across = _sum(_times(math.cos(angle), first), _times(math.sin(angle), second))
-        if _clear(shape, feature, direction, across):
+        if _rim_clear(shape, faces, feature, (direction, across)):
             return True
     return False
 
@@ -136,12 +200,13 @@ def with_rims(
 ) -> dict[str, View]:
     """Each view with the leader angles at which it sees each ordinary leader target's own rim (``View.rims``): the
     view looks along the target's axis, and under the tip of a leader at that angle the target's cylinder has a
-    face (``_has_face``, one of its own STEP faces, ``AxisFeature.faces``) and the ray from its rim (``_clear``) meets no
-    material. A target whose faces are unknown has no rim. The rim a view draws on the
+    face (``_has_face``, one of its own STEP faces, ``AxisFeature.faces``) and the feature's own rim is seen
+    (``_rim_clear``). A target whose faces are unknown has no rim. The rim a view draws on the
     circle there may be another feature's, over the target's hidden rim or where the target has none, which a
     leader to the target must not end on. Only ``targets`` are probed."""
     rims: dict[str, set[tuple[str, float]]] = {key: set() for key in views}
     faces = list(shape.faces())  # the STEP's faces, in the order ``resolve`` numbered them
+    boxes = _boxes(shape) if targets else []
     for key, feature in _leader_axes(views, features, targets):
         own = [faces[number] for number in feature.faces if 0 <= number < len(faces)]
         if not own:
@@ -150,8 +215,8 @@ def with_rims(
         for angle in LEADER_ANGLES:
             u = leader_direction(angle)  # sheet +y runs down the view's up
             across = _sum(_times(u.x, plan.right), _times(-u.y, plan.up))
-            if any(_has_face(face, feature, plan.direction, across) for face in own) and _clear(
-                shape, feature, plan.direction, across
+            if any(_has_face(face, feature, plan.direction, across) for face in own) and _rim_clear(
+                shape, boxes, feature, (plan.direction, across)
             ):
                 rims[key].add((feature.id, angle))
     return {key: replace(view, rims=frozenset(rims[key])) for key, view in views.items()}

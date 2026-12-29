@@ -304,13 +304,28 @@ def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str]
 
 
 def _sized(part: PartFile) -> bool:
-    return bool(fits.sized_features(part))
+    """Whether the sheet may draw a size: a size dimension of the table, or a ``size = "general"`` feature none
+    gives, whose diameter the drawing provider may add."""
+    return bool(fits.sized_features(part)) or bool(_general_unsized(part))
+
+
+def _general_unsized(part: PartFile) -> list[str]:
+    """Each ``size = "general"`` feature of the part's table that no size dimension gives, in id order."""
+    intents = (part.drawing.features if part.drawing is not None else None) or {}
+    sized = fits.sized_features(part)
+    return [
+        feature
+        for feature in sorted(intents)
+        if str(getattr(intents[feature].size, "value", intents[feature].size)) == "general"
+        and feature not in sized
+    ]
 
 
 def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
     """``drawing.unsupported`` when a size dimension of the part's table falls on a feature that a ``fit`` interface
-    names with nothing stated for this part's side, or on an end whose occurrence resolves to no part, else None."""
-    _, held = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
+    names with nothing stated for this part's side, or on an end whose occurrence resolves to no part, or when a fit
+    names a ``size = "general"`` feature no size dimension of the table gives (``_general_on_fit``), else None."""
+    stated, held = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
     dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
     for dimension in dimensions:
         if _operation(dimension) not in fits.SIZE_OPERATIONS:
@@ -324,6 +339,27 @@ def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
                 )
                 report = {"interface": interface, "dimension": dimension.id, "feature": feature}
                 return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
+    named = {feature: interface for feature, (interface, _) in held.items()}
+    for each in stated:
+        named.setdefault(each.feature, each.interface)
+    return _general_on_fit(pn, part, named)
+
+
+def _general_on_fit(pn: str, part: PartFile, named: Mapping[str, str]) -> CheckResult | None:
+    """``drawing.unsupported`` for the first ``size = "general"`` feature, in id order, that a fit interface names
+    (``named``, the first such interface of each feature) and no size dimension of the table gives. The drawing
+    provider may add that size's diameter itself, but the build checks a fit and reconciles its painted limits on the
+    table's own dimensions only, so it stays on the table's explicit dimension (PR #1490 review r1, P0)."""
+    for feature in _general_unsized(part):
+        if feature not in named:
+            continue
+        interface = named[feature]
+        message = (
+            f"{pn}: the sheet isn't drawn: {feature} is size general with no size dimension of the table, and the "
+            f"fit interface {interface} names it; a fit is drawn after a size the table gives, so give {feature} one"
+        )
+        report = {"interface": interface, "feature": feature}
+        return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
     return None
 
 
