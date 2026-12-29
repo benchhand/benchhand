@@ -122,7 +122,9 @@ def test_a_project_whose_built_files_differ_from_the_ones_pypi_holds_is_named_wi
     ]
 
 
-def test_a_project_that_builds_the_bytes_pypi_holds_and_one_pypi_lacks_pass(tree: Path, index: Server) -> None:
+def test_a_project_that_builds_the_bytes_pypi_holds_and_one_pypi_lacks_pass(
+    tree: Path, index: Server
+) -> None:
     # solver-calculix 0.1.0 is on PyPI with the built bytes; dynamics-mujoco 1.0.0 isn't on PyPI at all.
     _, problems = published.check(tree, pypi.json_api(index.url), Builds())
     assert [problem.split(" ")[0] for problem in problems] == ["benchhand-flatmat", "benchhand-topopt-scikit"]

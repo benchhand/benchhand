@@ -94,7 +94,9 @@ def check_project(source: pypi.Source, root: Path, fetch: pypi.Fetch, build: Bui
             problems = pypi.plan(dist, fetch).problems
     if not problems:
         return None
-    return f"{source.project} {source.version}: {'; '.join(problems)}. PyPI holds that version: {_bump(source)}"
+    return (
+        f"{source.project} {source.version}: {'; '.join(problems)}. PyPI holds that version: {_bump(source)}"
+    )
 
 
 def check(root: Path, fetch: pypi.Fetch, build: Build) -> tuple[int, list[str]]:
