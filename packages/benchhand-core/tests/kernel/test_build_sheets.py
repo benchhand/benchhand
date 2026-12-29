@@ -45,6 +45,7 @@ from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import error
+from benchhand_core.release.view import Prepared, prepare
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
@@ -285,6 +286,79 @@ def _too_small(request: KernelDrawSheetInput) -> KernelSheet:
     message = "none of the sheet sizes A4 holds the views and annotations at 2:1"
     refused = error("drawing.sheet_too_small", "draw_sheet", message, subject="draw_sheet")
     return KernelSheet("kernel-build123d", findings=(refused,), refused=True)
+
+
+_UNSHOWN = (
+    "dimension pocket_depth: depth: no orthographic or section view of the sheet sees ramp_face and pocket_floor "
+    "edge-on, and the sheet draws no auxiliary view yet"
+)  # the kernel's refusal of bracket-sheet-incline without its section (M6.4c)
+
+
+def _refusing(*codes: str) -> Callable[[KernelDrawSheetInput], KernelSheet]:
+    """The kernel refusing BRK-0001's sheet with one finding of each of ``codes``, the first the depth no view
+    shows, and drawing BRK-0002's."""
+
+    def answer(request: KernelDrawSheetInput) -> KernelSheet:
+        if request.pn != "BRK-0001":
+            return KernelSheet("kernel-build123d", sheet=drawn(request))
+        messages = [_UNSHOWN, "none of the sheet sizes A4 holds the views and annotations at 2:1"]
+        found = tuple(
+            error(code, "draw_sheet", message, subject="draw_sheet")
+            for code, message in zip(codes, messages, strict=False)
+        )
+        return KernelSheet("kernel-build123d", findings=found, refused=True)
+
+    return answer
+
+
+def test_a_sheet_the_kernel_can_t_draw_reads_unknown_leaves_the_plan_and_release_prepare_lists_it_for_waiver(
+    tmp_path: Path,
+) -> None:
+    """M6.4c: a kernel refusal whose every finding is ``drawing.unsupported``, as a depth that no view sees edge-on
+    is, isn't a failed sheet but one the layer can't draw. BRK-0001's ``drawing.sheet`` is ``unknown`` with
+    ``drawing.unsupported`` and the kernel's finding, naming the characteristic; its PDF leaves the plan, so the build
+    is whole and attached with BRK-0002's sheet, and ``release.prepare`` lists BRK-0001's sheet for a waiver."""
+    project = _project(tmp_path)
+    version, _ = _version(project)
+
+    done, _ = _build(project, version, Drawing(answer=_refusing("drawing.unsupported")))
+    outcome = _attach(project, done)
+
+    assert not done.failed, done.errors
+    assert outcome.outcome == ATTACHED
+    assert _sheets(done) == {"BRK-0001": ("unknown", "drawing.unsupported"), "BRK-0002": ("pass", None)}
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (sheet,) = [each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", "BRK-0001")]
+    assert sheet["report"] == {"findings": [{"code": "drawing.unsupported", "message": _UNSHOWN}]}
+    assert "pocket_depth" in sheet["message"]
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    assert "drawings/BRK-0001.pdf" not in _tree(project, outcome)
+    assert "drawings/BRK-0002.pdf" in _tree(project, outcome)
+    prepared = prepare(project.open(), version)
+    assert isinstance(prepared, Prepared), prepared
+    waivable = {(pair.check, pair.subject): pair.reasons for pair in prepared.view.waivable}
+    assert waivable[("drawing.sheet", "BRK-0001")] == ["drawing.unsupported"]
+
+
+def test_a_kernel_refusal_with_another_finding_beside_drawing_unsupported_still_fails_the_sheet(
+    tmp_path: Path,
+) -> None:
+    """M6.4c: only a refusal that is all ``drawing.unsupported`` reads ``unknown``. One that also holds
+    ``drawing.sheet_too_small`` is a failed sheet, as before: ``fail`` with its first finding's code, its PDF missing
+    from the plan's outputs, and the build recorded as failed."""
+    project = _project(tmp_path)
+    version, commit = _version(project)
+
+    done, _ = _build(
+        project, version, Drawing(answer=_refusing("drawing.unsupported", "drawing.sheet_too_small"))
+    )
+    outcome = _attach(project, done)
+
+    assert _sheets(done) == {"BRK-0001": ("fail", "drawing.unsupported"), "BRK-0002": ("pass", None)}
+    present = _check(done, "outputs_present")
+    assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
+    repo = pygit2.Repository(str(project.root))
+    assert failed_refs(repo, project.open().project_id, commit) == [outcome.ref]
 
 
 def _warning() -> Callable[[Mapping[str, Any]], bytes]:
