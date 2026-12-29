@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.delete.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/delete.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand version.delete arguments, provisional",
   "description": "Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult",

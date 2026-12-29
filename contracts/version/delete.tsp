@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `version/delete.schema.json` moves from 0.2.0 to 0.3.0, breaking (bead `bhn-yotcr`): 0.2.0's sealed `VersionDeleteStopped` refuses the new property, and 0.3.0's refuses a 0.2.0 reply. `VersionDeleteStopped` replaces the boolean `published` with the required enum `publication`: `published` when the tombstone of this version is in place, so every reader hides it and the next open or a rerun finishes the delete; `not_published` when the read of that ref proves it isn't, so the version stays and a rerun deletes it; `unknown` when libgit2 couldn't read it. `unknown` means the tombstone may already be in place: rerun `version.delete` with the same `tag_object` once reads work again, which finishes the delete if its tombstone is in place and deletes the version if not. Migration note: a consumer that read `published` reads `publication`, and never takes `unknown` for "the version stays".
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `version/delete.schema.json` moves from 0.1.0 to 0.2.0, additive (design-v8.7 §3, What `published` means; §14 M5.5; bead `bhn-dvcjf.5`). The payload is now `VersionDeleteResult`, one of two shapes. `VersionDeletePayload`, on `ok`, is 0.1.0's payload, unchanged. `VersionDeleteStopped`, on the `error` of a write that an ENOSPC, an EIO or a failed sync stopped (`store.write_failed` or `store.sync_failed`), holds only `published`: true when the tombstone of this version, under the key `tag_object` names, is in place, so every reader hides the version and the next open or a rerun finishes the delete, and false when it isn't, so the version stays and a rerun deletes it. A refusal carries no payload, as before. Migration note: a consumer reads `published` on such an `error`, where the finding codes alone don't say whether the version is deleted.
@@ -52,7 +58,7 @@ const versionDeleteTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult */
 @summary("benchhand version.delete arguments, provisional")
 @id("https://benchhand.dev/contracts/version/delete.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionDeleteTool)
 @extension("x-tool-payload", VersionDeleteResult)
@@ -74,8 +80,15 @@ union VersionDeleteResult {
 
 /** A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope */
 model VersionDeleteStopped {
-  /** Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it */
-  published: boolean;
+  /** Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way */
+  publication: VersionDeletePublication;
+}
+
+/** Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it */
+union VersionDeletePublication {
+  "published",
+  "not_published",
+  "unknown",
 }
 
 /** What version.delete returns on ok: the deleted version, its tombstone's ref and the tombstone record that ref names */
@@ -94,8 +107,9 @@ model VersionDeletePayload {
   VersionDeleteArguments,
   #{ version: "0.2.0", tag_object: "1111111111111111111111111111111111111111" }
 );
-@@example(VersionDeleteStopped, #{ published: false });
-@@example(VersionDeleteStopped, #{ published: true });
+@@example(VersionDeleteStopped, #{ publication: "not_published" });
+@@example(VersionDeleteStopped, #{ publication: "published" });
+@@example(VersionDeleteStopped, #{ publication: "unknown" });
 @@example(
   VersionDeletePayload,
   #{

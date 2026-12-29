@@ -100,15 +100,18 @@ def _interrupted(version: str) -> Finding:
     return warning(INTERRUPTED, ".", message, subject=version)
 
 
-def issued_release(repo: pygit2.Repository, tag: str, approval: Mapping[str, Any]) -> dict[str, Any] | None:
+def issued_release(
+    repo: pygit2.Repository, tag: str, approval: Mapping[str, Any], *, strict: bool = False
+) -> dict[str, Any] | None:
     """The message document of the release tag ``tag`` when it targets the build commit ``approval`` names and holds
-    this very ``approval``, else None: the one check an open and ``release.compose`` settle a release by."""
+    this very ``approval``, else None: the one check an open and ``release.compose`` settle a release by. A ``strict``
+    read raises libgit2's :class:`pygit2.GitError` (:func:`~benchhand_core.release.tag.held_message`)."""
     build = approval.get("build_commit")
     try:
         commit = pygit2.Oid(hex=build) if isinstance(build, str) else None
     except ValueError:
         return None
-    held = None if commit is None else held_message(repo, tag, commit)
+    held = None if commit is None else held_message(repo, tag, commit, strict=strict)
     return held if held is not None and held["approval"] == approval else None
 
 

@@ -139,9 +139,9 @@ class _Stop(Exception):
 
 
 class _Unwritten(Exception):
-    """A write failure: its finding, and whether the release tag was in place once it was caught."""
+    """A write failure: its finding, and whether the release tag was in place once it was caught (``None``: unknown)."""
 
-    def __init__(self, finding: Finding, published: bool = False) -> None:
+    def __init__(self, finding: Finding, published: bool | None = False) -> None:
         super().__init__(finding.message)
         self.finding = finding
         self.published = published
@@ -361,19 +361,31 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
         raise _Unwritten(failed.finding, _released(store, ref, pending)) from None
     except OSError as failed:  # RefSyncError and GitWriteError included; ENOSPC or EIO on an object or a ref
         published = _released(store, ref, pending)
-        outcome = (
-            f"the release of {tag.version} is issued, and the next open or release.compose finishes it"
-            if published
-            else f"the release of {tag.version} isn't issued yet and its approval stays pending, so compose it again"
-        )
+        outcome = _outcome(tag.version, published)
         raise _Unwritten(write_stopped(failed, tag.version, published, outcome).finding, published) from None
 
 
-def _released(store: Store, ref: str, pending: _Pending) -> bool:
+def _outcome(version: str, published: bool | None) -> str:
+    """What the stop means for the caller, by whether the release tag is in place (``None``: it couldn't be read)."""
+    if published is None:
+        return (
+            f"whether the release of {version} is issued couldn't be read; compose it again, which finishes it if "
+            "it is issued and issues it if not"
+        )
+    if published:
+        return f"the release of {version} is issued, and the next open or release.compose finishes it"
+    return f"the release of {version} isn't issued yet and its approval stays pending, so compose it again"
+
+
+def _released(store: Store, ref: str, pending: _Pending) -> bool | None:
     """Whether the release tag ``ref`` is in place and is this release's: it targets the approved build and holds this
-    very approval (:func:`~benchhand_core.release.pending.issued_release`). Git commands take no benchhand lock, so a
-    fetch may have brought a tag of that name from another approval since the recheck, and that tag is no reply."""
-    return issued_release(store.repo, ref, pending.raw) is not None
+    very approval (:func:`~benchhand_core.release.pending.issued_release`), or ``None`` when libgit2 can't read it.
+    Git commands take no benchhand lock, so a fetch may have brought a tag of that name from another approval since
+    the recheck, and that tag is no reply."""
+    try:
+        return issued_release(store.repo, ref, pending.raw, strict=True) is not None
+    except pygit2.GitError:
+        return None
 
 
 def _issue(

@@ -5,6 +5,10 @@
  * What release.compose returns: ReleaseComposePayload on ok, the issued release, and ReleaseComposeStopped on the error of a write that stopped, which says whether the release tag is in place
  */
 export type ReleaseComposeResult = ReleaseComposePayload | ReleaseComposeStopped;
+/**
+ * Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it
+ */
+export type ReleaseComposePublication = "published" | "not_published" | "unknown";
 
 /**
  * Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult
@@ -49,7 +53,7 @@ export interface ReleaseComposePayload {
  */
 export interface ReleaseComposeStopped {
   /**
-   * Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it
+   * Whether the release tag that holds this approval is in place: published, the release is issued and the next open or a rerun finishes it; not_published, the read of that ref proves it isn't, the approval stays pending and a rerun composes it; unknown, libgit2 couldn't read it, so the tag may be in place and rerunning release.compose settles either way
    */
-  published: boolean;
+  publication: "published" | "not_published" | "unknown";
 }

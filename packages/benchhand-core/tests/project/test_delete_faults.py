@@ -30,6 +30,7 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.version.delete_schema import (
     VersionDeleteArguments,
+    VersionDeletePublication,
     VersionDeleteResult,
     VersionDeleteStopped,
 )
@@ -38,11 +39,12 @@ from benchhand_core.project import refs
 from benchhand_core.project.delete import Deleted, delete_version
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened
+from benchhand_core.project.tombstones import TombstoneRecord, tombstone_of
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.versions import saved_versions
 from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.tools.version_delete import version_delete_body
-from git_support import git
+from git_support import git, headers_unreadable
 
 from .save_support import World, world
 from .test_delete import _build_ref, _object, _refs, _save
@@ -301,5 +303,86 @@ def test_the_tool_gives_published_on_the_error_whose_finding_alone_doesnt_say(
         EnvelopeStatus.error,
         ["store.write_failed"],
     )
-    assert VersionDeleteResult.model_validate(found.payload).root == VersionDeleteStopped(published=published)
+    assert VersionDeleteResult.model_validate(found.payload).root == VersionDeleteStopped(
+        publication=VersionDeletePublication("published" if published else "not_published")
+    )
     assert _state(project, opened, build)[2:] == ((1, ["0.2.0"]) if published else (0, ["0.1.0", "0.2.0"]))
+
+
+def _tombstone_lookup_fails(monkeypatch: pytest.MonkeyPatch, failing: Callable[[], bool], name: str) -> None:
+    """While ``failing()`` holds, the lookup of the tombstone ref ``name`` inside ``tombstones._read`` raises
+    :class:`pygit2.GitError`: the ``get`` of ``tombstone_of`` before it finds the ref, and the one after fails. Both
+    reach libgit2 through ``Repository.lookup_reference``."""
+    lookup = pygit2.Repository.lookup_reference
+    seen: list[str] = []
+
+    def flaky(repo: pygit2.Repository, key: str) -> pygit2.Reference:
+        if failing() and key == name:
+            seen.append(key)
+            if len(seen) % 2 == 0:
+                raise pygit2.GitError(f"{key} can't be read")
+        return lookup(repo, key)
+
+    monkeypatch.setattr(pygit2.Repository, "lookup_reference", flaky)
+
+
+_UNREADABLE = {
+    "header": lambda monkeypatch, failing, _name: headers_unreadable(monkeypatch, failing),
+    "lookup": _tombstone_lookup_fails,
+}
+
+
+@pytest.mark.parametrize(
+    ("point", "unreadable", "publication"),
+    [
+        ("delete.recording", "header", "not_published"),
+        ("ref.created", "header", "unknown"),
+        ("ref.created", "lookup", "unknown"),
+    ],
+    ids=["header-before-the-tombstone", "header-after-the-tombstone", "lookup-after-the-tombstone"],
+)
+def test_a_tombstone_that_cant_be_read_is_publication_unknown_and_a_rerun_settles_it(
+    bracket: tuple[World, str], point: str, unreadable: str, publication: str
+) -> None:
+    """libgit2 can't read the tombstone ref, or its blob's header, once the disk fails: the tombstone the write
+    created at ref.created is unknown, never not_published, and an absent ref is proof enough before it. With reads
+    back, the rerun finds the original tombstone."""
+    project, build = bracket
+    opened = project.open()
+    where = CallContext(
+        project_root=project.folder,
+        session_id="s",
+        call_id=f"c-{new_ulid()}",
+        benchhand_version="0.3.0",
+        surface=Surface.mcp,
+    )
+    call = CallState(descriptor=None, context=where)
+    tag_object = _object(project, "0.1.0")
+    call.input = VersionDeleteArguments(version="0.1.0", tag_object=tag_object)
+    failing: list[bool] = []
+
+    def failed_disk(name: str) -> None:
+        if name == point and not failing:
+            failing.append(True)
+            raise _EIO
+
+    with pytest.MonkeyPatch.context() as monkeypatch, fault_hook(failed_disk):
+        _UNREADABLE[unreadable](
+            monkeypatch, lambda: bool(failing), refs.tombstone_ref(opened.project_id, tag_object)
+        )
+        found = version_delete_body()(call)
+
+    assert (found.status, [each.code for each in found.findings]) == (
+        EnvelopeStatus.error,
+        ["store.write_failed"],
+    )
+    assert VersionDeleteResult.model_validate(found.payload).root == VersionDeleteStopped(
+        publication=VersionDeletePublication(publication)
+    )
+    deleted = publication == "unknown"
+    assert ("couldn't be read" in found.findings[0].message) is deleted
+    assert _state(project, opened, build)[2:] == ((1, ["0.2.0"]) if deleted else (0, ["0.1.0", "0.2.0"]))
+    tombstone = tombstone_of(pygit2.Repository(str(project.root)), opened.project_id, tag_object)
+    assert isinstance(tombstone, TombstoneRecord) is deleted, tombstone
+    assert isinstance(delete_version(project.open(), "0.1.0", tag_object), Deleted)
+    assert _state(project, opened, build)[2:] == (1, ["0.2.0"])

@@ -30,7 +30,7 @@ direction: right
     class: owned
     label: "ReleaseComposeStopped  «type»"
     shape: sql_table
-    "published": "boolean" { constraint: "req" }
+    "publication": "ReleaseComposePublication = published|not_published|unknown" { constraint: "req" }
   }
 }
 

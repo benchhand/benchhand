@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.delete.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/version/delete.schema.json#/$defs/VersionDeleteResult",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1552,6 +1552,14 @@
         }
       ]
     },
+    "version.delete.VersionDeletePublication": {
+      "description": "Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it",
+      "enum": [
+        "published",
+        "not_published",
+        "unknown"
+      ]
+    },
     "version.delete.VersionDeleteResult": {
       "description": "What version.delete returns: VersionDeletePayload on ok, the deleted version, and VersionDeleteStopped on the error of a write that stopped, which says whether its tombstone is in place",
       "anyOf": [
@@ -1568,20 +1576,23 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "published"
+        "publication"
       ],
       "properties": {
-        "published": {
-          "description": "Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it",
-          "type": "boolean"
+        "publication": {
+          "description": "Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way",
+          "$ref": "#/$defs/version.delete.VersionDeletePublication"
         }
       },
       "examples": [
         {
-          "published": false
+          "publication": "not_published"
         },
         {
-          "published": true
+          "publication": "published"
+        },
+        {
+          "publication": "unknown"
         }
       ]
     }

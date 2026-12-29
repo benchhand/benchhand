@@ -43,17 +43,20 @@
       "schema_id": "https://benchhand.dev/contracts/version/delete.schema.json#/$defs/VersionDeleteStopped",
       "valid": [
         {
-          "published": false
+          "publication": "not_published"
         },
         {
-          "published": true
+          "publication": "published"
+        },
+        {
+          "publication": "unknown"
         }
       ],
       "invalid": [
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/published",
+          "pointer": "/publication",
           "instance": {}
         },
         {
@@ -61,16 +64,16 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "published": false,
+            "publication": "not_published",
             "x-conformance-unknown": true
           }
         },
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/published",
+          "pointer": "/publication",
           "instance": {
-            "published": "not-a-boolean"
+            "publication": 12345
           }
         },
         {
@@ -78,7 +81,16 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "published": true,
+            "publication": "published",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "publication": "unknown",
             "x-conformance-unknown": true
           }
         }

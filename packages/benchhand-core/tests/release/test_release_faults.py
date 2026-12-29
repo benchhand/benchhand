@@ -27,6 +27,7 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.release.compose_schema import (
     ReleaseComposeArguments,
+    ReleaseComposePublication,
     ReleaseComposeResult,
     ReleaseComposeStopped,
 )
@@ -37,7 +38,7 @@ from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.release import archive
 from benchhand_core.release.compose import Composed, compose
 from benchhand_core.tools.release_tools import release_compose_body
-from git_support import git
+from git_support import git, headers_unreadable
 from kernel.test_built_version import context
 from project.save_support import World
 from project.test_delete_faults import git_dir, libgit2_fails, objects_of, packed_refs_garbled
@@ -223,6 +224,47 @@ def test_the_tool_gives_published_on_the_error_whose_finding_alone_doesnt_say(
         ["store.write_failed"],
     )
     assert ReleaseComposeResult.model_validate(found.payload).root == ReleaseComposeStopped(
-        published=published
+        publication=ReleaseComposePublication("published" if published else "not_published")
     )
     assert _release_tags(project) == ([f"refs/tags/release/v{version}"] if published else [])
+
+
+@pytest.mark.parametrize(
+    ("point", "publication"),
+    [("release.tagging", "not_published"), ("ref.created", "unknown")],
+    ids=["before-the-tag", "after-the-tag"],
+)
+def test_a_release_tag_whose_object_cant_be_read_is_publication_unknown_and_a_rerun_settles_it(
+    lamp: tuple[World, str], point: str, publication: str
+) -> None:
+    """libgit2 can't read an object's header once the disk fails: the release tag the write created at ref.created is
+    unknown, never not_published, and an absent ref is proof enough before it. With reads back, the rerun finds it."""
+    project, version = lamp
+    stored = approved(project, version)
+    call = CallState(descriptor=None, context=context(project.folder))
+    call.input = ReleaseComposeArguments(version=version)
+    failing: list[bool] = []
+
+    def failed_disk(name: str) -> None:
+        if name == point and not failing:
+            failing.append(True)
+            raise _EIO
+
+    with pytest.MonkeyPatch.context() as monkeypatch, fault_hook(failed_disk):
+        headers_unreadable(monkeypatch, lambda: bool(failing))
+        found = release_compose_body()(call)
+
+    assert (found.status, [each.code for each in found.findings]) == (
+        EnvelopeStatus.error,
+        ["store.write_failed"],
+    )
+    assert ReleaseComposeResult.model_validate(found.payload).root == ReleaseComposeStopped(
+        publication=ReleaseComposePublication(publication)
+    )
+    tagged = publication == "unknown"
+    assert ("couldn't be read" in found.findings[0].message) is tagged
+    assert _release_tags(project) == ([f"refs/tags/release/v{version}"] if tagged else [])
+    settled = compose(project.open(), version)
+    assert isinstance(settled, Composed) is (not tagged), settled
+    assert _release_tags(project) == [f"refs/tags/release/v{version}"]
+    assert repo_of(project).references.get(stored.ref) is None

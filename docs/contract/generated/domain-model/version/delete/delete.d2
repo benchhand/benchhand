@@ -28,7 +28,7 @@ direction: right
     class: owned
     label: "VersionDeleteStopped  «type»"
     shape: sql_table
-    "published": "boolean" { constraint: "req" }
+    "publication": "VersionDeletePublication = published|not_published|unknown" { constraint: "req" }
   }
 }
 "stub__store_tombstone": {
