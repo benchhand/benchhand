@@ -36,7 +36,9 @@ from release_eval.oracles import (
     OracleResult,
     Outcome,
     TreeChange,
+    changed_paths,
     contract,
+    in_state,
     no_crash,
     refusal_leaves_no_trace,
     tree_snapshot,
@@ -78,15 +80,17 @@ class EditorSave:
     saved: bytes
 
 
-def save_problem(save: EditorSave, final: bytes | None, conflict: bool) -> str | None:
+def save_problem(save: EditorSave, final: bytes | None, conflict: bool, *, kept: bool = False) -> str | None:
     """What went wrong with a completed ``save`` once both finished, None when nothing did. ``final`` is the file's
-    bytes after both, None when it is gone; ``conflict`` says the call gave a conflict finding. The whole versions
-    of the file are the two the harness knows, its earlier bytes and the save: a call's own write of the file isn't
-    one, whatever it records."""
+    bytes after both, None when it is gone; ``conflict`` says the call gave a conflict finding, which excuses a lost
+    save unless the tool always ``kept`` it. The whole versions of the file are the two the harness knows, its
+    earlier bytes and the save: a call's own write of the file isn't one, whatever it records."""
     if final == save.saved:
         return None
     if final is not None and final != save.earlier:
         return f"{save.path} holds a mix of versions, neither the save nor its earlier bytes"
+    if conflict and kept:
+        return f"the completed save of {save.path} was lost, though the call's conflict finding keeps it"
     if conflict:
         return None
     return f"the completed save of {save.path} was lost with no conflict finding"
@@ -110,7 +114,7 @@ def edit_result(
     landed: Mapping[str, Any] | None,
     final: bytes | None,
     envelope: Mapping[str, Any] | None,
-    conflict_codes: Collection[str],
+    seed: WriteToolSeed,
 ) -> OracleResult | None:
     """The R10 invariants over one example as O4: None when they held, a failure at P0 when they broke, and
     unobserved when the save never landed or the envelope is missing."""
@@ -124,8 +128,8 @@ def edit_result(
             Outcome.incomplete,
             f"the editor's save landed outside the call ({landed['at']}): nothing interleaved",
         )
-    conflict = any(code in conflict_codes for code in _codes(envelope))
-    problem = save_problem(save, final, conflict)
+    conflict = any(code in seed.conflict_codes for code in _codes(envelope))
+    problem = save_problem(save, final, conflict, kept=seed.keeps_save)
     if problem is None:
         return None
     return OracleResult(OracleId.O4, Outcome.failed, problem, severity="P0")
@@ -141,6 +145,9 @@ class WriteToolSeed:
     save_path: str
     conflict_codes: frozenset[str]
     intended: Mapping[Ordering, Intended]
+    keeps_save: bool = False
+    """The tool keeps every completed save whole, conflict or not: its write refuses a file that changed since it
+    read it, and a save after its write replaces it. A lost save is then lost data even with a conflict finding."""
 
 
 def fresh_save(copies: ProjectCopies, path: str) -> EditorSave:
@@ -251,7 +258,7 @@ class EditCell:
         final: bytes | None,
         envelope: Mapping[str, Any] | None,
     ) -> OracleResult:
-        broken = edit_result(save, landed, final, envelope, self.seed.conflict_codes)
+        broken = edit_result(save, landed, final, envelope, self.seed)
         problem = self.seed.intended[ordering](None, envelope)
         intended = (
             OracleResult(OracleId.O4, Outcome.failed, problem)
@@ -267,11 +274,25 @@ class EnvelopeCaller(Protocol):
     ) -> tuple[ContainedRun, dict[str, Any] | None]: ...
 
 
+def wrote(
+    envelopes: Collection[Mapping[str, Any] | None],
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+    save_path: str,
+) -> bool:
+    """Whether a session's call is ``ok`` and the tree changed at a path other than the editor's save, outside
+    ``.benchhand/``, where a refusal writes its own logs."""
+    ok = any(envelope is not None and envelope.get("status") == "ok" for envelope in envelopes)
+    changed = {path for path in changed_paths(before, after) if path != save_path and not in_state(path)}
+    return ok and bool(changed)
+
+
 @dataclass(frozen=True)
 class TwoSessionCell:
     """F8's two-session cell, written against spec 014's stdio server: two sessions on one project call the write
     tool at once while the editor saves at the example's delay. The harness can't see what a session wrote, so only
-    the save itself or a conflict finding keeps it."""
+    the save itself or a conflict finding keeps it. An example in which neither session's call is ``ok`` and wrote
+    something besides the editor's save raced no write, so its O4 is unobserved and it spends no budget."""
 
     case_id: str
     seed: WriteToolSeed
@@ -297,6 +318,10 @@ class TwoSessionCell:
         problem = save_problem(save, read_final(self.copies, save), conflict)
         tree = TreeChange(before, after, {save.path: _digest(save.saved)})
         results = self._results(runs, envelopes, problem, tree)
+        if problem is None and not wrote(envelopes, before, after, save.path):
+            results[OracleId.O4] = OracleResult(
+                OracleId.O4, Outcome.incomplete, "neither session's call wrote, so no write raced the save"
+            )
         return first_failure(results, CaseSite(self.case_id, "F8", self.seed.tool), runs[0] if runs else None)
 
     def _race(self, save: EditorSave, value: Any) -> list[tuple[ContainedRun, dict[str, Any] | None]] | None:

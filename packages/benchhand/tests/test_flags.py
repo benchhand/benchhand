@@ -18,7 +18,7 @@ from benchhand.flag_provider import FlagsFileProvider
 from openfeature.exception import ErrorCode
 from openfeature.flag_evaluation import Reason
 
-KEY = flags.FLOW_MIGRATION.key
+KEY = flags.JOBS_START.key
 SHIPPED_ON = {"kernel-tools"}
 """The flags the shipped flags.yaml turns on; every other one ships off. ``kernel-tools``' own default, served
 when the file can't be read, stays off."""
@@ -31,7 +31,7 @@ def _flags_file(tmp_path: Path, body: str) -> Path:
 
 
 def _flag_body(**fields: str) -> str:
-    """A flags.yaml with the flow-migration flag from these fields; an empty field is left out. "on" is quoted
+    """A flags.yaml with the jobs-start flag from these fields; an empty field is left out. "on" is quoted
     because bare, YAML reads it as true."""
     flag = {"state": "ENABLED", "variants": '{"on": true, "off": false}', "defaultVariant": '"on"'} | fields
     lines = "".join(f"    {name}: {value}\n" for name, value in flag.items() if value)
@@ -51,6 +51,13 @@ def test_the_record_migration_flag_is_no_shipped_flag() -> None:
     shipped = yaml.safe_load(flags.FLAGS_FILE.read_text())["flags"]
     assert "record-migration" not in shipped
     assert "record-migration" not in {flag.key for flag in flags.FLAGS}
+
+
+def test_the_flow_migration_flag_is_no_shipped_flag() -> None:
+    """The flag was removed with `flow.migrate` (design-v8.7 §14, M5.7b; bead bhn-dvcjf.7)."""
+    shipped = yaml.safe_load(flags.FLAGS_FILE.read_text())["flags"]
+    assert "flow-migration" not in shipped
+    assert "flow-migration" not in {flag.key for flag in flags.FLAGS}
 
 
 def test_the_shipped_flags_file_decides_every_flag_off_but_kernel_tools() -> None:

@@ -385,8 +385,8 @@ reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml
 [[module]]
 path = "tests/test_flow_migration_contract.py"
 disposition = "retire"
-slice = "M5.7b"
-reason = "flow.migrate contract; removed with flow_migrate (M5.7b)"
+slice = "M5.7h"
+reason = "the flow/migration contract; flow.migrate went in M5.7b, and the contract goes in M5.7h"
 
 [[module]]
 path = "tests/test_flow_view_contract.py"
@@ -497,7 +497,7 @@ reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load throu
 path = "tests/test_limit_measure.py"
 disposition = "port"
 bead = "M5.7c"
-reason = "the limit measurement stays for the registry; tools/limit_measure imports the recheck limit owner, which M5.7c drops"
+reason = "the limit measurement stays for the registry; M5.7c dropped its recheck rows and the recheck file-set measurement with recheck/"
 
 [[module]]
 path = "tests/test_limit_owners.py"

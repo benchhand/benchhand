@@ -333,7 +333,7 @@ class TreeChange:
     """A case that tests state checks ``.benchhand/`` too."""
 
 
-def _in_state(path: str) -> bool:
+def in_state(path: str) -> bool:
     return path == STATE_FOLDER or path.startswith(f"{STATE_FOLDER}/")
 
 
@@ -349,7 +349,7 @@ def refusal_leaves_no_trace(envelope: Mapping[str, Any] | None, tree: TreeChange
         for path in changed_paths(tree.before, after)
         if path not in tree.harness_saved or after.get(path) != tree.harness_saved[path]
     }
-    own = sorted(path for path in changed if tree.include_state or not _in_state(path))
+    own = sorted(path for path in changed if tree.include_state or not in_state(path))
     if own:
         return OracleResult(
             OracleId.O5, Outcome.failed, f"a {envelope['status']} call changed {', '.join(own)}"

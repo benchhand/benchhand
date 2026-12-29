@@ -327,7 +327,7 @@ The future copy rule: a migrate apply copies the authored files from `hw/` to `d
 
 ## Not built yet
 
-- The MCP tools `version.parts` and `version.seal` are Phase 3. Their services are built.
+- No MCP tool seals a version: `version.seal` went with the old tools (design-v8.7 §14, M5.7b). The seal service stays until the old storage goes (M5.7f).
 - `releases/<REV>/` and the presence check's call from release packaging are Phase 4, spec 36. Docsets are Phase 4, spec 37. Scratch workspaces in `work/<unit>/` are Phase 4, spec 48. Borrowed parts are Phase 4 part sourcing.
 - The layout still names `objects/pins/`, `staging/.seal-<pid>-<identity>/` and `jobs/<job-id>.fence`, but no code uses them.
 - Publishing uses a no-replace rename, and refuses with `storage.publish_unsupported` on a file system that has none. ADR-0026 and FR-008 describe a check that the target is absent followed by a plain `os.rename`. The code keeps the stricter call.

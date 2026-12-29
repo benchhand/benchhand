@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from release_eval.cli import main
+from release_eval.coverage import uncovered
 from release_eval.findings import build_findings, findings_document, read_drafts
 from release_eval.report import (
     CONDITIONS,
@@ -513,6 +514,31 @@ def test_a_budget_report_that_differs_from_the_frozen_cells_fails_the_budgets(
 
     assert problem in report.evidence.budget_problems()
     assert report.verdict.conditions["fuzz_budgets"] is False
+
+
+@pytest.mark.parametrize("planned", [True, False], ids=["planned", "outside the plan"])
+def test_a_retired_cell_is_not_covered_whatever_its_budget_line_says(tmp_path: Path, planned: bool) -> None:
+    """A cell whose check reaches no kept tool (``coverage.uncovered``) never counts: a spent line of an old
+    harness for it is named not covered, in the plan or outside it."""
+    retired = "F7/no_repository/project"
+    cells = {**CELLS, retired: spent_cell(1)}
+    fixture = Round(tmp_path, budget=cells)
+    if planned:
+        fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+
+    report = build_report(fixture.write().folder)
+
+    assert retired in uncovered()
+    assert f"{retired}: not covered: {uncovered()[retired]}" in report.evidence.budget_problems()
+    assert report.verdict.conditions["fuzz_budgets"] is False
+
+
+def test_the_report_names_every_retired_cell_not_covered(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path).write().folder)
+
+    body = dict(report.sections)["Fuzz budgets spent"]
+    assert all(f"- Not covered: {name}: " in body for name in uncovered())
+    assert "- Not covered: F6/truncate/version" not in body
 
 
 def test_a_manifest_without_a_frozen_plan_is_never_clean(tmp_path: Path) -> None:

@@ -14,7 +14,6 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.version_delete import version_delete_body
 from benchhand_core.tools.version_parts import version_parts_body
-from benchhand_core.tools.version_seal import version_seal_body
 from benchhand_core.tools.version_store import (
     version_diff_body,
     version_list_body,
@@ -35,12 +34,6 @@ def _version_verify(inputs: RunInputs) -> ToolBody:
 
 _version_parts = built_factory(version_parts_body)
 """Spec 003's ``version.parts`` body. It reads the project root from each call."""
-
-
-def _version_seal(inputs: RunInputs) -> ToolBody:
-    """Spec 003's ``version.seal`` body. A seal over the long-call threshold, or with a key, runs as a job of the
-    run's job service."""
-    return built_factory(lambda: version_seal_body(jobs=inputs.jobs))(inputs)
 
 
 def _version_save(inputs: RunInputs) -> ToolBody:
@@ -76,7 +69,6 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "version.parts": _version_parts,
         "version.restore": _version_restore,
         "version.save": _version_save,
-        "version.seal": _version_seal,
         "version.verify": _version_verify,
     }
 )

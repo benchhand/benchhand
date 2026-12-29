@@ -11,7 +11,7 @@ start-up (research R6).
 
 It also gives the targets their round folder, the run's seed, the debug-entry worker and the seeded fixture
 project: the reference lamp-arm record converted to the current layout, as the record tests convert it, in a git
-repository with one commit, which ``recheck.verify`` reads. F8 gets a stampable seed, the record tests' sealed
+repository with one commit. F8 gets a stampable seed, the record tests' sealed
 project, and F9 and F10 the place of their job-service hosts, with ``jobs-start`` on. A tool schema that ``hypothesis-jsonschema`` can't
 resolve gets ``fallback_strategy``, built from the same schema (research R1); one it filters too much on gets a
 strategy built by construction, as ``write_exploration_arguments`` is."""
@@ -30,9 +30,6 @@ from typing import Any
 
 import pytest
 from benchhand.flags import FLAGS_FILE
-from benchhand_core.storage.hashing import snapshot
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.staging import BuildWriter
 from hypothesis import settings
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
@@ -53,6 +50,7 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
 RECORD_SUPPORT = CORE_TESTS / "record_support.py"
+V8_FIXTURE = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 
 
@@ -352,8 +350,8 @@ def job_place(lane: Lane, scratch_root: Path) -> HostPlace:
 
 @pytest.fixture(scope="session")
 def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """F8's seed of ``recheck.stamp``: the record tests' sealed project, the template record staged at intent with
-    v1 built and its gate decision approved, which the stamp stamps."""
+    """F8's seed: the record tests' sealed project, the template record staged at intent with v1 built and its gate
+    decision approved, which ``recheck.stamp`` stamped until the tool went (M5.7b)."""
     if not CORE_TESTS.is_dir() or shutil.which("git") is None:
         pytest.fail(f"the stampable seed needs the checkout's {CORE_TESTS} and git")
     recheck_support = _core_support("recheck_support")
@@ -363,26 +361,36 @@ def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return recheck_support.make_sealed_project(tmp_path_factory.mktemp("f08-seed"), template)
 
 
-SEALABLE_STAGE = "layout"
-"""The stage the sealable seed records: a seal is allowed from ``layout`` (spec 001, FR-043)."""
-SEALABLE_JOB = "job-f08-seal"
+@pytest.fixture(scope="session")
+def v8_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
+    """The debug-entry worker on ``benchhand mcp``'s edge over a v8 project, with a user configuration folder of its
+    own, whose machine library is empty: F6, F7 and F8's v8 cells."""
+    user_config = scratch_root / "v8-user-config"
+    user_config.mkdir(exist_ok=True)
+    worker = DebugWorker(
+        lane, Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES), user_config, v8=True
+    )
+    yield worker
+    worker.close()
 
 
 @pytest.fixture(scope="session")
-def sealable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """F8's seed of ``version.seal``: the template record at stage ``layout``, outside git, with one completed staged
-    build of that record, so a seal that the stage check lets run finds an eligible build and publishes ``v1``."""
-    if not CORE_TESTS.is_dir():
-        pytest.fail(f"the sealable seed needs the checkout's {CORE_TESTS}")
-    recheck_support = _core_support("recheck_support")
-    root = tmp_path_factory.mktemp("f08-seal-seed") / "sealable"
-    root.mkdir()
-    _core_support("record_support").convert(recheck_support.TEMPLATE_HW, root)
-    recheck_support.set_stage(root, SEALABLE_STAGE)
-    layout = ProjectLayout(root.resolve())
-    writer = BuildWriter.start(layout, SEALABLE_JOB)
-    writer.write_output("metrics/report.json", b'{"mass_g": 41}')
-    writer.complete(snapshot(layout.root), {})
+def v8_seed_project(tmp_path_factory: pytest.TempPathFactory, v8_worker: DebugWorker) -> Path:
+    """The v8 seed of F6, F7 and F8: ``tests/fixtures/lamp-fdm`` in a repository of its own, opened with ``init``
+    (its ``benchhand.toml`` names no project id before) and committed, ``.benchhand/`` left out, so a write tool
+    reaches its write, a reader its files and a git reader the repository. The open runs on a folder no cell uses,
+    so no cell's edge was built before it."""
+    if not V8_FIXTURE.is_dir() or shutil.which("git") is None:
+        pytest.fail(f"the v8 seed needs the checkout's {V8_FIXTURE} and git")
+    root = tmp_path_factory.mktemp("v8-seed") / "lamp-fdm"
+    shutil.copytree(V8_FIXTURE, root)
+    git(root, "init", "-q")
+    (root / ".git" / "info" / "exclude").write_text(".benchhand/\n", encoding="utf-8")
+    _, envelope = v8_worker.call_envelope(root, "project.open", '{"init": true}', 60.0)
+    if envelope is None or envelope.get("status") != "ok" or envelope.get("findings"):
+        pytest.fail(f"the init of the v8 seed gave {envelope}")
+    for argv in (["add", "-A"], ["commit", "-q", "-m", "seed"]):
+        git(root, *argv)
     return root
 
 

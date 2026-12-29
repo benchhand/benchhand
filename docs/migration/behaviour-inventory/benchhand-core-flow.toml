@@ -173,20 +173,17 @@ reason = "M2.14 ported its fidelity merge cases and retired those of the three r
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_migrated_confirmation.py"
 disposition = "retire"
-slice = "M5.7b"
-reason = "confirming a migrated gate approval; migration is removed (M5.7b)"
+reason = "confirming a migrated gate approval; flow.migrate went in M5.7b, and the migration engine it tests goes in M5.7e"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_migration.py"
 disposition = "retire"
-slice = "M5.7b"
-reason = "flow.migrate (move to the hybrid profile) is removed with the old tools (M5.7b)"
+reason = "the move to the hybrid profile; flow.migrate went with the old tools (M5.7b), and the migration engine goes in M5.7e"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_migration_surface.py"
 disposition = "retire"
-slice = "M5.7b"
-reason = "flow.migrate surface; removed with the old tools (M5.7b)"
+reason = "the flow.migrate surface; the tool went with the old tools (M5.7b), and the surface module goes in M5.7e"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_next_actions.py"
@@ -246,8 +243,7 @@ reason = "a relaxation or auto mode needs a decision that approves, and one that
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_recheck_threshold.py"
 disposition = "retire"
-slice = "M5.7c"
-reason = "the lowered recheck threshold a transition applies; recheck is dropped (M5.7c)"
+reason = "the lowered recheck threshold a transition applies; recheck/ went in M5.7c, and the flow module goes in M5.7e"
 
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_record_reconcile.py"

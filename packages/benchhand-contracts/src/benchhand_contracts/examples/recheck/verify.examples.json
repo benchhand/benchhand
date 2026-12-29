@@ -35,7 +35,7 @@
               "severity": "error",
               "path": ".benchhand/recheck.json",
               "message": "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-              "action": "Run the recheck again, then stamp it with recheck.stamp"
+              "action": "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now"
             }
           ]
         }
@@ -137,7 +137,7 @@
                 "severity": "error",
                 "path": ".benchhand/recheck.json",
                 "message": "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-                "action": "Run the recheck again, then stamp it with recheck.stamp"
+                "action": "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now"
               }
             ]
           }
@@ -161,7 +161,7 @@
                 "severity": "error",
                 "path": ".benchhand/recheck.json",
                 "message": "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-                "action": "Run the recheck again, then stamp it with recheck.stamp"
+                "action": "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now"
               }
             ],
             "x-conformance-unknown": true
@@ -186,7 +186,7 @@
                 "severity": "error",
                 "path": ".benchhand/recheck.json",
                 "message": "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-                "action": "Run the recheck again, then stamp it with recheck.stamp"
+                "action": "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now"
               }
             ]
           }

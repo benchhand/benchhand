@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
 
-MCP tools: 136 (81 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 136 (75 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -529,8 +529,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `drawing.merge` | [drawings](#drawings) | write | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `drawing_merge.py, under the plan's drawing.*` | `drawing_merge.py` |
 | `drawing.part` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `drawing.py, under the plan's drawing.*` | `drawing.py` |
 | `env.doctor` | [env-doctor](#env-doctor) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#8-prerequisites-freecad-and-the-container` | `preflight.py` |
-| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceAssessInput` | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | planned | contract: `contracts/validation/tools.tsp#evidenceAssessTool` | `evidence.py check` |
-| `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceDigestInput` | `validation/tools.schema.json` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp#evidenceDigestTool` | `evidence.py digest` |
+| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceAssessInput` | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | dropped | contract: `contracts/validation/tools.tsp#EvidenceAssessInput` | `evidence.py check` |
+| `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceDigestInput` | `validation/tools.schema.json` | sync | none | P3 | dropped | contract: `contracts/validation/tools.tsp#EvidenceDigestInput` | `evidence.py digest` |
 | `fea.case_from_requirement` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `fea.static` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `fea_static.py` | `fea_static.py` |
 | `fea.stop_reaction` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `stop_reaction.py` | `stop_reaction.py` |
@@ -541,7 +541,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.guide` | [guide-service](#guide-service) | read | `flow/guide.schema.json` | `flow/guide.schema.json#/$defs/GuidePayload` | sync | none | P3 | planned | contract: `contracts/flow/guide.tsp#flowGuideTool` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | `flow/impact.schema.json` | `record/change-impact.schema.json` | sync | none | P3 | planned | contract: `contracts/flow/impact.tsp#flowImpactTool` | `impact.py` |
 | `flow.loop_back` | [flow-engine](#flow-engine) | write | `flow/loop-back.schema.json` | `flow/loop-back.schema.json#/$defs/FlowLoopBackPayload` | sync | none | P3 | planned | contract: `contracts/flow/loop-back.tsp#flowLoopBackTool` | – |
-| `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp#flowMigrateTool` | – |
+| `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | dropped | contract: `contracts/flow/migration.tsp#MigrationInput` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
@@ -589,8 +589,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `project.record_profile` | [project-profile](#project-profile) | write | `project/profile.schema.json` | `project/profile.schema.json#/$defs/RecordedProfile` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp#projectRecordProfileTool` | `flow_profile.py record` |
 | `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp#providerCliRead` | – |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
-| `recheck.stamp` | [design-recheck](#design-recheck) | write | `recheck/stamp.schema.json` | `record/recheck-stamp.schema.json` | sync | none | P3 | planned | contract: `contracts/recheck/stamp.tsp#recheckStampTool` | `stamp.py` |
-| `recheck.verify` | [design-recheck](#design-recheck) | read | `recheck/verify.schema.json#/$defs/RecheckVerifyArguments` | `recheck/verify.schema.json` | sync | none | P3 | planned | contract: `contracts/recheck/verify.tsp#recheckVerifyTool` | `stamp.py --verify`, `stamp.py --verify --committed` |
+| `recheck.stamp` | [design-recheck](#design-recheck) | write | `recheck/stamp.schema.json` | `record/recheck-stamp.schema.json` | sync | none | P3 | dropped | contract: `contracts/recheck/stamp.tsp#RecheckStampArguments` | `stamp.py` |
+| `recheck.verify` | [design-recheck](#design-recheck) | read | `recheck/verify.schema.json#/$defs/RecheckVerifyArguments` | `recheck/verify.schema.json` | sync | none | P3 | dropped | contract: `contracts/recheck/verify.tsp#RecheckVerifyArguments` | `stamp.py --verify`, `stamp.py --verify --committed` |
 | `record.add_bom_row` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `record.add_evidence` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `record.add_interface` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
@@ -629,7 +629,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
 | `version.restore` | [version-snapshots](#version-snapshots) | write | `version/restore.schema.json` | `version/restore.schema.json#/$defs/VersionRestorePayload` | sync | none | P3 | planned | contract: `contracts/version/restore.tsp#versionRestoreTool` | – |
 | `version.save` | [version-snapshots](#version-snapshots) | write | `version/save.schema.json` | `version/save.schema.json#/$defs/VersionSavePayload` | sync | none | P3 | planned | contract: `contracts/version/save.tsp#versionSaveTool` | – |
-| `version.seal` | [version-snapshots](#version-snapshots) | write | not yet defined | not yet defined | sync-or-job | seal | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md#functional-requirements` | – |
+| `version.seal` | [version-snapshots](#version-snapshots) | write | not yet defined | not yet defined | sync-or-job | seal | P3 | dropped | plan: `specs/011-tool-contract-middleware/spec.md#functional-requirements` | – |
 | `version.verify` | [version-snapshots](#version-snapshots) | read | `version/verify.schema.json` | `version/verify.schema.json#/$defs/VersionVerifyPayload` | sync | none | P3 | planned | contract: `contracts/version/verify.tsp#VersionVerifyTool` | – |
 | `viewer.animate` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py animate` |
 | `viewer.camera` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
@@ -794,7 +794,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (97)
+### Missing interfaces (96)
 
 #### Capabilities with no MCP tool (17)
 
@@ -820,7 +820,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 None.
 
-#### Tools with no contract (76)
+#### Tools with no contract (75)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -884,7 +884,6 @@ None.
 - `standards.search`: input and output
 - `standards.show`: input and output
 - `version.parts`: input and output
-- `version.seal`: input and output
 - `viewer.animate`: input and output
 - `viewer.camera`: input and output
 - `viewer.capture`: input and output
@@ -965,7 +964,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (79)
+### Proposals awaiting approval (85)
 
 #### Proposed capabilities (12)
 
@@ -1049,14 +1048,20 @@ None.
 - `benchhand standards show` ([standards-parts-data](#standards-parts-data), study)
 - `benchhand view` ([viewer](#viewer), study): Opens serve on two versions.
 
-#### Dropped tools (6)
+#### Dropped tools (12)
 
+- `evidence.assess` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); validation/tools 0.3.0 drops its descriptor. A v8 version's checks are its build's.
+- `evidence.digest` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); validation/tools 0.3.0 drops its descriptor.
+- `flow.migrate` ([flow-engine](#flow-engine), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); flow/migration 0.3.0 drops its descriptor. A v8 project's flow is its flow.toml.
 - `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
 - `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The envelope example names flow.transition since envelope/envelope 0.4.1 (spec 012, FR-003).
 - `flow.transition` ([flow-engine](#flow-engine), contract): v8's advisory flow (design-v8.7 §5 Flow graph; O3) has no gate to pass, so flow.advance and flow.loop_back move the stage instead. Its request was TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
 - `motion.check` ([motion-analysis](#motion-analysis), catalogue): Proposed for `motion.py check`, which doesn't exist at the pin; `motion.py plan` checks coverage, and motion.plan replaces it.
 - `recheck.diff` ([design-recheck](#design-recheck), catalogue): Proposed for `stamp.py diff`, which doesn't exist at the pin; stamp.py has flag-only modes, and `--verify --committed` goes to recheck.verify.
+- `recheck.stamp` ([design-recheck](#design-recheck), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); recheck/stamp 0.3.0 drops its descriptor. v8 has no recheck stamp.
+- `recheck.verify` ([design-recheck](#design-recheck), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); recheck/verify 0.3.0 drops its descriptor. v8 has no recheck stamp.
 - `record.migrate` ([record-migrate](#record-migrate), contract): owner 2026-11-27: no migration offered at first release
+- `version.seal` ([version-snapshots](#version-snapshots), plan): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); version/seal 0.6.0 drops its descriptor. A v8 project saves a version with version.save.
 
 ### Pending decisions (0)
 

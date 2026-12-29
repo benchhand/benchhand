@@ -11,7 +11,7 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from .chain import STAND_IN_STEPS, chain_steps
+from .chain import chain_steps
 from .collection import run_collection
 from .run import Run, Step, WorkFolderRefused, run
 
@@ -53,10 +53,6 @@ def summary(result: Run) -> str:
     if result.conversion_refused:
         lines.append(f"the record was converted under a migrate refusal: {result.conversion_refused}")
     lines.append("the staged build was written by the staged-build writer, not by a kernel")
-    if any(call.step in STAND_IN_STEPS for call in result.calls):
-        lines.append(
-            "the seal calls after the shipped-stage-check call ran under a stand-in stage check (bhn-ibwg)"
-        )
     return "\n".join(lines)
 
 
@@ -78,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--through-chain",
         action="store_true",
-        help="after the setup, call version.parts and version.seal through the chain, the seal in the call and as a job",
+        help="after the setup, call version.parts through the chain, on the unsealed project and on each version the seal publishes",
     )
     parser.add_argument(
         "--collect",

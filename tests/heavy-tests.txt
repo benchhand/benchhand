@@ -11,24 +11,6 @@
 # run with xdist on a loaded host. The seconds are the slowest case's; they are an upper bound for a CI runner's.
 packages/benchhand-contracts/tests/test_validation.py::test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused  # 2.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_build_tools.py::test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_group_kill_and_ends_cancelled  # 1.1 s slowest of 1 case, a lamp build through the real provider host and a provider process; needed for the build cancel's stop allowance, no faster form, heavy tier
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_carried_manifest_replaced_after_the_start_does_not_change_the_jobs_digest  # 2.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_digest_that_cannot_form_gives_the_same_findings_on_both_paths  # 2.2 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_manifest_listing_over_200_packets_returns_pending_before_any_payload_is_read  # 1.4 s slowest of 2 cases
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_new_seal_landing_after_the_job_starts_does_not_change_the_version_it_assesses  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_payload_named_manifest_json_is_first_opened_by_the_job_and_not_credited_from_the_preflight  # 2.5 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_reported_file_changed_in_place_after_the_start_is_stamped_and_credited_as_the_job_read_it  # 2.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_version_under_both_thresholds_runs_in_the_call  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_after_a_completed_record_write_the_same_record_gives_the_same_payload_on_both_paths  # 2.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_an_input_the_job_read_only_in_part_leaves_the_result_unstamped_rather_than_stamp_a_partial_digest  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_an_uncited_file_with_a_backslash_name_does_not_refuse_the_job  # 2.1 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_the_chains_commit_runs_once_for_the_job_and_a_second_finalise_returns_the_first_bytes  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_the_job_runs_through_the_real_job_service_and_its_kept_result_has_the_sync_payload  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_the_jobs_work_passes_the_chain_with_the_tools_own_descriptor  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_the_stamp_lists_exactly_the_files_the_job_opens_each_reported_before_the_start_and_digested_as_read  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_the_sync_result_and_the_jobs_final_result_carry_the_same_payload  # 2.9 s slowest of 1 case
-packages/benchhand-core/tests/api/test_flow_migrate.py::test_a_preview_offers_the_apply_and_the_apply_makes_the_move  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/api/test_flow_migrate.py::test_an_apply_over_an_interrupted_record_journal_reports_its_recovery_and_keeps_the_digest_shown  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/api/test_flow_migrate.py::test_with_the_flag_off_the_tool_is_in_no_view_and_no_call_reaches_it  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/api/test_profile_tools.py::test_a_failing_check_names_its_findings_in_the_envelope_and_the_audit_line  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_profile_tools.py::test_a_passing_check_has_no_finding_in_the_envelope_or_the_audit_line  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/api/test_profile_tools.py::test_a_recording_that_conflicts_with_the_record_is_written_and_the_check_reports_the_conflict  # 1.0 s slowest of 1 case
@@ -127,10 +109,6 @@ packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_kil
 packages/benchhand-core/tests/api/test_provider_residency.py::test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_deadline  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/api/test_record_confirm_selection.py::test_a_matching_digest_writes_the_decision_and_the_confirmed_selection_in_one_commit  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/api/test_result_retrieve.py::test_fallback_per_status  # 2.6 s slowest of 4 cases
-packages/benchhand-core/tests/api/test_validation_tools.py::test_evidence_digest_payload_validates_against_the_digest_contract_and_is_assess_s_digest  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_the_evidence_tools_report_the_ledger_packets_payloads_and_the_scope_table  # 1.6 s slowest of 1 case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_the_latest_sealed_version_is_the_one_assessed_when_none_is_named  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_the_scope_table_is_stamped_with_the_digest_of_the_bytes_its_cached_load_parsed  # 1.7 s slowest of 2 cases
 packages/benchhand-core/tests/api/test_version_lifecycle.py::test_deleting_the_database_before_every_step_loses_no_version_decision_or_log_and_each_next_call_succeeds  # 9.6 s slowest of 1 case
 packages/benchhand-core/tests/api/test_version_lifecycle.py::test_three_builds_three_check_runs_and_a_seal_add_no_file_to_design  # 9.8 s slowest of 1 case
 packages/benchhand-core/tests/cel/test_conformance.py::test_each_list_that_compiles_loads_with_the_explanations_its_case_expects  # 1.1 s slowest of 1 case
@@ -278,14 +256,6 @@ packages/benchhand-core/tests/middleware/test_final_bound.py::test_the_largest_f
 packages/benchhand-core/tests/project/test_branch_update.py::test_a_save_stages_a_named_source_file_an_ignore_rule_hides  # 1.6 s: a save of the whole lamp (M2.3's fixture, which INV-10 names), with its machine and save checks
 packages/benchhand-core/tests/project/test_gc.py::test_a_pending_release_and_its_build_s_large_files_survive_every_sweep  # 1.8 s: the lamp built, attached and approved with the large-file threshold lowered, then composed (M5.2)
 packages/benchhand-core/tests/project/test_gc.py::test_no_interleaving_of_an_attach_and_gc_loses_a_large_file  # 1.6 s: a lamp build attached between collections with the large-file threshold lowered (M5.2)
-packages/benchhand-core/tests/recheck/test_stamp.py::test_a_decision_without_an_evidence_digest_refuses  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/recheck/test_stamp.py::test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet  # 1.2 s slowest of 3 cases
-packages/benchhand-core/tests/recheck/test_stamp.py::test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor_its_verdict  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/recheck/test_verify.py::test_the_tool_reads_the_product_under_a_raised_record_yaml_limit  # 1.6 s slowest of 1 case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_stamp_re_pointed_at_another_sealed_version_is_refused_as_stamp_stale  # 1.4 s slowest of 2 cases
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_stamp_rewritten_by_hand_for_an_edited_record_is_refused_as_stamp_stale  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_stamp_whose_assessment_digest_is_rewritten_too_is_refused_against_the_decision  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_stamp_with_a_dangling_symlink_on_the_new_roots_version_path_is_refused  # 1.3 s slowest of 2 cases
 packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py::test_a_change_to_a_retaining_fasten_stales_the_placed_parts_evidence  # 2.9 s slowest of 2 cases
 packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py::test_a_change_to_an_unrelated_joint_leaves_the_placed_parts_evidence_fresh  # 1.5 s slowest of 2 cases
 packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py::test_a_change_to_an_unrelated_step_leaves_the_placed_parts_access_evidence_fresh_and_stales_its_order  # 2.4 s slowest of 1 case
@@ -730,7 +700,6 @@ tools/eval/tests/test_install_runner.py::test_a_timeout_reaps_every_process_the_
 
 # Second list (2026-12-21): every function with a case of 1 s or more in tests/.test_durations that the first list missed
 # (the first list did not cover most of tests/, the always-run directory). Same rules: a parking-lot entry, 48 h to a verdict.
-packages/benchhand-core/tests/api/test_flow_migrate.py::test_a_call_with_no_project_or_no_profile_is_an_error_with_one_fixed_finding  # 1.2 s slowest case
 packages/benchhand-core/tests/api/provider_environments/test_launches.py::test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_build  # 1.1 s slowest case
 packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_body_shorter_than_its_content_length_is_refused_even_when_the_prefix_matches  # 1.4 s slowest case
 packages/benchhand-core/tests/api/provider_environments/test_downloads.py::test_pinned_file_chunked_past_the_size_cap_fails_the_build_stopped  # 1.3 s slowest case
@@ -766,18 +735,11 @@ packages/benchhand-core/tests/api/test_record_confirm_selection.py::test_a_stale
 packages/benchhand-core/tests/api/test_record_confirm_selection.py::test_an_input_changed_between_confirm_and_commit_is_refused_with_a_write_conflict  # 1.6 s slowest case
 packages/benchhand-core/tests/api/test_record_write_decision.py::test_arguments_the_contract_refuses_never_reach_the_writer  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_record_write_decision.py::test_the_payload_is_built_with_the_generated_model  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_a_carried_packet_the_assessment_refuses_is_an_error_after_the_packet_finding_and_no_digest  # 1.5 s slowest case
 packages/benchhand-core/tests/api/test_validation_tools.py::test_a_packaged_file_outside_the_call_s_package_root_is_refused_by_the_report_and_never_stamped  # 1.7 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_a_refused_packet_is_an_error_with_digest_unavailable_after_the_blocking_finding_and_no_digest  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_an_empty_version_folder_beside_a_sealed_one_is_passed_over_for_the_sealed_one  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_an_unprobeable_latest_manifest_is_not_skipped_for_an_older_sealed_version  # 1.7 s slowest case
 packages/benchhand-core/tests/api/test_validation_tools.py::test_each_tool_reports_exactly_the_files_it_opens_with_the_digest_of_each  # 1.4 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_evidence_assess_payload_validates_against_the_assessment_contract  # 1.1 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_neither_tool_trusts_a_formed_acceptance_beside_a_blocking_packet_finding  # 1.1 s slowest case
 packages/benchhand-core/tests/api/test_validation_tools.py::test_record_validate_builds_its_stage_output_map_from_the_shipped_flow  # 1.7 s slowest case
 packages/benchhand-core/tests/api/test_validation_tools.py::test_record_validate_gives_the_findings_of_validate_on_the_shipped_flow_s_map  # 3.2 s slowest case
 packages/benchhand-core/tests/api/test_validation_tools.py::test_record_validate_leaves_the_record_folder_byte_identical  # 3.0 s slowest case
-packages/benchhand-core/tests/api/test_validation_tools.py::test_the_evidence_tools_leave_the_project_byte_identical  # 2.8 s slowest case
 packages/benchhand-core/tests/flow/test_activation_facts.py::test_a_changed_requirement_makes_the_brief_stale_and_names_the_item  # 1.6 s slowest case
 packages/benchhand-core/tests/flow/test_activation_facts.py::test_a_commitment_migrated_from_a_legacy_approval_is_unconfirmed_and_never_current  # 1.3 s slowest case
 packages/benchhand-core/tests/flow/test_activation_facts.py::test_a_commitment_whose_decision_is_not_the_owners_scoped_chat_approval_is_unconfirmed  # 1.3 s slowest case
@@ -1143,32 +1105,6 @@ packages/benchhand-core/tests/middleware/test_audit_step.py::test_two_processes_
 packages/benchhand-core/tests/middleware/test_validation_step.py::test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given  # 1.2 s slowest case
 packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_violation  # 2.1 s slowest case
 packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name  # 3.7 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_committed_verify_of_an_unborn_head_refuses_with_no_target_and_no_verdict  # 1.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_decision_only_in_the_work_tree_never_counts  # 1.1 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_first_commit_in_committed_mode_judges_its_tree_with_no_raise_check  # 1.1 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_first_commit_in_staged_mode_has_no_raise_check  # 1.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_list_over_the_bound_keeps_the_first_paths_in_sorted_order_and_counts_the_rest  # 2.0 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_new_untracked_record_file_fails_staged_mode_and_leaves_committed_mode_alone  # 1.5 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_passing_verdict_is_ok_with_the_pass_verdict_and_its_payload  # 1.3 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_project_below_the_repository_root_finds_its_record_folder_and_refuses_a_raise  # 1.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_staged_change_outside_the_record_leaves_the_verdict_alone  # 1.1 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_a_stamp_below_the_threshold_fails_in_staged_and_committed_mode  # 1.4 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_the_committed_argument_judges_head  # 1.7 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_the_staged_check_reads_the_index_and_the_committed_check_reads_head  # 2.4 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_the_tool_refuses_the_product_under_a_lowered_record_yaml_limit  # 1.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_verify_reads_the_flow_profile_pin_from_the_judged_tree_and_not_the_work_tree  # 1.1 s slowest case
-packages/benchhand-core/tests/recheck/test_verify.py::test_verify_works_in_a_sha1_and_a_sha256_repository  # 1.1 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_link_or_file_on_the_new_roots_version_path_fails_verify_though_hw_holds_the_stamped_version  # 1.8 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_record_file_edited_after_the_stamp_is_refused_as_stamp_stale  # 1.4 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_sealed_version_manifest_committed_as_a_symlink_to_the_same_blob_fails_the_committed_verify  # 2.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_sealed_version_manifest_edited_after_the_stamp_is_refused_as_stamp_stale  # 1.5 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_sealed_version_manifest_edited_and_committed_after_the_stamp_fails_the_committed_verify  # 2.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_sealed_version_manifest_edited_in_the_working_tree_only_still_verifies  # 2.0 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_sealed_version_manifest_removed_from_the_index_is_refused_as_stamp_stale  # 2.0 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_sealed_version_manifest_staged_as_a_symlink_to_the_same_blob_is_refused_as_not_a_regular_file  # 1.5 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_a_stamp_whose_assessment_cant_be_re_formed_is_refused_as_stamp_stale  # 2.2 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_an_edit_that_leaves_the_assessment_as_approved_verifies_once_the_stamp_lists_it  # 2.1 s slowest case
-packages/benchhand-core/tests/recheck/test_verify_stamp_rehash.py::test_the_stale_version_digest_finding_names_the_sealed_manifest_and_no_record_input  # 1.7 s slowest case
 packages/benchhand-core/tests/record/evidence/test_assembly_evidence.py::test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hold_row  # 1.1 s slowest case
 packages/benchhand-core/tests/record/evidence/test_digest.py::test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record  # 1.1 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence.py::test_a_broken_git_marker_is_not_proof_of_no_work_tree  # 2.2 s slowest case

@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from release_eval.agent_tasks import RETIRED_TASKS
 from release_eval.cli import main
 from release_eval.install import CHECKOUT, CommandFailedError, Installation
 from release_eval.report import build_report
@@ -272,7 +273,9 @@ def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(tmp_
 
     planned = [json.loads(line) for line in (tmp_path / "agent-plan" / "plan.jsonl").read_text().splitlines()]
 
-    assert [item["case"] for item in planned] == [f"A{number:02d}" for number in range(1, 14)]
+    assert [item["case"] for item in planned] == [
+        f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in RETIRED_TASKS
+    ]
     assert {item["kind"] for item in planned} == {"agent"}
 
 

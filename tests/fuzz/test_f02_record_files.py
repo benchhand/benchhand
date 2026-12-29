@@ -8,7 +8,7 @@ Each record file kind is a cell: its place and contract come from ``benchhand_co
 base documents are the seeded project's own file, when the lamp-arm record has one, and the published contract's
 examples. Each generated example changes one place in a base document (``release_eval.mutate``), writes it into
 the cell's copy of the seeded project, and reads the record through record validation and the read tool
-``recheck.verify`` on the debug entry; no shape is written here (FR-029). Decision records and ``policy.yaml`` are
+``record.validate`` on the debug entry; no shape is written here (FR-029). Decision records and ``policy.yaml`` are
 F3's."""
 
 from __future__ import annotations

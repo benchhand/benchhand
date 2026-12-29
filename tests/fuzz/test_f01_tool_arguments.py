@@ -129,8 +129,6 @@ BUILT_SEED_RESULTS = {
     "model.mass_props": ("error", ["version.not_sealed"]),
     "model.measure": ("error", ["version.not_sealed"]),
     "model.section": ("error", ["kernel.version_unknown"]),
-    "evidence.assess": ("error", ["evidence.version_unknown"]),
-    "evidence.digest": ("error", ["evidence.version_unknown"]),
     "project.check_profile": (
         "ok",
         ["profile.not_asked", "profile.storage_superseded"],
@@ -138,14 +136,12 @@ BUILT_SEED_RESULTS = {
     "project.questions": ("ok", []),
     "project.record_profile": ("error", ["profile.answer_missing"] * 9),
     "provider.cli": ("error", ["infra.provider.environment_failed"]),
-    "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     # The debug entry opens no project, so the release tools say so before they read anything. Their own cases run on
     # a v8 project in packages/benchhand-core/tests/release.
     "release.approve": ("error", ["release.no_project"]),
     "release.compose": ("error", ["release.no_project"]),
     "release.prepare": ("error", ["release.no_project"]),
     "release.withdraw": ("error", ["release.no_project"]),
-    "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.approve_decision": ("error", ["decision.no_project"]),
     # serve.start stops at the inspection of the seeded project, the prototype's layout (C-33), and starts nothing;
     # serve.status and serve.stop find none running. Their own cases run over MCP in
@@ -171,18 +167,16 @@ BUILT_SEED_RESULTS = {
     "version.parts": ("error", ["version.not_sealed"]),
     "version.restore": ("error", ["project.old_layout"]),
     "version.save": ("error", ["project.old_layout"]),
-    "version.seal": ("refused", ["chain.policy.stage_unknown"]),  # the seeded project records no stage
     "version.verify": ("error", ["version.not_sealed"]),
     # With no folder, write.replay works on the call's project, the seeded one, and stops at the same inspection as
     # the version tools. Its own cases run over MCP in packages/benchhand/tests/api/test_server_replay.py.
     "write.replay": ("error", ["project.old_layout"]),
 }
-"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
+"""The intended status and findings of each built tool's seed on the seeded project, which has
 no staged decision, no saved result and no sealed version, and on its edge's provider host, which finds the packaged
 ``solver-calculix`` as a built-in but has no ``uv``, so no environment
 builder: ``provider.cli``'s seed is ``infra.provider.environment_failed``, and nothing starts. The run's edge has the
-production package root, so ``record.validate``'s stamp names the packaged flow it reads. The built tool
-``flow.migrate`` is behind the release flag ``flow-migration``."""
+production package root, so ``record.validate``'s stamp names the packaged flow it reads."""
 ENVIRONMENT_FINDINGS = {"env.doctor": "doctor."}
 """The tools whose seed also gets findings from the environment it runs in, with the code prefix they have. The
 doctor reports each check that isn't ``pass`` or ``skip`` as a finding (spec 009 FR-009), so the sandbox, which has
@@ -332,21 +326,11 @@ def test_each_tool_s_invalid_variant_gets_the_documented_refusal(
     assert refusal in finding_codes(envelope)
 
 
-def test_recheck_verify_s_seed_gives_its_verdict_on_the_seeded_project(
-    debug_worker: DebugWorker, copies: ProjectCopies
-) -> None:
-    envelope = envelope_of(debug_worker, copies, "recheck.verify", seed_arguments("recheck.verify"))
-
-    payload = envelope["payload"]
-    assert (envelope["status"], payload["mode"], payload["status"]) == ("ok", "staged", "fail")
-    assert [finding["code"] for finding in payload["findings"]] == ["recheck.stamp_missing"]
-
-
 @pytest.mark.parametrize("arguments", ["null", "[]", '""', "0", "true", "[{}]"])
 def test_arguments_that_are_no_json_object_get_argument_not_json(
     arguments: str, debug_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
-    _, envelope = debug_worker.call_envelope(copies.work, "recheck.verify", arguments, 60.0)
+    _, envelope = debug_worker.call_envelope(copies.work, "version.verify", arguments, 60.0)
 
     assert envelope is not None
     assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
@@ -703,15 +687,15 @@ def test_f01_stdio_cell(
 
 PLANTED_TRACEBACK = (
     b"Traceback (most recent call last):\n"
-    b'  File "/candidate/benchhand_core/recheck/verify.py", line 12, in verify\n'
-    b"KeyError: 'committed'\n"
+    b'  File "/candidate/benchhand_core/tools/version_verify.py", line 12, in verify\n'
+    b"KeyError: 'recompose'\n"
 )
-PLANTED_CELL = case_id("recheck.verify", "valid")
+PLANTED_CELL = case_id("version.verify", "valid")
 
 
 @dataclass
 class PlantedCrash:
-    """The debug-entry worker with one crash planted: a ``recheck.verify`` call with ``committed`` true ends with a
+    """The debug-entry worker with one crash planted: a ``version.verify`` call with ``recompose`` true ends with a
     traceback and exit 1, as a crashing tool body would. It keeps each argument set it was given, in order."""
 
     worker: DebugWorker
@@ -723,7 +707,7 @@ class PlantedCrash:
         run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
         value = json.loads(arguments)
         self.calls.append(value)
-        if isinstance(value, dict) and value.get("committed") is True:
+        if isinstance(value, dict) and value.get("recompose") is True:
             return dataclasses.replace(run, stderr=PLANTED_TRACEBACK, returncode=1), envelope
         return run, envelope
 
@@ -743,7 +727,7 @@ def planted_run(
     run = FuzzRun("F1", frozenset({PLANTED_CELL}), lambda case: context.cell(case, caller, copies, None))
     run.replay(roots)
     cell = run.cell(PLANTED_CELL)
-    cell.generate(strategy_of(STRATEGIES["recheck.verify"], "valid"))
+    cell.generate(strategy_of(STRATEGIES["version.verify"], "valid"))
     return cell, cell.finish(round_dir)
 
 
@@ -765,12 +749,12 @@ def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratc
     assert reproducer["signature"] == {
         "oracle": "O1",
         "cause": "KeyError",
-        "site": "benchhand_core/recheck/verify.py:verify",
+        "site": "benchhand_core/tools/version_verify.py:verify",
     }
     assert reproducer["reproducers"] == [
         {
-            "case_id": "F1/recheck.verify/valid",
-            "input": {"committed": True},
+            "case_id": "F1/version.verify/valid",
+            "input": {"recompose": True},
             "seed": 0,
             "twin": False,
             "reruns": {"count": 1, "reproduced": True},
@@ -791,7 +775,7 @@ def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_b
     )
     committed = tmp_path / "committed"
     classes = CrashClasses()
-    classes.add(Failure("O4", PLANTED_CELL, "F1", "P1", {"committed": False}, seed=0))
+    classes.add(Failure("O4", PLANTED_CELL, "F1", "P1", {"recompose": False}, seed=0))
     classes.write(committed)
     open_findings = tmp_path / "first" / "corpus"
     before = committed_corpus_files(), {path: path.read_bytes() for path in sorted(tmp_path.rglob("*.json"))}
@@ -805,12 +789,12 @@ def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_b
         tmp_path / "second",
     )
 
-    assert caller.calls[:2] == [{"committed": False}, {"committed": True}]
+    assert caller.calls[:2] == [{"recompose": False}, {"recompose": True}]
     assert cell.sources[:3] == [
         ExampleSource.corpus_replay,
         ExampleSource.corpus_replay,
         ExampleSource.generated,
     ]
     assert (cell.budget.replayed, cell.budget.replay_failed) == (2, 1)
-    assert [failure.input for failure, _ in cell.failures][0] == {"committed": True}
+    assert [failure.input for failure, _ in cell.failures][0] == {"recompose": True}
     assert (committed_corpus_files(), {path: path.read_bytes() for path in sorted(before[1])}) == before

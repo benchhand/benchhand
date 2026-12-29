@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
+from release_eval.coverage import uncovered
 from release_eval.oracles import OracleId, OracleResult, Outcome
 
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
@@ -290,13 +291,21 @@ class CellBudget:
         }
 
 
+class UncoveredCellError(ValueError):
+    """A cell ``coverage.uncovered`` retires was asked for a budget: it reaches no kept tool, so nothing it runs may
+    count."""
+
+
 @dataclass
 class BudgetCounter:
-    """The cells of one fuzz run, each independent of the others."""
+    """The cells of one fuzz run, each independent of the others. A retired cell gets no budget: an unobserved check
+    is uncovered, never spent."""
 
     cells: dict[str, CellBudget] = field(default_factory=dict)
 
     def cell(self, name: str, budget: int) -> CellBudget:
+        if name in uncovered():
+            raise UncoveredCellError(f"{name} is not covered: {uncovered()[name]}")
         return self.cells.setdefault(name, CellBudget(name, budget))
 
     def complete(self) -> bool:

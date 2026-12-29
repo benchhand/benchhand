@@ -47,7 +47,9 @@ from benchhand_core.storage.atomic import write_atomic
 from jsonschema import Draft202012Validator
 
 from release_eval import findings as findings_module
+from release_eval.agent_tasks import RETIRED_TASKS
 from release_eval.budget import ROUND_BUDGETS
+from release_eval.coverage import uncovered
 from release_eval.install import MANIFEST_SCHEMA
 from release_eval.results import manifest_digest
 
@@ -131,7 +133,8 @@ class Evidence:
     def budget_problems(self) -> list[str]:
         """Why FR-043 item 5's budgets don't hold: no frozen plan or budget report, a required target the plan has
         no cell of, a planned cell the report lacks, has another budget for, or didn't spend to exactly 0, a cell
-        outside the plan, or an open reproducer the replay can't run."""
+        outside the plan, a cell ``coverage.uncovered`` retires, whatever its line says, or an open reproducer the
+        replay can't run."""
         if self.planned is None:
             return ["no frozen plan of the cells"]
         if self.budgets is None:
@@ -148,11 +151,18 @@ class Evidence:
         problems += [
             f"{name}: not in the frozen plan" for name in sorted(self.budgets) if name not in self.planned
         ]
+        problems += [
+            f"{name}: not covered: {uncovered()[name]}"
+            for name in sorted(self.budgets)
+            if name not in self.planned and name in uncovered()
+        ]
         problems = [problem for problem in problems if problem]
         return problems + [f"{digest}: a seed-only reproducer, not replayed" for digest in self.unreplayable]
 
 
 def _cell_problem(name: str, budget: int, cell: Any) -> str:
+    if name in uncovered():
+        return f"{name}: not covered: {uncovered()[name]}"
     if cell is None:
         return f"{name}: no result"
     if not _spent(cell):
@@ -643,6 +653,7 @@ def _plan_body(report: RoundReport) -> str:
     ]
     rows += [f"- Step {step}: {report.steps.get(step, 'did not run')}" for step in EXPECTED_STEPS]
     rows += [f"- Journey {name}: {statuses[f'journey:{name}']}" for name in REQUIRED_JOURNEYS]
+    rows += [f"- Agent task {task} not covered: {why}" for task, why in sorted(RETIRED_TASKS.items())]
     rows += [f"- Earlier findings unreadable: {path}" for path in report.evidence.earlier_unread]
     rejected = Counter(item.reason for item in report.rejected)
     rows += [f"- Rejected result lines, {reason}: {count}" for reason, count in sorted(rejected.items())]
@@ -666,6 +677,7 @@ def _budget_body(report: RoundReport) -> str:
         if isinstance(cell, dict)
     ]
     rows += [f"- Problem: {problem}" for problem in report.evidence.budget_problems()]
+    rows += [f"- Not covered: {name}: {why}" for name, why in sorted(uncovered().items())]
     return "\n".join(rows) or "- No budget report"
 
 

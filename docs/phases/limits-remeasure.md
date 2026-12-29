@@ -117,11 +117,6 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | assembly.MAX_STEPS | 006 | 2,000 | entries |
 | assembly.MAX_RETAINED_BY_IDS | 006 | 10,000 | entries |
 | impact.IMPACT_MAX_ENTRIES | 013 | 1,000 | entries |
-| recheck.MAX_CHANGED_INPUTS | 013 | 100 | paths |
-| recheck.MAX_MANIFEST_ENTRIES | 013 | 20,000 | entries |
-| recheck.MAX_FILE_BYTES | 013 | 67,108,864 | bytes |
-| recheck.MAX_READ_BYTES | 013 | 1,073,741,824 | bytes |
-| recheck.DEADLINE_S | 013 | 30 | seconds |
 | envelope.QUOTE_MAX_CHARS | 008 | 200 | chars |
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
@@ -163,7 +158,7 @@ Measured on `tests/fixtures/replay` (a stand-in; see the verdict), read from `de
 | Most entries in one folder | 11 | |
 | Recheck's file set (`design/` in HEAD's tree) | none measured | 20,000 manifest entries, 64 MiB per file, 1 GiB per snapshot, 30 s of Git |
 
-The recheck bounds apply to the files tracked under `design/` in a pinned Git tree (`recheck/stamp.py`, `recheck/git.py`), not to the whole project, so the stand-in's 58 files and 15,503 bytes are not set against them. The stand-in has no `design/` folder and is not a Git repository, so this run lists no recheck file set and makes **no recheck headroom claim**. On a project copy that is a Git repository, the tool lists `design/` through `RecheckGit.capture_committed` (HEAD's tree; the staged capture runs `git write-tree` and would write into the copy) and prints the file count, bytes, largest file and the time the Git listing took. A copy with only `design/` is accepted.
+The recheck bounds apply to the files tracked under `design/` in a pinned Git tree (`recheck/stamp.py`, `recheck/git.py`, which M5.7c deleted with their table rows), not to the whole project, so the stand-in's 58 files and 15,503 bytes are not set against them. The stand-in has no `design/` folder and is not a Git repository, so this run lists no recheck file set and makes **no recheck headroom claim**. On a project copy that is a Git repository, the tool lists `design/` through `RecheckGit.capture_committed` (HEAD's tree; the staged capture runs `git write-tree` and would write into the copy) and prints the file count, bytes, largest file and the time the Git listing took. A copy with only `design/` is accepted.
 
 ## Bounds met on synthetic input
 

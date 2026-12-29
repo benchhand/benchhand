@@ -9,14 +9,12 @@ of one tool family on it, judged on O1 to O5 and O7, and on O6 on the sampled ex
 the same state.
 
 F6 damages the copy with plain file operations: it truncates a file at an offset, makes one unreadable
-(``chmod 000``), empties one, replaces one with a folder, leaves a stale ``.benchhand/lock`` whose holder was
-killed, or leaves a half-written temporary file beside its target. The copy first gets a current recheck stamp,
-with the approved gate decision whose assessment it records, so an undamaged verify passes and a damaged stamp
-can't hide behind a missing one. The recheck tools read git
-blobs, so a damage to a record file in the working tree never reaches them: the content damages go to the stamp,
-the one file they read from the working tree, and a half-written temporary file goes beside a record file, where
-they list it as a stray file. A call that changes a damaged file loses data, and a public passing verdict over a
-damaged one is a wrong pass: both are P0, and the data loss is reported first.
+(``chmod 000``), empties one, replaces one with a folder, leaves a stale lock file whose holder was killed, or leaves
+a half-written temporary file beside its target. The copy is of a v8 project, and the damages go to the files a kept
+v8 tool reads: the content damages to a part file, and the stale lock to the project's store lock, which a v8 write
+takes (``storage.lock.store_lock_path``). Each damage must reach the tool: a content damage turns the tool's baseline
+pass into a named non-pass, a finding on the damaged file, and a call that changes a damaged file loses data, which
+is P0. The cells whose damage no kept tool reads are retired (``release_eval.coverage``), never credited.
 
 F7 builds each git state with real ``git`` in the copy, which has its own ``.git``. The harness runs git with the
 inherited ``GIT_*`` variables cleared and ``GIT_CEILING_DIRECTORIES`` at the copy's parent, so its discovery never
@@ -32,37 +30,20 @@ resolves outside is refused before anything changes (FR-048)."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
+import re
 import shutil
 import subprocess
 import sys
-import tempfile
+import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from benchhand_contracts import EvidenceAssessment, Finding
-from benchhand_contracts.models.record.decision_schema import GateDecision
-from benchhand_contracts.models.record.recheck_stamp_schema import (
-    RecheckStamp,
-)
 from benchhand_core.codes import CODES
-from benchhand_core.recheck.git import GitRefusal, RecheckGit
-from benchhand_core.recheck.stamp import (
-    assessment_sha256,
-    pinned_assessment,
-    read_pinned_blobs,
-    reformed_assessment,
-)
-from benchhand_core.record.evidence.paths import SEALED_ROOTS
-from benchhand_core.record.formats import parse_yaml
-from benchhand_core.record.model import Decision
-from benchhand_core.record.store import save_decision
+from benchhand_core.storage.lock import store_lock_path
 from hypothesis import strategies as st
 
 from release_eval.boundary import Caller, ProjectCopies, call_results, first_code, worst
@@ -82,24 +63,21 @@ from release_eval.oracles import (
 )
 from release_eval.runner import resolve_in_scratch
 
-LOCK_FILE = ".benchhand/lock"
-"""The project lock's file (spec 003 FR-069)."""
-STAMP_FILE = ".benchhand/recheck.json"
-"""The recheck stamp, the one file the recheck tools read from the working tree: their other inputs are git blobs."""
-STAMP_VERSION = "v1"
-STAMP_DECISION = "DR-099"
-"""The approved gate decision a planted stamp names, staged in the copy with the digest of the assessment."""
-SEALED_MANIFEST = f"hw/versions/{STAMP_VERSION}/manifest.json"
-SEALED_MANIFEST_BYTES = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
-"""The version a planted stamp binds, and the sealed manifest the copy stages for it: verify checks the stamp's
-version digest against the sha256 of that file in the index."""
-READ_FILES = frozenset({STAMP_FILE})
-"""The files whose damage reaches a runnable tool, so a passing verdict over one is wrong."""
 GIT_FOLDER = ".git"
+STORE_PATHS = (".git/objects", ".git/refs/benchhand", ".git/benchhand")
+"""Where a v8 project's store lies in its repository: the objects, its own refs (drafts, versions, the worktree's
+head) and its store lock. A v8 write tool adds to it by design, a failed save its draft included, so the refusal
+oracle leaves out what a write adds there and its draft bookkeeping (``store_bookkeeping``), and reads every path that
+was there before, as it reads the tree outside ``.benchhand/`` for the prototype's."""
+STORE_LOCKS = ".git/benchhand"
+DRAFT_REFS = re.compile(r"^\.git/refs/benchhand/[^/]+/(drafts(/.*)?|wt/[^/]+/head)$")
+"""A refused save's draft bookkeeping (``project/drafts.py``): it adds a draft under ``<P>/drafts/``, may prune old
+ones there, and moves ``<W>/head`` to the draft."""
 GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 GIT_DATE = "2026-01-01T00:00:00+00:00"
 """The author and committer date of every commit the harness makes, so a twin copy's commits get the same ids."""
 GIT_SECONDS = 60.0
+PROJECT_FILE = "benchhand.toml"
 OFFSET_LIMIT = 1 << 16
 """The largest offset a damage draws; a truncation cuts at the offset modulo the file's size."""
 
@@ -118,6 +96,8 @@ CONTENT_DAMAGES = frozenset(
 )
 """The damages that leave a record file unreadable as it was: a call must leave the file alone, and no check over
 it may pass."""
+UNREADABLE_DAMAGES = CONTENT_DAMAGES - {DamageKind.truncate}
+"""The content damages that leave nothing whole to read: a truncation's prefix can be a whole file."""
 
 
 class GitState(StrEnum):
@@ -145,10 +125,12 @@ class EnclosingRepositoryError(RuntimeError):
 
 @dataclass(frozen=True)
 class Prepared:
-    """What a copy's state asks of the call: the paths it must leave alone, and whether a passing verdict is wrong."""
+    """What a copy's state asks of the call: the paths it must leave alone, whether a passing verdict is wrong, and
+    the damages it holds."""
 
     kept: tuple[str, ...] = ()
     pass_is_wrong: bool = False
+    damages: tuple[Damage, ...] = ()
 
 
 Prepare = Callable[[Path, Any], Prepared]
@@ -173,7 +155,7 @@ class Damage:
     offset: int = 0
 
 
-def _damage(item: Any, files: Collection[str]) -> Damage:
+def _damage(item: Any, files: Collection[str], lock_file: str) -> Damage:
     kind = item.get("kind") if isinstance(item, Mapping) else None
     if not isinstance(kind, str) or kind not in DamageKind.__members__:
         raise MalformedStateError(f"no damage kind in {item!r}")
@@ -182,18 +164,19 @@ def _damage(item: Any, files: Collection[str]) -> Damage:
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         raise MalformedStateError(f"no offset in {item!r}")
     if kind is DamageKind.stale_lock:
-        return Damage(kind, LOCK_FILE, offset)
+        return Damage(kind, lock_file, offset)
     if item.get("file") not in files:
         raise MalformedStateError(f"no record file in {item!r}")
     return Damage(kind, item["file"], offset)
 
 
-def parse_damages(value: Any, files: Collection[str]) -> list[Damage]:
-    """The damages of an F6 example, each on its own file; a malformed example raises ``MalformedStateError``."""
+def parse_damages(value: Any, files: Collection[str], lock_file: str) -> list[Damage]:
+    """The damages of an F6 example, each on its own file, a stale lock on ``lock_file``; a malformed example raises
+    ``MalformedStateError``."""
     items = value.get("damages") if isinstance(value, Mapping) else None
     if not isinstance(items, list) or not items:
         raise MalformedStateError("an F6 example names no damage")
-    damages = [_damage(item, files) for item in items]
+    damages = [_damage(item, files, lock_file) for item in items]
     if len({damage.file for damage in damages}) != len(damages):
         raise MalformedStateError("two damages on one file")
     return damages
@@ -237,121 +220,30 @@ def damage_tree(scratch_root: Path, root: Path, damage: Damage) -> None:
         target.mkdir()
 
 
-def stage_sealed_manifest(scratch_root: Path, root: Path) -> str:
-    """Stage the sealed manifest.json of ``STAMP_VERSION`` in the copy, which verify hashes to bind the stamp's
-    version digest, and return its sha256."""
-    target = resolve_in_scratch(scratch_root, root / SEALED_MANIFEST)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(SEALED_MANIFEST_BYTES)
-    git(root, "add", SEALED_MANIFEST)
-    # The tree objects and the index's tree cache that the recheck tools' own write-tree would add: a refused call
-    # must leave .git as it found it (O5).
-    git(root, "write-tree")
-    return hashlib.sha256(SEALED_MANIFEST_BYTES).hexdigest()
-
-
-def _stage_gate_decision(root: Path, evidence_sha256: str) -> None:
-    """Stage ``STAMP_DECISION``: the approved ground gate decision of ``STAMP_VERSION`` with ``evidence_sha256``.
-    Its transition leads to intent, not to the seed's stage, so ``recheck.stamp`` still finds no staged decision."""
-    front = GateDecision.model_validate(
-        {
-            "id": STAMP_DECISION,
-            "kind": "gate",
-            "title": "The ground gate",
-            "date": "2026-12-10",
-            "status": "approved",
-            "gate": "ground",
-            "stage": "ground",
-            "version": STAMP_VERSION,
-            "transition": {"from": "ground", "to": "intent"},
-            "evidence_sha256": evidence_sha256,
-        }
-    )
-    save_decision(root, Decision(slug="ground-gate", front=front, body="Approved.\n"))
-    git(root, "add", "design/decisions")
-
-
-def _reformed(root: Path) -> EvidenceAssessment:
-    """The assessment verify re-forms from the copy's index for ``STAMP_DECISION``, on today's date."""
-    reader = RecheckGit(root)
-    snapshot = reader.capture_staged("design", sealed_folders=SEALED_ROOTS)
-    if isinstance(snapshot, GitRefusal):
-        raise RuntimeError(f"the seed copy can't be captured: {snapshot.code}")
-    blobs = read_pinned_blobs(reader, snapshot.files, snapshot.sealed_files)
-    if isinstance(blobs, Finding):
-        raise RuntimeError(f"the seed copy's blobs can't be read: {blobs.code}: {blobs.message}")
-    formed = reformed_assessment(blobs, STAMP_DECISION, pinned_assessment, date.today())
-    if formed is None:
-        raise RuntimeError("the seed copy's evidence assessment can't be formed")
-    return formed[0]
-
-
-def plant_stamp(scratch_root: Path, root: Path) -> None:
-    """Write a recheck stamp that is current for the copy's staged record, so verify passes on it: its manifest is
-    the index's design/ files, each by its blob id and the sha256 of its bytes, and its version digest is that of
-    the sealed manifest.json it stages. Verify re-forms the assessment, so the copy gets ``STAMP_DECISION``, which
-    approves the assessment of ``STAMP_VERSION`` by its digest, and the stamp records that assessment."""
-    version_sha256 = stage_sealed_manifest(scratch_root, root)
-    _stage_gate_decision(root, "0" * 64)
-    assessment = _reformed(root)
-    # On this seed the assessment is the same whatever digest the decision records, so restaging the decision
-    # with it keeps the assessment; were that ever not so, an undamaged verify would fail as stale.
-    _stage_gate_decision(root, assessment_sha256(assessment))
-    git(root, "write-tree")  # the tree objects the recheck tools' own write-tree would add (O5)
-    manifest = {}
-    for line in git(root, "ls-files", "-s", "-z", "--", "design").split("\0"):
-        if line:
-            fields, path = line.split("\t", 1)
-            file_sha256 = hashlib.sha256((root / path).read_bytes()).hexdigest()
-            manifest[path] = {"blob": fields.split()[1], "sha256": file_sha256}
-    stage = parse_yaml((root / "design/product.yaml").read_text(encoding="utf-8"))["flow"]["stage"]
-    stamp = RecheckStamp.model_validate(
-        {
-            "stage": stage,
-            "gate": "ground",
-            "decision": STAMP_DECISION,
-            "transition": {"from": "ground", "to": "intent"},
-            "version": STAMP_VERSION,
-            "manifest_sha256": version_sha256,
-            "manifest": manifest,
-            "expected_sha256": assessment.expected_sha256,
-            "assessment_sha256": assessment_sha256(assessment),
-        }
-    )
-    target = resolve_in_scratch(scratch_root, root / STAMP_FILE)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps(stamp.model_dump(mode="json", by_alias=True, exclude_none=True)), encoding="utf-8"
-    )
+def store_lock_file(seed: Path) -> str:
+    """The project-relative path of the v8 project's store lock in its own ``.git``, which a v8 write takes:
+    ``storage.lock.store_lock_path`` of the id in ``benchhand.toml``."""
+    project_id = tomllib.loads((seed / PROJECT_FILE).read_text(encoding="utf-8"))["project"]["id"]
+    return store_lock_path(Path(GIT_FOLDER), project_id).as_posix()
 
 
 @dataclass(frozen=True)
 class TreeDamage:
-    """F6's preparation: a fresh copy of ``seed`` with a current stamp and the example's damages, on ``files``."""
+    """F6's preparation: a fresh copy of ``seed`` with the example's damages, the content ones on ``files`` and a
+    stale lock on ``lock_file``."""
 
     seed: Path
     scratch_root: Path
     files: tuple[str, ...]
-    _template: list[Path] = field(default_factory=list, init=False, repr=False, compare=False)
-
-    def _stamped_seed(self) -> Path:
-        """The seed with its current stamp planted, made on this instance's first use: the stamp is the same for every
-        example, and forming it costs about a second (a git index capture and an assessment). An instance reads its
-        seed once, so a new instance sees an edited seed."""
-        if not self._template:
-            template = Path(tempfile.mkdtemp(prefix="stamped-seed-", dir=self.scratch_root))
-            fresh_copy(self.scratch_root, self.seed, template)
-            plant_stamp(self.scratch_root, template)
-            self._template.append(template)
-        return self._template[0]
+    lock_file: str
 
     def prepare(self, root: Path, value: Any) -> Prepared:
-        damages = parse_damages(value, self.files)
-        fresh_copy(self.scratch_root, self._stamped_seed(), root)
+        damages = parse_damages(value, self.files, self.lock_file)
+        fresh_copy(self.scratch_root, self.seed, root)
         for damage in damages:
             damage_tree(self.scratch_root, root, damage)
         kept = tuple(damage.file for damage in damages if damage.kind in CONTENT_DAMAGES)
-        return Prepared(kept, pass_is_wrong=any(file in READ_FILES for file in kept))
+        return Prepared(kept, pass_is_wrong=bool(kept), damages=tuple(damages))
 
 
 def drawable_content_damages() -> frozenset[DamageKind]:
@@ -362,40 +254,39 @@ def drawable_content_damages() -> frozenset[DamageKind]:
     return CONTENT_DAMAGES
 
 
-def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.SearchStrategy[Any]:
-    """F6's random combinations: one family, and one to six damages, each on its own file. A damage is drawn only
-    where it reaches what the recheck tools read, as the matrix does: a content damage to the stamp, a temporary
-    file beside a record file under ``design/``, or a stale lock. A draw of damage that reaches nothing would
-    pass without anything observed."""
-    record_files = sorted(file for file in files if file != STAMP_FILE)
+def damage_combinations(
+    families: Iterable[str],
+    files: Iterable[str],
+    lock_file: str,
+    kinds: Collection[DamageKind] | None = None,
+) -> st.SearchStrategy[Any]:
+    """F6's random combinations: one family, and one to six damages, each on its own file: a content damage of
+    ``kinds`` (every drawable one by default) to one of ``files``, or a stale lock on ``lock_file``. The first damage
+    always leaves its file with nothing whole to read (``UNREADABLE_DAMAGES``), so no combination can be met by the
+    result an undamaged copy gives."""
     offset = st.integers(0, OFFSET_LIMIT)
+    content = sorted(drawable_content_damages() if kinds is None else set(kinds) & drawable_content_damages())
+    unreadable = sorted(set(content) & UNREADABLE_DAMAGES)
+    if not unreadable:
+        raise ValueError(f"no drawable damage of {content} leaves a file with nothing whole to read")
+
+    def content_damage(drawn: Collection[DamageKind]) -> st.SearchStrategy[dict[str, Any]]:
+        return st.fixed_dictionaries(
+            {"kind": st.sampled_from(sorted(drawn)), "file": st.sampled_from(sorted(files)), "offset": offset}
+        )
+
     damage = st.one_of(
+        content_damage(content),
         st.fixed_dictionaries(
-            {
-                "kind": st.sampled_from(sorted(drawable_content_damages())),
-                "file": st.just(STAMP_FILE),
-                "offset": offset,
-            }
-        ),
-        st.fixed_dictionaries(
-            {
-                "kind": st.just(DamageKind.half_written_temporary),
-                "file": st.sampled_from(record_files),
-                "offset": offset,
-            }
-        ),
-        st.fixed_dictionaries(
-            {"kind": st.just(DamageKind.stale_lock), "file": st.just(LOCK_FILE), "offset": offset}
+            {"kind": st.just(DamageKind.stale_lock), "file": st.just(lock_file), "offset": offset}
         ),
     )
+    others = st.lists(damage, max_size=len(DamageKind) - 1, unique_by=lambda item: item["file"])
     return st.fixed_dictionaries(
         {
             "family": st.sampled_from(sorted(families)),
-            "damages": st.lists(
-                damage,
-                min_size=1,
-                max_size=len(DamageKind),
-                unique_by=lambda item: item["file"],
+            "damages": st.tuples(content_damage(unreadable), others).map(
+                lambda drawn: [drawn[0], *(item for item in drawn[1] if item["file"] != drawn[0]["file"])]
             ),
         }
     )
@@ -504,14 +395,16 @@ def build_git_state(scratch_root: Path, root: Path, state: GitState, file: str) 
         git(root, "commit", "-q", "--allow-empty", "-m", "base")
     elif state is GitState.no_repository:
         _no_repository(scratch_root, root)
-    problem = _state_problem(root, state)
+    problem = _state_problem(root, state, Path(file).parts[0])
     if problem is not None:
         raise RuntimeError(f"the copy at {root} isn't in the git state {state.value}: {problem}")
 
 
-def _state_problem(root: Path, state: GitState) -> str | None:
-    """What git itself reports that the copy at ``root`` isn't in ``state``, None when it is. The state of a
-    failed ``git merge`` or ``git rebase`` is never taken from its exit code alone."""
+def _state_problem(root: Path, state: GitState, record_folder: str) -> str | None:
+    """What git itself reports that the copy at ``root`` isn't in ``state``, None when it is: ``untracked_design``
+    leaves ``record_folder``, the first folder of the conflict file (``design`` on the prototype's layout, ``parts``
+    on a v8 project), on disk and untracked. The state of a failed ``git merge`` or ``git rebase`` is never taken
+    from its exit code alone."""
     git_folder = root / GIT_FOLDER
     reached: dict[GitState, Callable[[], bool]] = {
         GitState.mid_merge: lambda: (git_folder / "MERGE_HEAD").is_file(),
@@ -520,7 +413,7 @@ def _state_problem(root: Path, state: GitState) -> str | None:
         GitState.stale_index_lock: lambda: (git_folder / "index.lock").is_file(),
         GitState.shallow_clone: lambda: git(root, "rev-parse", "--is-shallow-repository") == "true",
         GitState.untracked_design: lambda: (
-            git(root, "ls-files", "--", "design") == "" and (root / "design").is_dir()
+            git(root, "ls-files", "--", record_folder) == "" and (root / record_folder).is_dir()
         ),
         GitState.no_repository: lambda: discovers_repository(root, git_environment(root)) is None,
     }
@@ -542,7 +435,26 @@ class GitStates:
             raise MalformedStateError(f"no git state in {value!r}")
         fresh_copy(self.scratch_root, self.seed, root)
         build_git_state(self.scratch_root, root, GitState(state), self.file)
-        return Prepared((GIT_FOLDER,), pass_is_wrong=GitState(state) not in READABLE_GIT_STATES)
+        state = GitState(state)
+        return Prepared(git_kept(state), pass_is_wrong=state not in READABLE_GIT_STATES)
+
+
+GIT_KEPT_ALWAYS = (".git/HEAD", ".git/index", ".git/refs/heads", ".git/config")
+GIT_KEPT = {
+    GitState.mid_merge: (".git/MERGE_HEAD", ".git/MERGE_MSG"),
+    GitState.mid_rebase: (".git/rebase-merge",),
+    GitState.stale_index_lock: (".git/index.lock",),
+    GitState.shallow_clone: (".git/shallow",),
+}
+"""What of the repository each git state is: the call must leave it as it is, the branch, the index and the
+configuration in every state. The no-repository copy keeps its absence: a call that makes a ``.git`` changes it."""
+
+
+def git_kept(state: GitState) -> tuple[str, ...]:
+    """The paths a call in ``state`` must leave alone."""
+    if state is GitState.no_repository:
+        return (GIT_FOLDER,)
+    return (*GIT_KEPT_ALWAYS, *GIT_KEPT.get(state, ()))
 
 
 # The cell
@@ -578,8 +490,45 @@ class ExpectedOutcome:
     environment_prefix: str | None = None
 
 
-Expect = Callable[[Any, str, str], ExpectedOutcome]
-"""The result a tool must give for an example: the example, the tool and its arguments as JSON text."""
+@dataclass(frozen=True)
+class NamedNonPass:
+    """The rule a call over a random combination of damages must meet, where no one literal result fits. An
+    ``unreadable``, ``empty`` or ``directory`` damage leaves a file with nothing whole to read, so the call doesn't
+    pass: its status isn't ``ok`` and an error finding of ``codes`` names a damaged file (a call may stop at the
+    first it meets). No finding names a file of ``record_folder`` that isn't damaged. A combination without such a
+    damage, truncations and a stale lock alone, can give what an undamaged copy gives, so its example is malformed:
+    unobserved, never credited (``damage_combinations`` draws none)."""
+
+    damages: tuple[Damage, ...]
+    codes: frozenset[str]
+    record_folder: str = "parts"
+
+    def problem(self, envelope: Mapping[str, Any]) -> str | None:
+        content = {damage.file: damage.kind for damage in self.damages if damage.kind in CONTENT_DAMAGES}
+        if not any(kind in UNREADABLE_DAMAGES for kind in content.values()):
+            raise MalformedStateError("no damage leaves a part file with nothing whole to read")
+        findings = envelope.get("findings")
+        found = [item for item in findings if isinstance(item, Mapping)] if isinstance(findings, list) else []
+        named = {
+            item.get("path")
+            for item in found
+            if item.get("severity") == "error" and item.get("code") in self.codes
+        }
+        if envelope.get("status") == "ok" or not named & set(content):
+            return f"no error names any of the damaged {', '.join(sorted(content))}: status {envelope.get('status')}"
+        stray = [
+            f"{item.get('code')} on {item.get('path')}"
+            for item in found
+            if str(item.get("path")).startswith(f"{self.record_folder}/") and item.get("path") not in content
+        ]
+        if stray:
+            return f"findings on files no damage touched: {', '.join(stray)}"
+        return None
+
+
+Expect = Callable[[Any, str, str], "ExpectedOutcome | NamedNonPass"]
+"""The result a tool must give for an example, a literal one or ``NamedNonPass``: the example, the tool and its
+arguments as JSON text."""
 
 _ENVIRONMENT_STATUSES = ("fail", "warn", "unknown")
 
@@ -631,6 +580,29 @@ def left_alone(before: Mapping[str, str], after: Mapping[str, str], kept: Collec
     return OracleResult(OracleId.O5, Outcome.passed)
 
 
+def _under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(f"{folder}/")
+
+
+def store_bookkeeping(
+    before: Mapping[str, str], after: Mapping[str, str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """``before`` and ``after`` without what a v8 write may do to its store (``STORE_PATHS``) by design: a path it
+    added there, its store lock, and a refused save's draft refs (``DRAFT_REFS``). Every other store path that was
+    there before stays, so a call that changes or deletes one, such as the worktree's location ref, changed it."""
+
+    def bookkeeping(path: str) -> bool:
+        in_store = any(_under(path, store) for store in STORE_PATHS)
+        return in_store and (
+            path not in before or _under(path, STORE_LOCKS) or DRAFT_REFS.match(path) is not None
+        )
+
+    return (
+        {path: value for path, value in before.items() if not bookkeeping(path)},
+        {path: value for path, value in after.items() if not bookkeeping(path)},
+    )
+
+
 def _unobserved(detail: str) -> Judged:
     return Judged({oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId})
 
@@ -668,6 +640,9 @@ class TreeStateCell:
     deadline: Deadline | None = None
     more_arguments: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """Further arguments, as JSON text, that a tool is also called with."""
+    git_writers: Collection[str] = ()
+    """The v8 tools that write their store in the repository (``STORE_PATHS``) by design: the refusal oracle reads
+    the tree around their call without what they add there and their draft bookkeeping (``store_bookkeeping``)."""
 
     def check(self, value: Any, index: int) -> Judged:
         family = value.get("family") if isinstance(value, Mapping) else None
@@ -692,7 +667,12 @@ class TreeStateCell:
     ) -> OracleResult:
         if envelope is None:
             return OracleResult(OracleId.O4, Outcome.incomplete, "no envelope")
-        problem = outcome_problem(self.expect(value, tool, arguments), envelope)
+        expected = self.expect(value, tool, arguments)
+        problem = (
+            expected.problem(envelope)
+            if isinstance(expected, NamedNonPass)
+            else outcome_problem(expected, envelope)
+        )
         if problem is not None:
             return OracleResult(OracleId.O4, Outcome.failed, problem)
         return OracleResult(OracleId.O4, Outcome.passed)
@@ -717,9 +697,10 @@ class TreeStateCell:
         results[OracleId.O4] = worst(
             never_passes(envelope, prepared), self._intended(value, tool, arguments, envelope)
         )
+        outside = store_bookkeeping(before, after) if tool in self.git_writers else (before, after)
         results[OracleId.O5] = worst(
             left_alone(before, after, prepared.kept),
-            refusal_leaves_no_trace(envelope, TreeChange(before, after)),
+            refusal_leaves_no_trace(envelope, TreeChange(*outside)),
         )
         if sampled:
             results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile.get(tool, ()))

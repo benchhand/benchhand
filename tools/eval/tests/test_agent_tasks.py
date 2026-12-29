@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The agent suite's tasks (spec 017 FR-021; plan, The agent tasks; analyze 2026-12-12: A01 to A13)."""
+"""The agent suite's tasks (spec 017 FR-021; plan, The agent tasks; analyze 2026-12-12: A01 to A13, of which A02,
+A05, A10 and A12 are retired since the tools their oracles named went: flow.transition with #1133, the others with
+M5.7b and M5.7c)."""
 
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from release_eval.agent_tasks import (
+    RETIRED_TASKS,
     STARTING_SECONDS,
     STARTING_TURNS,
     TASKS_FOLDER,
@@ -20,20 +23,46 @@ from release_eval.agent_tasks import (
     registered_tool_ids,
 )
 
+KEPT = [f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in RETIRED_TASKS]
 
-def test_the_tasks_folder_holds_a01_to_a13_each_valid_against_the_task_schema() -> None:
+
+def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_each_valid_against_the_task_schema() -> None:
     tasks = load_tasks()
 
-    assert [task.id for task in tasks] == [f"A{number:02d}" for number in range(1, 14)]
+    assert sorted(RETIRED_TASKS) == ["A02", "A05", "A10", "A12"]
+    assert [task.id for task in tasks] == KEPT
+    assert len(tasks) == 9
+
+
+def oracle_tools(oracle: object) -> list[str]:
+    """Every tool an oracle check names, at any depth: an ``event`` or a ``no_event``."""
+    if isinstance(oracle, dict):
+        named = [oracle["tool"]] if isinstance(oracle.get("tool"), str) else []
+        return named + [tool for value in oracle.values() for tool in oracle_tools(value)]
+    if isinstance(oracle, list | tuple):
+        return [tool for value in oracle for tool in oracle_tools(value)]
+    return []
+
+
+def test_every_tool_event_a_task_requires_names_a_registered_tool() -> None:
+    """A task whose oracle needs an event of a tool the registry no longer holds can never pass: the relay records
+    a call of it as unlisted (agent_relay.py)."""
+    registered = set(registered_tool_ids())
+
+    unknown = {task.id: sorted(set(oracle_tools(task.oracle)) - registered) for task in load_tasks()}
+
+    assert {task: tools for task, tools in unknown.items() if tools} == {}
+    assert oracle_tools(({"event": {"tool": "recheck.stamp"}}, {"no_event": {"tool": "x.y"}})) == [
+        "recheck.stamp",
+        "x.y",
+    ]
 
 
 def test_no_prompt_names_a_tool_id_from_the_registry() -> None:
     tool_ids = registered_tool_ids()
 
     assert "flow.impact" in tool_ids
-    assert {task.id: named_tools(task.prompt, tool_ids) for task in load_tasks()} == {
-        f"A{number:02d}": [] for number in range(1, 14)
-    }
+    assert {task.id: named_tools(task.prompt, tool_ids) for task in load_tasks()} == dict.fromkeys(KEPT, [])
 
 
 def test_a_prompt_naming_a_tool_as_written_or_as_a_host_shows_it_is_caught() -> None:

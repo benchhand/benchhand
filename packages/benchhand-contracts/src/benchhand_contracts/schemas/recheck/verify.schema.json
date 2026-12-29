@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/recheck/verify.schema.json",
   "title": "benchhand recheck.verify verdict, provisional",
-  "description": "Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail",
+  "description": "Historical: the verdict of recheck.verify, which no surface serves since M5.7b, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -128,7 +128,7 @@
           "severity": "error",
           "path": ".benchhand/recheck.json",
           "message": "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-          "action": "Run the recheck again, then stamp it with recheck.stamp"
+          "action": "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now"
         }
       ]
     }
@@ -149,7 +149,7 @@
       ]
     },
     "RecheckVerifyArguments": {
-      "description": "The arguments of recheck.verify (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict",
+      "description": "Historical: the arguments of recheck.verify, which no surface serves since M5.7b (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict",
       "type": "object",
       "additionalProperties": false,
       "properties": {

@@ -10,7 +10,7 @@ from typing import Annotated
 
 class EvidenceDigest(ContractModel):
     """
-    Provisional: the payload of evidence.digest (spec 007, FR-028, FR-044; data-model.md, "Phase 3 tool contracts"). It holds the acceptance digest of one sealed version and the inventory of the files hashed into it. evidence_sha256 is the sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON, as record/evidence-assessment's formed acceptance has it. A refusal carries no digest, so this payload is only ever whole. The $defs hold the arguments of the three tools, each with its descriptor
+    Historical: the payload of evidence.digest, which no surface serves since M5.7b (spec 007, FR-028, FR-044; data-model.md, "Phase 3 tool contracts"). It holds the acceptance digest of one sealed version and the inventory of the files hashed into it. evidence_sha256 is the sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON, as record/evidence-assessment's formed acceptance has it. A refusal carries no digest, so this payload is only ever whole. The $defs hold the arguments of spec 007's three tools: record.validate with its descriptor, and the historical evidence.assess and evidence.digest, whose descriptors went in 0.3.0
     """
 
     model_config = ConfigDict(
@@ -41,7 +41,7 @@ class RecordValidateInput(ContractModel):
 
 class EvidenceAssessInput(ContractModel):
     """
-    The arguments of evidence.assess, whose payload is record/evidence-assessment
+    Historical: the arguments of evidence.assess, which no surface serves since M5.7b; its payload was record/evidence-assessment
     """
 
     model_config = ConfigDict(
@@ -56,7 +56,7 @@ class EvidenceAssessInput(ContractModel):
 
 class EvidenceDigestInput(ContractModel):
     """
-    The arguments of evidence.digest, whose payload is EvidenceDigest
+    Historical: the arguments of evidence.digest, which no surface serves since M5.7b; its payload was EvidenceDigest
     """
 
     model_config = ConfigDict(

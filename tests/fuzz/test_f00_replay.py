@@ -25,8 +25,10 @@ from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
 from test_f03_decision_policy import build_f03_run
 from test_f04_cel import CelContext, build_f04_run
 from test_f05_paths import F05, PathContext, build_f05_run
-from test_f06_tree_damage import FAMILIES, Families, TreeContext, build_f06_run
-from test_f07_git_states import GIT_FAMILIES, build_f07_run
+from test_f06_tree_damage import ARGUMENTS as F06_ARGUMENTS
+from test_f06_tree_damage import TreeContext, build_f06_run
+from test_f07_git_states import ARGUMENTS as F07_ARGUMENTS
+from test_f07_git_states import build_f07_run
 from test_f08_concurrent_edits import build_f08_run
 from test_f09_job_kills import build_f09_run
 from test_f10_job_load import build_f10_run
@@ -61,10 +63,10 @@ def test_every_target_s_corpus_replays_before_any_generation(
     scratch_root = request.getfixturevalue("scratch_root")
     stdio = StdioHost.start(lane, scratch_root)
     context = CellContext(volatile, counter, seed, request.getfixturevalue("round_dir"))
-    offered = debug_worker.offered(seed_project, 60.0)
-    assert offered is not None, "the debug-entry worker listed no tools"
-    f06 = TreeContext(Families.of(offered, FAMILIES), volatile, counter, seed, debug_worker)
-    f07 = TreeContext(Families.of(offered, GIT_FAMILIES), volatile, counter, seed, debug_worker)
+    v8_worker = request.getfixturevalue("v8_worker")
+    v8_seed = request.getfixturevalue("v8_seed_project")
+    f06 = TreeContext(F06_ARGUMENTS, volatile, counter, seed, v8_worker)
+    f07 = TreeContext(F07_ARGUMENTS, volatile, counter, seed, v8_worker)
     runs = [
         build_f01_run(context, debug_worker, seed_project, tmp_path_factory, stdio),
         build_f02_run(
@@ -82,13 +84,11 @@ def test_every_target_s_corpus_replays_before_any_generation(
         ),
         build_f04_run(debug_worker, seed_project, tmp_path_factory, CelContext(counter, seed, halts["F4"])),
         f05_replay(request, tmp_path_factory, PathContext(volatile, counter, seed, halts["F5"])).run,
-        build_f08_run(
-            debug_worker, request.getfixturevalue("stampable_project"), tmp_path_factory, counter, seed
-        ),
+        build_f08_run(v8_worker, v8_seed, tmp_path_factory, counter, seed),
         build_f09_run(request.getfixturevalue("job_place"), seed_project, tmp_path_factory, counter, seed),
         build_f10_run(request.getfixturevalue("job_place"), seed_project, tmp_path_factory, counter, seed),
-        build_f06_run(debug_worker, seed_project, tmp_path_factory, f06),
-        build_f07_run(seed_project, tmp_path_factory, f07),
+        build_f06_run(v8_seed, tmp_path_factory, f06),
+        build_f07_run(v8_seed, tmp_path_factory, f07),
     ]
     try:
         problems = replay_targets(runs, replay_roots(os.environ))

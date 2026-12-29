@@ -9,7 +9,7 @@ matter between ``---`` lines and a Markdown body, and ``design/policy.yaml``. Ea
 documents are the seeded project's own decisions (the policy has none) and the published contract's examples, so no
 shape is written here (FR-029). Each generated example changes one place in a base document
 (``release_eval.mutate``), writes it into the cell's copy of the seeded project, and reads the record through
-record validation and the read tool ``recheck.verify`` on the debug entry, as F2 does. A decision's front matter is
+record validation and the read tool ``record.validate`` on the debug entry, as F2 does. A decision's front matter is
 fuzzed under one fixed id, which its file name carries."""
 
 from __future__ import annotations

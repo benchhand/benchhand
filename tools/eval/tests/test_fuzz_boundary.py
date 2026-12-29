@@ -39,7 +39,7 @@ from release_eval.mutate import contract_examples, csv_problems, document_text
 from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
 from release_eval.runner import Breach, ContainedRun
 
-TOOL = "recheck.verify"
+TOOL = "record.validate"
 ENVELOPE_EXAMPLES = json.loads(
     (files("benchhand_contracts") / "examples" / "envelope" / "envelope.examples.json").read_text()
 )["cases"][0]["valid"]
@@ -82,7 +82,7 @@ def copies(tmp_path: Path) -> ProjectCopies:
 def call_cell(caller: Any, copies: ProjectCopies, **overrides: Any) -> FuzzCell:
     deadline = overrides.get("deadline")
     check = CallCell(
-        "F1/recheck.verify/valid",
+        "F1/record.validate/valid",
         TOOL,
         caller,
         copies,
@@ -94,8 +94,8 @@ def call_cell(caller: Any, copies: ProjectCopies, **overrides: Any) -> FuzzCell:
     )
     return FuzzCell(
         "F1",
-        "F1/recheck.verify/valid",
-        BudgetCounter().cell("F1/recheck.verify/valid", 25),
+        "F1/record.validate/valid",
+        BudgetCounter().cell("F1/record.validate/valid", 25),
         check.check,
         lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
         seed=0,
@@ -209,8 +209,8 @@ def test_a_refused_document_needs_an_error_finding_on_that_document() -> None:
 
 
 def test_the_read_tool_never_passes_a_refused_document() -> None:
-    passing = {"status": "ok", "payload": {"status": "pass"}, "findings": []}
-    failing = {"status": "ok", "payload": {"status": "fail"}, "findings": []}
+    passing = {"status": "ok", "verdict": "pass", "payload": {}, "findings": []}
+    failing = {"status": "ok", "verdict": "fail", "payload": {}, "findings": []}
 
     assert read_fails_closed(passing, ["a problem"], "design/product.yaml").outcome is Outcome.failed
     assert read_fails_closed(failing, ["a problem"], "design/product.yaml").outcome is Outcome.passed
@@ -318,7 +318,7 @@ def test_a_planted_twin_crash_is_saved_with_its_twin_and_fails_on_replay(
     cell.generate(st.just({}))
 
     written = cell.finish(tmp_path / "round")
-    run = FuzzRun("F1", frozenset({"F1/recheck.verify/valid"}), lambda _case: call_cell(TwinCrash(), copies))
+    run = FuzzRun("F1", frozenset({"F1/record.validate/valid"}), lambda _case: call_cell(TwinCrash(), copies))
     run.replay([tmp_path / "round" / "corpus"])
 
     reproducer = json.loads(written[0].read_text())["reproducers"][0]
@@ -327,7 +327,7 @@ def test_a_planted_twin_crash_is_saved_with_its_twin_and_fails_on_replay(
         True,
         {"count": 1, "reproduced": True},
     )
-    replayed = run.cell("F1/recheck.verify/valid").budget
+    replayed = run.cell("F1/record.validate/valid").budget
     assert (replayed.replayed, replayed.replay_failed) == (1, 1)
 
 
@@ -410,7 +410,7 @@ def test_a_crash_seen_before_the_cap_cut_the_twin_is_saved_with_its_draft(
     reproducer = json.loads(written[0].read_text())
     assert reproducer["signature"] == {"oracle": "O1", "cause": "KeyError", "site": "benchhand_core/a.py:f"}
     assert reproducer["reproducers"] == [
-        {"case_id": "F1/recheck.verify/valid", "input": {}, "seed": 0, "twin": True, "reruns": None}
+        {"case_id": "F1/record.validate/valid", "input": {}, "seed": 0, "twin": True, "reruns": None}
     ]
     report = cell.budget.report()
     assert (report["counted"], report["incomplete"], report["unspent"], report["capped"]) == (0, 0, 25, True)

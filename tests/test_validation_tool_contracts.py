@@ -2,10 +2,11 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""validation/tools 0.1.0: the inputs, the payload and the descriptors of spec 007's three Phase 3 tools,
-record.validate, evidence.assess and evidence.digest (spec 007, FR-028; plan.md, Tools; data-model.md, "Phase 3
-tool contracts"; research R15; task review T6). Each test reads the generated registry, the published schemas
-and the committed catalogue, as the chain and the catalogue check read them."""
+"""validation/tools 0.3.0: the inputs, the payload and the descriptor of spec 007's Phase 3 tools (spec 007, FR-028;
+plan.md, Tools; data-model.md, "Phase 3 tool contracts"; research R15; task review T6). Only record.validate is
+registered: 0.3.0 drops the evidence.assess and evidence.digest descriptors with their tools (design-v8.7 §14,
+M5.7b), and their shapes stay until M5.7h. Each test reads the generated registry, the published schemas and the
+committed catalogue, as the chain and the catalogue check read them."""
 
 from __future__ import annotations
 
@@ -34,9 +35,9 @@ TOOLS = PACKAGE / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
 SCHEMA_ID = f"{CONTRACTS}validation/tools.schema.json"
-NAMES = ["record.validate", "evidence.assess", "evidence.digest"]
+NAMES = ["record.validate"]
+DROPPED = ["evidence.assess", "evidence.digest"]
 READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
-NO_PROVIDER = {"warm": True, "warm_reason": "no provider ran"}
 
 # plan.md, Tools: each title and description, word for word.
 TEXT = {
@@ -44,16 +45,6 @@ TEXT = {
         "Validate the record",
         "Checks the project's record against its contracts and the cross-document rules, and returns the"
         " findings. Needs a project with a record. Changes nothing.",
-    ),
-    "evidence.assess": (
-        "Assess the evidence",
-        "Assesses the evidence of one sealed version: each obligation's status, the per-level facets and"
-        " staleness. Needs a sealed version; without `version`, reads the latest. A large version runs as a job.",
-    ),
-    "evidence.digest": (
-        "Compute the acceptance digest",
-        "Returns the acceptance digest of one sealed version and the inventory of hashed files. Needs a sealed"
-        " version; without `version`, reads the latest.",
     ),
 }
 
@@ -97,10 +88,10 @@ def _bundle(name: str, side: str) -> ContractValidator:
     return ContractValidator(bundle, registry=Registry())
 
 
-def test_the_contract_is_published_at_0_1_0_provisional() -> None:
+def test_the_contract_is_published_at_0_3_0_provisional() -> None:
     schema = json.loads((PACKAGE / "schemas" / "validation" / "tools.schema.json").read_text())
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.2.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.3.0", "provisional")
     assert sorted(schema["$defs"]) == ["EvidenceAssessInput", "EvidenceDigestInput", "RecordValidateInput"]
 
 
@@ -121,7 +112,7 @@ def test_each_descriptor_validates_against_tool_descriptor_and_spec_011s_check(n
 
 @pytest.mark.parametrize(
     ("name", "mode"),
-    [("record.validate", "sync"), ("evidence.assess", "sync-or-job"), ("evidence.digest", "sync")],
+    [("record.validate", "sync")],
 )
 def test_each_tool_is_read_with_class_none_and_its_execution_mode(name: str, mode: str) -> None:
     descriptor = _entries()[name]["descriptor"]
@@ -155,7 +146,7 @@ def test_each_tool_registers_its_validation_tools_input_and_its_payload(name: st
     entry = _entries()[name]
     input_contract, payload_contract = CONTRACT_OF[name]
 
-    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}
+    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.3.0"}
     assert entry["payload"] == {
         "id": CONTRACTS + payload_contract,
         "version": _published_version(payload_contract),
@@ -166,15 +157,22 @@ def test_each_tool_registers_its_validation_tools_input_and_its_payload(name: st
     )
 
 
-@pytest.mark.parametrize("name", ["evidence.assess", "evidence.digest"])
+def test_the_registry_holds_no_evidence_tool_and_no_bundle_of_one() -> None:
+    entries = _entries()
+
+    assert [name for name in DROPPED if name in entries] == []
+    assert [name for name in DROPPED if (TOOLS / f"{name}.input.schema.json").is_file()] == []
+
+
+@pytest.mark.parametrize("definition", ["EvidenceAssessInput", "EvidenceDigestInput"])
 @pytest.mark.parametrize(
     ("arguments", "valid"),
     [({}, True), ({"version": "v3"}, True), ({"version": "3"}, False), ({"version": "v3", "x": 1}, False)],
 )
-def test_an_evidence_tool_takes_an_optional_version_label_and_nothing_else(
-    name: str, arguments: dict[str, Any], valid: bool
+def test_an_evidence_input_takes_an_optional_version_label_and_nothing_else(
+    definition: str, arguments: dict[str, Any], valid: bool
 ) -> None:
-    assert _bundle(name, "input").is_valid(arguments) is valid
+    assert (violations(f"{SCHEMA_ID}#/$defs/{definition}", arguments) == []) is valid
 
 
 def test_record_validate_takes_only_an_empty_object() -> None:
@@ -196,10 +194,8 @@ def test_the_evidence_digest_holds_a_sha256_and_a_path_to_sha256_inventory(
     change: dict[str, Any], valid: bool
 ) -> None:
     payload = {**DIGEST, **change}
-    ok = {"status": "ok", **NO_PROVIDER, "payload": payload, "findings": [], "next_actions": []}
 
     assert (violations(SCHEMA_ID, payload) == []) is valid
-    assert _bundle("evidence.digest", "output").is_valid(ok) is valid
 
 
 @pytest.mark.parametrize("key", ["evidence_sha256", "inventory"])
@@ -209,7 +205,7 @@ def test_the_evidence_digest_requires_both_fields(key: str) -> None:
     assert [found.pointer for found in violations(SCHEMA_ID, payload)] == [""]
 
 
-def test_spec_011s_catalogue_check_passes_for_the_three_entries() -> None:
+def test_spec_011s_catalogue_check_passes_and_the_evidence_tools_are_dropped() -> None:
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
     entries = _entries()
     tools = {tool["name"]: tool for tool in catalogue.tools}
@@ -222,11 +218,20 @@ def test_spec_011s_catalogue_check_passes_for_the_three_entries() -> None:
         tool = tools[name]
         assert (tool["input"], tool["output"]) == (input_contract, payload_contract), name
         assert (tool["status"], tool["source"]["kind"]) == ("planned", "contract"), name
+    for name in DROPPED:
+        input_contract, payload_contract = CONTRACT_OF[name]
+        tool = tools[name]
+        assert (tool["input"], tool["output"], tool["status"]) == (
+            input_contract,
+            payload_contract,
+            "dropped",
+        ), name
 
 
-def test_versioning_lists_validation_tools_at_0_1_0_provisional() -> None:
+def test_versioning_lists_validation_tools_at_0_3_0_provisional() -> None:
     text = (REPO_ROOT / "docs" / "contract" / "generated" / "versions" / "validation" / "tools.md").read_text(
         encoding="utf-8"
     )
 
     assert "\n`validation/tools.schema.json` (version `0.2.0`) is provisional." in text
+    assert "\n`validation/tools.schema.json` 0.3.0 removes the `evidenceAssessTool`" in text
