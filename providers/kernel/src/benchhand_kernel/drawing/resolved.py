@@ -8,6 +8,7 @@ layout read."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 Vector = tuple[float, float, float]
@@ -24,6 +25,20 @@ class PlaneFeature:
     point: Vector
     vertices: tuple[Vector, ...]
     centre: Vector
+    faces: tuple[int, ...] = field(default=(), kw_only=True)
+    """The indices of the plane's faces in the STEP's faces, in that order, so a section finds the plane's own trace
+    on its cutting plane. Empty when unknown, as for a plane the layout stands in for a circle."""
+    exact_normal: Vector | None = field(default=None, kw_only=True)
+    """The outward unit normal of the plane's first face as the STEP's analytic surface gives it, before any rounding,
+    which the parallelism test and a depth's measure read: ``normal`` is rounded for output, and two normals a
+    thousandth of a nanoradian apart round alike. None when unknown; ``normal`` stands in."""
+    exact_point: Vector | None = field(default=None, kw_only=True)
+    """A point on the plane, the centre of its first face, unrounded; None when unknown, and ``point`` stands in."""
+
+    @property
+    def analytic(self) -> tuple[Vector, Vector]:
+        """The plane's unrounded normal and a point on it, or its rounded ones when the unrounded are unknown."""
+        return (self.exact_normal or self.normal, self.exact_point or self.point)
 
 
 @dataclass(frozen=True)
@@ -80,3 +95,21 @@ def cross(a: Vector, b: Vector) -> Vector:
 
 def neg(a: Vector) -> Vector:
     return (-a[0], -a[1], -a[2])
+
+
+PARALLEL_SIN = 1e-9
+"""How far apart two planes' normals may turn and still count as parallel: the sine of the angle between the
+normalised analytic directions, the magnitude of their cross product, within about 6e-8 degrees. Two planes a
+thousandth of a degree apart are a wedge, not a depth: no one distance along a normal separates them. A cosine test
+near 1 can't tell them apart, because it changes with the square of the angle. Read on the unrounded normals
+(``PlaneFeature.exact_normal``): rounded to nine places, two normals 1.15e-9 apart can round to one."""
+
+
+def unit(v: Vector) -> Vector:
+    size = math.sqrt(dot(v, v))
+    return (v[0] / size, v[1] / size, v[2] / size)
+
+
+def sine(a: Vector, b: Vector) -> float:
+    """The sine of the angle between two directions, each normalised first: the magnitude of their cross product."""
+    return math.sqrt(sum(c * c for c in cross(unit(a), unit(b))))

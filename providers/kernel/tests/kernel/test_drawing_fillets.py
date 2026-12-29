@@ -195,7 +195,7 @@ def test_a_count_whose_two_ids_name_one_fillet_face_is_refused_not_read_2x(
     result = draw(tmp_path / "drawn", "BRK-0001", Built(unequal.step, aliased), TABLE, defaults=DEFAULTS)
     assert refusal(result) == [
         (
-            "drawing.unsupported",
+            "drawing.table_invalid",
             "dimension notch_radii: count: notch_front_fillet and notch_back_fillet name one face of the part's "
             "STEP, so the count would state one round twice",
         )

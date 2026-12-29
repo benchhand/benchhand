@@ -62,6 +62,7 @@ class Beside(Enum):
     right = "right"
     detail = "detail"
     section = "section"
+    rear = "rear"
 
 
 class SheetPoint(RootModel[list[float]]):

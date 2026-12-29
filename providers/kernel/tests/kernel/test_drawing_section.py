@@ -655,7 +655,7 @@ def test_a_section_id_that_repeats_another_view_s_is_refused(brk_0001: Built, tm
     table = _section_view(_table("BRK-0001"), id="top")
     assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
         (
-            "drawing.unsupported",
+            "drawing.table_invalid",
             "views: id top names 2 views; each view needs its own id",
         )
     ]

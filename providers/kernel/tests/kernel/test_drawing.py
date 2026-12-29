@@ -1474,7 +1474,7 @@ def test_a_feature_of_interface_size_is_drawn_with_its_fit(brk_0001: Built, tmp_
         (
             [HOLE_FIT | {"class": "H7"}, {"feature": "hole", "interface": "IF-002", "class": "H8"}],
             (
-                "drawing.unsupported",
+                "drawing.table_invalid",
                 "dimension hole_diameter: the fits IF-001, IF-002 state other texts for it: H7, H8",
             ),
         ),

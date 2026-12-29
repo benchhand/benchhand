@@ -42,7 +42,7 @@ export interface AnnotationDimension {
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
+  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius" | "depth";
   /**
    * The features it measures: one or two, or for a radius with count every feature whose radius it states
    *

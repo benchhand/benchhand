@@ -211,7 +211,7 @@ def test_a_left_handed_frame_refuses_the_sheet() -> None:
     with pytest.raises(DrawingRefused) as refusal:
         resolve_frame(_table(BASE, coordinate_frame=frame), LMP_0001, centres)
     assert [(f.code, f.message) for f in refusal.value.findings] == [
-        ("drawing.unsupported", "coordinate_frame x, y and z: the frame is left-handed")
+        ("drawing.table_invalid", "coordinate_frame x, y and z: the frame is left-handed")
     ]
 
 

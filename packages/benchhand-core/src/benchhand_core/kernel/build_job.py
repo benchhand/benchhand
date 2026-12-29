@@ -808,6 +808,7 @@ def build_version(
     if call.document is not None:
         _document(call.document, built, call)
     _draw_sheets(call, built)
+    plan = _without_withdrawn_sheets(plan, built)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
     return _finish(call, built, (expected, plan, swept), (record, order))
 
@@ -2278,6 +2279,13 @@ def _draw_sheets(call: BuildCall, built: _Rows) -> None:
     draw_sheets(call.sheets, built.sheets, built.job, (sources, call.cancelled))
     built.served |= built.sheets.served
     built.findings.extend(built.sheets.findings)
+
+
+def _without_withdrawn_sheets(plan: tuple[PlannedOutput, ...], built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The plan without the PDF of each sheet the kernel can't draw (``drawing.unsupported``), which no build of
+    this table writes."""
+    withdrawn = {sheet_role(pn) for pn in built.sheets.withdrawn}
+    return tuple(each for each in plan if each.role not in withdrawn) if withdrawn else plan
 
 
 def _features_of(built: _Rows, pn: str) -> bytes | None:

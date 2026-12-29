@@ -35,7 +35,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 
 from benchhand_kernel.drawing import detail
 from benchhand_kernel.drawing.annotations import centre_id
-from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
+from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
 
 FEATURE_FIELDS = (
     "location",
@@ -203,12 +203,15 @@ def refuse_unhonoured(
     drawing: ProjectPartDrawing, defaults: ProjectProductDrawing, fitted: Collection[str] = ()
 ) -> None:
     """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour, with
-    ``fitted`` the features the request's fits name."""
-    messages = [
-        *_features(drawing, fitted),
-        *_views(drawing),
-        *_dimensions(drawing),
-        *_rest(drawing, defaults),
+    ``fitted`` the features the request's fits name, and a ``drawing.table_invalid`` one for a view id that two views
+    share, which no sheet could honour."""
+    findings = [
+        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted)),
+        *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
+        *(
+            Finding(UNSUPPORTED, m)
+            for m in (*_views(drawing), *_dimensions(drawing), *_rest(drawing, defaults))
+        ),
     ]
-    if messages:
-        raise DrawingRefused([Finding(UNSUPPORTED, message) for message in messages])
+    if findings:
+        raise DrawingRefused(findings)

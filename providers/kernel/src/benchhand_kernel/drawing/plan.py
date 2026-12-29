@@ -174,6 +174,17 @@ class View:
     (``detail_draw.with_rims``), as a ray on the part finds it: a visible edge on a feature's circle may be another
     feature's rim over the feature's hidden one, on part of the circle or all of it. A view that is given none
     sees no feature's rim."""
+    traces: tuple[tuple[str, tuple[Segment, ...]], ...] | None = field(default=None, kw_only=True)
+    """For a section, which draws only the part's kept side: each named plane's own drawn edge, its faces' trace on
+    the cutting plane as sheet segments, and only for a plane the cut meets. None for a view of the whole part, where
+    a plane seen edge-on is drawn along its projected corners."""
+
+    def trace(self, feature: str) -> tuple[Segment, ...] | None:
+        """The plane's own drawn edge in a section, empty when the cut doesn't meet it; None in a view of the whole
+        part."""
+        if self.traces is None:
+            return None
+        return next((segments for name, segments in self.traces if name == feature), ())
 
     def to_sheet(self, p: Vector) -> Point:
         return Point(
@@ -200,4 +211,7 @@ class View:
             self.svg,
             Box(box.x0 + by.x, box.y0 + by.y, box.x1 + by.x, box.y1 + by.y),
             rims=self.rims,
+            traces=None
+            if self.traces is None
+            else tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.traces),
         )

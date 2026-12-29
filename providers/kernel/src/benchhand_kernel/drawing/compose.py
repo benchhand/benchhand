@@ -37,7 +37,7 @@ from typing import Any
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
-from benchhand_kernel.drawing import detail, detail_draw, detail_layout
+from benchhand_kernel.drawing import detail, detail_draw, detail_layout, section_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
     annotations_from_record,
@@ -81,7 +81,7 @@ from benchhand_kernel.drawing.primitives import (
     text_at,
 )
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features
-from benchhand_kernel.drawing.resolved import Feature, Frame, dot
+from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
@@ -315,6 +315,17 @@ def _sections(part: _Part, placed: Mapping[str, View], scale: float) -> Iterator
             yield build_section(shape, record, lettered[record.id], plane, scale)
 
 
+def _directions(part: _Part) -> list[Vector]:
+    """The direction of each view the sheet draws: its orthographic views', then each section's normal."""
+    datums = part.drawing.datum_features or {}
+    normals = [
+        cutting_plane(record, part.features, datums, part.plans, part.frame).normal
+        for record in part.drawing.views or ()
+        if _is_section(record)
+    ]
+    return [plan.direction for plan in part.plans] + normals
+
+
 def _drawn(
     part: _Part, local: Mapping[str, View], scale: float
 ) -> tuple[list[DetailView], list[SectionView]]:
@@ -475,23 +486,38 @@ def _laid_out(
     local: dict[str, View],
     drawn: list[DetailView],
     sections: list[SectionView],
-) -> tuple[dict[str, View], detail_layout.Details, list[SectionView], list[Place], list[Primitive]]:
+) -> tuple[dict[str, View], detail_layout.Details, list[SectionView], _Choices, list[Primitive]]:
     """The annotations laid out on the ``local`` views at the origin, with the ``drawn`` detail views and the
     ``sections`` placed: every view but the sections, the placed details, the arranged sections, the placer's choices
     and what is painted. The placer keeps the annotations clear of the detail circles and of the sections'
     cutting-plane marks, the detail views are placed clear of both, and the sections go to the right of everything
-    else."""
+    else, each with the linear dimensions only a section view holds (``section_layout``)."""
+    ordinary, only = section_layout.split(annotations, local, sections, features)
     circles = detail.circle_strokes(detail.callouts(drawn, local))
     marks = _marks(sections, local)
-    chosen = place(annotations, local, features, circles, marks)
-    laid_out = lay_out(annotations, local, features, chosen).primitives
-    details = detail_layout.place_details(drawn, local, annotations, features, [*laid_out, *marks])
+    chosen = place(ordinary, local, features, circles, marks)
+    laid_out = lay_out(ordinary, local, features, chosen).primitives
+    details = detail_layout.place_details(drawn, local, ordinary, features, [*laid_out, *marks])
     every = {**local, **details.views}
-    laid_out = laid_out + details.lay_out(every, annotations, features).primitives
+    laid_out = laid_out + details.lay_out(every, ordinary, features).primitives
     placed = _arranged(sections, every, laid_out + marks)
-    painted = laid_out + section_marks(placed, every)  # the fills lie on the section views
+    labelled = laid_out + section_marks(placed, every)
+    in_sections = section_layout.place_in_sections(only, placed, features, every.values(), labelled)
+    painted = (
+        labelled + in_sections.lay_out(placed, features).primitives
+    )  # the fills lie on the section views
     _item_budget(len(painted))  # before any sheet size is tried
-    return every, details, placed, chosen, painted
+    return every, details, placed, _Choices(ordinary, chosen, in_sections), painted
+
+
+@dataclass(frozen=True)
+class _Choices:
+    """The placer's choices: the annotations the orthographic views hold with a placement each, and the linear
+    dimensions the section views hold with theirs."""
+
+    ordinary: Annotations
+    chosen: list[Place]
+    in_sections: section_layout.SectionDimensions
 
 
 @dataclass(frozen=True)
@@ -502,7 +528,7 @@ class _Layout:
     every: dict[str, View]
     details: detail_layout.Details
     arranged: list[SectionView]
-    chosen: list[Place]
+    chosen: _Choices
     extent: Box
 
 
@@ -541,8 +567,10 @@ def _on_sheet(part: _Part, layout: _Layout, size: str) -> Sheet | None:
     )
     views = {k: v.moved(shift) for k, v in layout.every.items()}
     sections = [section.moved(shift) for section in layout.arranged]
-    laid = lay_out(annotations, detail.ordinary(views), features, layout.chosen)
-    laid.extend(layout.details.lay_out(views, annotations, features))
+    choices = layout.chosen
+    laid = lay_out(choices.ordinary, detail.ordinary(views), features, choices.chosen)
+    laid.extend(layout.details.lay_out(views, choices.ordinary, features))
+    laid.extend(choices.in_sections.lay_out(sections, features))
     marks = section_marks(sections, views)
     left = MAX_ITEMS - len(laid.primitives) - len(marks) - len(extra) - len(furniture)
     return _sheet_budget(Sheet(
@@ -653,6 +681,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     plans = plan_views(ordinary, features, projection, Seen(datums, centres, frame))
     tolerance = general_tolerance(drawing, defaults)
     part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection, frame)
+    section_layout.refuse_unshown_depths(annotations, _directions(part), features)
     if scale_text == AUTO:
         return _auto(part, sizes)
     layout = _layout(part, scale_text)

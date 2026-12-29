@@ -34,7 +34,7 @@ import build123d as bd
 from OCP.BRep import BRep_Tool
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector
+from benchhand_kernel.drawing.resolved import PARALLEL_SIN, AxisFeature, Feature, PlaneFeature, Vector, sine
 
 WITNESS_MM = 1e-5
 """How far a witness point may be from the face it names, in the STEP this operation reads: the features writer
@@ -76,6 +76,11 @@ class _Unresolved(Exception):
 
 def _vector(v: bd.Vector) -> Vector:
     return (round(v.X, 9) + 0.0, round(v.Y, 9) + 0.0, round(v.Z, 9) + 0.0)
+
+
+def _exact(v: bd.Vector) -> Vector:
+    """The vector unrounded, as the STEP's analytic geometry gives it."""
+    return (v.X + 0.0, v.Y + 0.0, v.Z + 0.0)
 
 
 SUPPORTS = {"plane": bd.GeomType.PLANE, "cylinder": bd.GeomType.CYLINDER}
@@ -123,18 +128,30 @@ def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]
     return sorted(held)
 
 
-def _plane(name: str, faces: list[bd.Face]) -> PlaneFeature:
+def _plane(name: str, faces: list[bd.Face], numbers: Sequence[int]) -> PlaneFeature:
     normals = {_vector(face.normal_at()) for face in faces}
     if len(normals) != 1:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: its faces don't share one outward normal")
     normal = normals.pop()
+    exact = _exact(faces[0].normal_at())
+    if any(sine(exact, _exact(face.normal_at())) > PARALLEL_SIN for face in faces[1:]):
+        raise _Unresolved(UNSUPPORTED, f"feature {name}: its faces don't share one outward normal")
     offsets = {round(face.center().dot(bd.Vector(*normal)), 6) for face in faces}
     if len(offsets) != 1:
         raise _Unresolved(UNSUPPORTED, f"feature {name}: its faces don't lie in one plane")
     offset = offsets.pop()
     corners = sorted({_vector(v.center()) for face in faces for v in face.vertices()})
     point = (normal[0] * offset + 0.0, normal[1] * offset + 0.0, normal[2] * offset + 0.0)
-    return PlaneFeature(name, normal, point, tuple(corners), _centre(faces))
+    return PlaneFeature(
+        name,
+        normal,
+        point,
+        tuple(corners),
+        _centre(faces),
+        faces=tuple(numbers),
+        exact_normal=exact,
+        exact_point=_exact(faces[0].center()),
+    )
 
 
 def _centre(faces: list[bd.Face]) -> Vector:
@@ -260,7 +277,7 @@ def _of_faces(name: str, faces: list[bd.Face], numbers: list[int]) -> Feature:
     held = [faces[number] for number in numbers]
     kinds = {face.geom_type for face in held}
     if kinds == {bd.GeomType.PLANE}:
-        return _plane(name, held)
+        return _plane(name, held, numbers)
     return _axis(name, held, numbers)  # cylinder faces, and any plane faces are its floors
 
 

@@ -18,7 +18,7 @@ import re
 
 import build123d as bd
 
-from benchhand_kernel.drawing.findings import OVER_BUDGET, UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import OVER_BUDGET, RENDER_FAILED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 from benchhand_kernel.drawing.plan import HIDDEN_MM, VISIBLE_MM, View, ViewPlan
 
@@ -93,7 +93,7 @@ def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = 
         raise refused(OVER_BUDGET, f"view {plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
     match = VIEWBOX.search(svg)
     if match is None:
-        raise refused(UNSUPPORTED, f"view {plan.id}: ExportSVG wrote no viewBox")
+        raise refused(RENDER_FAILED, f"view {plan.id}: ExportSVG wrote no viewBox")
     x, y, w, h = (float(v) for v in match.groups())
     svg_box = Box(scale * x, scale * y, scale * (x + w), scale * (y + h))
     return View(

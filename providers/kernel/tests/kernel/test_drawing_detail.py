@@ -361,7 +361,7 @@ def test_a_view_id_that_two_views_share_is_refused_with_no_sheet(
     brk_0001: Built, tmp_path: Path, renamed: dict[str, str], message: str
 ) -> None:
     result = draw(tmp_path, "BRK-0001", brk_0001, _with_views(**renamed), defaults=DEFAULTS)
-    assert refusal(result) == [("drawing.unsupported", message)]
+    assert refusal(result) == [("drawing.table_invalid", message)]
 
 
 def test_a_detail_id_longer_than_the_sheet_s_ids_is_refused_before_the_sheet_is_drawn(

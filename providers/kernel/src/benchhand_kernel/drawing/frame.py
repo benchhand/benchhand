@@ -29,7 +29,7 @@ from typing import Any
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 
-from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, refused
+from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, refused
 from benchhand_kernel.drawing.resolved import (
     MODEL_FRAME,
     AxisFeature,
@@ -208,7 +208,7 @@ def _completed(found: dict[str, Vector]) -> tuple[Vector, Vector, Vector]:
     if len(found) < 2:
         raise _unfixed(f"states only its {next(iter(found))} axis; two axes fix the frame")
     if len(found) == 3 and dot(cross(found["x"], found["y"]), found["z"]) < 1 - SQUARE:
-        raise _unfixed("x, y and z: the frame is left-handed")
+        raise refused(TABLE_INVALID, "coordinate_frame x, y and z: the frame is left-handed")
     for name, (first, second) in {"x": ("y", "z"), "y": ("z", "x"), "z": ("x", "y")}.items():
         if name not in found:
             found[name] = cross(found[first], found[second])

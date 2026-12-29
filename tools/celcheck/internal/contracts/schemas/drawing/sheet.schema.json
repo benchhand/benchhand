@@ -4,7 +4,7 @@
   "title": "DrawingSheet",
   "description": "Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -280,7 +280,8 @@
             "left",
             "right",
             "detail",
-            "section"
+            "section",
+            "rear"
           ]
         },
         "direction": {

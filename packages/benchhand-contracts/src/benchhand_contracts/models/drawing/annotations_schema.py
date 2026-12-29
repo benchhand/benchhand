@@ -17,6 +17,7 @@ class Operation(Enum):
     axis_distance = "axis_distance"
     diameter = "diameter"
     radius = "radius"
+    depth = "depth"
 
 
 class Characteristic(Enum):
