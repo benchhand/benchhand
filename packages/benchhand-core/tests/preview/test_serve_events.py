@@ -683,8 +683,8 @@ def test_a_build_ref_repaired_in_place_is_told_once_it_is_a_whole_build(tmp_path
         project.git("update-ref", ref, build)
         host.events.poll()
         told = host.events.newest()
+        assert (rejected, told) == (0, 1)  # before the wait, which an unrepaired ref would never end
         _, attached = listener.until("build.attached")
         listener.close()
 
-    assert (rejected, told) == (0, 1)
     assert attached == {"type": "build.attached", "version": "0.1.0", "build_commit": build}
