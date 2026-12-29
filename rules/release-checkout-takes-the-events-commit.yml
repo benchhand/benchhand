@@ -15,26 +15,35 @@ files:
   - .github/workflows/ci.yml
   - .github/workflows/release.yml
   - .github/workflows/release-gate.yml
+# `with: {ref: main}` is a flow mapping (flow_pair), `with:\n  ref: main` a block mapping (block_mapping_pair); a step can
+# be either too, so both kinds are matched at each level.
 rule:
-  kind: block_mapping_pair
+  any:
+    - kind: block_mapping_pair
+    - kind: flow_pair
   has:
     field: key
     regex: '^["'']?ref["'']?$'
-  any:
-    # Any `ref` under an actions/checkout step.
-    - inside:
-        stopBy: end
-        kind: block_mapping
-        has:
-          kind: block_mapping_pair
-          all:
-            - has:
-                field: key
-                regex: '^["'']?uses["'']?$'
-            - has:
-                field: value
-                regex: '^["'']?actions/checkout@'
-    # A `ref` of any step whose value comes from an input or a job output.
-    - has:
-        field: value
-        regex: 'inputs\.|outputs\.'
+  all:
+    - any:
+        # Any `ref` under an actions/checkout step.
+        - inside:
+            stopBy: end
+            any:
+              - kind: block_mapping
+              - kind: flow_mapping
+            has:
+              any:
+                - kind: block_mapping_pair
+                - kind: flow_pair
+              all:
+                - has:
+                    field: key
+                    regex: '^["'']?uses["'']?$'
+                - has:
+                    field: value
+                    regex: '^["'']?actions/checkout@'
+        # A `ref` of any step whose value comes from an input or a job output.
+        - has:
+            field: value
+            regex: 'inputs\.|outputs\.'

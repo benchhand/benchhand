@@ -109,6 +109,10 @@ def test_release_yml_runs_on_a_tag_of_either_kind_and_a_dispatch_only() -> None:
     assert set(WORKFLOW[True]["workflow_dispatch"]["inputs"]) == {"tag"}
     assert WORKFLOW["permissions"] == {}
     assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
+    # ADR-0027's amendment: release-candidate.yml, which built rc.1 to rc.9, is gone, and nothing takes its place.
+    # The provenance checker still counts its old runs (tools/release/release_gate/provenance.py), and a file at
+    # that path would satisfy a stable tag's provenance with no PyPI upload behind it.
+    assert not (WORKFLOWS / "release-candidate.yml").exists()
 
 
 TAG_KINDS = {
@@ -575,6 +579,17 @@ def patches(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "PATCH" in call]
 
 
+def sent_flags(call: list[str]) -> dict[str, list[str]]:
+    """Every ``draft=`` and ``prerelease=`` field a call sends, as a list per name: a call that sends the right
+    flag and the opposite one too (the API takes the last) is a call that sends two."""
+    sent: dict[str, list[str]] = {"draft": [], "prerelease": []}
+    for arg in call:
+        name, _, value = arg.partition("=")
+        if name in sent:
+            sent[name].append(value)
+    return sent
+
+
 START, END = "<!-- benchhand:install-notes -->", "<!-- /benchhand:install-notes -->"
 NOTES = f"{START}\nbenchhand 0.3.0rc1, built from the commit.\n{END}\n"
 CHANGELOG = "## Features\n\n* a feat"
@@ -892,7 +907,8 @@ def test_the_publication_publishes_a_prerelease_when_every_digest_matches(tmp_pa
     done, calls = publish_with(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     [patch] = patches(calls)
-    assert {"draft=false", "prerelease=true", f"tag_name={RUN_TAG}"} <= set(patch)
+    assert f"tag_name={RUN_TAG}" in patch
+    assert sent_flags(patch) == {"draft": ["false"], "prerelease": ["true"]}
     # After the PATCH the release and its assets are read by id again.
     read_after = {
         next(a for a in call[1:] if a.startswith("repos/")) for call in calls[calls.index(patch) + 1 :]
@@ -1684,7 +1700,8 @@ def test_the_stable_draft_is_created_on_the_validated_commit_when_the_tag_has_no
         f"tag_name={STABLE_TAG}",
         f"target_commitish={RUN_SHA}",
     } <= set(post)
-    assert {"draft=true", "prerelease=false", "body=@notes.md"} <= set(post)
+    assert "body=@notes.md" in post
+    assert sent_flags(post) == {"draft": ["true"], "prerelease": ["false"]}
 
 
 @needs_jq
@@ -1762,7 +1779,8 @@ def test_the_stable_release_is_published_as_the_latest_full_release_when_every_d
     done, calls = publish_stable(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     [patch] = patches(calls)
-    assert {"draft=false", "prerelease=false", "make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+    assert {"make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+    assert sent_flags(patch) == {"draft": ["false"], "prerelease": ["false"]}
 
 
 @needs_jq
