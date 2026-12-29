@@ -8,7 +8,7 @@ bhn-mlgww; docs/release/candidates.md, Install a candidate).
 
 With ``BENCHHAND_RC_DIST`` set, as the release workflows' smoke jobs set it, the candidate is that folder of the
 release's own wheels, at the version of its ``benchhand`` wheel, and nothing is stamped or built. Without it a copy
-of the checkout is stamped and built once, as release-candidate.yml does it: ``release_gate stamp``, ``uv build
+of the checkout is stamped and built once, as release.yml's build job does it: ``release_gate stamp``, ``uv build
 --all-packages`` and ``uv build`` of each provider's folder (``OWN_PROVIDERS``: sheet-flatmat, solver-calculix and
 topopt-scikit). Either way the host wheels go into a fresh venv outside the checkout, and each provider's
 distribution stays in the downloaded wheel folder. Each test then runs the installed host with fresh uv and

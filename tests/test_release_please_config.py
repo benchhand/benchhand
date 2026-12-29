@@ -5,7 +5,7 @@
 """release-please's candidate mode, checked against the release tooling it feeds (ADR-0027).
 
 release-please cuts the candidate tag from release-please-config.json and .release-please-manifest.json, and
-release-candidate.yml then builds whatever that tag names. These tests hold the two files to the tag shape
+release.yml then builds whatever that tag names. These tests hold the two files to the tag shape
 tools/release/release_gate/tags.py parses, the version tools/release/release-gate.toml expects, the 0.0.0
 pyproject versions the stamp relies on, and the changelog sections the owner chose. The PR-title check is here too:
 release-please reads only Conventional Commit subjects.

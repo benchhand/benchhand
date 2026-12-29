@@ -234,7 +234,8 @@ def _check_stable(args: argparse.Namespace) -> int:
         print(f"release-gate: {err}", file=sys.stderr)
         return 1
     print(
-        f"{args.tag} is proved by {candidate}: same tree, and its {provenance.CANDIDATE_WORKFLOW} push run passed"
+        f"{args.tag} is proved by {candidate}: same tree, and its push run of "
+        f"{provenance.candidate_workflow_names()} passed"
     )
     return 0
 

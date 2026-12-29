@@ -9,7 +9,7 @@ tests/_rc_m3.py that the rc.9 smoke and the M3 gate run).
 With ``BENCHHAND_RC_DIST`` set, as the release workflows' smoke jobs set it, the candidate is that folder of the
 release's own wheels, at the version of its ``benchhand`` wheel, and nothing is stamped or built. A folder with no
 ``SHA256SUMS`` of the release's is copied with one written over its files (``supplied_wheelhouse``). Without it a
-copy of the checkout is stamped and built once, as release-candidate.yml does it: ``release_gate stamp``, ``uv build
+copy of the checkout is stamped and built once, as release.yml's build job does it: ``release_gate stamp``, ``uv build
 --all-packages`` and ``uv build`` of each provider's folder (``OWN_PROVIDERS``), with the ``SHA256SUMS`` the release
 publishes beside them. The host wheels go into a fresh venv outside the checkout, and each provider's distribution
 stays in the wheel folder, which the user's ``BENCHHAND_WHEELHOUSE`` names: the host builds each provider's own
@@ -53,7 +53,7 @@ class Candidate:
 
 
 def release(root: Path, dist: Path) -> None:
-    """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``, and the
+    """The candidate's stamp and builds on ``root``, as release.yml's build job runs them, into ``dist``, and the
     ``SHA256SUMS`` it publishes beside them (``sha256sum -- *``)."""
     stamp_and_build(root, dist, VERSION)
     build_own_providers(root, dist)

@@ -720,9 +720,10 @@ tasks:
   # The release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`verapdf`, bead
   # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
   # installed into a temporary folder that is deleted when the task ends. Needs the network. `addopts` leaves the
-  # marker out of every other task; release-candidate.yml calls this one, so a pull request never does.
+  # marker out of every other task; ci.yml's `verapdf` job calls this one, on a pull request that changes its inputs
+  # and on every merge group.
   verapdf:
-    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (release candidates only; downloads veraPDF).
+    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's verapdf job; downloads veraPDF).
     cmds:
       - |
         home=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-verapdf.XXXXXX")
@@ -1172,8 +1173,8 @@ tasks:
       - PYTHONPATH=tools/eval:tools/release:tools/catalogue uv run python -m release_eval report {{.CLI_ARGS}}
 
   # The candidate's smoke acceptance (`pytest -m eval_smoke`: the simple suite and the corpus replay) on the wheels of a
-  # folder, installed outside the checkout: `BENCHHAND_RC_DIST=dist task eval-smoke`. release-candidate.yml's `smoke`
-  # job runs it on the wheels it is about to publish.
+  # folder, installed outside the checkout: `BENCHHAND_RC_DIST=dist task eval-smoke`. The release gate's
+  # `acceptance-eval-smoke` item runs the same selection; release.yml's `smoke` job runs no tests (#1458).
   eval-smoke:
     desc: 'The eval smoke selection on the wheels of BENCHHAND_RC_DIST: `BENCHHAND_RC_DIST=dist task eval-smoke`.'
     cmds:

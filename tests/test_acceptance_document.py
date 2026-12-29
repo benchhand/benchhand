@@ -4,7 +4,7 @@
 
 """M4.18's acceptance from installed wheels (design-v8.7 §14, §22; O26, C-45; bead bhn-hdcaj.18): the document builder.
 
-A copy of the checkout is stamped and built as release-candidate.yml does it, and its host wheels go into a fresh venv
+A copy of the checkout is stamped and built as release.yml's build job does it, and its host wheels go into a fresh venv
 outside the checkout, with fresh uv and benchhand caches and the candidate's wheel folder as ``BENCHHAND_WHEELHOUSE``
 (``tests/_rc_wheels.py``). A copy of ``tests/fixtures/lamp-fdm`` is placed in the folder ``lamp-fdm`` of a new
 repository, so its manifest records the project path ``lamp-fdm``, and its ``head-insert`` occurrence is given a
