@@ -239,7 +239,11 @@ def read_features(ref: KernelFileRef, pn: str, root: Path) -> dict[str, Any]:
 
 
 def check_out_dir(out_dir: Path, root: Path) -> None:
-    """``Refusal`` when ``out_dir``, with its links resolved, isn't beneath ``root``."""
+    """``Refusal`` when ``out_dir`` steps up with ``..`` or, with its links resolved, isn't beneath ``root``. A
+    ``..`` is refused as written because scratch is made under the path as spelt, and a name that is missing
+    when it is resolved would be made wherever the ``..`` then leads."""
+    if ".." in out_dir.parts:
+        raise Refusal(UNREADABLE, "outDir steps up with '..', which isn't followed")
     if not out_dir.resolve().is_relative_to(root.resolve()):
         raise Refusal(UNREADABLE, "outDir isn't beneath the project root")
 

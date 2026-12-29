@@ -1368,3 +1368,17 @@ def test_a_scratch_folder_that_is_a_link_out_of_the_project_is_refused_and_leave
         "message": "outDir/scratch is a symbolic link, which isn't followed",
     }
     assert list(outside.iterdir()) == []
+
+
+def test_an_out_dir_that_steps_up_with_dots_is_refused_and_makes_nothing_beside_the_project(
+    world: World, study: StepFile
+) -> None:
+    """The path resolves to a folder in the project, but its missing first name would be made where the project isn't."""
+    out = world.base.parent / "made-by-dots" / ".." / world.base.name / "out"
+    result = _serve_step_query(world, study, out)
+    assert result.output is not None
+    assert result.output["invalid"] == {
+        "code": "kernel.input_unreadable",
+        "message": "outDir steps up with '..', which isn't followed",
+    }
+    assert not (world.base.parent / "made-by-dots").exists()

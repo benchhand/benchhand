@@ -269,11 +269,11 @@ class Kit:
 
 def _seed(root: Path, fixtures: Path | None = None) -> None:
     """A project root with files of its own, so an edit or deletion of one shows up, and the inputs file's
-    fixtures folder as ``fixtures/``, copied before the provider starts so it is part of what a write is
+    fixtures folder as ``fixtures/``, links kept as links so a provider meets what it would in a real project, copied before the provider starts so it is part of what a write is
     judged against."""
     (root / "hw").mkdir(parents=True)
     if fixtures is not None:
-        shutil.copytree(fixtures, root / FIXTURES_DIR)
+        shutil.copytree(fixtures, root / FIXTURES_DIR, symlinks=True)
     (root / "hw" / "product.yaml").write_text("name: conformance\n", encoding="utf-8")
     (root / "benchhand.toml").write_text("", encoding="utf-8")
 

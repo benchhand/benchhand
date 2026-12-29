@@ -217,6 +217,27 @@ def test_diff_refuses_a_version_file_that_is_a_link_out_of_the_project_and_reads
     ]
 
 
+def test_diff_refuses_a_scratch_link_and_leaves_the_folder_it_points_at_alone(snapshot: Snapshot) -> None:
+    """``outDir/scratch`` links to a sibling folder that holds a folder named like a part, with a file in it: the pool
+    would have reused that folder and removed it."""
+    sibling = snapshot.base / "precious"
+    sentinel = sibling / "LNK-0001" / "keep.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("mine", encoding="utf-8")
+    out = snapshot.base / "out-link"
+    out.mkdir()
+    (out / "scratch").symlink_to(sibling, target_is_directory=True)
+    pairs = [snapshot.pair("LNK-0001", box(A, B), box((5, 0, 0), (15, 10, 10)))]
+    with provider(snapshot.base, snapshot.base / "tmp") as host:
+        result = host.inspect(out, {"operation": "diff", "budget_s": 60.0, "pairs": pairs})
+    assert result.result["output"]["invalid"] == {
+        "code": "kernel.input_unreadable",
+        "message": "outDir/scratch is a symbolic link, which isn't followed",
+    }
+    assert sentinel.read_text(encoding="utf-8") == "mine"
+    assert sorted(path.name for path in sibling.iterdir()) == ["LNK-0001"]
+
+
 def test_diff_reports_any_failure_as_an_error_row_and_keeps_going(snapshot: Snapshot) -> None:
     good = snapshot.pair("ERR-0002", box(A, B), box((5, 0, 0), (15, 10, 10)))
     missing = snapshot.pair("ERR-0001", box(A, B), box(A, B))

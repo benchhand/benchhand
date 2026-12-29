@@ -831,13 +831,41 @@ def test_a_file_without_fixtures_seeds_no_fixtures_folder(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
-    "declared", ["missing", "/etc", "", 3, ["a"]], ids=["absent", "absolute", "empty", "int", "list"]
+    ("declared", "diagnostic"),
+    [
+        ("missing", r"\$fixtures names missing, which is not a folder"),
+        ("/etc", r"\$fixtures must be a folder, relative to this file"),
+        ("", r"\$fixtures must be a folder, relative to this file"),
+        (3, r"\$fixtures must be a folder, relative to this file"),
+        (["a"], r"\$fixtures must be a folder, relative to this file"),
+        (None, r"\$fixtures must be a folder, relative to this file"),
+    ],
+    ids=["absent", "absolute", "empty", "int", "list", "null"],
 )
 def test_a_fixtures_key_that_is_not_an_existing_relative_folder_is_refused(
-    tmp_path: Path, declared: Any
+    tmp_path: Path, declared: Any, diagnostic: str
 ) -> None:
-    with pytest.raises(kit_session.SuiteError, match=r"\$fixtures"):
+    with pytest.raises(kit_session.SuiteError, match=diagnostic):
         load_inputs(_fixtures_inputs(tmp_path, declared))
+
+
+def test_a_linked_fixture_stays_a_link_in_the_session_so_the_provider_meets_what_it_would_in_a_project(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "real.step").write_text("STEP", encoding="utf-8")
+    (tmp_path / "shared" / "linked.step").symlink_to(tmp_path / "real.step")
+    (tmp_path / "scratch").mkdir()
+    kit = Kit(
+        command=[sys.executable, str(RAW)],
+        scratch=tmp_path / "scratch",
+        env={},
+        inputs=load_inputs(_inputs_file(tmp_path, {"command": "probe", "args": []})),
+        fixtures=tmp_path / "shared",
+    )
+    with kit.session() as session:
+        assert (session.project_root / "fixtures" / "linked.step").is_symlink()
+        session.close()
 
 
 def test_the_call_case_puts_each_call_input_and_names_the_one_that_fails(tmp_path: Path) -> None:

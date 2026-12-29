@@ -124,7 +124,7 @@ def load_inputs(path: Path) -> Inputs:
     (relative to this file) that the kit copies into each session's project root as ``fixtures/``, and an input
     names a file in it as ``${projectRoot}/fixtures/<name>``. A file without the key behaves as before."""
     inputs = json.loads(path.read_text(encoding="utf-8"))
-    fixtures = _fixtures_folder(path, inputs.pop(FIXTURES_KEY, None))
+    fixtures = _fixtures_folder(path, inputs.pop(FIXTURES_KEY, _ABSENT))
     for method, entry in inputs.items():
         if method not in contract.HOOK_METHODS:
             raise SuiteError(f"{path}: {method} is not a hook method")
@@ -136,9 +136,13 @@ def load_inputs(path: Path) -> Inputs:
     return expanded
 
 
+_ABSENT = object()
+"""What ``$fixtures`` holds when the key is missing, so an explicit ``null`` is told apart and refused."""
+
+
 def _fixtures_folder(path: Path, declared: Any) -> Path | None:
     """The folder ``$fixtures`` names, resolved beside ``path``; ``None`` when the key is absent."""
-    if declared is None:
+    if declared is _ABSENT:
         return None
     if not isinstance(declared, str) or not declared or Path(declared).is_absolute():
         raise SuiteError(f"{path}: {FIXTURES_KEY} must be a folder, relative to this file")
