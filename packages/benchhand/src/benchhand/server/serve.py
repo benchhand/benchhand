@@ -321,7 +321,9 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
     if signals:
         lifecycle.install_signal_handlers()  # before the warm-up starts, so no end signal finds the default disposition
     threading.Thread(target=_warm, args=(edge,), name="benchhand-warm-up", daemon=True).start()
-    if serve_alongside:  # a session bound at start serves before the first request; one bound later, when it binds
+    if (
+        serve_alongside
+    ):  # a session bound at start serves before the first request; one bound later, when it binds
         on_bound()
 
     async def run() -> None:
