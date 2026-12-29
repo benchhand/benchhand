@@ -93,6 +93,8 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "model.mass_props": NOT_SEALED,
     "model.measure": NOT_SEALED,
     "model.section": ExpectedOutcome("error", ("kernel.version_unknown",)),
+    # record.list names the files a save keeps, which no design/ file or stamp is, so no damage reaches it.
+    "record.list": ExpectedOutcome("ok", ()),
     # record.read's seed reads design/product.yaml, so no damage reaches it.
     "record.read": ExpectedOutcome("ok", ()),
     # record.edit's seed names a v8 file, and the seeded project is the prototype's layout, which no open records
@@ -460,6 +462,7 @@ def test_only_the_built_non_admin_families_run_on_debug_today(
         "record": (
             "record.approve_decision",
             "record.edit",
+            "record.list",
             "record.read",
             "record.validate",
             "record.write_decision",

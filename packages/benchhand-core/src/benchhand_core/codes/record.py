@@ -20,6 +20,7 @@ CODES: Mapping[str, str] = {
     "record.error": "a record document can't be read or written, with no more specific code",
     "record.evidence_anchor": "a record's evidence anchor doesn't match the evidence it names",
     "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",
+    "record.list_capped": "record.list reached a bound of the call, more files than its payload holds, more folder entries than its walk looks at or more bytes than it reads, so it lists the files it reached and names what it left out",
     "record.missing": "a required record file is missing",
     "record.no_parts": "the record has no part where its stage needs one",
     "record.path_outside": (

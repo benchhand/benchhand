@@ -184,7 +184,10 @@ class SourceRules:
         return any(_may_match_below(pattern.split("/"), parts) for pattern in patterns)
 
     def may_hold(self, folder: str) -> bool:
-        """Whether any source path can lie below the folder ``folder``, so a walk enters it."""
+        """Whether any source path can lie below the folder ``folder``, so a walk enters it: never one that is never
+        source (``.git``, ``.benchhand``, ``exports``, junk)."""
+        if _excluded(folder):
+            return False
         parts = folder.split("/")
         patterns = (*_NAMED_GLOBS, *self.inputs, *_SOURCE_GLOBS, *self.extra)
         return any(_may_match_below(pattern.split("/"), parts) for pattern in patterns)

@@ -156,6 +156,7 @@ BUILT_SEED_RESULTS = {
     # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
     # cases run on a v8 project in packages/benchhand-core/tests/record/test_record_edit_tool.py.
     "record.edit": ("error", ["project.old_layout"]),
+    "record.list": ("ok", []),
     "record.read": ("ok", []),
     "record.validate": ("ok", []),
     # the seeded project holds design/, the prototype's layout, and the decision tools write a v8 project's decisions/
@@ -411,6 +412,7 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "flow.loop_back": ("refused", ["flow.not_earlier"]),
     "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
     "flow.guide": ("ok", []),
+    "record.list": ("ok", []),
     "record.read": ("ok", []),  # benchhand.toml, the first example's path, is in the project
     "sdk.describe": ("ok", []),
     # The opened copy serves: serve.start starts its serve inside the server, which ends with it; serve.status and

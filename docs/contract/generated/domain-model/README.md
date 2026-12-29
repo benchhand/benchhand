@@ -31,6 +31,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | interfaces | references | common (library) | 44 refs |
 | interfaces | references | drawing (library) | 5 refs |
 | label-claim | references | common (library) | 3 refs |
+| list (library) | references | common (library) | 1 ref |
 | manufacturing-capabilities | references | common (library) | 56 refs |
 | manufacturing-check-result | references | common (library) | 9 refs |
 | manufacturing-evidence | references | bundle-manifest | 1 ref |
@@ -249,6 +250,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/evidence-assessment`](record/evidence-assessment.md) |
 | [`record/interfaces`](record/interfaces.md) |
 | [`record/label-claim`](record/label-claim.md) |
+| [`record/list`](record/list.md) |
 | [`record/manufacturing-capabilities`](record/manufacturing-capabilities.md) |
 | [`record/manufacturing-check-result`](record/manufacturing-check-result.md) |
 | [`record/manufacturing-evidence`](record/manufacturing-evidence.md) |

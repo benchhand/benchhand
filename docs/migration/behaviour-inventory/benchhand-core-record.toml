@@ -491,6 +491,12 @@ bead = "M1.7"
 reason = "record.read is one of M1.7's read tools"
 
 [[module]]
+path = "packages/benchhand-core/tests/record/test_record_list_tool.py"
+disposition = "keep"
+bead = "bhn-gwdn1"
+reason = "new v8 test module: record.list through the shipped chain, the record's files in path order with their sha256, what it leaves out and names by a warning, its bounds and its stamp (bhn-gwdn1, from bhn-ph5oq F7)"
+
+[[module]]
 path = "packages/benchhand-core/tests/record/test_record_edit_tool.py"
 disposition = "keep"
 bead = "M2.11"

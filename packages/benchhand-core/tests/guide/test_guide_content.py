@@ -1500,3 +1500,22 @@ def test_the_record_read_note_says_how_to_read_the_whole_record() -> None:
     note = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["record.read"]
     assert "It reads one file at a time" in note
     assert "so list the folder with your own tools first" in note
+
+
+def test_the_ground_guide_offers_record_list_to_a_host_with_no_tool_to_list_the_folder(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """bhn-gwdn1: `record.list` names every file of the record with its sha256, so the ground guide and the
+    `record.read` note send an MCP-only host to it before `record.read`."""
+    text = lead_prose(shipped_guides, "ground")
+    assert_in_order(
+        text, ("or call `record.list` when you have none", "`record.read`", "`benchhand.toml` first")
+    )
+    lead = rendered_fragments(SHIPPED, shipped_guides, ("ground",))["ground/lead"]
+    assert "record.list" in listed_tools(lead)
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    assert (
+        "names every file of the record, in path order, each with the `sha256` of its bytes"
+        in notes["record.list"]
+    )
+    assert "or with `record.list`" in notes["record.read"]

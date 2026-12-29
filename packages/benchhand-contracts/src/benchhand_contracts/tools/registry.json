@@ -1174,9 +1174,37 @@
     },
     {
       "descriptor": {
+        "name": "record.list",
+        "title": "List the record files",
+        "description": "Lists every file of the open project's record, in path order, each with its path relative to the project folder and the sha256 of its bytes, which record.edit takes as start. The record is the project's source files, such as benchhand.toml, requirements.toml, assembly files, parts/LMP-0001/part.toml, decisions and explorations, the files a save keeps; it leaves out .git/, .benchhand/, exports/ and editor or system junk. A binary asset is listed with its digest, though record.read gives text only. A link, a file that isn't a regular file, a file past 100 MiB, or a file the system won't read is left out, with a warning that names it. A project with more than 2,000 such files lists the first 2,000 in path order, with the warning record.list_capped naming how many it left out. Call it first, then read each relevant file with record.read, benchhand.toml first. Changes nothing and takes no lock.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/record/list.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/record/list.schema.json#/$defs/RecordListPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.list.input.schema.json",
+      "output_schema": "record.list.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "record.read",
         "title": "Read a record file",
-        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1191,11 +1219,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json",
-        "version": "0.5.0"
+        "version": "0.5.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-        "version": "0.5.0"
+        "version": "0.5.1"
       },
       "input_schema": "record.read.input.schema.json",
       "output_schema": "record.read.output.schema.json"

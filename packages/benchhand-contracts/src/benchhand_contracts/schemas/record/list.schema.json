@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/record/list.schema.json",
+  "title": "benchhand record.list arguments, provisional",
+  "description": "Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ],
+  "$defs": {
+    "RecordListPayload": {
+      "description": "What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files"
+      ],
+      "properties": {
+        "files": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/RecordListedFile"
+          }
+        }
+      },
+      "examples": [
+        {
+          "files": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            },
+            {
+              "path": "parts/LMP-0001/part.toml",
+              "sha256": "4907998f7c521722161c954a1602b8f7491dc0045ff866a025a319e520733257"
+            },
+            {
+              "path": "requirements.toml",
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ]
+        }
+      ]
+    },
+    "RecordListedFile": {
+      "description": "One file of the record: its path relative to the project folder and the sha256 of its bytes, the start a record.edit of it names",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "description": "The project-relative path, which record.read takes",
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+        },
+        "sha256": {
+          "description": "The sha256 of the file's bytes",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

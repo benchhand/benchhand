@@ -36,9 +36,13 @@ Use it after the user has answered the project-start questions, to record the an
 
 Use it to check that the profile is settled before a build, and when validation reports a missing or unapproved profile.
 
+## record.list
+
+Use it when you have no tool of your own to list the project folder. It names every file of the record, in path order, each with the `sha256` of its bytes. It lists a binary asset too, with its digest, though `record.read` gives text only. A file it leaves out, such as a link or one past 100 MiB, comes with a warning that names it. Then read the files you need with `record.read`, `benchhand.toml` first.
+
 ## record.read
 
-It reads one file at a time, by its path in the project folder, so list the folder with your own tools first: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
+It reads one file at a time, by its path in the project folder, so list the folder with your own tools first, or with `record.list`: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
 
 ## record.edit
 

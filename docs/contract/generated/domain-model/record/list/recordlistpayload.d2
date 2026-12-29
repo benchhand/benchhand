@@ -1,0 +1,22 @@
+...@../../classes
+direction: right
+
+"aggregate__record_list__RecordListPayload": {
+  class: aggregate
+  label: "RecordListPayload"
+  "record_list__RecordListPayload": {
+    class: owned
+    label: "RecordListPayload  «type»"
+    shape: sql_table
+    "files": "RecordListedFile[0..2000]" { constraint: "req" }
+  }
+  "record_list__RecordListedFile": {
+    class: owned
+    label: "RecordListedFile  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__record_list__RecordListPayload"."record_list__RecordListPayload"."files" -> "aggregate__record_list__RecordListPayload"."record_list__RecordListedFile": "files [0..2000]" { class: composition }
