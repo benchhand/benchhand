@@ -8,9 +8,8 @@ gate (tests/test_gate_m3.py) on a copy of the owner's gate-test record.
 
 The candidate is the release tooling's (tests/_rc_candidate.py): its host wheels in a venv outside the checkout, and
 its own wheel folder as the user's `BENCHHAND_WHEELHOUSE`, from which the host builds each provider's environment.
-The shipped `flags.yaml` leaves `kernel-tools`, and with it `model.build`, off, so the flow turns it on in its own
-installed copy, as the providers' wheel tests do. `run_m3` drives two servers with tests/_rc_mcp.py's client and
-keeps every reply and each build's job directory files; `check_m3` asserts on payloads, finding codes and files,
+The shipped `flags.yaml` turns `kernel-tools`, and with it `model.build`, on. `run_m3` drives two servers with
+tests/_rc_mcp.py's client and keeps every reply and each build's job directory files; `check_m3` asserts on payloads, finding codes and files,
 never on prose:
 
 1. a server started outside the copy: `tools/list` holds `model.build` and the `jobs.*` tools; `project.open`, with
@@ -63,7 +62,7 @@ from typing import Any
 
 import tomlkit
 from _fea_evidence import fea_faults
-from _rc_candidate import Candidate, model_tools_on, user_of
+from _rc_candidate import Candidate, user_of
 from _rc_m2 import assert_contained
 from _rc_mcp import Served, open_or_init
 from benchhand_contracts import violations
@@ -318,7 +317,6 @@ def run_m3(candidate: Candidate, root: Path, source: Path, edit: Consumed | None
     project = project.resolve()
     assert_contained(project)
     run = M3Run(project, Project.of(project), edit or consumed_edit(project), env)
-    model_tools_on(candidate.venv)
     home = Path(env["HOME"])
     first = Served(candidate.venv, root, home, env)
     try:

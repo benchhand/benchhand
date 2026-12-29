@@ -145,14 +145,3 @@ def user_of(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str],
     (project / "design").mkdir(parents=True)
     (project / "out").mkdir()
     return project, env, caches["benchhand-cache"]
-
-
-def model_tools_on(venv: Path) -> None:
-    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on: the shipped one leaves the
-    ``model.*`` tools off (spec 016, plan.md, Closing)."""
-    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
-    text = flags.read_text(encoding="utf-8")
-    head, _, tail = text.partition("  kernel-tools:\n")
-    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
-    if on != tail:
-        flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")

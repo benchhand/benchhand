@@ -58,6 +58,7 @@ SURFACE_NAMES = [
     "machine.list",
     "machine.new",
     "machine.show",
+    "model.build",
     "project.check_profile",
     "project.open",
     "project.questions",

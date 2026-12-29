@@ -28,9 +28,10 @@ import anyio
 import benchhand_contracts
 import benchhand_core
 import pytest
+import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host, build_edge
-from benchhand.flags import file_provider
+from benchhand.flags import FLAGS_FILE, file_provider
 from benchhand.server import serve as serve_module
 from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
@@ -78,14 +79,17 @@ def host(cwd: Path, tmp_path: Path) -> Host:
 
 def v8_view() -> list[str]:
     """The ``mcp`` view of ``benchhand mcp``, generated from the bundled registry: each tool that isn't admin, sets
-    ``v8_layout`` and has no flag, since the shipped flags are off (FR-011, FR-062; design-v8.7 §14, M1.7)."""
+    ``v8_layout`` and has no flag or one that the shipped flags.yaml turns on (FR-011, FR-062; design-v8.7 §14,
+    M1.7)."""
     registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
+    shipped = yaml.safe_load(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]
+    on = {key for key, flag in shipped.items() if flag["variants"][flag["defaultVariant"]] is True}
     return sorted(
         descriptor["name"]
         for entry in registry["tools"]
         if (descriptor := entry["descriptor"])["access"] != "admin"
         and descriptor.get("v8_layout") is True
-        and "flag" not in descriptor
+        and descriptor.get("flag") in (None, *on)
     )
 
 

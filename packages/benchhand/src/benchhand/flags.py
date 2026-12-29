@@ -50,9 +50,10 @@ the other three jobs.* tools aren't gated."""
 KERNEL_TOOLS = BooleanFlag(
     key="kernel-tools", default=False, kind="release", owner="spec 016", remove_by=date(2027, 6, 30)
 )
-"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. Off until
-the end-to-end build of lamp-arm through MCP passes, then removed (spec 016, plan.md, Closing). sdk.describe isn't
-gated."""
+"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. flags.yaml
+ships it on, so an installed ``benchhand mcp`` lists them; the default here is what a flags.yaml that can't be read
+serves, so such a server lists none. Removed with the end-to-end build of lamp-arm through MCP (spec 016, plan.md,
+Closing). sdk.describe isn't gated."""
 
 FLAGS = (FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS)
 

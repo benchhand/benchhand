@@ -9,8 +9,7 @@ outside the checkout, with fresh uv and benchhand caches and the candidate's whe
 (``tests/_rc_wheels.py``). A copy of ``tests/fixtures/lamp-fdm`` is placed in the folder ``lamp-fdm`` of a new
 repository, so its manifest records the project path ``lamp-fdm``, and its ``head-insert`` occurrence is given a
 translation and a rotation, so a link's whole pose is checked and not only the identity. The installed ``benchhand``
-then serves MCP on stdio, as ``benchhand mcp`` does, with the flag ``kernel-tools`` on through a flags file of the
-test's own (``LAUNCH``): the test opens the project with ``init``, gives it its printer with ``machine.new``, saves
+then serves MCP on stdio, as ``benchhand mcp`` does, with the shipped flags (``LAUNCH``): the test opens the project with ``init``, gives it its printer with ``machine.new``, saves
 0.1.0 with ``version.save`` and builds it with the installed ``model.build``, follows the job with ``jobs.status`` and
 reads it with ``jobs.result``, and replays the same key. The real ``kernel-cadquery`` builds the parts and the assembly,
 and the real ``freecad`` provider, in the environment the host builds from its stamped lock, writes the document,
@@ -65,19 +64,14 @@ WAIT_S = 1800.0
 
 LAUNCH = r"""
 import dataclasses, os, sys
-from pathlib import Path
 from benchhand import flags
 from benchhand.cli.edge import Host, build_edge
 from benchhand.server.serve import serve
 
-head, _, tail = flags.FLAGS_FILE.read_text(encoding="utf-8").partition("  kernel-tools:\n")
-on = Path(sys.argv[1])
-on.write_text(head + "  kernel-tools:\n" + tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1))
-host = dataclasses.replace(Host.current(), flag_provider=lambda: flags.file_provider(on))
+host = dataclasses.replace(Host.current(), flag_provider=flags.file_provider)
 raise SystemExit(serve(build_edge(None, host, server=True), exit=os._exit, signals=True))
 """
-"""``benchhand mcp`` as the installed console script starts it, but with ``kernel-tools`` on in the flags file
-``argv[1]``: ``model.build`` is behind it until spec 016 removes the flag."""
+"""``benchhand mcp`` as the installed console script starts it, with the shipped flags."""
 
 AGAIN = """
 import hashlib, json, sys
@@ -275,7 +269,7 @@ def _built_through_mcp(venv: Path, env: dict[str, str], base: Path, folder: Path
     """The lamp opened, given its printer, saved and built through the installed server's own tools: the build's
     kept result, its handle, and the answer of a same-key replay."""
     launch = base / "script" / "launch.py"
-    command = [str(venv / "bin" / "python"), str(launch), str(base / "flags.yaml")]
+    command = [str(venv / "bin" / "python"), str(launch)]
     first = Client(venv, base, base / "home", env, command=command)
     try:
         _ok(first.call("project.open", {"folder": str(folder), "init": True, "adopt_repository": True}))

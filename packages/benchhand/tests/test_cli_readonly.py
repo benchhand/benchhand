@@ -315,8 +315,9 @@ def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
 ) -> None:
     """The shipped registry names version.parts, here given a placeholder body, as a tool no spec has built has:
     ``parts list`` is named by the registry file, yet the built registry doesn't hold it, so it isn't a command.
-    model.diff, model.inspect and model.measure sit behind the flag kernel-tools, which is off. The file's rows also
-    hold the v8 commands, so a v8 project's command line parses before its layout is known."""
+    model.diff, model.inspect and model.measure are rows of the file, which the shipped flag kernel-tools lists, but
+    this registry has no body for them. The file's rows also hold the v8 commands, so a v8 project's command line
+    parses before its layout is known."""
     placeholder: BodyFactory = lambda _inputs: PlaceholderBody("version.parts")  # noqa: E731
     monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, "version.parts": placeholder}))
     assert sorted(file_rows(REGISTRY_FOLDER)) == [

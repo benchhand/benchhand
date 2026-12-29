@@ -49,7 +49,6 @@ import pytest
 from _fea_evidence import fea_faults
 from _rc_candidate import Candidate, user_of
 from _rc_candidate import build_candidate as _candidate
-from _rc_candidate import model_tools_on as _model_tools_on
 from _rc_mcp import Served
 from _rc_wheels import UV, ok_in
 from release_gate.cli import main as release_gate
@@ -322,19 +321,6 @@ def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
     return envelope["payload"]
 
 
-def _kernel_tools_on(venv: Path) -> None:
-    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on, since the shipped one leaves the
-    ``model.*`` tools off until the end-to-end lamp build passes (spec 016, plan.md, Closing)."""
-    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
-    text = flags.read_text(encoding="utf-8")
-    head, _, tail = text.partition("  kernel-tools:\n")
-    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
-    if on == tail:  # the candidate's venv is the module's: an earlier test turned the flag on
-        assert 'defaultVariant: "on"' in tail, tail
-        return
-    flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
-
-
 def _served(candidate: Candidate, env: dict[str, str], cwd: Path, home: Path) -> Served:
     """The installed ``benchhand mcp`` in ``cwd``, with the user's environment ``env`` of ``user_of``."""
     return Served(candidate.venv, cwd, home, env)
@@ -348,7 +334,6 @@ def _built_lamp(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], P
     shutil.rmtree(project)
     shutil.copytree(LAMP_FDM, project)
     lamp = project.resolve()
-    _kernel_tools_on(candidate.venv)
     home = Path(env["HOME"])
     first = _served(candidate, env, tmp_path, home)
     try:
@@ -558,7 +543,6 @@ def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> t
     with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
         settings.write(f'\n[providers.timeouts]\n"kernel-build123d:kernel/inspect" = {LAMP_SWEEP_S}\n')
     lamp = project.resolve()
-    _model_tools_on(candidate.venv)
     home = Path(env["HOME"])
     first = Served(candidate.venv, tmp_path, home, env)
     try:
