@@ -41,8 +41,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `published` | boolean | yes | Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it |
-| `published_known` | boolean | yes | Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose |
+| `publication` | [`ReleaseComposePublication`](#releasecomposepublication) | yes | Whether the release tag that holds this approval is in place: published, the release is issued and the next open or a rerun finishes it; not_published, the read of that ref proves it isn't, the approval stays pending and a rerun composes it; unknown, libgit2 couldn't read it, so the tag may be in place and rerunning release.compose settles either way |
 
 No other properties are allowed.
 
@@ -50,8 +49,7 @@ Example:
 
 ```json
 {
-  "published": false,
-  "published_known": true
+  "publication": "not_published"
 }
 ```
 
@@ -59,8 +57,7 @@ Example:
 
 ```json
 {
-  "published": true,
-  "published_known": true
+  "publication": "published"
 }
 ```
 
@@ -68,10 +65,15 @@ Example:
 
 ```json
 {
-  "published": false,
-  "published_known": false
+  "publication": "unknown"
 }
 ```
+
+### `ReleaseComposePublication`
+
+Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it
+
+Type: one of `"published"`, `"not_published"`, `"unknown"`
 
 ### `ReleaseComposePayload`
 

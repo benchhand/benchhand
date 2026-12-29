@@ -21,7 +21,7 @@ Bead bhn-dvcjf.5. Design-v8.7 §3 (What `published` means, VI-RI5), §5 Release 
 - **Fault points** `release.tagging` (the zip is synced and no tag object is written yet), `delete.recording` (before the tombstone blob) and `sweep.clearing` (before each delete of a gone worktree's ref). `ref.created` was there already.
 - **The tools.** `version.delete` and `release.compose` give `error` with the finding and a typed payload, `VersionDeleteStopped` or `ReleaseComposeStopped`, that holds only `published`. `version/delete` and `release/compose` move to 0.2.0: each payload is now a union of the success payload, unchanged, and the stopped one. A refusal carries no payload, as before.
 
-- **A failed read of the recheck is `published_known: false`** (bead bhn-yotcr). A libgit2 error from the read of the release tag or the tombstone gives `published: false` with `published_known: false`: the write stopped and whether its commit point is in place isn't known, so `true` is never given without the proof. A rerun of the same call settles either state. `release/compose` and `version/delete` move to 0.3.0, additive.
+- **A stopped write's `publication` is `published`, `not_published` or `unknown`** (bead bhn-yotcr). The payload's boolean `published` gives way to one required enum, so a caller can't read a boolean alone. A libgit2 error from the recheck's read of the release tag or the tombstone, whether from the ref's lookup, its resolve or the header read of its object, gives `unknown`: the write stopped, its commit point may be in place, and a rerun of the same call, with the same `tag_object` for a delete, settles either state. The recheck reads strictly (`strict=True` on `tombstone_of`, `issued_release`, `held_message` and `object_header`); the ordinary readers still take a ref or object they can't read as absent, and a record read and found malformed is `not_published` either way. `release/compose` and `version/delete` move to 0.3.0, a breaking change: the old sealed payload refuses the new field, and the new one refuses an old reply.
 
 ## Acceptance
 
@@ -37,6 +37,7 @@ Each test injects an `OSError` at a named fault point, fails the `fsync` of the 
 | A tag of the release's name from another approval, then ENOSPC at `release.tagging`: `published: false`, the approval pending, and that tag untouched | `release/test_release_faults.py::test_a_foreign_tag_of_the_release_name_at_a_failed_tagging_is_unpublished_and_stays` |
 | libgit2's own failure: a read-only `objects/` or `refs/tags` before the commit point, a read-only pending-ref folder or a garbled `packed-refs` at a delete after it | the `*-libgit2` and `*-packed-refs-garbled` cases of the before and after tests of both modules |
 | The tools: the same finding code with opposite `published` before and after the commit point | `test_the_tool_gives_published_on_the_error_whose_finding_alone_doesnt_say` in both modules |
+| The recheck can't read the commit point's ref: an EIO at `ref.created`, then a `GitError` from `repo.odb.read_header` (both tools) or from the tombstone ref's lookup inside `tombstones._read` (delete), gives `publication: unknown`; an absent ref before it stays `not_published`; with reads back, the rerun recognizes the original ref | `release/test_release_faults.py::test_a_release_tag_whose_object_cant_be_read_is_publication_unknown_and_a_rerun_settles_it`, `project/test_delete_faults.py::test_a_tombstone_that_cant_be_read_is_publication_unknown_and_a_rerun_settles_it` |
 | ENOSPC and EIO in a gc sweep: `published: false`, no large file removed, and the next gc clears the rest | `project/test_gc_faults.py::test_enospc_and_eio_in_the_sweep_are_unpublished_remove_no_large_file_and_the_next_gc_finishes` |
 
 These tests port two prototype cases. `KT/storage/test_atomic.py:90-134` checks that a failure before the commit point publishes nothing and leaves no temporary file. `KT/storage/test_publication.py:358-389` checks that a full disk after the commit point keeps the version for a retry. The save cases are M2.8's.
@@ -44,6 +45,8 @@ These tests port two prototype cases. `KT/storage/test_atomic.py:90-134` checks 
 Every case fails on origin/main (38f4818fb), 16 of 16, with only the `WriteStopped` type added there so the modules import. On main, compose and delete return a plain `Finding`, or raise `OSError`, and gc raises `RefSyncError` or ignores the new fault point. All 16 pass in each of 5 repeated runs.
 
 The review r1 cases fail on f8928090 with the r1 source and the r1 contracts: 8 of 13. The other five are the read-only folder cases, which pass there too: pygit2 raises libgit2's failures in the OS as `OSError`, which the earlier handler caught. They replace the case that stubbed out `delete_ref` with a failure in libgit2 itself. All 13 pass in each of 5 repeated runs.
+
+The three unknown-publication cases (bead bhn-yotcr, review r1 of #1518) fail with the readers, `compose.py` and `delete.py` of 20d084a5: the swallowed `GitError` reads as `not_published`. They replace two cases that stubbed out the outer readers, and so missed the errors those readers swallowed.
 
 ## Verified against a copy of the real record
 

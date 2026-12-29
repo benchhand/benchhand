@@ -19,7 +19,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `version/delete.schema.json` moves from 0.2.0 to 0.3.0, additive (bead `bhn-yotcr`). `VersionDeleteStopped` gains `published_known`, required: true when the read of the tombstone that decides `published` succeeded, false when libgit2 couldn't read it. When it is false, `published` is false too, and means "not proven", not "the version stays": rerun `version.delete` with the same `tag_object`, which finishes the delete if its tombstone is in place and deletes the version if not. Migration note: a consumer that trusts `published: false` as "the version stays" reads `published_known` first.
+        `version/delete.schema.json` moves from 0.2.0 to 0.3.0, breaking (bead `bhn-yotcr`): 0.2.0's sealed `VersionDeleteStopped` refuses the new property, and 0.3.0's refuses a 0.2.0 reply. `VersionDeleteStopped` replaces the boolean `published` with the required enum `publication`: `published` when the tombstone of this version is in place, so every reader hides it and the next open or a rerun finishes the delete; `not_published` when the read of that ref proves it isn't, so the version stays and a rerun deletes it; `unknown` when libgit2 couldn't read it. `unknown` means the tombstone may already be in place: rerun `version.delete` with the same `tag_object` once reads work again, which finishes the delete if its tombstone is in place and deletes the version if not. Migration note: a consumer that read `published` reads `publication`, and never takes `unknown` for "the version stays".
         """,
     },
     #{
@@ -80,11 +80,15 @@ union VersionDeleteResult {
 
 /** A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope */
 model VersionDeleteStopped {
-  /** Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it */
-  published: boolean;
+  /** Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way */
+  publication: VersionDeletePublication;
+}
 
-  /** Whether the read of the tombstone that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun version.delete with the same tag_object */
-  published_known: boolean;
+/** Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it */
+union VersionDeletePublication {
+  "published",
+  "not_published",
+  "unknown",
 }
 
 /** What version.delete returns on ok: the deleted version, its tombstone's ref and the tombstone record that ref names */
@@ -103,9 +107,9 @@ model VersionDeletePayload {
   VersionDeleteArguments,
   #{ version: "0.2.0", tag_object: "1111111111111111111111111111111111111111" }
 );
-@@example(VersionDeleteStopped, #{ published: false, published_known: true });
-@@example(VersionDeleteStopped, #{ published: true, published_known: true });
-@@example(VersionDeleteStopped, #{ published: false, published_known: false });
+@@example(VersionDeleteStopped, #{ publication: "not_published" });
+@@example(VersionDeleteStopped, #{ publication: "published" });
+@@example(VersionDeleteStopped, #{ publication: "unknown" });
 @@example(
   VersionDeletePayload,
   #{

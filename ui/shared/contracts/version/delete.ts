@@ -5,6 +5,10 @@
  * What version.delete returns: VersionDeletePayload on ok, the deleted version, and VersionDeleteStopped on the error of a write that stopped, which says whether its tombstone is in place
  */
 export type VersionDeleteResult = VersionDeletePayload | VersionDeleteStopped;
+/**
+ * Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it
+ */
+export type VersionDeletePublication = "published" | "not_published" | "unknown";
 
 /**
  * Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult
@@ -80,11 +84,7 @@ export interface LineEdge {
  */
 export interface VersionDeleteStopped {
   /**
-   * Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it
+   * Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way
    */
-  published: boolean;
-  /**
-   * Whether the read of the tombstone that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun version.delete with the same tag_object
-   */
-  published_known: boolean;
+  publication: "published" | "not_published" | "unknown";
 }

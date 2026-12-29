@@ -122,14 +122,22 @@ def documents_past_caps(documents: Mapping[str, bytes]) -> tuple[str, int, int, 
     return None
 
 
-def object_header(repo: pygit2.Repository, oid: object) -> tuple[pygit2.enums.ObjectType | None, int]:
+def object_header(
+    repo: pygit2.Repository, oid: object, *, strict: bool = False
+) -> tuple[pygit2.enums.ObjectType | None, int]:
     """The type and size of the object ``oid``, read from its header without its bytes; ``(None, 0)`` when the
-    repository doesn't hold it."""
+    repository doesn't hold it, or when libgit2 can't read its header. A ``strict`` read raises that
+    :class:`pygit2.GitError` instead, for a recheck that must tell an object it couldn't read from one that isn't
+    there."""
     if not isinstance(oid, pygit2.Oid):
         return None, 0
     try:
         kind, size = repo.odb.read_header(oid)
-    except (KeyError, pygit2.GitError):
+    except KeyError:
+        return None, 0
+    except pygit2.GitError:
+        if strict:
+            raise
         return None, 0
     return kind, size
 

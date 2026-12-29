@@ -11,7 +11,7 @@ written, as ``release.withdraw`` gives it. A deleted version is ``ok`` with its 
 ``tag_object`` after a lost reply or a crash gives the same reply. Any refusal, such as a version that is released,
 pending, unknown or whose tag holds another tag object now, is an ``error`` with the core's finding, as
 ``version.restore`` gives its own, and changes nothing. A delete that an ENOSPC, an EIO or a failed sync stopped is an
-``error`` with the payload ``VersionDeleteStopped``, whose ``published`` says whether its tombstone is in place, and ``published_known`` false when libgit2 couldn't read it, then ``published`` is false and proves nothing."""
+``error`` with the payload ``VersionDeleteStopped``, whose ``publication`` says whether its tombstone is in place: ``published``, ``not_published``, or ``unknown`` when libgit2 couldn't read it."""
 
 from __future__ import annotations
 

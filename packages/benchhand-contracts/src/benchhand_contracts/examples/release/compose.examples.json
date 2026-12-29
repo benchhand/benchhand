@@ -38,44 +38,37 @@
       "schema_id": "https://benchhand.dev/contracts/release/compose.schema.json#/$defs/ReleaseComposeStopped",
       "valid": [
         {
-          "published": false,
-          "published_known": true
+          "publication": "not_published"
         },
         {
-          "published": true,
-          "published_known": true
+          "publication": "published"
         },
         {
-          "published": false,
-          "published_known": false
+          "publication": "unknown"
         }
       ],
       "invalid": [
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/published",
-          "instance": {
-            "published_known": true
-          }
+          "pointer": "/publication",
+          "instance": {}
         },
         {
           "example": 0,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "published": false,
-            "published_known": true,
+            "publication": "not_published",
             "x-conformance-unknown": true
           }
         },
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/published",
+          "pointer": "/publication",
           "instance": {
-            "published": "not-a-boolean",
-            "published_known": true
+            "publication": 12345
           }
         },
         {
@@ -83,17 +76,8 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "published": true,
-            "published_known": true,
+            "publication": "published",
             "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 2,
-          "mutation": "remove-property",
-          "pointer": "/published",
-          "instance": {
-            "published_known": false
           }
         },
         {
@@ -101,18 +85,8 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "published": false,
-            "published_known": false,
+            "publication": "unknown",
             "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 2,
-          "mutation": "wrong-type",
-          "pointer": "/published",
-          "instance": {
-            "published": "not-a-boolean",
-            "published_known": false
           }
         }
       ]

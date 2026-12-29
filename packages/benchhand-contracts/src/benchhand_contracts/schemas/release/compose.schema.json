@@ -40,32 +40,32 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "published",
-        "published_known"
+        "publication"
       ],
       "properties": {
-        "published": {
-          "description": "Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it",
-          "type": "boolean"
-        },
-        "published_known": {
-          "description": "Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose",
-          "type": "boolean"
+        "publication": {
+          "description": "Whether the release tag that holds this approval is in place: published, the release is issued and the next open or a rerun finishes it; not_published, the read of that ref proves it isn't, the approval stays pending and a rerun composes it; unknown, libgit2 couldn't read it, so the tag may be in place and rerunning release.compose settles either way",
+          "$ref": "#/$defs/ReleaseComposePublication"
         }
       },
       "examples": [
         {
-          "published": false,
-          "published_known": true
+          "publication": "not_published"
         },
         {
-          "published": true,
-          "published_known": true
+          "publication": "published"
         },
         {
-          "published": false,
-          "published_known": false
+          "publication": "unknown"
         }
+      ]
+    },
+    "ReleaseComposePublication": {
+      "description": "Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it",
+      "enum": [
+        "published",
+        "not_published",
+        "unknown"
       ]
     },
     "ReleaseComposePayload": {

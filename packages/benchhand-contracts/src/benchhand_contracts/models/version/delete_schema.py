@@ -3,29 +3,21 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field, RootModel
+from enum import Enum
 from typing import Annotated
+from pydantic import ConfigDict, Field, RootModel
+from benchhand_contracts.base import ContractModel
 from ..store import tombstone_schema
 
 
-class VersionDeleteStopped(ContractModel):
+class VersionDeletePublication(Enum):
     """
-    A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+    Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it
     """
 
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    published: bool
-    """
-    Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it
-    """
-    published_known: bool
-    """
-    Whether the read of the tombstone that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun version.delete with the same tag_object
-    """
+    published = "published"
+    not_published = "not_published"
+    unknown = "unknown"
 
 
 class VersionDeleteArguments(ContractModel):
@@ -45,6 +37,21 @@ class VersionDeleteArguments(ContractModel):
     tag_object: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """
     The tag object of the version's tag, as version.list or version.save gave it
+    """
+
+
+class VersionDeleteStopped(ContractModel):
+    """
+    A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    publication: VersionDeletePublication
+    """
+    Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way
     """
 
 

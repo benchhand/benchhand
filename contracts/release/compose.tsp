@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `release/compose.schema.json` moves from 0.2.0 to 0.3.0, additive (bead `bhn-yotcr`). `ReleaseComposeStopped` gains `published_known`, required: true when the read of the release tag that decides `published` succeeded, false when libgit2 couldn't read it. When it is false, `published` is false too, and means "not proven", not "nothing is issued": rerun `release.compose`, which finishes the release if its tag is in place and issues it if not. Migration note: a consumer that trusts `published: false` as "nothing is issued" reads `published_known` first.
+        `release/compose.schema.json` moves from 0.2.0 to 0.3.0, breaking (bead `bhn-yotcr`): 0.2.0's sealed `ReleaseComposeStopped` refuses the new property, and 0.3.0's refuses a 0.2.0 reply. `ReleaseComposeStopped` replaces the boolean `published` with the required enum `publication`: `published` when the release tag that holds this approval is in place, so the release is issued and the next open or a rerun finishes it; `not_published` when the read of that ref proves it isn't, so the approval stays pending and a rerun composes it; `unknown` when libgit2 couldn't read it. `unknown` means the tag may already be in place: rerun the same `release.compose` once reads work again, which finishes the release if its tag is in place and issues it if not. Migration note: a consumer that read `published` reads `publication`, and never takes `unknown` for "nothing is issued".
         """,
     },
     #{
@@ -79,11 +79,15 @@ union ReleaseComposeResult {
 
 /** A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope */
 model ReleaseComposeStopped {
-  /** Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it */
-  published: boolean;
+  /** Whether the release tag that holds this approval is in place: published, the release is issued and the next open or a rerun finishes it; not_published, the read of that ref proves it isn't, the approval stays pending and a rerun composes it; unknown, libgit2 couldn't read it, so the tag may be in place and rerunning release.compose settles either way */
+  publication: ReleaseComposePublication;
+}
 
-  /** Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose */
-  published_known: boolean;
+/** Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it */
+union ReleaseComposePublication {
+  "published",
+  "not_published",
+  "unknown",
 }
 
 /** What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag */
@@ -110,6 +114,6 @@ model ReleaseComposePayload {
 }
 
 @@example(ReleaseComposeArguments, #{ version: "0.1.0" });
-@@example(ReleaseComposeStopped, #{ published: false, published_known: true });
-@@example(ReleaseComposeStopped, #{ published: true, published_known: true });
-@@example(ReleaseComposeStopped, #{ published: false, published_known: false });
+@@example(ReleaseComposeStopped, #{ publication: "not_published" });
+@@example(ReleaseComposeStopped, #{ publication: "published" });
+@@example(ReleaseComposeStopped, #{ publication: "unknown" });

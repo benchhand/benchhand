@@ -104,12 +104,15 @@ def tag_message(approval: dict[str, Any], zip_name: str, zip_sha256: str) -> byt
     return canonical_json(document) + b"\n"
 
 
-def held_message(repo: pygit2.Repository, ref: str, build: pygit2.Oid | None = None) -> dict[str, Any] | None:
+def held_message(
+    repo: pygit2.Repository, ref: str, build: pygit2.Oid | None = None, *, strict: bool = False
+) -> dict[str, Any] | None:
     """The message document of the release tag ``ref`` when it is a tag object, within :data:`MESSAGE_CAP`, whose
     first line is a ``ReleaseTagMessage`` (and which targets ``build`` when given), else None. The document is held
     to its published schema before the model reads it, so a value the model would coerce, such as a quoted size,
-    isn't one. A signature after that line is left out."""
-    first = _first_line(repo, ref, build)
+    isn't one. A signature after that line is left out. A ``strict`` read raises a :class:`pygit2.GitError` of
+    libgit2's header read instead of reading the tag as absent; a tag read and found malformed is None either way."""
+    first = _first_line(repo, ref, build, strict=strict)
     if first is None:
         return None
     try:
@@ -122,12 +125,14 @@ def held_message(repo: pygit2.Repository, ref: str, build: pygit2.Oid | None = N
     return document if isinstance(document, dict) else None
 
 
-def _first_line(repo: pygit2.Repository, ref: str, build: pygit2.Oid | None) -> str | None:
+def _first_line(
+    repo: pygit2.Repository, ref: str, build: pygit2.Oid | None, *, strict: bool = False
+) -> str | None:
     reference = repo.references.get(ref)
     target = None if reference is None else reference.target
     if not isinstance(target, pygit2.Oid):
         return None
-    kind, size = object_header(repo, target)
+    kind, size = object_header(repo, target, strict=strict)
     if kind != pygit2.enums.ObjectType.TAG or size > MESSAGE_CAP:
         return None
     tag = repo.get(target)

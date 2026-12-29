@@ -13,7 +13,7 @@ step, and an unsigned tag is ``ok`` with the warning ``release.unsigned``. Each 
 flow condition (design-v8.7 §5 Flow graph, O3). A refusal of the release, such as ``release.stale``,
 ``release.blocked`` or ``waiver.on_fail``, is ``refused`` with the next step; a record that can't be read, a busy
 lock or a failed sync is ``error``. A compose that an ENOSPC, an EIO or a failed sync stopped is ``error`` with the
-payload ``ReleaseComposeStopped``, whose ``published`` says whether the release tag is in place, and ``published_known`` false when libgit2 couldn't read it, then ``published`` is false and proves nothing. ``release.withdraw`` deletes a pending release
+payload ``ReleaseComposeStopped``, whose ``publication`` says whether the release tag is in place: ``published``, ``not_published``, or ``unknown`` when libgit2 couldn't read it. ``release.withdraw`` deletes a pending release
 (:func:`~benchhand_core.release.withdraw.withdraw`); each refusal, such as nothing pending, is ``error``."""
 
 from __future__ import annotations

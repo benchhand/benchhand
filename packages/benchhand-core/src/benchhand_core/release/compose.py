@@ -383,7 +383,7 @@ def _released(store: Store, ref: str, pending: _Pending) -> bool | None:
     Git commands take no benchhand lock, so a fetch may have brought a tag of that name from another approval since
     the recheck, and that tag is no reply."""
     try:
-        return issued_release(store.repo, ref, pending.raw) is not None
+        return issued_release(store.repo, ref, pending.raw, strict=True) is not None
     except pygit2.GitError:
         return None
 

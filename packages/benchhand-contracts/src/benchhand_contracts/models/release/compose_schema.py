@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Annotated
 from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
+from enum import Enum
 
 
 class ReleaseComposeArguments(ContractModel):
@@ -24,6 +25,16 @@ class ReleaseComposeArguments(ContractModel):
     """
 
 
+class ReleaseComposePublication(Enum):
+    """
+    Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it
+    """
+
+    published = "published"
+    not_published = "not_published"
+    unknown = "unknown"
+
+
 class ReleaseComposeStopped(ContractModel):
     """
     A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
@@ -33,13 +44,9 @@ class ReleaseComposeStopped(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    published: bool
+    publication: ReleaseComposePublication
     """
-    Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it
-    """
-    published_known: bool
-    """
-    Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose
+    Whether the release tag that holds this approval is in place: published, the release is issued and the next open or a rerun finishes it; not_published, the read of that ref proves it isn't, the approval stays pending and a rerun composes it; unknown, libgit2 couldn't read it, so the tag may be in place and rerunning release.compose settles either way
     """
 
 

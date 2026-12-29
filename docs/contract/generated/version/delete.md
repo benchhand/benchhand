@@ -43,8 +43,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `published` | boolean | yes | Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it |
-| `published_known` | boolean | yes | Whether the read of the tombstone that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun version.delete with the same tag_object |
+| `publication` | [`VersionDeletePublication`](#versiondeletepublication) | yes | Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way |
 
 No other properties are allowed.
 
@@ -52,8 +51,7 @@ Example:
 
 ```json
 {
-  "published": false,
-  "published_known": true
+  "publication": "not_published"
 }
 ```
 
@@ -61,8 +59,7 @@ Example:
 
 ```json
 {
-  "published": true,
-  "published_known": true
+  "publication": "published"
 }
 ```
 
@@ -70,10 +67,15 @@ Example:
 
 ```json
 {
-  "published": false,
-  "published_known": false
+  "publication": "unknown"
 }
 ```
+
+### `VersionDeletePublication`
+
+Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it
+
+Type: one of `"published"`, `"not_published"`, `"unknown"`
 
 ### `VersionDeletePayload`
 

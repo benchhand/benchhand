@@ -309,7 +309,7 @@ def _tombstoned(store: Store, project_id: str, version: str, tag_object: str) ->
     """Whether the tombstone of ``tag_object`` is there, readable and names ``version``, or ``None`` when libgit2
     can't read it, which proves nothing either way."""
     try:
-        found = tombstone_of(store.repo, project_id, tag_object)
+        found = tombstone_of(store.repo, project_id, tag_object, strict=True)
     except pygit2.GitError:
         return None
     return isinstance(found, TombstoneRecord) and names_deleted(version, found)

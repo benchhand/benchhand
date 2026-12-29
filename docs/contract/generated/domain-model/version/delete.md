@@ -51,5 +51,12 @@ A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's findin
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `published` | `boolean` | yes | Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it |
-| `published_known` | `boolean` | yes | Whether the read of the tombstone that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun version.delete with the same tag_object |
+| `publication` | `VersionDeletePublication = published\|not_published\|unknown` | yes | Whether the tombstone of this version is in place: published, every reader hides it and the next open or a rerun finishes the delete; not_published, the read of that ref proves it isn't, the version stays and a rerun deletes it; unknown, libgit2 couldn't read it, so the tombstone may be in place and rerunning version.delete with the same tag_object settles either way |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `VersionDeletePublication` | `published`, `not_published`, `unknown` | Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it |

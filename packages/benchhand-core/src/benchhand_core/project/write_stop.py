@@ -14,8 +14,9 @@ an object or a libgit2 write failure (:class:`~benchhand_core.project.refs.GitWr
 ``store.write_failed``.
 
 ``published`` is ``None`` when that read itself failed (a libgit2 error from the recheck): the write stopped, and
-whether its commit point is in place is unknown. The tools say so with ``published_known: false``; a ``True`` is
-never given without the proof, and the rerun that settles either state is the same call."""
+whether its commit point is in place is unknown. The tools say so with ``publication: unknown``, never
+``not_published``: a read that failed proves nothing, and the rerun that settles either state is the same call. A
+record read and found malformed is no commit point, so that stays ``not_published``."""
 
 from __future__ import annotations
 
@@ -40,10 +41,11 @@ class WriteStopped:
     finding: Finding
     published: bool | None
 
-    def payload(self) -> dict[str, bool]:
-        """The ``published`` and ``published_known`` of the ``ReleaseComposeStopped`` and ``VersionDeleteStopped``
-        payloads; ``published`` is false while it is unknown."""
-        return {"published": self.published is True, "published_known": self.published is not None}
+    def payload(self) -> dict[str, str]:
+        """The ``publication`` of the ``ReleaseComposeStopped`` and ``VersionDeleteStopped`` payloads."""
+        if self.published is None:
+            return {"publication": "unknown"}
+        return {"publication": "published" if self.published else "not_published"}
 
 
 def write_stopped(failed: OSError, subject: str, published: bool | None, outcome: str) -> WriteStopped:

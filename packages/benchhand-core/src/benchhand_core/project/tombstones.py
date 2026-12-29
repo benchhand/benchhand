@@ -112,12 +112,14 @@ def read_tombstones(repo: pygit2.Repository, project_id: str) -> list[tuple[str,
 
 
 def tombstone_of(
-    repo: pygit2.Repository, project_id: str, tag_object: pygit2.Oid | str
+    repo: pygit2.Repository, project_id: str, tag_object: pygit2.Oid | str, *, strict: bool = False
 ) -> TombstoneRecord | Finding | None:
     """The tombstone of the tag object ``tag_object``, the finding of one under its key this benchhand can't read,
-    or None when there is none."""
+    or None when there is none. A ``strict`` read raises a :class:`pygit2.GitError` of libgit2's lookup, resolve or
+    header read of that ref instead of reading it as an invalid tombstone: the ref may still name a valid one. A
+    record read and found malformed is its finding either way."""
     name = tombstone_ref(project_id, tag_object)
-    return None if repo.references.get(name) is None else _read(repo, project_id, name)
+    return None if repo.references.get(name) is None else _read(repo, project_id, name, strict=strict)
 
 
 def deleted_versions(repo: pygit2.Repository, project_id: str) -> frozenset[str] | Finding:
@@ -132,12 +134,18 @@ def names_deleted(name: str, record: TombstoneRecord) -> bool:
     return name in (record.version, record.tag_name)
 
 
-def _read(repo: pygit2.Repository, project_id: str, name: str) -> TombstoneRecord | Finding:
+def _read(
+    repo: pygit2.Repository, project_id: str, name: str, *, strict: bool = False
+) -> TombstoneRecord | Finding:
     try:
         target = repo.references[name].resolve().target
-    except (KeyError, pygit2.GitError):
+    except KeyError:
         return _invalid(name)
-    kind, size = object_header(repo, target)
+    except pygit2.GitError:
+        if strict:
+            raise
+        return _invalid(name)
+    kind, size = object_header(repo, target, strict=strict)
     if kind != pygit2.enums.ObjectType.BLOB or size > TOMBSTONE_CAP or not isinstance(target, pygit2.Oid):
         return _invalid(name)
     record = parse_record(
