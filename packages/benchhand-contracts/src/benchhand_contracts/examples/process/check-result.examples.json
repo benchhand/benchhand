@@ -14,7 +14,34 @@
             "value": 58.2,
             "unit": "g"
           },
+          "limit": {
+            "quantity": "mass",
+            "comparison": "within",
+            "lower": 54,
+            "upper": 66,
+            "unit": "g"
+          },
           "message": "58.2 g, within 10 % of the 60 g target"
+        },
+        {
+          "milestone": "build",
+          "check": "fdm.min_feature",
+          "subject": "LMP-0004",
+          "status": "unknown",
+          "basis": "machine",
+          "reason": "wall.sampled",
+          "measured": {
+            "quantity": "wall_thickness",
+            "value": 1.2,
+            "unit": "mm"
+          },
+          "limit": {
+            "quantity": "wall_thickness",
+            "comparison": "at_least",
+            "value": 0.8,
+            "unit": "mm"
+          },
+          "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
         }
       ],
       "invalid": [
@@ -29,6 +56,13 @@
             "measured": {
               "quantity": "mass",
               "value": 58.2,
+              "unit": "g"
+            },
+            "limit": {
+              "quantity": "mass",
+              "comparison": "within",
+              "lower": 54,
+              "upper": 66,
               "unit": "g"
             },
             "message": "58.2 g, within 10 % of the 60 g target"
@@ -46,6 +80,13 @@
             "measured": {
               "quantity": "mass",
               "value": 58.2,
+              "unit": "g"
+            },
+            "limit": {
+              "quantity": "mass",
+              "comparison": "within",
+              "lower": 54,
+              "upper": 66,
               "unit": "g"
             },
             "message": "58.2 g, within 10 % of the 60 g target",
@@ -66,7 +107,89 @@
               "value": 58.2,
               "unit": "g"
             },
+            "limit": {
+              "quantity": "mass",
+              "comparison": "within",
+              "lower": 54,
+              "upper": 66,
+              "unit": "g"
+            },
             "message": "58.2 g, within 10 % of the 60 g target"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/milestone",
+          "instance": {
+            "check": "fdm.min_feature",
+            "subject": "LMP-0004",
+            "status": "unknown",
+            "basis": "machine",
+            "reason": "wall.sampled",
+            "measured": {
+              "quantity": "wall_thickness",
+              "value": 1.2,
+              "unit": "mm"
+            },
+            "limit": {
+              "quantity": "wall_thickness",
+              "comparison": "at_least",
+              "value": 0.8,
+              "unit": "mm"
+            },
+            "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "milestone": "build",
+            "check": "fdm.min_feature",
+            "subject": "LMP-0004",
+            "status": "unknown",
+            "basis": "machine",
+            "reason": "wall.sampled",
+            "measured": {
+              "quantity": "wall_thickness",
+              "value": 1.2,
+              "unit": "mm"
+            },
+            "limit": {
+              "quantity": "wall_thickness",
+              "comparison": "at_least",
+              "value": 0.8,
+              "unit": "mm"
+            },
+            "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/milestone",
+          "instance": {
+            "milestone": 12345,
+            "check": "fdm.min_feature",
+            "subject": "LMP-0004",
+            "status": "unknown",
+            "basis": "machine",
+            "reason": "wall.sampled",
+            "measured": {
+              "quantity": "wall_thickness",
+              "value": 1.2,
+              "unit": "mm"
+            },
+            "limit": {
+              "quantity": "wall_thickness",
+              "comparison": "at_least",
+              "value": 0.8,
+              "unit": "mm"
+            },
+            "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
           }
         }
       ]

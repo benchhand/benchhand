@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `serve/requirements.schema.json` moves from 0.1.0 to 0.2.0 (design-v8.8 §M6.1; bead `bhn-5p7ka`). A pair's `result` is `process/check-result` 0.3.0's `CheckResult`, so it may now carry `limit`, the typed limit its check judged `measured` by, as the kept build's `checks.json` holds it, unchanged; the examples' `mass_target` results show it. The `requirements_met` evaluation leaves `limit` out: the requirement's own `limit` is the row's, and the evaluator sets none. Migration note: none for a reader that ignores it; a result without `limit` reads as before.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `serve/requirements.schema.json` (version `0.1.0`) is provisional and new (design-v8.8-m6 §M6.1; bead `bhn-bn3w.9.31`). Its root, `ServeRequirements`, is the body of `GET /api/requirements`: `version`, the saved version whose `requirements.toml` was read, `build_commit`, its kept build or null, and `requirements`, one `ServeRequirement` per requirement by id, at most 10,000: `id`, the requirement's identity, `requirement`, as `project/requirements`' `ProjectRequirement` without `verified_by`, `pairs`, each of its `verified_by` pairs in order with the kept build's `process/check-result` result for it or null, shown as evidence and uncapped, as `verified_by` is, and `outcome`. The evaluation's `subject` is derived from `id`: the schema refuses one that differs from it in any digit. That the evaluation is the one `requirements_met` gave this row's requirement, joined by id and never by position, is a server invariant of M6.1a (bead `bhn-bn3w.9.1`) that JSON Schema can't express. The reply is bounded by its readers' caps on `requirements.toml`, 4 MiB, and on the kept build's `checks.json`, and a file past its cap answers `serve/error`'s 500, never a shorter list. The outcome is the per-requirement outcome of M4.5's `requirements_met` evaluator (design-v8.7 §2 Requirements; bead `bhn-hdcaj.5`) for `version` and `build_commit`, one of four distinct states: `credited`, measured and met, `not_credited`, measured and not met, `unknown`, with a finding code and a message, and `waived`, an unknown the release approval waived, never measured. `credited`, `not_credited` and `waived` each carry the evaluator's own `requirements_met` result, at the `release` milestone, whose status is `pass`, `fail`, and `unknown` or `warn`. The route never infers an outcome from the pairs' raw statuses: a passing check can still fail its requirement, such as a 60 g part that passes `mass_target` against a requirement of at most 50 g. `credited` also needs a `quantity` and at least one pair, every pair with a result that is `pass`, so a pair with no result never reads as met, and a `waived` has no pair whose result is `fail`. With no kept build every pair's result is null and every outcome is `unknown`. **Dependency:** `requirements_met` isn't built yet (bead `bhn-hdcaj.5`), so until it is, the route answers every requirement of a built version `unknown` with `requirement.not_evaluated`; with no kept build, `serve.not_built` comes first. The author's `status` never gives credit. Migration note: none, because the contract is new.
@@ -33,7 +39,7 @@ namespace Serve.Requirements;
 /** Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome of a built version is unknown with requirement.not_evaluated; with no kept build, the reason is serve.not_built, which comes first. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed */
 @summary("ServeRequirements")
 @id("https://benchhand.dev/contracts/serve/requirements.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/requirements")
 @extension("if", #{ properties: #{ build_commit: #{ type: "null" } } })
@@ -624,10 +630,10 @@ union RequirementsMetUnknownStatus {
   "warn",
 }
 
-/** The fields of a CheckResult besides its milestone, check, subject and status */
+/** The fields of a CheckResult besides its milestone, check, subject and status. requirements_met sets no typed limit: the requirement's own limit is the row's */
 alias RequirementsMetDetail = OmitProperties<
   Process.CheckResult.CheckResult,
-  "milestone" | "check" | "subject" | "status"
+  "milestone" | "check" | "subject" | "status" | "limit"
 >;
 
 @@example(
@@ -655,6 +661,13 @@ alias RequirementsMetDetail = OmitProperties<
               status: "pass",
               basis: "generic",
               measured: #{ quantity: "mass", value: 60, unit: "g" },
+              limit: #{
+                quantity: "mass",
+                comparison: "within",
+                lower: 54,
+                upper: 66,
+                unit: "g",
+              },
               message: "60 g, within 10 % of the 60 g target",
             },
           }
@@ -742,6 +755,13 @@ alias RequirementsMetDetail = OmitProperties<
               status: "pass",
               basis: "generic",
               measured: #{ quantity: "mass", value: 60, unit: "g" },
+              limit: #{
+                quantity: "mass",
+                comparison: "within",
+                lower: 54,
+                upper: 66,
+                unit: "g",
+              },
               message: "60 g, within 10 % of the 60 g target",
             },
           }
@@ -777,6 +797,13 @@ alias RequirementsMetDetail = OmitProperties<
               status: "pass",
               basis: "generic",
               measured: #{ quantity: "mass", value: 60, unit: "g" },
+              limit: #{
+                quantity: "mass",
+                comparison: "within",
+                lower: 54,
+                upper: 66,
+                unit: "g",
+              },
               message: "60 g, within 10 % of the 60 g target",
             },
           }

@@ -2834,7 +2834,14 @@ def _late_owned(built: _Rows) -> list[PlannedOutput]:
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
-    update = {"status": CheckResultStatus.unknown, "reason": OUTPUT_CHANGED, "message": why, "measured": None}
+    """``result`` withdrawn as unknown, with neither its measured value nor the limit it was judged by."""
+    update = {
+        "status": CheckResultStatus.unknown,
+        "reason": OUTPUT_CHANGED,
+        "message": why,
+        "measured": None,
+        "limit": None,
+    }
     return result.model_copy(update=update)
 
 

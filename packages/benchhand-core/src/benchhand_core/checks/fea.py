@@ -59,6 +59,7 @@ from benchhand_contracts.models.process.check_result_schema import (
 from benchhand_contracts.models.solver.analysis_schema import AnalysisCode, AnalysisReport
 
 from benchhand_core.checks.expected import load_case_subject
+from benchhand_core.checks.limits import at_least
 
 __all__ = [
     "BAND_SHARE",
@@ -282,8 +283,8 @@ class Study:
 def _result(
     check: str, subject: str, status: CheckResultStatus, message: str, **fields: object
 ) -> CheckResult:
-    """A result of ``check`` on ``subject``; ``fields`` may give its ``code``, the reason, its ``measured`` and its analysis
-    ``report``, which it holds as JSON."""
+    """A result of ``check`` on ``subject``; ``fields`` may give its ``code``, the reason, its ``measured``, the ``limit``
+    it was judged by, and its analysis ``report``, which it holds as JSON."""
     report = fields.get("report")
     return CheckResult.model_validate(
         {
@@ -293,6 +294,7 @@ def _result(
             "status": status,
             "reason": getattr(fields.get("code"), "value", fields.get("code")),
             "measured": fields.get("measured"),
+            "limit": fields.get("limit"),
             "message": message,
             "report": report.model_dump(mode="json", exclude_none=True)
             if isinstance(report, AnalysisReport)
@@ -368,7 +370,10 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
             f"{_bands_text(report)} ({LABEL})"
         )
         measured = CheckResultMeasured(quantity="safety_factor", value=factor, unit=Units.dimensionless)
-        return _result(STRENGTH, subject, CheckResultStatus.fail, message, measured=measured, report=report)
+        limit = at_least("safety_factor", 1, Units.dimensionless)
+        return _result(
+            STRENGTH, subject, CheckResultStatus.fail, message, measured=measured, limit=limit, report=report
+        )
     figure = (
         f"regional safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises stress "
         f"{finest.max_von_mises_mpa:.4g} MPa"

@@ -297,6 +297,27 @@ def test_the_bom_rows_are_the_report_s_and_the_checks_are_the_builds(lamp: Lamp)
     assert checks["checks"]["version_commit"] == str(repo.revparse_single("v0.3.0").peel(pygit2.Commit).id)
 
 
+def test_the_checks_route_carries_each_result_s_measured_value_and_typed_limit_as_the_build_wrote_them(
+    lamp: Lamp,
+) -> None:
+    """bhn-5p7ka: a result whose check judged a limit carries it beside measured, and one with no limit has none."""
+    rows = lamp.ok("/api/checks/0.3.0")["checks"]["checks"]
+    limited = {(row["check"], row["subject"]): row["limit"] for row in rows if "limit" in row}
+    wall = {"quantity": "wall_thickness", "comparison": "at_least", "value": 0.8, "unit": "mm"}
+    band = {"quantity": "mass", "comparison": "within", "unit": "g"}
+
+    assert limited == {
+        ("mass_target", "LMP-0001"): band | {"lower": 281.7, "upper": 344.3},
+        ("mass_target", "LMP-0004"): band | {"lower": 55.8, "upper": 68.2},
+        ("fdm.min_feature", "LMP-0001"): wall,
+        ("fdm.min_feature", "LMP-0004"): wall,
+    }
+    minimum = {"quantity": "wall_thickness", "value": 2.5, "unit": "mm"}
+    assert [row["measured"] for row in rows if row["check"] == "fdm.min_feature"] == [minimum, minimum]
+    # The fields change no status: the 2.5 mm wall clears its limit and is still unknown, never pass.
+    assert {row["status"] for row in rows if row["check"] == "fdm.min_feature"} == {"unknown"}
+
+
 def test_each_requirement_is_credited_only_by_requirements_met_and_joined_by_its_id(lamp: Lamp) -> None:
     """On the version whose requirements a build measures: REQ-001's two sweep pairs pass the limit, so it is credited;
     REQ-002's sweep is outside its limit, so it isn't credited; REQ-004 is the author's ``met`` with nothing measuring
