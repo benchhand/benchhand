@@ -7,12 +7,17 @@ import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import mermaid from "astro-mermaid";
 import starlightLinksValidator from "starlight-links-validator";
+import starlightLlmsTxt from "starlight-llms-txt";
 
-import { base, repoUrl, site } from "./site-url.mjs";
+import { base, releaseVars, repoUrl, site } from "./site-url.mjs";
 import { codeThemeDark, codeThemeLight } from "./src/code-themes.mjs";
 import remarkBaseLinks from "./src/remark-base-links.mjs";
 import remarkDiagramFrames from "./src/remark-diagram-frames.mjs";
+import remarkReleaseVars from "./src/remark-release-vars.mjs";
 import rehypeTableScroll from "./src/rehype-table-scroll.mjs";
+
+// The agent install page, as the llms.txt description links it: an absolute address, since the file is read away from the site.
+const agentInstallUrl = new URL(`${base}getting-started/agent-install/`, site).href;
 
 // Mermaid draws in the site's tokens: ink lines on paper in light, light lines on navy in dark. astro-mermaid
 // gives both themes one config, so the colours are CSS variables that follow [data-theme] (theme.css), and
@@ -31,7 +36,7 @@ export default defineConfig({
   site,
   base,
   markdown: {
-    remarkPlugins: [[remarkBaseLinks, { base, repoUrl }], remarkDiagramFrames],
+    remarkPlugins: [[remarkBaseLinks, { base, repoUrl }], [remarkReleaseVars, releaseVars()], remarkDiagramFrames],
     rehypePlugins: [rehypeTableScroll],
   },
   // src/site-link.ts links "repo:<path>" to the repository; site-url.mjs reads release.toml, so
@@ -116,7 +121,22 @@ export default defineConfig({
         // Hides the shortcut hint from the button's name, so its label matches its visible text.
         Search: "./src/components/Search.astro",
       },
-      plugins: [starlightLinksValidator()],
+      plugins: [
+        starlightLinksValidator(),
+        // /llms.txt, /llms-full.txt and /llms-small.txt come from the built pages, so they carry the same release
+        // variables. The description leads with the agent install page, which is what an agent should read first.
+        starlightLlmsTxt({
+          description: `To install benchhand and start a design project, read the agent install prompt first: ${agentInstallUrl}. benchhand is an MCP server and CLI that guide an AI coding agent through a hardware design flow, with a design record.`,
+          promote: ["getting-started/agent-install", "index*"],
+          customSets: [
+            {
+              label: "Agent install prompt",
+              paths: ["getting-started/agent-install"],
+              description: "the prompt that installs benchhand, registers it with the agent host and starts a project",
+            },
+          ],
+        }),
+      ],
       sidebar: [
         { label: "Get started", items: [{ autogenerate: { directory: "getting-started" } }] },
         {

@@ -2,6 +2,7 @@
 
 This is the benchhand rewrite: agent-guided mechanical CAD as an MCP server with pluggable providers. It replaced the prototype, now the archived `benchhand/benchhand-legacy`, once it matched that repo on the golden end-to-end run. See ADR-0015 and `release.toml`.
 
+- Install with an agent: [one prompt](site/src/content/docs/getting-started/agent-install.md) that has an agent install benchhand, register it with its host and start a project (the docs site shows it with the current release's version)
 - Architecture: start with the [overview](docs/architecture/overview.md), then the other [architecture diagrams](docs/architecture/README.md)
 - Design: [`docs/design-plan.md`](docs/design-plan.md)
 - Decisions: [`docs/adr/`](docs/adr/README.md)

@@ -7,13 +7,20 @@
 // pages' front matter, so the list follows the pages and is never a copy. A subgroup is a heading and its
 // pages. A page without a description fails the build: say what the page is for, in its `description`.
 // scripts/folder-indexes.test.mjs checks that every folder of the built site has an index.
+// Outside a Starlight page (starlight-llms-txt renders each page's content alone, for /llms-full.txt) there is no
+// sidebar, so the list is empty there: the pages are in that file in full.
 import { LinkCard } from "@astrojs/starlight/components";
 import { getCollection } from "astro:content";
 
 type Link = { type: "link"; label: string; href: string; isCurrent: boolean };
 type Group = { type: "group"; label: string; entries: (Link | Group)[] };
 
-const { sidebar } = Astro.locals.starlightRoute;
+let sidebar: (Link | Group)[] | undefined;
+try {
+  sidebar = Astro.locals.starlightRoute.sidebar as (Link | Group)[];
+} catch {
+  sidebar = undefined;
+}
 
 // The innermost group that holds a link to this page.
 function findGroup(entries: (Link | Group)[]): Group | undefined {
@@ -26,8 +33,8 @@ function findGroup(entries: (Link | Group)[]): Group | undefined {
   return undefined;
 }
 
-const group = findGroup(sidebar as (Link | Group)[]);
-if (!group) throw new Error(`${Astro.url.pathname}: the sidebar has no group with a link to this page; add the page to its section in astro.config.mjs`);
+const group = sidebar && findGroup(sidebar);
+if (sidebar && !group) throw new Error(`${Astro.url.pathname}: the sidebar has no group with a link to this page; add the page to its section in astro.config.mjs`);
 
 // href → front matter description, by the page's id ("guides/migration"; a folder's index is the folder).
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -47,7 +54,7 @@ function pagesOf(entries: (Link | Group)[]): Link[] {
 
 // A subgroup's index, when it has one, is the "Contents" page: the heading links to it.
 const contentsOf = (sub: Group) => pagesOf(sub.entries).find((link) => link.label === "Contents");
-const entries = group.entries.filter((entry) => entry.type === "group" || !entry.isCurrent);
+const entries = (group?.entries ?? []).filter((entry) => entry.type === "group" || !entry.isCurrent);
 ---
 
 <div class="bh-section-index not-content">
