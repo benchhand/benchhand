@@ -3042,14 +3042,26 @@ def _skipped(call: BuildCall, built: _Rows) -> Finding | None:
             "it builds some parts, so it sends no assemble stage; build every part to get them",
         )
     elif built.assembly_source == {}:
-        path, why = (
-            ASSEMBLY_FILE,
-            "the version has no assembly, so there is no product GLB to view or BOM to report",
-        )
+        path, why = ASSEMBLY_FILE, _no_assembly(built.pinned.parts)
     else:
         return None
     message = f"the build has no viewer page or report: {why}"
     return warning(DOCUMENTS_SKIPPED, path, message, subject=PROJECT)
+
+
+def _no_assembly(parts: Mapping[str, object]) -> str:
+    """Why a version with no assembly has no viewer or report, and what to add: an ``assembly.toml`` that places each
+    part once, so the build sends an assemble stage and makes the product STEP, the viewer page and the report that
+    every build plans (design-v8.7 §2, Required outputs; bead bhn-uapln)."""
+    first = min(parts, default="<PN>")
+    occurrence = first.lower() if _OCCURRENCE_ID.fullmatch(first.lower()) else "part-1"
+    return (
+        "the version has no assembly, so there is no product STEP, GLB or BOM; add assembly.toml that places each "
+        f'part once, such as [occurrence.{occurrence}] with pn = "{first}", save and build again'
+    )
+
+
+_OCCURRENCE_ID = re.compile(r"[a-z][a-z0-9_-]*")
 
 
 def _assembly_held(built: _Rows) -> Finding | None:

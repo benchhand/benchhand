@@ -16,7 +16,9 @@ No project is open in this session, so no stage guide applies yet.
 2. If the answer names a project, call `flow.guide` again. It now gives the guide of the project's stage.
 3. If no project is bound, ask the user for the absolute path of the project's folder: the folder that holds the project, or the folder for a new one. Call `project.open` again with that path.
 4. A folder with no project record is refused. Follow the create action when that refusal offers one. Only when it offers none, tell the user that creating a project is not available yet.
-5. If the answer says the project is read-only, tell the user. Do not try to write to it.
+5. A create writes `benchhand.toml` and, when the folder has none, `flow.toml` with the shipped check lists. Keep `"outputs_present"` in the checks of `[release]` in `flow.toml`: a build is attached only when that check shows it holds every output it planned.
+6. Before the first `model.build`, write `assembly.toml`, which places each part once, such as `[occurrence.wb-0001]` with `pn = "WB-0001"`. A version with no assembly has no product STEP, viewer page or report, so its build is not attached.
+7. If the answer says the project is read-only, tell the user. Do not try to write to it.
 
 A session works on one project. To work on another project, ask the user to start a new session in its folder.
 

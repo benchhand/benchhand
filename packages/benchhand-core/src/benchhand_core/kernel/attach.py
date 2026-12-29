@@ -76,11 +76,12 @@ from typing import Any, Final
 
 import pygit2
 from benchhand_contracts import Finding, violations
-from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
+from benchhand_core.checks.matching import CHECK_EXCLUDED
 from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
 from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_evidence import credited_receipt, outputs_present_refusal
@@ -258,9 +259,23 @@ def _not_whole(opened: Opened, done: BuildDone) -> list[Finding] | str:
     present = [each for each in done.checks if each.check == "outputs_present"]
     if len(present) != 1 or present[0].status is not CheckResultStatus.pass_:
         missing = [each for each in done.findings if each.code == "output.missing"]
-        return missing or [error("output.missing", RECEIPT_FILE, "the build's outputs_present isn't pass")]
+        return missing or [_not_present(present)]
     credited = credited_receipt(opened.folder, done.job_id, {"payload": done.payload()})
     return [credited] if isinstance(credited, Finding) else credited
+
+
+def _not_present(present: Sequence[CheckResult]) -> Finding:
+    """Why a build whose one ``outputs_present`` isn't ``pass`` and that names no missing output isn't attached. A
+    ``[release]`` list that leaves the check out (``check.excluded``) says what to add to ``flow.toml``, since
+    nothing else shows the build is whole (design-v8.7 §2, C-01; bead bhn-uapln)."""
+    if len(present) == 1 and present[0].reason == CHECK_EXCLUDED:
+        message = (
+            "flow.toml's [release] checks leave outputs_present out, so nothing shows that the build holds every "
+            'output it planned and it isn\'t attached; add "outputs_present" to the checks of [release] in '
+            "flow.toml, save and build again"
+        )
+        return error(CHECK_EXCLUDED, "flow.toml", message)
+    return error("output.missing", RECEIPT_FILE, "the build's outputs_present isn't pass")
 
 
 def _attach_locked(

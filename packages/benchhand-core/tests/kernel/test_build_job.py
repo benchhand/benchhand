@@ -1511,6 +1511,9 @@ def test_a_version_with_no_assembly_builds_with_its_documents_skipped_for_that_r
 
     skipped = [(each.code, each.path) for each in done.findings if each.code == "build.documents_skipped"]
     assert skipped == [("build.documents_skipped", "assembly.toml")]
+    message = next(each.message for each in done.findings if each.code == "build.documents_skipped")
+    fix = 'add assembly.toml that places each part once, such as [occurrence.lmp-0001] with pn = "LMP-0001"'
+    assert fix in message
     assert [role for role in DOCUMENTS if role in _present(done)["report"]["missing"]] == DOCUMENTS
     assert (done.failed, done.assembly) == (False, "not_run")
     assert (done.job.folder / "receipt.json").is_file()

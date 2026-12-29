@@ -13,6 +13,7 @@ from benchhand_contracts.models.project.assembly_schema import ProjectJointType,
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
 from benchhand_core.checks.matching import match
+from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.project.load import PART, judge
 from checks_support import EXAMPLE_BUILD, build_list, fdm_registry, flow, lamp_flow, lamp_record
 from pydantic import ConfigDict
@@ -444,3 +445,15 @@ def test_only_pairs_a_list_names_and_the_registry_does_not_declare_inapplicable_
         ("readback", "LMP-0001"),
         ("readback", "LMP-0004"),
     ]
+
+
+def test_the_lists_an_init_writes_leave_no_applicable_check_of_the_lamp_excluded() -> None:
+    """Bead bhn-uapln: a project with no flow.toml has every applicable check ``check.excluded``, outputs_present
+    among them, so its build is never attached. The shipped lists that ``project.open(init=true)`` writes name every
+    check the registry expects of the lamp, so none is excluded and outputs_present is dispatched."""
+    without = expected_set(fdm_registry(), lamp_record(), None)
+    shipped = expected_set(fdm_registry(), lamp_record(), flow(shipped_lists().decode()))
+
+    assert ("outputs_present", "project") in {pair.key for pair in without.pairs if pair.excluded}
+    assert [pair.key for pair in shipped.pairs if pair.excluded] == []
+    assert ("outputs_present", "project") in {pair.key for pair in shipped.to_dispatch}
