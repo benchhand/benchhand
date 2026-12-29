@@ -23,7 +23,7 @@ and `resolved.py` for what a bore's trims prove. All are under `providers/kernel
   plane is one of the origin's `intersection` planes that a frame axis is `normal_to`. The origin lies on it and the
   axis is square to it, so it is the frame's own coordinate plane there. The two planes must be parallel by their
   unrounded analytic normals, as #1520's depth requires. The dimension is then drawn between the two planes. For
-  both LMP-0004 locations that plane is datum A. A location that no such plane parallels, or one on the origin
+  both LMP-0004 locations that plane is datum A. A location of two planes, one that no such plane parallels, or one on the origin
   plane itself, is `drawing.unsupported`.
 - **A length of a bore or shaft** (`annotations._axis_length`, `resolve._square_ends`). A `length` of one axis
   feature is the distance between its ends. Each end must be a whole circle of the cylinder square to its axis: at
@@ -76,7 +76,7 @@ the committed LMP-0001 and LMP-0004 STEPs. Each case fails on origin/main (`2adf
 | A length slid 1 mm along the axis, all its marks still joined, is `drawing.characteristic_missing` | L `test_a_length_whose_extension_lines_moved_off_the_wall_s_ends_is_characteristic_missing` | error |
 | A location whose model and painted value both drop `+0.1/0` is `drawing.characteristic_missing` | L `test_a_location_painted_without_its_stated_tolerance_is_characteristic_missing` | error |
 | A blind bore resolves its floor and its square ends; a bore trimmed by a cross bore has no square end | L `test_a_blind_bore_resolves_its_floor_as_a_plane_and_its_square_ends` | fails: no floor |
-| A length of a bore trimmed by a cross bore, a thickness from a through bore and a location that no origin plane parallels are `drawing.unsupported` | L `test_a_length_of_a_bore_trimmed_by_another_bore_is_unsupported`, `test_a_thickness_from_a_bore_with_no_floor_is_unsupported`, `test_a_location_of_a_plane_no_origin_plane_parallels_is_unsupported` | fails: other messages |
+| A length of a bore trimmed by a cross bore, a thickness from a through bore, a location that no origin plane parallels and a location of two planes are `drawing.unsupported` | L `test_a_length_of_a_bore_trimmed_by_another_bore_is_unsupported`, `test_a_thickness_from_a_bore_with_no_floor_is_unsupported`, `test_a_location_of_a_plane_no_origin_plane_parallels_is_unsupported`, `test_a_location_of_two_planes_is_unsupported` | fails: other messages |
 | Limits with no zone are `drawing.tolerance_invalid`; a tolerance policy of its own stays `drawing.unsupported` | L `test_a_tolerance_with_no_zone_or_a_policy_of_its_own_is_refused` | fails: other messages |
 | A stated tolerance and a fit on one size are `drawing.table_invalid`; a bore's fit follows neither its length nor a thickness from its floor | L `test_a_stated_tolerance_on_a_size_that_takes_a_fit_too_is_table_invalid` | fails |
 | A front view that sees the floor edge-on takes no thickness from it: the section does | L `test_a_view_of_the_whole_part_that_sees_the_floor_edge_on_takes_no_thickness_from_it` | error |

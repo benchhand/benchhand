@@ -606,7 +606,10 @@ def measured_features(
     when that plane can't be proven."""
     names = tuple(dimension.features)
     operation = _value(dimension.operation)
-    if operation == "location" and len(names) == 1 and not dimension.datum_frame:
+    if operation == "location" and len(names) != 1:
+        message = f"dimension {dimension.id}: location: the sheet locates one plane from its origin plane, not {len(names)}"
+        raise refused(UNSUPPORTED, message)
+    if operation == "location" and not dimension.datum_frame:
         return (_origin_plane(dimension, drawing, features), names[0])
     if operation == "thickness" and len(names) == 2:
         return tuple(

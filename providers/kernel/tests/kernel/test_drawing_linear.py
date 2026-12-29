@@ -287,6 +287,17 @@ def test_a_thickness_from_a_bore_with_no_floor_is_unsupported() -> None:
     ]
 
 
+def test_a_location_of_two_planes_is_unsupported() -> None:
+    """A location states where one plane lies from its origin plane; two named planes would be a plane separation."""
+    table = _table([{"id": "both", "operation": "location", "features": ["step_face", "top_face"]}])
+    assert _refusal(table) == [
+        (
+            "drawing.unsupported",
+            "dimension both: location: the sheet locates one plane from its origin plane, not 2",
+        )
+    ]
+
+
 def test_a_location_of_a_plane_no_origin_plane_parallels_is_unsupported() -> None:
     """The step's riser is square to x, and the frame's x axis is only toward the step: no plane of the origin
     that an axis is normal to lies parallel to the riser."""
