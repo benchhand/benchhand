@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import shutil
 import threading
-import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -32,6 +31,7 @@ from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import prepare
 from benchhand_core.release.withdraw import Withdrawn, withdraw
+from pause_support import wait_until_ready
 from project.save_support import World, saved
 
 from release.test_release import _approval, _code
@@ -39,9 +39,6 @@ from release.test_release_compose import built, composed, exports, no_signing_ke
 from release.test_release_tag import _kill_compose_at
 
 __all__ = ["no_signing_key"]
-
-_WAIT_SECONDS = 60.0
-_POLL_SECONDS = 0.01
 
 
 @pytest.fixture
@@ -88,11 +85,11 @@ class _Held:
             finally:
                 os._exit(status)
         ready = signal_file(self.pauses, point, "ready")
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not ready.exists():
-            assert os.waitpid(self.pid, os.WNOHANG)[0] == 0, "the child left before its pause point"
-            assert time.monotonic() < deadline, f"the child never reached {point}"
-            time.sleep(_POLL_SECONDS)
+        wait_until_ready(
+            ready,
+            lambda: bool(os.waitpid(self.pid, os.WNOHANG)[0]),
+            lambda: "the child left before its pause point",
+        )
 
     def finish(self) -> str:
         """Let the child go on from its pause point; what it returned: ``done``, or its refusal's code."""

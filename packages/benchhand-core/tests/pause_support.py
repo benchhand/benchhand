@@ -18,7 +18,12 @@ POLL_SECONDS = 0.002
 
 
 def wait_until_ready(ready: Path, left: Callable[[], bool], left_message: Callable[[], str]) -> None:
-    """Block until ``ready`` exists. A child that ``left`` first fails the test with ``left_message()``."""
+    """Block until ``ready`` exists. A child that ``left`` without ever writing it fails with ``left_message()``.
+
+    The marker wins over the exit: a child that wrote it and then left did reach the point, so it is checked again
+    after ``left`` answers yes, which closes the race between the two reads."""
     while not ready.exists():
-        assert not left(), left_message()
+        if left():
+            assert ready.exists(), left_message()
+            return
         time.sleep(POLL_SECONDS)
