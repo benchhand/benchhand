@@ -224,9 +224,9 @@ def test_reuse_is_run_with_uvx_at_the_version_the_hook_pins_and_is_no_mise_tool(
 
 
 def _eval_jobs() -> dict[str, dict[str, Any]]:
-    """The jobs of the nightly run (every job of ci.yml's schedule run) and the candidate's smoke job."""
+    """The jobs of the nightly run (every job of ci.yml's schedule run) and the release smoke job."""
     jobs = {f"ci.yml:{name}": job for name, job in _workflow("ci.yml")["jobs"].items()}
-    return {**jobs, "release-candidate.yml:smoke": call("release-candidate.yml", "smoke")}
+    return {**jobs, "release.yml:smoke": call("release.yml", "smoke")}
 
 
 def _steps(job: dict[str, Any], action: str) -> list[dict[str, Any]]:
@@ -236,10 +236,10 @@ def _steps(job: dict[str, Any], action: str) -> list[dict[str, Any]]:
 def test_the_nightly_and_smoke_jobs_have_read_access_only() -> None:
     # FR-047. A job grants itself more than the workflow does, so each job's map is read as well.
     assert _workflow("ci.yml")["permissions"] == {"contents": "read"}
-    assert call("release-candidate.yml", "smoke")["permissions"] == {"contents": "read"}
+    assert call("release.yml", "smoke")["permissions"] == {"contents": "read"}
     for name, job in _eval_jobs().items():
         assert "write" not in job.get("permissions", {}).values(), name
-    assert "write" not in _workflow("release-candidate.yml").get("permissions", {}).values()
+    assert "write" not in _workflow("release.yml").get("permissions", {}).values()
 
 
 def test_the_nightly_and_smoke_jobs_upload_only_junit_and_coverage_files() -> None:
@@ -247,7 +247,7 @@ def test_the_nightly_and_smoke_jobs_upload_only_junit_and_coverage_files() -> No
         name: [step["with"]["path"] for step in _steps(job, "actions/upload-artifact")]
         for name, job in _eval_jobs().items()
     }
-    assert uploaded["release-candidate.yml:smoke"] == []
+    assert uploaded["release.yml:smoke"] == []
     assert {path for paths in uploaded.values() for path in paths} <= {
         "junit-shard-${{ matrix.group }}.xml",
         "coverage-shard-${{ matrix.group }}.data",
