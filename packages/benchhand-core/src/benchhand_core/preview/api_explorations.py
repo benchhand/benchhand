@@ -17,7 +17,16 @@ Each reads the saved version's tree, never the live folder: every ``explorations
   ``accepted`` or ``rejected`` decision shows the round's fates; otherwise each concept's ``fate`` is null. A
   concept the round file names ``chosen`` reads as chosen only under an ``accepted`` decision: under any other it is
   a recommendation, its ``fate`` null, and the round file's own status stays in ``round``.
-- **First versions.** The oldest saved version, up to this one, whose tree holds each file at its path.
+- **First versions.** The oldest saved version, up to this one, whose tree holds the exploration, by its ``EX-nnn``
+  key, with an ``exploration.toml``, and each round, by its key ``<EX-nnn>/NN``
+  (:func:`~benchhand_core.project.explorations.round_key`), whatever the folder's slug was then: a renamed slug
+  keeps the exploration's history (bead bhn-9wl3n). The walk reads each older version's folder listings, never its
+  files, and at most :data:`MOST_VERSIONS_WALKED` of the versions before this one, the nearest; past them a first
+  version is the oldest of those it walked.
+- **Bounds.** A version whose tree holds more than :data:`MOST_EXPLORATIONS` exploration folders, or an exploration
+  more than :data:`MOST_ROUNDS` round files, is ``serve.read_failed``, judged by the tree's listings before any file
+  is read. The list reads each ``exploration.toml`` and counts the round files by name; only the detail reads the
+  rounds, of the one exploration it names.
 - **Sketches.** A sketch the bounded file route gives, ``/api/files/<V>/<path>``, is its path and its URL there;
   any other, a link or a hidden name among them, is null.
 
@@ -28,7 +37,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Final
 from urllib.parse import quote
 
 import pygit2
@@ -51,97 +60,160 @@ from benchhand_core.project.explorations import (
     EXPLORATIONS_DIR,
     ROUND,
     concept_total,
+    exploration_path,
     folder_key,
     folder_named,
+    round_key,
 )
 from benchhand_core.project.load import DECISIONS_DIR, parse_decision
 from benchhand_core.project.read import Refused, decode
 
-__all__ = ["exploration", "explorations"]
+__all__ = ["MOST_EXPLORATIONS", "MOST_ROUNDS", "MOST_VERSIONS_WALKED", "exploration", "explorations"]
 
+MOST_EXPLORATIONS: Final = 1000
+"""The most exploration folders a version's tree may hold for these routes, ``serve/explorations``' own cap."""
+MOST_ROUNDS: Final = 99
+"""The most round files an exploration may hold for these routes, ``serve/exploration``'s own cap."""
+MOST_VERSIONS_WALKED: Final = 512
+"""The most saved versions before this one the first-version walk reads the listings of (an estimate)."""
+_MOST_FOLDER_ENTRIES: Final = 256
+"""The most entries an exploration folder may list: its file, its rounds, its ``sketches/`` and any other."""
+_MOST_DECISIONS: Final = 10_000
+"""The most entries ``decisions/`` may list for a round's decision to be looked up by its id."""
 _SHOWN = frozenset({"accepted", "rejected"})
 
 
 @dataclass(frozen=True)
-class _Folder:
+class _Listed:
+    """An exploration folder as the tree lists it: its key, its path and each round file's path and round key,
+    with no file read."""
+
     key: str
     path: str
-    file: ExplorationFile
-    rounds: tuple[tuple[str, RoundFile], ...]
+    rounds: tuple[tuple[str, str], ...]
+
+
+class _OverCap(Exception):
+    """A tree's listing holds more entries than a cap: ``what`` names them."""
+
+    def __init__(self, what: str) -> None:
+        super().__init__(what)
+        self.what = what
 
 
 def explorations(kept: KeptBuilds, saved: Saved) -> Reply:
-    """``GET /api/explorations``: each exploration of the version's tree, by id."""
-    folders = _folders(saved)
-    first = _first_versions(kept, saved, [f"{each.path}/{EXPLORATION_FILE}" for each in folders])
-    entries = [_entry(each, first) for each in folders]
+    """``GET /api/explorations``: each exploration of the version's tree, by id, with its round files counted."""
+    listed = _held(saved)
+    first = _first_versions(kept, saved, [each.key for each in listed])
+    entries = [_entry(each, _file(saved.tree, each), first) for each in listed]
     return json_reply(ServeExplorations.model_validate({"version": saved.version, "explorations": entries}))
 
 
 def exploration(kept: KeptBuilds, saved: Saved, key: str) -> Reply:
-    """``GET /api/explorations/<EX>``: one exploration of the version's tree and each of its rounds."""
-    found = [each for each in _folders(saved) if each.key == key]
+    """``GET /api/explorations/<EX>``: one exploration of the version's tree and each of its rounds; only its own
+    files are read."""
+    found = [each for each in _held(saved) if each.key == key]
     if not found:
         message = f"version {saved.version} holds no exploration {key}"
         raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, key[:200] or None)
-    (folder,) = found
-    paths = [f"{folder.path}/{EXPLORATION_FILE}", *(path for path, _ in folder.rounds)]
-    first = _first_versions(kept, saved, paths)
-    scale = folder.file.scale or DEFAULT_SCALE
-    rounds = [_round(saved, path, model, scale, first[path]) for path, model in folder.rounds]
-    body = {"version": saved.version, "exploration": _entry(folder, first), "rounds": rounds}
+    (listed,) = found
+    file = _file(saved.tree, listed)
+    rounds = sorted(_rounds(saved.tree, listed), key=lambda each: each[2].round)
+    first = _first_versions(kept, saved, [listed.key, *(identity for _, identity, _ in rounds)])
+    scale = file.scale or DEFAULT_SCALE
+    shown = [_round(saved, path, model, scale, first[identity]) for path, identity, model in rounds]
+    body = {"version": saved.version, "exploration": _entry(listed, file, first), "rounds": shown}
     return json_reply(ServeExploration.model_validate(body))
 
 
-def _folders(saved: Saved) -> list[_Folder]:
-    """Each exploration folder of the tree, by key; two folders of one key are ``serve.read_failed``."""
-    found: dict[str, _Folder] = {}
-    for name in _names(saved.tree, EXPLORATIONS_DIR, folders=True):
-        if not folder_named(name):
-            continue
-        path = f"{EXPLORATIONS_DIR}/{name}"
-        key = folder_key(name)
-        if key in found:
-            message = f"version {saved.version} holds two folders of exploration {key}"
-            raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, key)
-        found[key] = _folder(saved.tree, path, key)
+def _held(saved: Saved) -> list[_Listed]:
+    """Each exploration folder of the version's tree, by key, as listed; a tree past a cap, or two folders of one
+    key, is ``serve.read_failed``."""
+    try:
+        listed = _listed(saved.tree)
+    except _OverCap as over:
+        message = f"version {saved.version} holds {over.what}, more than these routes read"
+        raise ApiError.api_refusal(
+            HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version
+        ) from None
+    found: dict[str, _Listed] = {}
+    for each in listed:
+        if each.key in found:
+            message = f"version {saved.version} holds two folders of exploration {each.key}"
+            raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, each.key)
+        found[each.key] = each
     return [found[key] for key in sorted(found)]
 
 
-def _folder(tree: pygit2.Tree, path: str, key: str) -> _Folder:
-    loaded = load_committed(tree, f"{path}/{EXPLORATION_FILE}", EXPLORATION)
+def _listed(tree: pygit2.Tree) -> list[_Listed]:
+    """Each exploration folder ``tree`` lists, by name, and its round files; ``_OverCap`` past a cap."""
+    folders = _names(tree, EXPLORATIONS_DIR, folders=True, most=MOST_EXPLORATIONS)
+    if folders is None:
+        raise _OverCap(f"more than {MOST_EXPLORATIONS} exploration folders")
+    found = []
+    for name in folders:
+        if not folder_named(name):
+            continue
+        path, key = f"{EXPLORATIONS_DIR}/{name}", folder_key(name)
+        files = _names(tree, path, folders=False, most=_MOST_FOLDER_ENTRIES)
+        rounds = [
+            (f"{path}/{each}", round_key(key, number))
+            for each in files or ()
+            if (number := _round_number(path, each)) is not None
+        ]
+        if files is None:
+            raise _OverCap(f"more than {_MOST_FOLDER_ENTRIES} entries in {path}")
+        if len(rounds) > MOST_ROUNDS:
+            raise _OverCap(f"more than {MOST_ROUNDS} round files in {path}")
+        found.append(_Listed(key, path, tuple(rounds)))
+    return found
+
+
+def _round_number(path: str, name: str) -> str | None:
+    """The ``NN`` of the round file ``name`` of ``path``, None for another file."""
+    parsed = exploration_path(f"{path}/{name}")
+    return None if parsed is None else parsed[1]
+
+
+def _file(tree: pygit2.Tree, listed: _Listed) -> ExplorationFile:
+    loaded = load_committed(tree, f"{listed.path}/{EXPLORATION_FILE}", EXPLORATION)
     if loaded.model is None:
         raise failed(loaded)
+    return loaded.model
+
+
+def _rounds(tree: pygit2.Tree, listed: _Listed) -> list[tuple[str, str, RoundFile]]:
     rounds = []
-    for name in _names(tree, path, folders=False):
-        if name.startswith("round-") and name.endswith(".toml"):
-            round_loaded = load_committed(tree, f"{path}/{name}", ROUND)
-            if round_loaded.model is None:
-                raise failed(round_loaded)
-            rounds.append((f"{path}/{name}", round_loaded.model))
-    rounds.sort(key=lambda each: each[1].round)
-    return _Folder(key, path, loaded.model, tuple(rounds))
+    for path, identity in listed.rounds:
+        loaded = load_committed(tree, path, ROUND)
+        if loaded.model is None:
+            raise failed(loaded)
+        rounds.append((path, identity, loaded.model))
+    return rounds
 
 
-def _names(tree: pygit2.Tree, path: str, *, folders: bool) -> list[str]:
-    """The names of the folders, or of the regular files, of ``path`` in ``tree``; none when it isn't a folder."""
+def _names(tree: pygit2.Tree, path: str, *, folders: bool, most: int) -> list[str] | None:
+    """The names of the folders, or of the regular files, of ``path`` in ``tree``; none when it isn't a folder, and
+    None when it lists more than ``most`` entries of any kind, judged by its length before any is read."""
     try:
         entry = tree[path]
     except (KeyError, ValueError):
         return []
     if not isinstance(entry, pygit2.Tree):
         return []
+    if len(entry) > most:
+        return None
     kind = pygit2.Tree if folders else pygit2.Blob
     return sorted(child.name for child in entry if child.name is not None and isinstance(child, kind))
 
 
-def _entry(folder: _Folder, first: dict[str, str]) -> dict[str, Any]:
+def _entry(listed: _Listed, file: ExplorationFile, first: dict[str, str]) -> dict[str, Any]:
     return {
-        "id": folder.key,
-        "path": folder.path,
-        "file": folder.file.model_dump(mode="json", by_alias=True, exclude_unset=True),
-        "rounds": len(folder.rounds),
-        "first_version": first[f"{folder.path}/{EXPLORATION_FILE}"],
+        "id": listed.key,
+        "path": listed.path,
+        "file": file.model_dump(mode="json", by_alias=True, exclude_unset=True),
+        "rounds": len(listed.rounds),
+        "first_version": first[listed.key],
     }
 
 
@@ -207,9 +279,11 @@ def _decision_status(saved: Saved, identifier: str | None) -> str | None:
     """The status the decision ``identifier`` reads as in the version, None when it names none the tree holds."""
     if identifier is None:
         return None
-    names = [
-        name for name in _names(saved.tree, DECISIONS_DIR, folders=False) if name.startswith(f"{identifier}-")
-    ]
+    listed = _names(saved.tree, DECISIONS_DIR, folders=False, most=_MOST_DECISIONS)
+    if listed is None:
+        message = f"version {saved.version} holds more than {_MOST_DECISIONS} entries in {DECISIONS_DIR}"
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, saved.version)
+    names = [name for name in listed if name.startswith(f"{identifier}-")]
     if len(names) != 1:
         return None
     path = f"{DECISIONS_DIR}/{names[0]}"
@@ -224,25 +298,37 @@ def _decision_status(saved: Saved, identifier: str | None) -> str | None:
     return read_status(front, loaded.body or "")[0]
 
 
-def _first_versions(kept: KeptBuilds, saved: Saved, paths: Iterable[str]) -> dict[str, str]:
-    """The oldest saved version, up to ``saved``, whose tree holds each of ``paths``: ``saved``'s own for a path no
-    older one holds."""
-    wanted = list(paths)
+def _first_versions(kept: KeptBuilds, saved: Saved, identities: Iterable[str]) -> dict[str, str]:
+    """The oldest saved version, up to ``saved``, whose tree holds each of ``identities``, an exploration's key or a
+    round's key, at any folder of that key: ``saved``'s own for one no older version holds. Only the nearest
+    :data:`MOST_VERSIONS_WALKED` older versions are walked, oldest first, and only their listings are read."""
+    wanted = set(identities)
     found: dict[str, str] = {}
     store = saved.store
     tags = kept.tags(store)
     at = next((index for index, tag in enumerate(tags) if tag.version == saved.version), 0)
-    for tag in reversed(tags[at + 1 :]):
-        if tag.commit is None or len(found) == len(wanted):
+    for tag in reversed(tags[at + 1 : at + 1 + MOST_VERSIONS_WALKED]):
+        if tag.commit is None:
             continue
         try:
-            older = saved_at(kept, store, tag)
-        except ApiError:
-            continue  # a version that doesn't read holds nothing that can be shown as first
-        for path in wanted:
-            if path not in found and _holds(older.tree, path):
-                found[path] = tag.version
-    return {path: found.get(path, saved.version) for path in wanted}
+            held = _identities(saved_at(kept, store, tag).tree)
+        except (ApiError, _OverCap):
+            continue  # a version that doesn't read, or lists past a cap, holds nothing shown as first
+        for identity in (wanted & held) - found.keys():
+            found[identity] = tag.version
+        if len(found) == len(wanted):
+            break
+    return {identity: found.get(identity, saved.version) for identity in wanted}
+
+
+def _identities(tree: pygit2.Tree) -> set[str]:
+    """The key of each exploration ``tree`` holds with its ``exploration.toml``, and of each of its rounds."""
+    held: set[str] = set()
+    for listed in _listed(tree):
+        if _holds(tree, f"{listed.path}/{EXPLORATION_FILE}"):
+            held.add(listed.key)
+        held.update(identity for _, identity in listed.rounds)
+    return held
 
 
 def _holds(tree: pygit2.Tree, path: str) -> bool:
