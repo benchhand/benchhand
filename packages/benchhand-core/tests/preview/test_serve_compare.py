@@ -229,6 +229,26 @@ def test_a_cached_body_that_leaves_out_the_changed_part_is_recomputed_never_give
     assert json.loads(kept.read_bytes()) == first
 
 
+def test_a_cached_body_that_accounts_for_every_part_is_given_complete_whatever_bit_was_stored(
+    lamp: World,
+) -> None:
+    cache = _cache(lamp)
+    shutil.rmtree(cache, ignore_errors=True)
+    link = Link()
+    with _serving(lamp, link) as port:
+        first = _compare(port, "0.1.0-0.2.0")
+        (kept,) = cache.iterdir()
+        flipped = json.loads(kept.read_bytes())
+        flipped["complete"] = False
+        assert [each.pointer for each in violations(SCHEMA, flipped)] == ["/complete"]  # only the stored bit
+        kept.write_text(json.dumps(flipped))
+        again = _compare(port, "0.1.0-0.2.0")
+
+    assert len(link.requests) == 1  # the flipped body was a hit, not a recompute
+    assert first["complete"] is True
+    assert (again, violations(SCHEMA, again)) == (first, [])
+
+
 def test_a_cached_body_that_names_a_shared_part_added_is_recomputed(lamp: World) -> None:
     cache = _cache(lamp)
     shutil.rmtree(cache, ignore_errors=True)

@@ -260,7 +260,8 @@ def _cache_file(kept: KeptBuilds, a: _Side, b: _Side) -> Path | None:
 
 def _cached(path: Path, a: _Side, b: _Side, budget: float) -> ServeCompare | None:
     """The cached body at ``path`` when it reads, fits the contract, is of these sides and this budget, and accounts
-    for the pinned manifests' parts as a complete compare does (:func:`_accounts`). Its ``complete`` isn't trusted."""
+    for the pinned manifests' parts as a complete compare does (:func:`_accounts`). Its ``complete`` isn't trusted: a
+    body that accounts for every part is complete, whatever bit was stored (bead bhn-nlklc)."""
     try:
         body = ServeCompare.model_validate_json(read_regular(path, RECORD_MAX_BYTES))
     except (OSError, ValueError, ValidationError):
@@ -268,7 +269,9 @@ def _cached(path: Path, a: _Side, b: _Side, budget: float) -> ServeCompare | Non
     sides = body.model_dump(mode="json", include={"a", "b"})
     if sides != {"a": a.model(), "b": b.model()} or body.budget_s != budget:
         return None
-    return body if _accounts(body.model_dump(mode="json")["parts"], a, b) else None
+    if not _accounts(body.model_dump(mode="json")["parts"], a, b):
+        return None
+    return body.model_copy(update={"complete": True})
 
 
 def _accounts(rows: list[dict[str, Any]], a: _Side, b: _Side) -> bool:

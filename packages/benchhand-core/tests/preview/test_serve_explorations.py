@@ -117,7 +117,12 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
 
 
 def _concepts(round_body: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {concept.pop("id"): concept for concept in round_body["concepts"]}
+    """Each concept of the round by its id, a copy without it: the body keeps its ids, so it still fits the
+    contract."""
+    return {
+        concept["id"]: {key: value for key, value in concept.items() if key != "id"}
+        for concept in round_body["concepts"]
+    }
 
 
 def test_the_list_gives_each_exploration_of_the_version_with_its_rounds_and_first_version(lamp: Lamp) -> None:
@@ -219,8 +224,13 @@ def test_a_rejected_decision_shows_the_round_s_fates_but_never_its_choice_as_cho
         "shaft-root": None,
         "shaft-root-b": "dropped",
     }
-    round_2["concepts"][0]["fate"] = "chosen"  # the contract refuses it too, as no producer's slip
-    assert violations(f"{SERVE}exploration.schema.json", body) != []
+    assert violations(f"{SERVE}exploration.schema.json", body) == []
+    at = next(index for index, concept in enumerate(round_2["concepts"]) if concept["id"] == "shaft-root")
+    round_2["concepts"][at]["fate"] = "chosen"  # the contract refuses it too, as no producer's slip
+    refused = violations(f"{SERVE}exploration.schema.json", body)
+    assert [(each.pointer, each.schema_path.rpartition("/")[2]) for each in refused] == [
+        (f"/rounds/1/concepts/{at}/fate", "not")
+    ]
 
 
 def test_a_sketch_the_tree_holds_as_a_link_has_no_url_the_file_route_would_refuse(lamp: Lamp) -> None:
