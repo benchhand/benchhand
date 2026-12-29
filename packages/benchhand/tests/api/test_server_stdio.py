@@ -28,7 +28,6 @@ import anyio
 import benchhand_contracts
 import benchhand_core
 import pytest
-import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import FLAGS_FILE, file_provider
@@ -82,14 +81,13 @@ def v8_view() -> list[str]:
     ``v8_layout`` and has no flag or one that the shipped flags.yaml turns on (FR-011, FR-062; design-v8.7 §14,
     M1.7)."""
     registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
-    shipped = yaml.safe_load(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]
-    on = {key for key, flag in shipped.items() if flag["variants"][flag["defaultVariant"]] is True}
+    shipped = file_provider(FLAGS_FILE)
     return sorted(
         descriptor["name"]
         for entry in registry["tools"]
         if (descriptor := entry["descriptor"])["access"] != "admin"
         and descriptor.get("v8_layout") is True
-        and descriptor.get("flag") in (None, *on)
+        and ((flag := descriptor.get("flag")) is None or shipped.resolve_boolean_details(flag, False).value)
     )
 
 
