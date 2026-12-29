@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand install --harness X [--user|--project DIR] [--dry-run]`` (spec 009, FR-003; spec 41, FR-003; bead
+"""``benchhand install --harness X [--user|--project DIR] [--serve] [--dry-run]`` (spec 009, FR-003; spec 41, FR-003; bead
 bhn-dvcjf.9).
 
 The command runs the admin tool ``harness.install`` through the chain on surface ``cli`` and prints its envelope
@@ -18,7 +18,9 @@ configuration. The command parses the arguments and decides the scope:
 - Claude Code also gets the bootstrap skill, ``SKILL.md`` in the project's ``.claude/skills/benchhand/`` or, for
   ``--user``, in the user's ``skills`` folder of Claude Code's configuration directory. Claude Desktop gets none.
 - ``--user``, or no option for Claude Desktop, which has only a user-level file, is the host's user configuration.
-- Giving both options is a usage error, exit 2."""
+- Giving both options is a usage error, exit 2.
+- ``--serve`` registers ``benchhand mcp --serve``, so the host's server starts the bound project's ``benchhand
+  serve`` beside it, on ``127.0.0.1`` (bead bhn-bwoeb)."""
 
 from __future__ import annotations
 
@@ -55,6 +57,13 @@ InstallProjectOption = Annotated[
     ),
 ]
 DryRunOption = Annotated[bool, typer.Option("--dry-run", help="Show the change and write nothing.")]
+ServeOption = Annotated[
+    bool,
+    typer.Option(
+        "--serve",
+        help="Register benchhand mcp --serve: the server starts the project's benchhand serve beside it.",
+    ),
+]
 
 _VERBS = {
     (False, "created"): "created",
@@ -93,6 +102,7 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
     user: UserOption = False,
     project: InstallProjectOption = None,
     dry_run: DryRunOption = False,
+    serve: ServeOption = False,
     limit: LimitOption = None,
     json_output: JsonOption = False,
 ) -> None:
@@ -109,7 +119,9 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
         edge.require_project(project, tool=TOOL, as_json=json_output)
     else:
         edge.check_project_given(project)
-    arguments = json.dumps({"harness": harness.value, "scope": scope.value, "dry_run": dry_run}).encode()
+    arguments = json.dumps(
+        {"harness": harness.value, "scope": scope.value, "dry_run": dry_run, "serve": serve}
+    ).encode()
     envelope = edge.call(TOOL, arguments)
     raise typer.Exit(
         print_envelope(envelope, command="install", as_json=json_output, home=edge.home, show=_show_change)

@@ -27,6 +27,10 @@ export interface InstallInput {
    * Report the change and write nothing
    */
   dry_run?: boolean;
+  /**
+   * Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1
+   */
+  serve?: boolean;
 }
 /**
  * The result of harness.install: where the registration is, what changed and what the host will start. dry_run says nothing was written, and change what the write does or would do
@@ -81,7 +85,7 @@ export interface InstalledSkill1 {
   change: Change;
 }
 /**
- * What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder
+ * What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it
  */
 export interface Registration2 {
   command: string;

@@ -26,6 +26,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.kernel.attach import attach
+from benchhand_core.kernel.geometry_diff import step_role
 from benchhand_core.middleware import CallState
 from benchhand_core.preview import api_diff
 from benchhand_core.preview.api_diff import CACHE, Kernel
@@ -229,6 +230,26 @@ def test_a_cached_body_that_leaves_out_the_changed_part_is_recomputed_never_give
     assert json.loads(kept.read_bytes()) == first
 
 
+def test_a_cached_body_that_accounts_for_every_part_is_given_complete_whatever_bit_was_stored(
+    lamp: World,
+) -> None:
+    cache = _cache(lamp)
+    shutil.rmtree(cache, ignore_errors=True)
+    link = Link()
+    with _serving(lamp, link) as port:
+        first = _compare(port, "0.1.0-0.2.0")
+        (kept,) = cache.iterdir()
+        flipped = json.loads(kept.read_bytes())
+        flipped["complete"] = False
+        assert [each.pointer for each in violations(SCHEMA, flipped)] == ["/complete"]  # only the stored bit
+        kept.write_text(json.dumps(flipped))
+        again = _compare(port, "0.1.0-0.2.0")
+
+    assert len(link.requests) == 1  # the flipped body was a hit, not a recompute
+    assert first["complete"] is True
+    assert (again, violations(SCHEMA, again)) == (first, [])
+
+
 def test_a_cached_body_that_names_a_shared_part_added_is_recomputed(lamp: World) -> None:
     cache = _cache(lamp)
     shutil.rmtree(cache, ignore_errors=True)
@@ -296,3 +317,64 @@ def test_the_entity_diff_is_of_the_commits_the_sides_pinned_even_when_b_s_tag_mo
     assert changes == [("LMP-0004/cap_wall", 3, 3.25)]
     (kept,) = _cache(project).iterdir()
     assert json.loads(kept.read_bytes()) == document
+
+
+class StagedLink(Link):
+    """:class:`Link`, also keeping what the request root holds when the kernel is asked: the STEP files staged."""
+
+    staged: list[str]
+
+    def send(self, call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]) -> Any:
+        root = out_dir.parent
+        self.staged = sorted(str(path.relative_to(root)) for path in root.rglob("*.step"))
+        return super().send(call, hook_id, out_dir, input_value)
+
+
+def test_a_cache_miss_with_no_budget_writes_nothing_in_the_project_and_one_with_a_budget_stages_only_the_changed_pair(
+    lamp: World,
+) -> None:
+    """A miss whose partition doesn't run writes no STEP and makes no work folder; one that runs stages only the
+    pair the kernel gets, LMP-0004's, none of the parts the hashes settle (bead bhn-5p0q7)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    work = lamp.folder / ".benchhand" / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    no_budget = resolve_limits([], {"kernel.diff_reply_headroom_s": 30})
+    before = _others(lamp.folder, _cache(lamp))
+    with _serving(lamp, Link(), no_budget) as port:
+        _compare(port, "0.1.0-0.2.0")
+    after = _others(lamp.folder, _cache(lamp))
+    made_work = work.exists()
+    link = StagedLink()
+    with _serving(lamp, link) as port:
+        _compare(port, "0.1.0-0.2.0")
+
+    assert (before == after, made_work) == (True, False)
+    assert link.staged == ["a/LMP-0004.step", "b/LMP-0004.step"]
+    assert list(work.rglob("*.step")) == []
+
+
+def test_past_the_read_allowance_a_part_is_unknown_budget_exceeded_never_unchanged(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The allowance is lowered to what the first part's two STEP files take, so every later part's read is
+    refused before it starts, and the kernel is asked nothing (bead bhn-5p0q7)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    first = LAMP[0]
+    kept = KeptBuilds(lamp.open())
+    sizes = []
+    for version in ("0.1.0", "0.2.0"):
+        build = api_diff._side(kept, version).build  # noqa: SLF001 - the sizes the receipts give
+        assert build is not None
+        role = step_role(build.receipt["outputs"], first)
+        sizes += [row["size"] for row in build.receipt["outputs"] if row["role"] == role]
+    monkeypatch.setattr(api_diff, "READ_MAX_BYTES", sum(sizes))
+    link = Link()
+    with _serving(lamp, link) as port:
+        document = _compare(port, "0.1.0-0.2.0")
+
+    rows = _rows(document)
+    assert rows[first] == UNCHANGED
+    assert {row["state"] for pn, row in rows.items() if pn != first} == {"unknown"}
+    assert {row["reason"] for pn, row in rows.items() if pn != first} == {"diff.budget_exceeded"}
+    assert (document["complete"], link.requests) == (False, [])
+    assert not _cache(lamp).exists() or list(_cache(lamp).iterdir()) == []

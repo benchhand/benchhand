@@ -10,7 +10,9 @@ Then it binds the standard library's HTTP server to ``127.0.0.1`` only, on the p
 system picks; a port it can't bind is ``cli.port_unavailable``. :meth:`PreviewHost.serve` answers each request in a
 thread of its own until a ``KeyboardInterrupt``, Ctrl-C, then closes the socket and returns. Each read of a connection waits at
 most :data:`REQUEST_TIMEOUT_S`, so a client that stops sending can't hold the host; it is a timeout on each read,
-not on the whole request.
+not on the whole request. At most :data:`MOST_HANDLERS` connections are answered at once, event streams
+included; the host closes one past them with a bare 503 before it reads a byte, so no client, however many
+connections it opens, makes the host start more threads (bead bhn-a4rv2).
 
 - ``GET /`` (or ``/index.html``) is the index: each saved version, newest first, with its kept build, attached or a
   job directory, and a link to that build's ``viewer/index.html`` and ``report/index.html`` when its receipt lists
@@ -38,6 +40,7 @@ Each answer carries ``Cache-Control: no-store``, so a browser shows the build as
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import mimetypes
@@ -56,6 +59,7 @@ from benchhand_contracts import Finding
 
 from benchhand_core.config import in_force
 from benchhand_core.config.limits import ResolvedLimits
+from benchhand_core.kernel import estimate
 from benchhand_core.preview.api import API_PREFIX, answer, method_not_allowed
 from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.api_reply import BAD_REQUEST, Reply, error_reply
@@ -80,6 +84,17 @@ PORT_UNAVAILABLE: Final = "cli.port_unavailable"
 REQUEST_TIMEOUT_S: Final = 10
 """The most seconds each read of a connection waits, so one stalled client can't hold the host: a timeout on each
 read of the socket, not a deadline on the whole request."""
+MOST_HANDLERS: Final = 32
+"""The most connections the host answers at once, each in a thread of its own: room for the
+:data:`~benchhand_core.preview.events.MOST_CLIENTS` event streams and a browser's page loads beside them."""
+_BUSY_TEXT: Final = b"serve answers its most connections at once; try it again\n"
+_BUSY: Final = (
+    b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n"
+    + f"Content-Length: {len(_BUSY_TEXT)}\r\n".encode()
+    + b"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+    + _BUSY_TEXT
+)
+"""The answer to a connection past :data:`MOST_HANDLERS`, sent whole before the host reads anything of it."""
 VIEWER_PAGE: Final = "viewer/index.html"
 REPORT_PAGE: Final = "report/index.html"
 _VERSIONS: Final = "/v/"
@@ -99,6 +114,9 @@ _START_WAIT_S: Final = 10.0
 """The longest :meth:`PreviewHost.stop` waits for :meth:`PreviewHost.serve` to begin."""
 _STOP_WAIT_S: Final = 10.0
 """The longest :meth:`PreviewHost.stop` waits for the serving loop to end before it closes the socket under it."""
+_DRAIN_WAIT_S: Final = estimate.LONG_CALL_S + 5.0
+"""The longest :meth:`PreviewHost.stop` waits for the requests in flight once the host takes no more: the 30 s call
+a compare's partition runs within, and the time to write its answer (an estimate)."""
 _SHUTDOWN_POLL_S: Final = 0.1
 """How often the serving loop looks whether :meth:`PreviewHost.stop` asked it to end."""
 _GONE_CHECK_S: Final = 0.25
@@ -116,7 +134,7 @@ class PreviewHost:
         self._serving = threading.Event()
         bound = {"kept": kept, "kernel": kernel, "limits": limits, "events": self.events}
         handler = type("_BoundHandler", (_Handler,), bound)
-        self._server = ThreadingHTTPServer((LOOPBACK, port), handler)
+        self._server = _BoundedServer((LOOPBACK, port), handler)
         self._server.daemon_threads = True
         handler.port = self.port
 
@@ -147,17 +165,75 @@ class PreviewHost:
         """Stop :meth:`serve` from another thread, waiting at most :data:`_STOP_WAIT_S` for its serving loop to end,
         which then ends every event stream and closes the socket. A loop that hasn't ended by then, or a :meth:`serve`
         that never began within :data:`_START_WAIT_S`, has its event streams ended and its socket closed here, so its
-        URL no longer answers either way. ``socketserver``'s ``shutdown`` alone waits for the loop with no limit."""
+        URL no longer answers either way. ``socketserver``'s ``shutdown`` alone waits for the loop with no limit.
+
+        Then it drains: it waits up to :data:`_DRAIN_WAIT_S` for each request in flight, such as a compare, to end,
+        and shuts down the connections still open after that, so no request of this host runs on once it returns
+        (bead bhn-bwoeb)."""
+        ended = False
         if self._serving.wait(_START_WAIT_S):
             ending = threading.Thread(
                 target=self._server.shutdown, name=f"benchhand-serve-stop-{self.port}", daemon=True
             )
             ending.start()
             ending.join(_STOP_WAIT_S)
-            if not ending.is_alive():
-                return
+            ended = not ending.is_alive()
         self.events.stop()
-        self._server.server_close()
+        if not ended:
+            self._server.server_close()
+        self._server.drain(_DRAIN_WAIT_S)
+
+
+class _BoundedServer(ThreadingHTTPServer):
+    """The standard library's threading server, answering at most :data:`MOST_HANDLERS` connections at once, and
+    knowing which it answers, so a stop can wait for them (:meth:`drain`)."""
+
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
+        super().__init__(address, handler)
+        self._slots = threading.BoundedSemaphore(MOST_HANDLERS)
+        self._active: set[socket.socket] = set()
+        self._idle = threading.Condition()
+
+    def drain(self, wait_s: float) -> None:
+        """Wait up to ``wait_s`` for every connection's thread to end; then shut each one left down, so its thread
+        ends at its next read or write, and wait as long as a read waits for those."""
+        with self._idle:
+            if self._idle.wait_for(lambda: not self._active, wait_s):
+                return
+            for each in self._active:
+                with contextlib.suppress(OSError):
+                    each.shutdown(socket.SHUT_RDWR)
+            self._idle.wait_for(lambda: not self._active, REQUEST_TIMEOUT_S)
+
+    def process_request(self, request: socket.socket, client_address: object) -> None:  # type: ignore[override]
+        """Start the connection's thread when a place is free, else answer 503 and close it, with no thread."""
+        if not self._slots.acquire(blocking=False):
+            with contextlib.suppress(OSError):
+                request.setblocking(False)
+                request.send(_BUSY)
+            with contextlib.suppress(OSError):  # what the client sent already, so the close is no reset
+                request.recv(64 * 1024)
+            self.shutdown_request(request)
+            return
+        with self._idle:
+            self._active.add(request)
+        try:
+            super().process_request(request, client_address)  # type: ignore[arg-type]
+        except BaseException:
+            self._ended(request)
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: object) -> None:  # type: ignore[override]
+        try:
+            super().process_request_thread(request, client_address)  # type: ignore[arg-type]
+        finally:
+            self._ended(request)
+
+    def _ended(self, request: socket.socket) -> None:
+        self._slots.release()
+        with self._idle:
+            self._active.discard(request)
+            self._idle.notify_all()
 
 
 def start(
@@ -273,7 +349,7 @@ class _Handler(BaseHTTPRequestHandler):
             if found is None or self._gone():
                 return
             now = time.monotonic()
-            lines = b"".join(_message(number, event) for number, event in found)
+            lines = b"".join(_message(self.events.event_id(number), event) for number, event in found)
             if not lines and now - quiet_since >= HEARTBEAT_S:
                 lines = b": heartbeat\n\n"
             if lines:
@@ -307,10 +383,10 @@ def _is_events(target: str) -> bool:
         return False
 
 
-def _message(number: int, event: dict[str, object]) -> bytes:
+def _message(event_id: str, event: dict[str, object]) -> bytes:
     """One Server-Sent Events message: its id, its type as its event and its JSON as its data."""
     data = json.dumps(event, separators=(",", ":"), ensure_ascii=True)
-    return f"id: {number}\nevent: {event['type']}\ndata: {data}\n\n".encode()
+    return f"id: {event_id}\nevent: {event['type']}\ndata: {data}\n\n".encode()
 
 
 def _is_api(target: str) -> bool:

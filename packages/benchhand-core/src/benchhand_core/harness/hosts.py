@@ -44,6 +44,7 @@ __all__ = [
     "REMOTE_KEYS",
     "SERVERS_KEY",
     "SERVER_KEY",
+    "SERVE_FLAG",
     "HostPlaces",
     "benchhand_executable",
     "config_file",
@@ -59,6 +60,8 @@ SERVER_KEY = "benchhand"
 """The name of the server in the host's ``mcpServers`` object."""
 SERVERS_KEY = "mcpServers"
 PROJECT_FILE = ".mcp.json"
+SERVE_FLAG = "--serve"
+"""The option of ``benchhand mcp`` a registration ends with when the install asked for the serve beside it."""
 USER_FILE = ".claude.json"
 DESKTOP_FILE = "claude_desktop_config.json"
 CONFIG_DIR_VARIABLE = "CLAUDE_CONFIG_DIR"
@@ -99,9 +102,12 @@ def benchhand_executable() -> Path | None:
     return found if found.is_file() else None
 
 
-def desired_entry(executable: Path, project_root: Path | None) -> dict[str, object]:
-    """The ``command`` and ``args`` that start ``benchhand mcp``, with ``--project`` for a project registration."""
+def desired_entry(executable: Path, project_root: Path | None, *, serve: bool = False) -> dict[str, object]:
+    """The ``command`` and ``args`` that start ``benchhand mcp``, with ``--project`` for a project registration and
+    then ``--serve`` when ``serve`` is set, so the server starts the bound project's serve beside it."""
     args = ["mcp"] if project_root is None else ["mcp", "--project", str(project_root)]
+    if serve:
+        args.append(SERVE_FLAG)
     return {"command": str(executable), "args": args}
 
 

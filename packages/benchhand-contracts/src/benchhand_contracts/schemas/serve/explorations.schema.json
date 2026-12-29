@@ -5,7 +5,7 @@
   "description": "Provisional: the body of GET /api/explorations, the explorations of a saved version's tree, by id. A folder whose name isn't EX-nnn or EX-nnn-<slug> is no exploration of it. The object is closed",
   "x-route": "GET /api/explorations",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -76,8 +76,15 @@
           "maximum": 99
         },
         "first_version": {
-          "description": "The oldest saved version, up to this one, whose tree holds the exploration.toml at path",
-          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+          "description": "The oldest saved version, up to this one, whose tree holds the exploration.toml at path; null when the history walk could not see every older version, so the oldest is unknown",
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -126,8 +133,15 @@
           }
         },
         "first_version": {
-          "description": "The oldest saved version, up to this one, whose tree holds the round file",
-          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+          "description": "The oldest saved version, up to this one, whose tree holds the round file; null when the history walk could not see every older version, so the oldest is unknown",
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "if": {

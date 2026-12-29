@@ -51,8 +51,21 @@ A copy of `tests/fixtures/lamp-fdm` with EX-001's first round was opened and sav
 
 ## Known gaps
 
-- **The client-profile setting** of `--serve` isn't built: the bead doesn't name the setting, and `harness.install` writes `mcp` or `mcp --project DIR` only.
+- **The client-profile setting** of `--serve` was missing here. The follow-ups below add it.
 - **f08** covers write tools only, and the three serve tools are read tools, so they have no f08 seed.
 - `tests/test_acceptance_serve_mcp.py` and the f01 and f06 fuzz cells beyond the serve seeds weren't run here, as the lane runs no wheel or fuzz suite. The serve seeds of f01 and the f06 family checks were run.
 - The real kernels weren't used: the compare's partition ran on the tests' link, and the real-record copy had no build.
 - macOS is untested.
+
+## Follow-ups
+
+- **Event ids carry the host's run** (bhn-a4rv2). An id is `<run>-<n>`, where the run is a random token each host draws when it starts. A `Last-Event-ID` of another run gets `resync`, even when its `n` is one the new run holds.
+- **One bad journal row doesn't stop the feed** (bhn-a4rv2). A row whose `arguments` isn't an object is skipped. An event that doesn't fit `serve/events` is dropped alone, and the rest of its poll is kept. The poller survives any failed poll.
+- **At most 32 connections at once** (bhn-a4rv2). The host answers at most 32 connections, event streams included, each in a thread. It answers one more with a bare 503 before it reads anything, and starts no thread for it.
+- **Serve from MCP holds nothing up** (bhn-bwoeb). The host is made outside the registry's lock, so a slow read of one project holds only that project's start and stop. `mcp --serve` starts it on a thread of its own and logs whatever that start raises, so the transport starts at once. A `serve.status` asked meanwhile waits for that start. The serve starts once for each project the session binds, so a `serve.stop` stays stopped. Its compare runs with the bound project's provider roots.
+- **A stop drains** (bhn-bwoeb). `PreviewHost.stop` waits up to 35 s for the requests in flight, then shuts down the connections still open. So no compare outlives `serve.stop`.
+- **f07 covers the serve tools** (bhn-bwoeb). The `serve` family is in F7's matrix, 7 cells, with F6's outcomes.
+- **The client-profile setting** (bhn-bwoeb). `benchhand install --serve` registers `benchhand mcp --serve`, through `harness/install` 0.3.0's `serve`. `doctor` passes a registration that ends with `--serve`.
+- **A compare miss stages only what the kernel gets** (bhn-5p0q7). The STEP files are read and hashed in memory, at most 256 MiB for one request, both sides together. A part past that is `unknown` with `diff.budget_exceeded`. A miss whose partition doesn't run writes nothing in the project. One that runs stages only the pairs it sends, below `.benchhand/work/kernel/`, because the kernel provider reads its inputs beneath the project root.
+- **Exploration history is keyed to the EX id and the round** (bhn-9wl3n). A first version is the oldest version that holds `EX-nnn`, or its `EX-nnn/NN` round, under any slug, so a renamed slug keeps the history. The walk reads only the folder listings of the 512 versions nearest before this one. Past them, a first version is the oldest version the walk reached.
+- **The explorations routes check bounds before reading** (bhn-9wl3n). Before it reads a file, a route refuses with `serve.read_failed` a tree with more than 1000 exploration folders, or an exploration with more than 99 round files. The list reads each `exploration.toml` and counts the rounds by name. Only the detail reads rounds, and only those of its own exploration.

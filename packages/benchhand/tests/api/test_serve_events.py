@@ -7,8 +7,9 @@ process (design-v8.8-m6 §M6.1 Events; bead bhn-bn3w.9.3).
 
 ``benchhand serve`` runs as its own process, the production entry as the console script calls it, on a copy of
 lamp-fdm. ``benchhand mcp`` runs as ``test_server_build`` runs it, with its own job service and the fixture kernel
-provider's process, and saves and builds the lamp. The client reads the stream over HTTP and times each event from
-the call or the job's end that made it.
+provider's process, and saves and builds the lamp. The client reads the stream over HTTP and waits for each event
+the save and the build make. The test takes no time: pytest-timeout ends one whose event never comes, and a clock
+would fail a loaded host that delivers every event in the end (bead bhn-5zvbq).
 
 Over 1 s: a provider process builds the lamp, and the event source polls once a second."""
 
@@ -18,7 +19,6 @@ import http.client
 import json
 import subprocess
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -39,19 +39,23 @@ from test_server_build import (  # noqa: F401  (_locked, served and world are fi
 
 pytestmark = pytest.mark.enable_socket
 
-WITHIN_S = 5.0
 SCHEMA = "https://benchhand.dev/contracts/serve/events.schema.json"
 
 
 class Listener:
-    """The event stream of ``serve`` on ``port``, read in a thread: each event's data with the time it came."""
+    """The event stream of ``serve`` on ``port``, read in a thread: each event's data in the order it came.
+
+    A wait has no deadline of its own: pytest-timeout ends a test whose event never comes. A clock in the test would
+    fail a loaded host that delivers every event in the end (bead bhn-5zvbq)."""
 
     def __init__(self, port: int) -> None:
         self.connection = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         self.connection.request("GET", "/api/events")
         self.response = self.connection.getresponse()
         assert self.response.status == 200  # noqa: PLR2004
-        self.events: list[tuple[dict[str, Any], float]] = []
+        self.events: list[dict[str, Any]] = []
+        self.ended = False
+        self.came = threading.Condition()
         self.thread = threading.Thread(target=self._read, daemon=True)
         self.thread.start()
 
@@ -60,22 +64,36 @@ class Listener:
             for raw in self.response:
                 line = raw.decode()
                 if line.startswith("data: "):
-                    self.events.append((json.loads(line[6:]), time.monotonic()))
+                    with self.came:
+                        self.events.append(json.loads(line[6:]))
+                        self.came.notify_all()
         except (OSError, ValueError, http.client.HTTPException):
-            return
+            pass
+        with self.came:
+            self.ended = True
+            self.came.notify_all()
 
-    def when(self, kind: str, since: float) -> tuple[dict[str, Any], float]:
-        """The first ``kind`` event, and the seconds from ``since`` to it, waiting up to twice the bound for it."""
-        deadline = since + 2 * WITHIN_S
-        while time.monotonic() < deadline:
-            for data, at in self.events:
-                if data["type"] == kind:
-                    return data, at - since
-            time.sleep(0.05)
-        raise AssertionError(f"no {kind}: {[data for data, _ in self.events]}")
+    def when(self, kind: str, **fields: str) -> dict[str, Any]:
+        """The first ``kind`` event with ``fields``, once it came."""
+
+        def found() -> dict[str, Any] | None:
+            return next(
+                (
+                    data
+                    for data in self.events
+                    if data["type"] == kind and all(data.get(key) == value for key, value in fields.items())
+                ),
+                None,
+            )
+
+        with self.came:
+            self.came.wait_for(lambda: self.ended or found() is not None)
+            event = found()
+        assert event is not None, f"no {kind} {fields}: {self.events}"
+        return event
 
 
-def test_a_save_and_a_build_through_the_mcp_server_each_reach_a_serve_client_in_another_process_within_5_s(
+def test_a_save_and_a_build_through_the_mcp_server_each_reach_a_serve_client_in_another_process(
     world: World,  # noqa: F811 - the imported fixture
     served: list[Served],  # noqa: F811 - the imported fixture
     runs: list[subprocess.Popen[str]],  # noqa: F811 - the imported fixture
@@ -88,20 +106,18 @@ def test_a_save_and_a_build_through_the_mcp_server_each_reach_a_serve_client_in_
     serving = _serving(["--project", str(world.lamp)], _environ(tmp_path / "serve"), runs)
     listener = Listener(serving.port)
 
-    saved_at = time.monotonic()
     version = _save(server)
-    saved, saved_s = listener.when("version.saved", saved_at)
-    asked_at = time.monotonic()
+    saved = listener.when("version.saved", version=version)
     started = server.call("model.build", {"version": version})
     job = started["job"]["jobId"]
-    queued, queued_s = listener.when("build.queued", asked_at)
+    queued = listener.when("build.queued", job=job)
     handle = _finished(server, job)
-    ended_at = time.monotonic()
-    attached, attached_s = listener.when("build.attached", ended_at)
+    attached = listener.when("build.attached", version=version)
+    finished = listener.when("build.finished", job=job)
     code, _, err = serving.interrupt()
 
     assert handle["status"] == "succeeded", handle
-    assert (saved["version"], queued["job"], attached["version"]) == (version, job, version)
-    assert max(saved_s, queued_s, attached_s) < WITHIN_S, (saved_s, queued_s, attached_s)
-    assert "build.finished" in [data["type"] for data, _ in listener.events]
+    assert (saved["version"], queued["version"], attached["version"], finished["version"]) == (version,) * 4
+    kinds = [data["type"] for data in listener.events]
+    assert kinds.index("version.saved") < kinds.index("build.queued") < kinds.index("build.finished")
     assert (code, "Traceback" in err) == (0, False)

@@ -11,7 +11,7 @@ from enum import Enum, StrEnum
 
 class Registration(ContractModel):
     """
-    What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder
+    What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it
     """
 
     model_config = ConfigDict(
@@ -68,6 +68,10 @@ class InstallInput(ContractModel):
     dry_run: bool = False
     """
     Report the change and write nothing
+    """
+    serve: bool = False
+    """
+    Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1
     """
 
 

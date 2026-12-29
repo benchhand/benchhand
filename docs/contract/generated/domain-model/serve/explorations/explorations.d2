@@ -12,7 +12,7 @@ direction: right
     "path": "string" { constraint: "req" }
     "file": "exploration" { constraint: "req" }
     "rounds": "integer" { constraint: "req" }
-    "first_version": "ManifestSemver" { constraint: "req" }
+    "first_version": "ManifestSemver or null" { constraint: "req" }
   }
   "serve_explorations": {
     class: document

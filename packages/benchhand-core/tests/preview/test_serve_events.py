@@ -8,7 +8,10 @@ The host runs on a free loopback port over a saved and built lamp-fdm, and each 
 standard library's client, as a browser's ``EventSource`` does. A test that needs more events than a save makes
 drives the poller with a journal of many build jobs, the one seam: the poller reads it as it reads the real one.
 The save and build of another process, through the MCP server, are ``packages/benchhand/tests/api/
-test_serve_events.py``'s. The default run blocks sockets, so the module opts in."""
+test_serve_events.py``'s. The default run blocks sockets, so the module opts in.
+
+No test reads a clock: a wait for an event has no deadline of its own, and pytest-timeout ends a test whose event
+never comes (bead bhn-5zvbq)."""
 
 from __future__ import annotations
 
@@ -31,43 +34,58 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.kernel.attach import attach
 from benchhand_core.preview import events
-from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from benchhand_core.preview import host as preview_host
+from benchhand_core.preview.host import LOOPBACK, MOST_HANDLERS, PreviewHost, start
 from kernel.test_attach import _build
 from project.save_support import World, saved, world
 
 pytestmark = pytest.mark.enable_socket
 
 SCHEMA = "https://benchhand.dev/contracts/serve/events.schema.json"
-WAIT_S = 5.0
+JOIN_S = 10.0
 JOB = "01KDG0A1B2C3D4E5F6G7H8J{:03d}"
 
 
 @dataclass
 class Listener:
-    """One stream, read in a thread: each message as (id, data) with the time it came."""
+    """One stream, read in a thread: each message as (id, data), in the order it came."""
 
     response: http.client.HTTPResponse
     sock: socket.socket
-    messages: list[tuple[int, dict[str, Any], float]] = field(default_factory=list)
+    messages: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     thread: threading.Thread | None = None
+    ended: bool = False
+    came: threading.Condition = field(default_factory=threading.Condition)
 
     def read(self) -> None:
         number = None
-        for raw in self.response:
-            line = raw.decode().rstrip("\n")
-            if line.startswith("id: "):
-                number = int(line[4:])
-            elif line.startswith("data: ") and number is not None:
-                self.messages.append((number, json.loads(line[6:]), time.monotonic()))
+        try:
+            for raw in self.response:
+                line = raw.decode().rstrip("\n")
+                if line.startswith("id: "):
+                    number = line[4:]
+                elif line.startswith("data: ") and number is not None:
+                    with self.came:
+                        self.messages.append((number, json.loads(line[6:])))
+                        self.came.notify_all()
+        finally:
+            with self.came:
+                self.ended = True
+                self.came.notify_all()
 
-    def until(self, kind: str, wait_s: float = WAIT_S) -> tuple[int, dict[str, Any], float]:
-        deadline = time.monotonic() + wait_s
-        while time.monotonic() < deadline:
+    def until(self, kind: str) -> tuple[str, dict[str, Any]]:
+        """The first ``kind`` message, once it came."""
+        with self.came:
+            self.came.wait_for(lambda: self.ended or any(data["type"] == kind for _, data in self.messages))
             found = [each for each in self.messages if each[1]["type"] == kind]
-            if found:
-                return found[0]
-            time.sleep(0.02)
-        raise AssertionError(f"no {kind} within {wait_s} s: {self.messages}")
+        assert found, f"no {kind}: {self.messages}"
+        return found[0]
+
+    def count(self, many: int) -> list[tuple[str, dict[str, Any]]]:
+        """The first ``many`` messages, once they came."""
+        with self.came:
+            self.came.wait_for(lambda: self.ended or len(self.messages) >= many)
+            return list(self.messages[:many])
 
     def close(self) -> None:
         """Close the client's end, as a browser tab that goes away does."""
@@ -75,7 +93,7 @@ class Listener:
             self.sock.shutdown(socket.SHUT_RDWR)
         self.sock.close()
         if self.thread is not None:
-            self.thread.join(WAIT_S)
+            self.thread.join(JOIN_S)
 
 
 def _listen(port: int, headers: dict[str, str] | None = None) -> Listener:
@@ -130,23 +148,19 @@ def test_a_save_and_its_build_reach_a_connected_client_as_events_of_the_contract
             200,
             "text/event-stream",
         )
-        time.sleep(0.1)
         spec = lamp.folder / "spec.md"
         spec.write_text(spec.read_text() + "\nA second version.\n")
-        began = time.monotonic()
         version = saved(lamp.save("a second version", version="0.2.0")).version
         host.events.poll()
-        _, saved_event, saved_at = listener.until("version.saved")
-        built = time.monotonic()
+        _, saved_event = listener.until("version.saved")
         assert attach(lamp.open(), _build(lamp, version))
         host.events.poll()
-        _, attached, attached_at = listener.until("build.attached")
+        _, attached = listener.until("build.attached")
         listener.close()
 
     assert (saved_event["version"], saved_event["tag"]) == ("0.2.0", "v0.2.0")
     assert attached["version"] == "0.2.0"
-    assert saved_at - began < WAIT_S and attached_at - built < WAIT_S
-    for _, data, _ in listener.messages:
+    for _, data in listener.messages:
         assert violations(SCHEMA, data) == []
 
 
@@ -156,11 +170,7 @@ def test_a_client_past_the_8_is_refused_with_503_and_one_more_is_taken_once_one_
         refused = _listen(host.port)
         body = json.loads(refused.response.read())
         open_[0].close()
-        deadline = time.monotonic() + WAIT_S
-        while True:
-            again = _listen(host.port)
-            if again.response.status == 200 or time.monotonic() > deadline:  # noqa: PLR2004
-                break
+        while (again := _listen(host.port)).response.status != 200:  # noqa: PLR2004 - its place frees within 0.25 s
             again.close()
             time.sleep(0.05)
         for each in (*open_[1:], again):
@@ -187,21 +197,85 @@ def test_a_reconnect_with_a_last_event_id_older_than_the_ring_gets_resync_and_on
             queued.update(_jobs(count))
             host.events.poll()
         assert host.events.newest() == events.RING + 10
-        stale = _listen(host.port, {"Last-Event-ID": "3"})
-        held = _listen(host.port, {"Last-Event-ID": str(events.RING + 8)})
-        other_run = _listen(host.port, {"Last-Event-ID": "99999"})
-        time.sleep(0.3)
-        for each in (stale, held, other_run):
+        stale = _listen(host.port, {"Last-Event-ID": host.events.event_id(3)})
+        held = _listen(host.port, {"Last-Event-ID": host.events.event_id(events.RING + 8)})
+        bare = _listen(host.port, {"Last-Event-ID": str(events.RING + 8)})
+        got = [each.count(many) for each, many in ((stale, 1), (held, 2), (bare, 1))]
+        newest = host.events.event_id(events.RING + 10)
+        for each in (stale, held, bare):
             each.close()
 
-    assert [(number, data) for number, data, _ in stale.messages] == [(events.RING + 10, {"type": "resync"})]
-    assert [(number, data) for number, data, _ in other_run.messages] == [
-        (events.RING + 10, {"type": "resync"})
+    assert got[0] == [(newest, {"type": "resync"})]
+    assert [(number, data["job"]) for number, data in got[1]] == [
+        (host.events.event_id(events.RING + 9), JOB.format(events.RING + 8)),
+        (newest, JOB.format(events.RING + 9)),
     ]
-    assert [(number, data["job"]) for number, data, _ in held.messages] == [
-        (events.RING + 9, JOB.format(events.RING + 8)),
-        (events.RING + 10, JOB.format(events.RING + 9)),
-    ]
+    assert got[2] == [(newest, {"type": "resync"})]  # an id with no run is no id of this one
+
+
+def test_a_malformed_cursor_is_a_resync_and_charges_no_client_slot(lamp: World) -> None:
+    """``str.isdigit`` accepts a superscript two, which ``int`` rejects; a cursor of thousands of digits is no
+    cursor either. Either gave an error after the slot was charged, so enough of them filled all of the slots
+    (bead bhn-a4rv2)."""
+    with _serving(lamp) as host:
+        run = host.events.run
+        for cursor in ("\u00b2", "\u0663", "9" * 5000, "-1", ""):
+            for _ in range(events.MOST_CLIENTS + 1):
+                with host.events.stream(f"{run}-{cursor}") as stream:
+                    assert stream is not None
+                    assert stream.resync
+        opened = [host.events.stream(None) for _ in range(events.MOST_CLIENTS)]
+        with contextlib.ExitStack() as stack:
+            streams = [stack.enter_context(each) for each in opened]
+
+    assert all(each is not None for each in streams)
+
+
+def test_a_resync_leaves_the_stream_at_the_sequence_it_advertised(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A poll lands between the stream's admission and its first read: the resync carries the newer sequence, and
+    nothing older follows it (bead bhn-a4rv2)."""
+    queued: dict[str, tuple[str, str]] = {}
+    monkeypatch.setattr(events, "_jobs", lambda _folder: dict(queued))
+    with _serving(lamp) as host, host.events.stream("another-run-1") as stream:
+        assert stream is not None
+        queued.update(_jobs(3))
+        host.events.poll()
+        newest = host.events.newest()
+        assert newest >= 3  # noqa: PLR2004 - a job event for each
+        first = stream.next(0)
+        after = stream.next(0)
+
+    assert first == [(newest, {"type": "resync"})]
+    assert after == []
+
+
+def test_a_reconnect_after_a_restart_gets_resync_even_when_the_new_run_holds_its_old_number(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The old host's id 3 names an event the new host's ring holds, as its own 3, too: it is another run's, so
+    the client gets resync, never the new run's events after 3 as if it had read the first three."""
+    queued: dict[str, tuple[str, str]] = {}
+    monkeypatch.setattr(events, "_jobs", lambda _folder: dict(queued))
+    with _serving(lamp) as old:
+        queued.update(_jobs(4))
+        old.events.poll()
+        listener = _listen(old.port, {"Last-Event-ID": old.events.event_id(1)})
+        last, _ = listener.count(3)[-1]
+        listener.close()
+    queued.clear()
+    with _serving(lamp) as new:
+        queued.update(_jobs(6))
+        new.events.poll()
+        assert new.events.newest() == 6  # noqa: PLR2004
+        again = _listen(new.port, {"Last-Event-ID": last})
+        got = again.count(1)
+        again.close()
+
+    assert last == old.events.event_id(4)
+    assert old.events.run != new.events.run
+    assert got == [(new.events.event_id(6), {"type": "resync"})]
 
 
 def _files(database: Path) -> dict[str, tuple[str, int]]:
@@ -239,7 +313,6 @@ def test_the_journal_is_read_with_its_file_wal_and_shm_unchanged_and_its_job_mov
         writer.execute("INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (job, _entry(job, "queued")))
         with _serving(lamp) as host:
             listener = _listen(host.port)
-            time.sleep(0.1)
             writer.execute(
                 "UPDATE jobs SET status = 'running', entry = ? WHERE job_id = ?",
                 (_entry(job, "running"), job),
@@ -267,3 +340,94 @@ def test_the_journal_is_read_with_its_file_wal_and_shm_unchanged_and_its_job_mov
         "reason": "serve.build_job_failed",
     }
     assert before == after
+
+
+def _journal(database: Path) -> sqlite3.Connection:
+    database.parent.mkdir(parents=True, exist_ok=True)
+    writer = sqlite3.connect(database, isolation_level=None)
+    writer.execute(
+        "CREATE TABLE jobs (job_id TEXT PRIMARY KEY NOT NULL, claim_key TEXT UNIQUE, status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT"
+    )
+    return writer
+
+
+def test_a_bad_journal_row_neither_stops_nor_silences_the_feed(tmp_path: Path) -> None:
+    """One row's arguments are a list, not an object, and another's version isn't one, so its event doesn't fit
+    the contract. The save and the good job of the same poll still reach the client, and the poller still runs:
+    the good job's start comes from its own poll, with no poll of the test's."""
+    project = world(tmp_path, lamp=True)
+    good, listed, unversioned = (JOB.format(number) for number in (1, 2, 3))
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        with _serving(project) as host:
+            listener = _listen(host.port)
+            rows = [
+                (good, "queued", _entry(good, "queued")),
+                (listed, "queued", json.dumps({"tool": "model.build", "arguments": ["0.1.0"]})),
+                (unversioned, "queued", json.dumps({"tool": "model.build", "arguments": {"version": "v1"}})),
+            ]
+            writer.executemany("INSERT INTO jobs VALUES (?, NULL, ?, NULL, ?)", rows)
+            assert saved(project.save("the lamp", version="0.1.0")).version == "0.1.0"
+            host.events.poll()
+            _, version_saved = listener.until("version.saved")
+            _, queued = listener.until("build.queued")
+            writer.execute(
+                "UPDATE jobs SET status = 'running', entry = ? WHERE job_id = ?",
+                (_entry(good, "running"), good),
+            )
+            _, started = listener.until("build.started")
+            listener.close()
+    finally:
+        writer.close()
+
+    assert version_saved["version"] == "0.1.0"
+    assert queued == {"type": "build.queued", "job": good, "version": "0.1.0"}
+    assert started == {"type": "build.started", "job": good, "version": "0.1.0"}
+    assert [data.get("job") for _, data in listener.messages if data["type"].startswith("build.")] == [
+        good,
+        good,
+    ]
+
+
+def _read_all(sock: socket.socket) -> bytes:
+    data = b""
+    while chunk := sock.recv(4096):
+        data += chunk
+    return data
+
+
+def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_answered_once_one_closes(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """:data:`MOST_HANDLERS` connections that send nothing hold every place, as stalled clients do; the read
+    timeout is raised so none lets go before the test does. The next connection, which sends nothing either so the
+    host's close can't race its request, is answered 503 with no thread of its own; once one holder closes, a GET
+    is answered again."""
+    monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - the holders must outlast the test
+    with _serving(lamp) as host:
+        holders = [socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)]
+        past = socket.create_connection((LOOPBACK, host.port), timeout=60)
+        refused = _read_all(past)
+        past.close()
+        holders.pop().close()
+        while True:
+            connection = http.client.HTTPConnection(LOOPBACK, host.port, timeout=60)
+            try:
+                connection.request("GET", "/")
+                answer = connection.getresponse()
+                status = answer.status
+                answer.read()
+            except (OSError, http.client.HTTPException):
+                status = None
+            finally:
+                connection.close()
+            if status != 503:  # noqa: PLR2004 - the closed holder's thread frees its place once its read ends
+                break
+            time.sleep(0.05)
+        for each in holders:
+            each.close()
+
+    head, _, body = refused.partition(b"\r\n\r\n")
+    assert head.splitlines()[0] == b"HTTP/1.0 503 Service Unavailable"
+    assert body == b"serve answers its most connections at once; try it again\n"
+    assert status == 200  # noqa: PLR2004

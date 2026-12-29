@@ -15,13 +15,16 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_core.preview import api_explorations
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from benchhand_core.project.decisions import decision_digest
 from project.save_support import World, saved, world
@@ -31,6 +34,7 @@ from project.test_explorations import (
     DECISION_FRONT,
     EXPLORATION,
     EXPLORATION_TEXT,
+    FOLDER,
     PNG,
     ROUND_1,
     ROUND_1_TEXT,
@@ -117,7 +121,12 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
 
 
 def _concepts(round_body: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {concept.pop("id"): concept for concept in round_body["concepts"]}
+    """Each concept of the round by its id, a copy without it: the body keeps its ids, so it still fits the
+    contract."""
+    return {
+        concept["id"]: {key: value for key, value in concept.items() if key != "id"}
+        for concept in round_body["concepts"]
+    }
 
 
 def test_the_list_gives_each_exploration_of_the_version_with_its_rounds_and_first_version(lamp: Lamp) -> None:
@@ -219,8 +228,13 @@ def test_a_rejected_decision_shows_the_round_s_fates_but_never_its_choice_as_cho
         "shaft-root": None,
         "shaft-root-b": "dropped",
     }
-    round_2["concepts"][0]["fate"] = "chosen"  # the contract refuses it too, as no producer's slip
-    assert violations(f"{SERVE}exploration.schema.json", body) != []
+    assert violations(f"{SERVE}exploration.schema.json", body) == []
+    at = next(index for index, concept in enumerate(round_2["concepts"]) if concept["id"] == "shaft-root")
+    round_2["concepts"][at]["fate"] = "chosen"  # the contract refuses it too, as no producer's slip
+    refused = violations(f"{SERVE}exploration.schema.json", body)
+    assert [(each.pointer, each.schema_path.rpartition("/")[2]) for each in refused] == [
+        (f"/rounds/1/concepts/{at}/fate", "not")
+    ]
 
 
 def test_a_sketch_the_tree_holds_as_a_link_has_no_url_the_file_route_would_refuse(lamp: Lamp) -> None:
@@ -230,3 +244,129 @@ def test_a_sketch_the_tree_holds_as_a_link_has_no_url_the_file_route_would_refus
     assert concepts["collar"]["sketch"] is None
     assert lamp.get(f"/api/files/0.4.0/{LINKED}")[0] == 404
     assert concepts["shaft-root"]["sketch"] is not None
+
+
+@pytest.fixture
+def renamed(tmp_path: Any) -> Iterator[Lamp]:
+    """lamp-fdm saved as 0.1.0 with EX-001 and its first round, then as 0.2.0 with only the folder's slug renamed,
+    and 0.3.0 with a second round."""
+    project = world(tmp_path, lamp=True)
+    for relative, data in ((EXPLORATION, EXPLORATION_TEXT), (ROUND_1, ROUND_1_TEXT), (SKETCH, PNG)):
+        _write(project.folder, relative, data)
+    assert saved(project.save("the first round", version="0.1.0")).version == "0.1.0"
+    shutil.move(project.folder / FOLDER, project.folder / "explorations" / "EX-001-mount-anchor")
+    assert saved(project.save("the slug renamed", version="0.2.0")).version == "0.2.0"
+    _write(project.folder, ROUND_2.replace(FOLDER, "explorations/EX-001-mount-anchor"), ROUND_2_TEXT)
+    assert saved(project.save("a second round", version="0.3.0")).version == "0.3.0"
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    thread = threading.Thread(target=host.serve, daemon=True)
+    thread.start()
+    yield Lamp(project, host.port)
+    host.stop()
+    thread.join(10)
+
+
+def test_a_renamed_slug_keeps_the_exploration_s_and_each_round_s_first_version(renamed: Lamp) -> None:
+    """EX-001 and its round 01 were saved first in 0.1.0, under the old slug; round 02 first in 0.3.0 (bead
+    bhn-9wl3n). Keyed to the path, all three would read as first in the rename's version or after."""
+    listed = renamed.ok("/api/explorations?version=0.3.0", "explorations")
+    detail = renamed.ok("/api/explorations/EX-001?version=0.3.0", "exploration")
+
+    ((entry),) = listed["explorations"]
+    assert (entry["path"], entry["first_version"]) == ("explorations/EX-001-mount-anchor", "0.1.0")
+    assert detail["exploration"]["first_version"] == "0.1.0"
+    assert [(each["path"].rsplit("/", 1)[1], each["first_version"]) for each in detail["rounds"]] == [
+        ("round-01.toml", "0.1.0"),
+        ("round-02.toml", "0.3.0"),
+    ]
+
+
+class _Loads:
+    """``load_committed`` as the routes call it, keeping each path read."""
+
+    def __init__(self) -> None:
+        self.paths: list[str] = []
+        self.real = api_explorations.load_committed
+
+    def __call__(self, tree: Any, path: str, kind: Any) -> Any:
+        self.paths.append(path)
+        return self.real(tree, path, kind)
+
+
+def test_the_list_reads_only_each_exploration_s_file_and_counts_its_rounds_by_name(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loads = _Loads()
+    monkeypatch.setattr(api_explorations, "load_committed", loads)
+    body = lamp.ok("/api/explorations?version=0.2.0", "explorations")
+
+    assert [each["rounds"] for each in body["explorations"]] == [2]
+    assert loads.paths == [EXPLORATION]
+
+
+def test_past_the_round_cap_the_detail_is_read_failed_before_any_file_is_read(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loads = _Loads()
+    monkeypatch.setattr(api_explorations, "load_committed", loads)
+    monkeypatch.setattr(api_explorations, "MOST_ROUNDS", 1)
+    status, body = lamp.get("/api/explorations/EX-001?version=0.2.0")
+
+    (finding,) = json.loads(body)["findings"]
+    assert (status, finding["code"]) == (500, "serve.read_failed")
+    assert "more than 1 round files" in finding["message"]
+    assert loads.paths == []
+
+
+def test_a_walk_cut_by_its_budget_gives_no_first_version_on_either_route(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a budget of one older version, 0.4.0's walk reads only 0.3.0. The round first saved in 0.1.0 would read
+    as first in 0.3.0, the oldest version visited, a known-wrong origin: it is unknown (null) instead (bead
+    bhn-9wl3n)."""
+    monkeypatch.setattr(api_explorations, "MOST_VERSIONS_WALKED", 1)
+    listed = lamp.ok("/api/explorations?version=0.4.0", "explorations")
+    body = lamp.ok("/api/explorations/EX-001?version=0.4.0", "exploration")
+
+    assert [each["first_version"] for each in listed["explorations"]] == [None]
+    assert body["exploration"]["first_version"] is None
+    assert [each["first_version"] for each in body["rounds"]] == [None, None]
+
+
+def test_a_complete_walk_gives_the_first_version(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.4.0", "exploration")
+
+    assert body["exploration"]["first_version"] == "0.1.0"
+
+
+@dataclass
+class _Tag:
+    version: str
+    commit: str | None = "c"
+
+
+class _Kept:
+    def __init__(self, tags: list[_Tag]) -> None:
+        self._tags = tags
+
+    def tags(self, _store: Any) -> list[_Tag]:
+        return self._tags
+
+
+def test_more_versions_than_the_cap_leave_an_origin_the_walk_did_not_reach_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """513 older versions: the nearest 512 hold nothing of the round, and the oldest, never read, might."""
+    count = api_explorations.MOST_VERSIONS_WALKED + 1
+    tags = [_Tag(f"1.{index}.0") for index in range(count, -1, -1)]  # newest first; tags[0] is the saved one
+    saved = SimpleNamespace(version=tags[0].version, store=None)
+    monkeypatch.setattr(api_explorations, "saved_at", lambda *_: SimpleNamespace(tree=None))
+    monkeypatch.setattr(api_explorations, "_identities", lambda _tree: set())
+
+    first = api_explorations._first_versions(_Kept(tags), saved, ["EX-001"])  # type: ignore[arg-type]
+
+    assert first == {"EX-001": None}
+    monkeypatch.setattr(api_explorations, "MOST_VERSIONS_WALKED", count)
+    first = api_explorations._first_versions(_Kept(tags), saved, ["EX-001"])  # type: ignore[arg-type]
+    assert first == {"EX-001": tags[0].version}

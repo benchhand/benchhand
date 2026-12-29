@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..project import decision_schema, exploration_round_schema, exploration_schema
 
@@ -64,14 +64,17 @@ class ServeExplorationEntry(ContractModel):
     """
     The number of its round files
     """
-    first_version: Annotated[
-        str,
-        Field(
-            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
-        ),
-    ]
+    first_version: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+        | None
+    )
     """
-    The oldest saved version, up to this one, whose tree holds the exploration.toml at path
+    The oldest saved version, up to this one, whose tree holds the exploration.toml at path; null when the history walk could not see every older version, so the oldest is unknown
     """
 
 
@@ -154,12 +157,15 @@ class ServeRound(ContractModel):
     """
     Each concept, in the round file's order
     """
-    first_version: Annotated[
-        str,
-        Field(
-            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
-        ),
-    ]
+    first_version: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+        | None
+    )
     """
-    The oldest saved version, up to this one, whose tree holds the round file
+    The oldest saved version, up to this one, whose tree holds the round file; null when the history walk could not see every older version, so the oldest is unknown
     """

@@ -5,7 +5,7 @@
   "description": "Provisional: the body of GET /api/explorations/<EX>, one exploration of a saved version's tree and each of its rounds, by number. An id the version holds no exploration of is serve/error's 404. The object is closed",
   "x-route": "GET /api/explorations/<EX>",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

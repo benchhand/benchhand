@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        Adds `InstallInput.serve`, false by default: true registers `benchhand mcp --serve`, so the host's server starts the bound project's `benchhand serve` beside it (design-v8.8-m6 §M6.1, serve from MCP; bead `bhn-bwoeb`). `Registration.args` then ends with `--serve`, after `--project DIR` for a project registration. An older client that sends no `serve` gets the registration it got before. Migration note: none, because the field is optional and additive.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         Adds `InstallResult.skill`, present for `claude-code` only: the bootstrap skill `benchhand install` writes beside the registration, at `<project>/.claude/skills/benchhand/SKILL.md` or, with the user scope, in the user's `skills` folder of Claude Code's configuration directory. Its `file` names the path and its `change` says what the write does or would do. An older client that ignores the field still reads every other field as before. Migration note: none, because the field is optional and additive.
@@ -52,7 +58,7 @@ const harnessInstallTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts */
 @summary("benchhand install arguments, provisional")
 @id("https://benchhand.dev/contracts/harness/install.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", harnessInstallTool)
 @extension("x-tool-payload", InstallResult)
@@ -64,6 +70,9 @@ model InstallInput {
 
   /** Report the change and write nothing */
   dry_run?: boolean = false;
+
+  /** Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1 */
+  serve?: boolean = false;
 }
 
 /** The result of harness.install: where the registration is, what changed and what the host will start. dry_run says nothing was written, and change what the write does or would do */
@@ -101,7 +110,7 @@ model InstalledSkill {
   change: Change;
 }
 
-/** What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder */
+/** What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it */
 model Registration {
   @minLength(1)
   command: string;

@@ -111,9 +111,9 @@ export interface ServeExplorationEntry {
    */
   rounds: number;
   /**
-   * The oldest saved version, up to this one, whose tree holds the exploration.toml at path
+   * The oldest saved version, up to this one, whose tree holds the exploration.toml at path; null when the history walk could not see every older version, so the oldest is unknown
    */
-  first_version: string;
+  first_version: string | null;
 }
 /**
  * Provisional: explorations/EX-nnn-<slug>/exploration.toml, one design question explored over rounds. The object is closed
@@ -219,9 +219,9 @@ export interface ServeRound {
         ServeConcept
       ];
   /**
-   * The oldest saved version, up to this one, whose tree holds the round file
+   * The oldest saved version, up to this one, whose tree holds the round file; null when the history walk could not see every older version, so the oldest is unknown
    */
-  first_version: string;
+  first_version: string | null;
 }
 /**
  * Provisional: explorations/EX-nnn-<slug>/round-NN.toml, one pass of brainstorming: the concepts on the table, optionally scored against named criteria, each ending the round with a fate. The object is closed

@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `serve/exploration.schema.json` moves from 0.1.0 to 0.2.0, an additive change (review of bead `bhn-9wl3n`). The `ServeExplorationEntry` and `ServeRound` it holds, from `serve/explorations` 0.2.0, give a `first_version` that is `ManifestSemver | null`: null when the history walk could not see every older version. Migration note: nothing stored changes; a client that validates the body takes 0.2.0's schema and treats a null `first_version` as unknown.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `serve/exploration.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-bn3w.9.29`, M6.10c). Its root, `ServeExploration`, is the body of `GET /api/explorations/<EX>`: one exploration of a saved version's tree, as `serve/explorations` gives its entry, and each of its rounds by number, as `serve/explorations`' `ServeRound`. Migration note: none, the contract is new.
@@ -30,7 +36,7 @@ namespace Serve.Exploration;
 /** Provisional: the body of GET /api/explorations/<EX>, one exploration of a saved version's tree and each of its rounds, by number. An id the version holds no exploration of is serve/error's 404. The object is closed */
 @summary("ServeExploration")
 @id("https://benchhand.dev/contracts/serve/exploration.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/explorations/<EX>")
 model ServeExploration {

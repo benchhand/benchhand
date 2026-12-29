@@ -9,11 +9,17 @@ bhn-bn3w.9.4).
 thread of this process, on ``127.0.0.1`` and a free port, so it ends with the process: no host outlives the server
 that started it, whatever ends it. A project, by its resolved folder, has at most one: a second start gives the URL
 of the one running and starts nothing. :func:`stop` stops one and waits for its socket to close, so its URL no longer
-answers; :func:`stop_all` stops each, as a server's close does."""
+answers; :func:`stop_all` stops each, as a server's close does.
+
+A host is made outside the registry's lock: making one reads the project's Git and its jobs journal, so a slow read
+holds only the start, stop and status of that one project, never another project's (bead bhn-bwoeb).
+:func:`start_behind` makes it on a thread of its own, for ``benchhand mcp --serve``: its caller goes on at once, and a
+status asked while it runs waits for it, so it reads the host that start makes."""
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -25,7 +31,7 @@ from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.host import PreviewHost, start
 from benchhand_core.project.open import Refused
 
-__all__ = ["Started", "running", "start_for", "stop", "stop_all"]
+__all__ = ["Started", "running", "start_behind", "start_for", "stop", "stop_all"]
 
 STOP_WAIT_S: Final = 10.0
 """The longest :func:`stop` waits for a host's thread once its serving loop was asked to end."""
@@ -47,6 +53,20 @@ class _Running:
 
 _LOCK = threading.Lock()
 _RUNNING: dict[Path, _Running] = {}
+_STARTING: dict[Path, threading.Lock] = {}
+"""One lock for each project ever started: its start and its stop each hold it, so a project has one host at most and
+a stop never misses a host made while it ran. :data:`_LOCK` is held only to read and change the two maps."""
+
+
+def _gate(key: Path) -> threading.Lock:
+    with _LOCK:
+        return _STARTING.setdefault(key, threading.Lock())
+
+
+def _alive(key: Path) -> _Running | None:
+    with _LOCK:
+        found = _RUNNING.get(key)
+    return found if found is not None and found.thread.is_alive() else None
 
 
 def start_for(
@@ -55,30 +75,76 @@ def start_for(
     """The host of the project at ``folder``: the one running, or a new one on a free port; else why none starts,
     the open's refusal or ``cli.port_unavailable``."""
     key = folder.resolve()
+    found = _alive(key)
+    if found is not None:
+        return Started(found.host.url, started=False)
+    with _gate(key):
+        return _held_start(key, kernel, limits)
+
+
+Outcome = Callable[[Started | Refused | Finding | Exception], None]
+"""What :func:`start_behind` calls with its start's result, or with what it raised."""
+
+
+def start_behind(
+    folder: Path, outcome: Outcome, *, kernel: Kernel | None = None, limits: ResolvedLimits | None = None
+) -> bool:
+    """Start the host of the project at ``folder`` on a thread of its own, as :func:`start_for` does, and call
+    ``outcome`` with its result there. The project's start is taken before this returns, so a :func:`running` asked
+    after it waits for this start. False, with nothing started, when another start of the project runs already."""
+    key = folder.resolve()
+    gate = _gate(key)
+    if not gate.acquire(blocking=False):
+        return False
+
+    def run() -> None:
+        try:
+            found: Started | Refused | Finding | Exception = _held_start(key, kernel, limits)
+        except Exception as raised:  # noqa: BLE001 - handed to outcome, which reports it
+            found = raised
+        finally:
+            gate.release()
+        outcome(found)
+
+    try:
+        threading.Thread(target=run, name="benchhand-serve-start", daemon=True).start()
+    except BaseException:
+        gate.release()
+        raise
+    return True
+
+
+def _held_start(
+    key: Path, kernel: Kernel | None, limits: ResolvedLimits | None
+) -> Started | Refused | Finding:
+    """:func:`start_for`'s start, with the project's gate held."""
+    found = _alive(key)
+    if found is not None:
+        return Started(found.host.url, started=False)
+    host = start(key, kernel=kernel, limits=limits)
+    if not isinstance(host, PreviewHost):
+        return host
+    thread = threading.Thread(target=host.serve, name=f"benchhand-serve-{host.port}", daemon=True)
+    thread.start()
     with _LOCK:
-        found = _RUNNING.get(key)
-        if found is not None and found.thread.is_alive():
-            return Started(found.host.url, started=False)
-        host = start(key, kernel=kernel, limits=limits)
-        if not isinstance(host, PreviewHost):
-            return host
-        thread = threading.Thread(target=host.serve, name=f"benchhand-serve-{host.port}", daemon=True)
-        thread.start()
         _RUNNING[key] = _Running(host, thread)
-        return Started(host.url, started=True)
+    return Started(host.url, started=True)
 
 
 def running(folder: Path) -> str | None:
-    """The URL of the host of the project at ``folder``, None when none runs."""
-    with _LOCK:
-        found = _RUNNING.get(folder.resolve())
-        return found.host.url if found is not None and found.thread.is_alive() else None
+    """The URL of the host of the project at ``folder``, None when none runs; a start of it that runs is waited
+    for."""
+    key = folder.resolve()
+    with _gate(key):
+        found = _alive(key)
+    return None if found is None else found.host.url
 
 
 def stop(folder: Path) -> bool:
     """Stop the host of the project at ``folder`` and wait until its socket is closed; False when none ran."""
-    with _LOCK:
-        found = _RUNNING.pop(folder.resolve(), None)
+    key = folder.resolve()
+    with _gate(key), _LOCK:
+        found = _RUNNING.pop(key, None)
     if found is None or not found.thread.is_alive():
         return False
     _ended(found)

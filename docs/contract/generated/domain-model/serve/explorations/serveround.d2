@@ -13,7 +13,7 @@ direction: right
     "decision_status": "ProjectDecisionStatus = proposed|accepted|rejected or null" { constraint: "req" }
     "fate_shown": "boolean" { constraint: "req" }
     "concepts": "ServeConcept[0..12]" { constraint: "req" }
-    "first_version": "ManifestSemver" { constraint: "req" }
+    "first_version": "ManifestSemver or null" { constraint: "req" }
   }
   "serve_explorations__ServeConcept": {
     class: owned
