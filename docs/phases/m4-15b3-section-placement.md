@@ -101,8 +101,10 @@ committed LMP-0001 STEP.
   no place for it.
 - **A surface frame on a plane only a section sees** still stays in the orthographic views and is
   `drawing.layout_unplaced`. D8 covers sizes and datum indicators only.
-- **Three tests fail on origin/main too**, outside this batch: `test_drawing_section.py::
-  test_two_clean_draws_give_the_same_reply_byte_for_byte`, `test_drawing_section.py::
-  test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget` (`serve._features` takes a root now) and
-  `test_drawing_detail.py::test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget` (`outDir
-  isn't beneath the project root`). They follow #1517.
+- **Three tests fail on origin/main too**, at `93f0ff665`, this branch's base. They follow #1517 and lie outside
+  this batch:
+  - `test_drawing_section.py::test_two_clean_draws_give_the_same_reply_byte_for_byte` (the reply reads `fail`);
+  - `test_drawing_section.py::test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget`
+    (`serve._features` takes a root now);
+  - `test_drawing_detail.py::test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget` (`outDir
+    isn't beneath the project root`).
