@@ -747,15 +747,15 @@ _SIZE_ROWS = re.compile(
 def test_an_invalid_pinned_interfaces_file_holds_back_a_sheet_of_unsized_features_only(
     tmp_path: Path, size: str
 ) -> None:
-    """BRK-0001's table without its size dimensions, the hole ``size = <size>``, so the kernel could add the hole's
-    diameter, to carry a fit when one names it: with ``interfaces.toml`` broken, whether a fit names the hole isn't
-    known, so its sheet is ``unknown`` with ``record.schema``, not drawn as if no fit named it (PR #1490 review r1,
-    P0; bead bhn-hdcaj.36, D2)."""
+    """BRK-0001's table without its size dimensions, each feature ``size = <size>``, so the kernel could add the
+    hole's diameter, to carry a fit when one names it: with ``interfaces.toml`` broken, whether a fit names the hole
+    isn't known, so its sheet is ``unknown`` with ``record.schema``, not drawn as if no fit named it (PR #1490 review
+    r1, P0; bead bhn-hdcaj.36, D2)."""
     project = _project(tmp_path, FIT)
     part = project.folder / "parts" / "BRK-0001" / "part.toml"
     text, removed = _SIZE_ROWS.subn("", part.read_text())
     assert removed == 8
-    part.write_text(text.replace('hole = { size = "general" }', f'hole = {{ size = "{size}" }}'))
+    part.write_text(text.replace('{ size = "general" }', f'{{ size = "{size}" }}'))
     interfaces = project.folder / "interfaces.toml"
     broken = '\n[IF-002]\nkind = "contact"\na = { occ = "bracket", feature = "base_bottom_face" }\n'
     broken += 'b = { occ = "pin", feature = "shank" }\nclearance_mm = true\n'
