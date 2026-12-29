@@ -401,8 +401,8 @@ def test_an_axis_distance_only_a_section_holds_is_unsupported_so_a_kept_bore_s_r
     assert [(f.code, f.message) for f in raised.value.findings] == [
         (
             "drawing.unsupported",
-            "dimension bore_offset: axis_distance: only a section view sees it, and a section holds a depth only: "
-            "it can't yet prove that a circle it draws is the named feature's own rim",
+            "dimension bore_offset: axis_distance: only a section view sees it, and a section holds sizes between "
+            "planes only: it can't yet prove that a circle it draws is the named feature's own rim",
         )
     ]
 

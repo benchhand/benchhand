@@ -15,6 +15,7 @@ block's frame and views, and only what the layer draws beside them."""
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -40,7 +41,7 @@ from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.general import with_general_sizes  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
-from benchhand_kernel.drawing.primitives import Text  # noqa: E402
+from benchhand_kernel.drawing.primitives import Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
@@ -941,6 +942,75 @@ def test_the_general_sizes_of_the_lamp_s_whole_bores_and_shafts_are_drawn_as_the
     }
 
 
+SECTION_PLATE: dict[str, Any] = {
+    key: copy.deepcopy(REFERENCE_BLOCKS["LMP-0001"][key])
+    for key in ("type", "tolerance_policy", "edges", "surface_texture", "sheet")
+} | {
+    "views": [
+        {"id": "plan", "kind": "orthographic", "normal_to": "top_face"},
+        {"id": "section_profile", "kind": "section", "through": "seat"},
+        {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+    ],
+    "datum_features": {"A": {"feature": "bed_face", "role": "plane"}},
+    "coordinate_frame": {
+        "origin": {"intersection": ["A", "seat"]},
+        "z": {"normal_to": "A", "toward": "boss_top"},
+        "x": {"toward": "mount_slots"},
+    },
+    "features": {
+        name: {"size": "interface" if name == "seat" else "general"}
+        for name in ("bed_face", "seat", "boss", "top_face", "rim", "cavity_outer_wall", "cavity_roof")
+        + ("cavity_inner_wall", "clip_pocket")
+    },
+    "dimensions": [
+        *(d for d in REFERENCE_BLOCKS["LMP-0001"]["dimensions"] if d["operation"] == "thickness"),
+        {"id": "seat_diameter", "operation": "diameter", "features": ["seat"]},
+    ],
+}
+"""LMP-0001's block with its datum A, its two thicknesses and the seat's size as a diameter the table states (batch
+A adds it), without what batches B, C, D, H, I and J draw: datums B and C (the seat and the slots stand in for them in
+the frame and the section), the frame on the seat, the cavity's wall height, the sizes no dimension gives, and the note's reference."""
+SEAT_FIT = Fit("seat", "IF-001", None, 7.77, -0.04, 0.04)  # lamp/interfaces.yaml:12
+
+
+@pytest.fixture(scope="module")
+def section_plate(shapes: dict[str, Any]) -> Sheet:
+    """About 35 s: auto scale tries 1:1 before 1:2 draws. It runs in the kernel suites, never on a pull request."""
+    title = Title("LMP-0001", "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
+    asked = Asked(ProjectPartDrawing.model_validate(SECTION_PLATE), DEFAULTS, (SEAT_FIT,))
+    return compose(shapes["LMP-0001"], _entry("LMP-0001"), asked, title)
+
+
+def test_the_base_plate_s_section_holds_its_thicknesses_datum_a_and_the_seat_s_diameter(
+    section_plate: Sheet,
+) -> None:
+    """Only the section sees the bed, the top face and the cavity roof edge-on, so it holds the two thicknesses and
+    datum A, on the planes' own traces. The plan sees the seat's rim under the boss, but its leader finds no room
+    there at 1:2, so the seat's diameter goes across its own wall in the section, its value beside the arrows. The
+    sheet passes every check."""
+    sheet = section_plate
+    assert check_sheet(sheet) == []
+    assert (sheet.size, sheet.scale) == ("A3", "1:2")
+    held = {
+        "plate_thickness": ["16"],
+        "cavity_roof_thickness": ["4"],
+        "seat_diameter": ["\u23007.77 \u00b10.04"],
+    }
+    assert {d.id: (d.view, _painted_values(sheet, d.id)) for d in sheet.dimensions if d.id in held} == {
+        name: ("section_profile", texts) for name, texts in held.items()
+    }
+    (section,) = sheet.sections
+    bed = section.view.trace("bed_face")
+    assert bed
+    (triangle,) = [p for p in sheet.annotations if isinstance(p, Polygon) and p.owner == "datum_A"]
+    base = (triangle.points[0] + triangle.points[1]).scaled(0.5)
+    assert min(distance_to_segment(base, s) for s in bed) <= 0.01
+    seat = section.view.wall("seat")
+    assert len(seat) == 2
+    (value,) = [p for p in sheet.annotations if isinstance(p, Text) and p.owner == "seat_diameter"]
+    assert value.box.x0 > max(p.x for s in seat for p in (s.a, s.b)) + 3.0  # beyond the arrow
+
+
 def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(shapes: dict[str, Any]) -> None:
     """Verbatim, neither block is refused for its frame or its views any longer, nor for a general size on a whole
     bore or shaft, whose diameter the sheet adds. What is left: the other sizes no dimension gives, interface sizes no
@@ -1063,9 +1133,8 @@ def test_the_head_s_fitted_insert_hole_is_drawn_as_its_diameter_with_its_unconfi
 
 def test_the_base_plate_s_fitted_seat_gets_its_diameter_with_its_fit(shapes: dict[str, Any]) -> None:
     """LMP-0001's seat with no dimension of its size: the sheet adds ``seat_diameter``, measured on the real part
-    and followed by IF-001's limits. No view places that callout yet, as none places the table's own seat diameter
-    with its fit (Known gaps of docs/phases/m4-15b-a-interface-sizes.md), so the sheet is refused by its placement,
-    never drawn without it."""
+    and followed by IF-001's limits. Batch F places it across the seat's own wall in the section, so the sheet is
+    drawn with it and passes every check (bead bhn-hdcaj.36, batches A and F)."""
     table = ProjectPartDrawing.model_validate(_interface_sized(BASE_PLATE, "seat"))
     shape, entry = shapes["LMP-0001"], _entry("LMP-0001")
     drawing = with_general_sizes(shape, entry, table, {"seat"}, fit_diameters=True)
@@ -1074,11 +1143,6 @@ def test_the_base_plate_s_fitted_seat_gets_its_diameter_with_its_fit(shapes: dic
     assert [(d.id, d.value, d.fit) for d in annotations.dimensions if d.features == ("seat",)] == [
         ("seat_diameter", pytest.approx(7.77), "\u00b10.04")
     ]
-    with pytest.raises(DrawingRefused) as refusal:
-        _fitted(shapes, "LMP-0001", _interface_sized(BASE_PLATE, "seat"))
-    assert [(f.code, f.message) for f in refusal.value.findings] == [
-        (
-            "drawing.layout_unplaced",
-            "dimension seat_diameter: no placement on its views passes the overlap lint",
-        )
-    ]
+    sheet = _fitted(shapes, "LMP-0001", _interface_sized(BASE_PLATE, "seat"))
+    assert check_sheet(sheet) == []
+    assert _painted_values(sheet, "seat_diameter") == ["\u23007.77 \u00b10.04"]

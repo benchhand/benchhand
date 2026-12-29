@@ -105,10 +105,13 @@ def _attached(fp: FeaturePoint, extension: Segment, view: View, painted: Sequenc
 
 
 def _meets(extension: Segment, dimension_line: Segment) -> bool:
-    """Whether the extension line's run crosses the painted dimension line, not only the line that it lies on."""
+    """Whether the painted extension line and the painted dimension line cross: the point where the dimension line
+    meets the extension's line lies on the painted dimension line and not before the extension's start, where the
+    two marks would leave a gap. A crossing past the extension's end is the overshoot's to refuse."""
     u = unit(extension)
-    crossing = extension.a + u.scaled(_dot(dimension_line.a - extension.a, u))
-    return distance_to_segment(crossing, dimension_line) <= ON_GEOMETRY_MM
+    reach = _dot(dimension_line.a - extension.a, u)
+    crossing = extension.a + u.scaled(reach)
+    return reach >= -ON_GEOMETRY_MM and distance_to_segment(crossing, dimension_line) <= ON_GEOMETRY_MM
 
 
 def _detached(

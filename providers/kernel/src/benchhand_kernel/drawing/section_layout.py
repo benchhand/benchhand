@@ -2,16 +2,31 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Linear dimensions in section views, and a depth that no view of the sheet shows (design-v8.8 §M6.4c; bead
-bhn-bn3w.9.13).
+"""What only a section view holds, and a depth that no view of the sheet shows (design-v8.8 §M6.4c, bead
+bhn-bn3w.9.13; bhn-hdcaj.36 batch F, the slice of M6.4d that the lamp's sheets need).
 
-A ``depth`` goes to a section view only when no orthographic view holds it (``layout.carries``) and a section view
-does: a depth between two parallel planes inclined to the principal views is seen edge-on in the section that cuts
-across them, and nowhere else. Any other linear dimension that only a section holds is ``drawing.unsupported``: a
-section can't yet prove that a circle it draws is the named bore's own rim (PR #1512 review r2, P0). Such depths are
-placed once the sections are arranged, by the same placer and
-the same drawing as every linear dimension, against everything already painted and every view's edges, and are laid
-out again with the same choices once the sheet is centred.
+A section takes three kinds of annotation that no orthographic view holds (``split``):
+
+- **A linear dimension between planes** (a depth, a thickness, a plane separation) that a section sees edge-on, as
+  a depth between planes inclined to the principal views, or a plate's thickness whose faces the plan sees face-on.
+  Its extension lines leave each plane's own trace in the section (``View.traces``), never another face's stroke on
+  the same line. Any other linear dimension that only a section holds, one on an axis, is ``drawing.unsupported``.
+- **A datum indicator on a plane** that a section sees edge-on. Its triangle's whole base stands on one run of the
+  plane's own trace, never over a gap between two runs, where the cut meets no face of the plane
+  (``layout.mark_spans``); a trace with no run as long as the base holds none.
+- **A diameter across the outline**, when its feature's own wall stands in the section on both sides of its axis
+  (``View.walls``, ``layout.wall_sides``): the edges in the cutting plane, which holds the axis, of the kept faces
+  that descend, by the split's own history, from the feature's own cylinder faces, at its radius. A coaxial bore's
+  faces never descend from the feature's, so its wall never stands for the feature's. Each side is a distinct line,
+  told apart by its signed offset from the axis, and a sheet radius under ``layout.ACROSS_MIN_RADIUS_MM`` gives
+  none. A section draws the feature's centre line only where it proves that wall (``layout.keeps_axis``). A diameter
+  goes across when no orthographic view sees its own rim, or when
+  none holds its leader at the scale tried (``go_across``), and only when it carries nothing on its leader: no frame
+  on its axis and no axis datum. Otherwise it keeps its leader, and its refusal.
+
+They are placed once the sections are arranged, by the same placer and the same drawing as on the other views,
+against everything already painted and every view's edges, and are laid out again with the same choices once the
+sheet is centred. A scoring placer (M6.4d) can rank the same candidates across the views later.
 
 A ``depth`` whose planes no orthographic or section view of the sheet sees edge-on can't be drawn true to its value:
 the sheet draws no auxiliary view yet (after 0.3.0), so it is refused with ``drawing.unsupported``, naming the
@@ -23,12 +38,23 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import Annotations, Dimension
+from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension
 from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
-from benchhand_kernel.drawing.layout import LEADER_OPERATIONS, Layout, Place, carries, lay_out, place
+from benchhand_kernel.drawing.layout import (
+    LEADER_OPERATIONS,
+    Layout,
+    Place,
+    carries,
+    edge_on,
+    lay_out,
+    place,
+    sees_rim,
+    sheet_direction,
+    wall_sides,
+)
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import Primitive
-from benchhand_kernel.drawing.resolved import Feature, PlaneFeature, Vector, dot
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, dot
 from benchhand_kernel.drawing.sectionview import SectionView
 
 EDGE_ON = 1e-9  # layout.edge_on's bound on the cosine between a plane's normal and the view's direction
@@ -42,16 +68,81 @@ def _linear(dimension: Dimension) -> bool:
     return dimension.detail is None and dimension.operation not in LEADER_OPERATIONS
 
 
-def _refuse_section_only(moved: Sequence[Dimension]) -> None:
-    """``drawing.unsupported`` for the first of ``moved``, the dimensions only a section view holds, that is no
-    ``depth``."""
+def _between_planes(dimension: Dimension, features: dict[str, Feature]) -> bool:
+    return all(isinstance(features[name], PlaneFeature) for name in dimension.features)
+
+
+def _refuse_section_only(moved: Sequence[Dimension], features: dict[str, Feature]) -> None:
+    """``drawing.unsupported`` for the first of ``moved``, the dimensions only a section view holds, that isn't
+    between planes alone: a plane's own trace in the section is its edge there, but no rule yet proves that the
+    circle or line a section draws at an axis is the named axis feature's own."""
     for dimension in moved:
-        if dimension.operation != "depth":
+        if not _between_planes(dimension, features):
             message = (
                 f"dimension {dimension.id}: {dimension.operation}: only a section view sees it, and a section holds "
-                "a depth only: it can't yet prove that a circle it draws is the named feature's own rim"
+                "sizes between planes only: it can't yet prove that a circle it draws is the named feature's own rim"
             )
             raise refused(UNSUPPORTED, message)
+
+
+def _shows_plane(view: View, feature: Feature) -> bool:
+    """Whether ``view`` draws the plane edge-on with its outward normal along the sheet, where a datum indicator
+    stands on its edge: in a section, on the plane's own trace."""
+    return (
+        isinstance(feature, PlaneFeature)
+        and edge_on(view, feature)
+        and sheet_direction(view, feature.normal) is not None
+    )
+
+
+def _section_datums(
+    annotations: Annotations,
+    local: dict[str, View],
+    sections: Sequence[SectionView],
+    features: dict[str, Feature],
+) -> tuple[Datum, ...]:
+    """The datums on a plane that no orthographic view draws edge-on and a section view does, on its own trace."""
+    return tuple(
+        d
+        for d in annotations.datums
+        if d.role != "axis"
+        and not any(_shows_plane(v, features[d.feature]) for v in local.values())
+        and any(_shows_plane(s.view, features[d.feature]) for s in sections)
+    )
+
+
+def _bare(dimension: Dimension, annotations: Annotations) -> bool:
+    """Whether a diameter carries nothing on its leader: no frame on its feature's axis and no axis datum. A
+    diameter across the outline carries neither yet."""
+    name = dimension.features[0]
+    return not any(
+        f.feature == name and f.characteristic not in RUNOUT for f in annotations.frames
+    ) and not any(d.feature == name and d.role == "axis" for d in annotations.datums)
+
+
+def can_go_across(
+    dimension: Dimension,
+    annotations: Annotations,
+    sections: Sequence[SectionView],
+    features: dict[str, Feature],
+) -> bool:
+    """Whether a diameter may be drawn across the outline in a section: an ordinary view's diameter that carries
+    nothing on its leader, whose feature's own wall some section proves on both sides of its axis
+    (``layout.wall_sides``)."""
+    feature = features[dimension.features[0]]
+    return (
+        dimension.operation == "diameter"
+        and dimension.detail is None
+        and not dimension.across
+        and isinstance(feature, AxisFeature)
+        and _bare(dimension, annotations)
+        and any(wall_sides(s.view, feature) is not None for s in sections)
+    )
+
+
+def _rimless(dimension: Dimension, local: dict[str, View], features: dict[str, Feature]) -> bool:
+    feature = features[dimension.features[0]]
+    return isinstance(feature, AxisFeature) and not any(sees_rim(v, feature) for v in local.values())
 
 
 def split(
@@ -60,10 +151,13 @@ def split(
     sections: Sequence[SectionView],
     features: dict[str, Feature],
 ) -> tuple[Annotations, Annotations]:
-    """The annotations the orthographic views hold, and the depths only a section view holds.
-    ``drawing.unsupported`` for a ``depth`` that no drawn view holds (``refuse_undrawn_depth``), and for any other
-    linear dimension that only a section view could hold: a section can't yet prove that a circle it draws is the
-    named bore's own rim and not a coaxial bore's that the cut keeps, so it holds a depth only."""
+    """The annotations the orthographic views hold, and what only a section view holds: the linear dimensions
+    between planes and the plane datums that only a section sees edge-on, on the planes' own traces, and the
+    diameters whose own rim no orthographic view sees but whose own wall a section proves, drawn across the outline
+    there (``can_go_across``). ``drawing.unsupported`` for a ``depth`` that no drawn view holds
+    (``refuse_undrawn_depth``), and for any other linear dimension that only a section view could hold: a section
+    can't yet prove that a circle it draws is the named bore's own rim and not a coaxial bore's that the cut keeps.
+    An across diameter stays in the first with ``across`` set, so its feature keeps its centre lines there."""
     refuse_undrawn_depth(annotations, [*local.values(), *(s.view for s in sections)], features)
     moved = [
         d
@@ -72,14 +166,50 @@ def split(
         and not any(carries(view, d, features) for view in local.values())
         and any(carries(section.view, d, features) for section in sections)
     ]
-    _refuse_section_only(moved)
-    if not moved:
-        return annotations, replace(annotations, dimensions=(), frames=(), datums=())
+    _refuse_section_only(moved, features)
+    across = {
+        d.id
+        for d in annotations.dimensions
+        if can_go_across(d, annotations, sections, features) and _rimless(d, local, features)
+    }
+    datums = _section_datums(annotations, local, sections, features)
     ids = {d.id for d in moved}
-    kept = tuple(d for d in annotations.dimensions if d.id not in ids)
-    return replace(annotations, dimensions=kept), replace(
-        annotations, dimensions=tuple(moved), frames=(), datums=()
+    kept = tuple(
+        replace(d, across=True) if d.id in across else d for d in annotations.dimensions if d.id not in ids
     )
+    ordinary = replace(
+        annotations, dimensions=kept, datums=tuple(d for d in annotations.datums if d not in datums)
+    )
+    return ordinary, _only(ordinary, moved, datums)
+
+
+def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum, ...]) -> Annotations:
+    """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary`` and the
+    ``datums``."""
+    across = tuple(d for d in ordinary.dimensions if d.across)
+    return replace(ordinary, dimensions=(*moved, *across), frames=(), datums=datums)
+
+
+def go_across(
+    key: str,
+    ordinary: Annotations,
+    only: Annotations,
+    sections: Sequence[SectionView],
+    features: dict[str, Feature],
+) -> tuple[Annotations, Annotations] | None:
+    """The split with the diameter the placer names in ``key`` drawn across the outline in a section instead, when
+    no orthographic view holds its leader at this scale; None when it can't go across (``can_go_across``)."""
+    found = next((d for d in ordinary.dimensions if f"dimension {d.id}" == key), None)
+    if found is None or not can_go_across(found, ordinary, sections, features):
+        return None
+    dimensions = tuple(replace(d, across=True) if d is found else d for d in ordinary.dimensions)
+    ordinary = replace(ordinary, dimensions=dimensions)
+    moved = [d for d in only.dimensions if not d.across]
+    return ordinary, _only(ordinary, moved, only.datums)
+
+
+def _empty(annotations: Annotations) -> bool:
+    return not annotations.dimensions and not annotations.datums
 
 
 @dataclass(frozen=True)
@@ -90,7 +220,7 @@ class SectionDimensions:
     chosen: tuple[Place, ...] = ()
 
     def lay_out(self, sections: Sequence[SectionView], features: dict[str, Feature]) -> Layout:
-        if not self.annotations.dimensions:
+        if _empty(self.annotations):
             return Layout()
         return lay_out(self.annotations, _views(sections), features, self.chosen)
 
@@ -104,7 +234,7 @@ def place_in_sections(
 ) -> SectionDimensions:
     """Each of ``annotations``' dimensions placed on the arranged ``sections``, clear of the other ``views``' edges
     and of what is ``painted``."""
-    if not annotations.dimensions:
+    if _empty(annotations):
         return SectionDimensions(annotations)
     chosen = place(annotations, _views(sections), features, lint.strokes(views), painted)
     return SectionDimensions(annotations, tuple(chosen))
