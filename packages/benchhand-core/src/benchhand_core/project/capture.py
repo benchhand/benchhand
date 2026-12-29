@@ -620,11 +620,12 @@ def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
 
 def _refuse_unless_file(root: int, path: str) -> None:
     """Raise :class:`NotAFile` when a folder, a FIFO, a socket or a device is at ``path``, which a version holds as
-    a file. Below a link or a folder the operating system won't search, what is there isn't known, as the walk
-    leaves it, so the path stays absent as before."""
+    a file. Below a link, nothing is followed, so the path stays absent as before. A folder the operating system
+    won't search leaves what is there unknown, and a save can't tell a deletion from a file hidden there, so
+    :class:`Unreadable` propagates and the save is ``record.unreadable``."""
     try:
         found = probe(root, path)
-    except (LinkedFolder, Unreadable):
+    except LinkedFolder:
         return
     if found is not None and not (stat.S_ISREG(found[5]) or stat.S_ISLNK(found[5])):
         raise NotAFile(path, kind_of(found[5]))
