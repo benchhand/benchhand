@@ -115,3 +115,9 @@ jobs:
         run: uv python install 3.12
       - name: rc.9 acceptance from installed wheels
         run: uv run pytest --timeout=0 -m rc9 -p no:cacheprovider -rA
+      # M5.6's journey (docs/phases/m5-6-journey.md, bead bhn-dvcjf.6) must pass on macOS and Linux. It has no
+      # OS-specific code; ci.yml's wheels job runs it on Linux, and this nightly runs it on macOS. It runs after a
+      # failed rc.9 acceptance too, so one failure doesn't hide the other.
+      - name: M5.6 journey from installed wheels
+        if: ${{ !cancelled() }}
+        run: uv run pytest --timeout=0 -m wheel tests/test_acceptance_journey.py -p no:cacheprovider -rA
