@@ -115,6 +115,9 @@ def model_defined(
     general = {
         name
         for name, intent in (drawing.features or {}).items()
-        if intent.size is not None and _value(intent.size) == "general" and name not in sized and name not in fitted
+        if intent.size is not None
+        and _value(intent.size) == "general"
+        and name not in sized
+        and name not in fitted
     }
     return frozenset(general - set(resolve_whole_axes(shape, features_entry, general)))

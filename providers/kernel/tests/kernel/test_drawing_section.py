@@ -698,7 +698,9 @@ def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
         }
     )
     shape, features = bd.import_step(str(brk_0001.step)), serve._features(request, tmp_path)
-    ctx: Any = types.SimpleNamespace(features=(), max_message_bytes=framing.DEFAULT_MAX_MESSAGE_BYTES)  # all _values reads
+    ctx: Any = types.SimpleNamespace(
+        features=(), max_message_bytes=framing.DEFAULT_MAX_MESSAGE_BYTES
+    )  # all _values reads
     values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "pass"
     size = len(json.dumps(values, separators=(",", ":")).encode())

@@ -912,7 +912,9 @@ def _with_model_defined(table: dict[str, Any], pn: str) -> dict[str, Any]:
     return table | {"features": table["features"] | general}
 
 
-@pytest.mark.parametrize(("pn", "table"), [("LMP-0001", BASE_PLATE), ("LMP-0004", HEAD)], ids=["LMP-0001", "LMP-0004"])
+@pytest.mark.parametrize(
+    ("pn", "table"), [("LMP-0001", BASE_PLATE), ("LMP-0004", HEAD)], ids=["LMP-0001", "LMP-0004"]
+)
 def test_the_lamp_s_general_sizes_on_no_whole_axis_are_covered_by_one_model_note(
     shapes: dict[str, Any], pn: str, table: dict[str, Any]
 ) -> None:

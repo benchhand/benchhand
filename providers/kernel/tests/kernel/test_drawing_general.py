@@ -174,7 +174,9 @@ def test_the_model_note_is_drawn_once_for_any_number_of_features_and_in_the_note
     assert [d.id for d in sheet.model.dimensions] == ["bore_diameter"]
     assert _notes(sheet) == [MODEL_NOTE]
     assert _notes(sheet, "notes") == ["Dimensions in mm.", "Remove burrs."]
-    assert sheet.model.notes == ("Remove burrs.",), "the record's notes only: the model note isn't one of them"
+    assert sheet.model.notes == ("Remove burrs.",), (
+        "the record's notes only: the model note isn't one of them"
+    )
     assert _notes(plate) == [], "a sheet with no feature the model defines draws no model note"
 
 
@@ -183,7 +185,9 @@ def test_the_model_note_is_checked_as_painted_exactly_once_and_only_when_a_featu
     missing = replace(sheet, annotations=[p for p in sheet.annotations if p.owner != "model"])
     assert [f.code for f in check_sheet(missing)] == ["drawing.characteristic_missing"]
     assert "model note" in check_sheet(missing)[0].message
-    twice = replace(sheet, annotations=[*sheet.annotations, *(p for p in sheet.annotations if p.owner == "model")])
+    twice = replace(
+        sheet, annotations=[*sheet.annotations, *(p for p in sheet.annotations if p.owner == "model")]
+    )
     assert [f.code for f in check_sheet(twice)] == ["drawing.characteristic_missing"]
     unneeded = replace(sheet, model=replace(sheet.model, model_defined=()))
     assert [f.code for f in check_sheet(unneeded)] == ["drawing.characteristic_missing"]
@@ -320,7 +324,9 @@ def test_a_fitted_interface_size_on_no_whole_bore_or_shaft_is_refused(
     ]
 
 
-def test_a_general_size_on_a_bore_whose_wall_a_cut_opens_is_covered_by_the_model_note_not_given_a_diameter() -> None:
+def test_a_general_size_on_a_bore_whose_wall_a_cut_opens_is_covered_by_the_model_note_not_given_a_diameter() -> (
+    None
+):
     """The bore's cylinder face still spans a full turn of its angle at the seam, but its trims leave less than a turn
     at each end, so it is no whole bore and the sheet adds no diameter for the top arc it still shows (PR #1490 review
     r1, P0): the model defines it."""
