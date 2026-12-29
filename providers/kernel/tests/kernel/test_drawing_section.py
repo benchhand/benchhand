@@ -19,6 +19,7 @@ import dataclasses
 import json
 import math
 import os
+import threading
 import tomllib
 import types
 from pathlib import Path
@@ -58,7 +59,8 @@ from benchhand_kernel.drawing.resolved import Frame, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.section import Cut, build_section, refuse_over_bounds  # noqa: E402
 from benchhand_kernel.drawing.sectionview import fill_primitives  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
-from benchhand_provider import framing  # noqa: E402
+from benchhand_provider import Context, framing  # noqa: E402
+from benchhand_provider.context import Request  # noqa: E402
 from provider_driver import Result, provider  # noqa: E402
 from test_drawing import (  # noqa: E402
     BRK_0002,
@@ -698,11 +700,15 @@ def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
         }
     )
     shape, features = bd.import_step(str(brk_0001.step)), serve._features(request, tmp_path)
-    values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
+    ctx = Context(
+        Request(1, tmp_path, frozenset(), threading.Event(), framing.DEFAULT_MAX_MESSAGE_BYTES),
+        lambda *_: None,
+    )
+    values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "pass"
     size = len(json.dumps(values, separators=(",", ":")).encode())
     monkeypatch.setattr(serve, "MAX_REPLY_BYTES", size - 1)
-    values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
+    values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "fail"
     assert [f["code"] for f in values["findings"]] == ["drawing.over_budget"]
 
