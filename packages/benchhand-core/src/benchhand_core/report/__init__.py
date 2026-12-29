@@ -76,8 +76,17 @@ def _asset(name: str) -> str:
     return files(__name__).joinpath(name).read_text(encoding="utf-8")
 
 
+_NULL_BEND = ("bendDeduction", "outsideSetback")
+"""The bend table row's required fields that are null where the figure is undefined, as for a hem
+(``cad-app/unfold``): ``exclude_none`` drops a null, so :func:`_json` puts these back."""
+
+
 def _json(report: BuildReport) -> str:
     document = report.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for part in document.get("sheet", []):
+        for bend in part.get("flat", {}).get("bends", []):
+            for name in _NULL_BEND:
+                bend.setdefault(name, None)
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
