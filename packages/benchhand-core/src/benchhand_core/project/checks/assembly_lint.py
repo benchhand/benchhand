@@ -66,7 +66,9 @@ def _implicit_ids(
     found: list[Issue] = []
     for ident, each in sorted((assembly.occurrence or {}).items()):
         if each.pn is not None and ident == each.pn.lower():
-            path = next((name for name, doc in sorted(documents.items()) if ident in _table(doc, "occurrence")), top)
+            path = next(
+                (name for name, doc in sorted(documents.items()) if ident in _table(doc, "occurrence")), top
+            )
             message = (
                 f"the occurrence {ident} places {each.pn} under its own part number in lower case, which is the id of "
                 f"the implicit occurrence of {each.pn}, so the build refuses it: give it another id, such as {ident}-1"
