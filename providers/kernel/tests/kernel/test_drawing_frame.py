@@ -16,6 +16,7 @@ block's frame and views, and only what the layer draws beside them."""
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,10 @@ from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, 
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
+from OCP.BOPAlgo import BOPAlgo_Builder  # noqa: E402
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex  # noqa: E402
+from OCP.gp import gp_Pnt  # noqa: E402
+from OCP.TopExp import TopExp  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq"
 DEFAULTS = ProjectProductDrawing.model_validate(
@@ -309,6 +314,15 @@ def test_a_bore_split_into_two_cylinder_faces_is_one_axis(shapes: dict[str, Any]
         face=6,
         faces=(6, 13),
     )
+
+
+def test_the_seat_s_two_faces_joined_at_a_circle_are_one_whole_wall(shapes: dict[str, Any]) -> None:
+    """LMP-0004's seat: face 6 goes once round over y -3.1..0 and face 13 over y 0..2.5, and the two share one edge,
+    the whole circle at y = 0. Each face's trims close its own span and the spans meet, so the seat is the whole wall
+    of its bore, as a diameter or fit on it needs."""
+    part, entry = shapes["LMP-0004"], _entry("LMP-0004")
+    seat = resolve_features(part, entry, {"seat"})["seat"]
+    assert resolve_whole_axes(part, entry, {"seat"}) == {"seat": seat}
 
 
 def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str, Any]) -> None:
@@ -603,6 +617,95 @@ def test_a_lip_inside_a_bore_s_nominal_radius_keeps_its_faces_apart() -> None:
             "one bore",
         )
     ]
+
+
+def _stacked(part: Any, radius: float) -> Any:
+    """``part`` with its radius-``radius`` cylinder left as two faces, z -10..0 and 0..10, that share the circle at
+    z = 0, as two bodies fused without merging their faces leave it."""
+    cylinders = [
+        face for face in part.faces() if face.geom_type == bd.GeomType.CYLINDER and face.radius == radius
+    ]
+    assert len(cylinders) == 2  # the case under test, not a cylinder the kernel merged into one face
+    return part
+
+
+def _stacked_shaft() -> Any:
+    with bd.SkipClean():
+        return _stacked(bd.Pos(0, 0, -5) * bd.Cylinder(5, 10) + bd.Pos(0, 0, 5) * bd.Cylinder(5, 10), 5.0)
+
+
+def _stacked_bore(*cuts: Any) -> Any:
+    """The stacked bore in a 20 mm block, less ``cuts``."""
+    bore = bd.Cylinder(2, 20)
+    with bd.SkipClean():  # not reentrant, so the cuts are made inside it
+        block = (bd.Pos(0, 0, -5) * bd.Box(20, 20, 10) - bore) + (bd.Pos(0, 0, 5) * bd.Box(20, 20, 10) - bore)
+        for cut in cuts:
+            block = block - cut
+        return _stacked(block, 2.0)
+
+
+@pytest.mark.parametrize(
+    ("part", "walls", "radius"),
+    [(_stacked_shaft, SHAFT_WALLS, 5.0), (_stacked_bore, BORE_WALLS, 2.0)],
+    ids=["shaft", "bore"],
+)
+def test_two_faces_joined_end_to_end_at_a_whole_circle_are_one_whole_axis(
+    part: Any, walls: Any, radius: float
+) -> None:
+    """Each face goes once round over its own half of the axis, and they share the circle where one ends and the
+    other starts, so together they are the whole wall from z -10 to 10."""
+    shape, features = part(), {"bore": {"kind": "bore", "locator": {"patches": list(walls)}}}
+    bore = resolve_features(shape, features, {"bore"})["bore"]
+    assert isinstance(bore, AxisFeature)
+    assert (bore.radius, len(bore.faces), bore.ends) == (radius, 2, ((0.0, 0.0, -10.0), (0.0, 0.0, 10.0)))
+    assert resolve_whole_axes(shape, features, {"bore"}) == {"bore": bore}
+
+
+def test_two_faces_joined_at_a_whole_circle_are_not_whole_when_a_cross_hole_trims_one() -> None:
+    """The stacked bore with a ⌀2 cross hole along y through its lower face at z = -5: the faces still share the
+    circle at z = 0, but the lower face's trims no longer close its span, so the union isn't whole."""
+    block = _stacked_bore(bd.Pos(0, 0, -5) * bd.Rot(90, 0, 0) * bd.Cylinder(1, 20))
+    features = {"bore": {"kind": "bore", "locator": {"patches": list(BORE_WALLS)}}}
+    assert isinstance(resolve_features(block, features, {"bore"})["bore"], AxisFeature)
+    assert resolve_whole_axes(block, features, {"bore"}) == {}
+
+
+def test_a_junction_split_into_two_arcs_is_no_whole_circle() -> None:
+    """PR #1528 review r1: the stacked R5 shaft's junction at z = 0 cut at a vertex 5e-7 rad short of the seam, into
+    arcs of 2π - 5e-7 and 5e-7 rad that both faces share. Each ring still goes once round at every end, and the
+    longer arc is within 1e-6 rad of a turn, but neither shared edge is a closed circle, so the two rings aren't
+    joined by one."""
+    shape = _stacked_shaft_split_at_the_junction()
+    features = {"bore": {"kind": "shaft", "locator": {"patches": list(SHAFT_WALLS)}}}
+    junction = [
+        edge
+        for edge in shape.edges()
+        if edge.geom_type == bd.GeomType.CIRCLE
+        and abs(edge.center().Z) < 1e-9
+        and edge.length < 2 * math.pi * 5
+    ]
+    assert len(junction) == 2  # the case under test: two shared arcs
+    assert not any(
+        TopExp.FirstVertex_s(edge.wrapped, True).IsSame(TopExp.LastVertex_s(edge.wrapped, True))
+        for edge in junction
+    )
+    assert isinstance(resolve_features(shape, features, {"bore"})["bore"], AxisFeature)
+    assert resolve_whole_axes(shape, features, {"bore"}) == {}
+
+
+def _stacked_shaft_split_at_the_junction() -> Any:
+    """``_stacked_shaft`` with the circle at z = 0 split at a new vertex, 5e-7 rad before its seam: a general fuse
+    with the vertex imprints it on the edge both faces share, and changes neither face."""
+    shaft = _stacked_shaft()
+    angle = 2 * math.pi - 5e-7
+    vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(5 * math.cos(angle), 5 * math.sin(angle), 0.0)).Vertex()
+    fuse = BOPAlgo_Builder()
+    fuse.AddArgument(shaft.wrapped)
+    fuse.AddArgument(vertex)
+    fuse.Perform()
+    assert not fuse.HasErrors()
+    (solid,) = bd.Shape.cast(fuse.Shape()).solids()
+    return solid
 
 
 def test_the_face_round_a_through_hole_s_mouth_is_not_its_floor() -> None:
@@ -924,26 +1027,19 @@ def _fitted(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
     return compose(shapes[pn], _entry(pn), asked, title)
 
 
-def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size_but_the_head_s_two_face_seat(
+def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
     shapes: dict[str, Any],
 ) -> None:
     """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
-    seat and LMP-0004's insert hole are whole bores whose diameters the sheet adds. LMP-0004's seat is two faces of a
-    full turn each, joined at a circle, which the whole-wall test doesn't prove yet, so it is still refused, by its
-    size (bead bhn-hdcaj.36, batch A)."""
+    seat, LMP-0004's insert hole and LMP-0004's two-face seat, proven one whole wall across its full-circle junction
+    (batch B1), are whole bores whose diameters the sheet adds (bead bhn-hdcaj.36, batches A and B1)."""
     interface: dict[str, list[str]] = {}
     for pn in ("LMP-0001", "LMP-0004"):
         with pytest.raises(DrawingRefused) as refusal:
             _fitted(shapes, pn, REFERENCE_BLOCKS[pn])
         assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
         interface[pn] = [f.message for f in refusal.value.findings if "size interface" in f.message]
-    assert interface == {
-        "LMP-0001": [],
-        "LMP-0004": [
-            "feature seat: size interface: no [drawing] dimension gives its size, and it is no whole bore or shaft "
-            "whose diameter the sheet adds, so the sheet can't paint it"
-        ],
-    }
+    assert interface == {"LMP-0001": [], "LMP-0004": []}
 
 
 def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:

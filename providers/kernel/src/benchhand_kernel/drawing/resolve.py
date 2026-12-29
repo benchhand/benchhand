@@ -18,7 +18,8 @@ It may hold plane faces too, when each is a floor square to its axis at one of i
 has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
 whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id;
-for a feature a groove interrupts, each of its edge-connected sets must, between its own ends.
+for a feature a groove interrupts, each of its edge-connected sets must, between its own ends. Faces joined end to end
+at one whole circle, each a full turn over its own span, as LMP-0004's seat is, are one whole wall.
 
 Every witness must hold on its own: its point lies on exactly one face of the STEP whose surface is the patch's
 support type and whose outward normal there is the patch's normal. One witness that doesn't, beside others that do,
@@ -33,15 +34,18 @@ other STEP leaves every feature unresolved, with ``drawing.unsupported`` (PR #14
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from itertools import pairwise
 from typing import Any
 
 import build123d as bd
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.gp import gp_Ax3, gp_Trsf
+from OCP.TopExp import TopExp
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.resolved import PARALLEL_SIN, AxisFeature, Feature, PlaneFeature, Vector, sine
@@ -243,10 +247,13 @@ def _touch(first: Sequence[bd.Edge], second: Sequence[bd.Edge]) -> bool:
     return any(a.is_same(b) for a in first for b in second)
 
 
-def _groups(cylinders: Sequence[bd.Face]) -> list[list[int]]:
+def _groups(
+    cylinders: Sequence[bd.Face], joins: Callable[[bd.Face], Sequence[bd.Edge]] = bd.Face.edges
+) -> list[list[int]]:
     """The cylinder faces' edge-connected sets, as indices into ``cylinders``: faces in one set each share a B-rep
-    edge with another of it, as the halves of a seam-split cylinder do."""
-    edges = [face.edges() for face in cylinders]
+    edge with another of it, as the halves of a seam-split cylinder do. ``joins`` gives the edges of a face that may
+    join it to another; by default, all of them."""
+    edges = [joins(face) for face in cylinders]
     left, groups = set(range(len(cylinders))), []
     while left:
         start = min(left)
@@ -476,6 +483,10 @@ def _of_faces(name: str, context: _Context, numbers: list[int]) -> Feature:
     return _axis(name, held, numbers, context)  # cylinder faces, and any plane faces are its floors
 
 
+TURN_PARAM = 1e-9
+"""How far a circle edge's parameter interval may be from ``2π`` and still be its full turn: the interval of a closed
+circle is exactly one turn, so this is rounding only."""
+
 TURN_RAD = 1e-6
 """How near the arcs at each end of a feature's cylinder must come to a full turn, together, for its wall to be
 whole."""
@@ -533,19 +544,89 @@ def _whole_wall(feature: AxisFeature, cylinders: list[bd.Face]) -> bool:
     that a seam or a shared edge closes, and the arcs at each end go once round together. A cut that takes part of the
     wall anywhere leaves an edge of another kind, or less than a turn at an end; the faces' angular parameter may
     still span a full turn, so it isn't read (PR #1490 review r1, P0). A feature a groove interrupts (``_bridged``)
-    is whole when each of its edge-connected sets is, between that set's own ends."""
+    is whole when each of its edge-connected sets is, between that set's own ends. A set may be several rings joined
+    end to end at whole circles (``_whole_run``)."""
     axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
     return all(
         _whole_run([cylinders[i] for i in group], axis, feature.radius) for group in _groups(cylinders)
     )
 
 
+def _lines(face: bd.Face) -> list[bd.Edge]:
+    """The edges of a cylinder face that aren't circles, the seams and lines along its axis a ring's faces share."""
+    return [edge for edge in face.edges() if edge.geom_type != bd.GeomType.CIRCLE]
+
+
 def _whole_run(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float) -> bool:
-    """``_whole_wall`` for one edge-connected set of cylinder faces, between the ends its vertices reach."""
+    """``_whole_wall`` for one edge-connected set of cylinder faces. The set's rings, the faces seams and shared
+    lines join (``_lines``), must each be whole between their own ends (``_whole_ring``) and lie end to end along the
+    axis, with no gap or overlap: where one ring ends the next starts, and the two share one edge there, a whole
+    circle of the cylinder. LMP-0004's seat is two faces, each a full turn over its own span, joined so."""
+    runs = []
+    for ring in ([cylinders[i] for i in indices] for indices in _groups(cylinders, _lines)):
+        span = _span(ring, axis)
+        if span is None or not _whole_ring(ring, axis, radius, span):
+            return False
+        runs.append((ring, span))
+    runs.sort(key=lambda run: run[1][0])
+    return bool(runs) and all(_joined(low, high, axis, radius) for low, high in pairwise(runs))
+
+
+def _span(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float] | None:
+    """How far along the axis the faces' vertices reach at each end, or None when they have no vertex."""
     along = sorted(_axial(v.center(), axis)[0] for face in cylinders for v in face.vertices())
-    if not along:
+    return (along[0], along[-1]) if along else None
+
+
+def _joined(
+    low: tuple[list[bd.Face], tuple[float, float]],
+    high: tuple[list[bd.Face], tuple[float, float]],
+    axis: tuple[bd.Vector, bd.Vector],
+    radius: float,
+) -> bool:
+    """Whether the ring ``high`` starts where the ring ``low`` ends, and the two share one edge there that is the
+    cylinder's whole circle at that end (``_whole_circle``). Each ring is whole by then, so that circle is all of
+    ``low``'s end and all of ``high``'s start."""
+    (lower, below), (upper, above) = low, high
+    if abs(below[1] - above[0]) > AXIS_MM:
         return False
-    span = (along[0], along[-1])
+    theirs = [edge for face in upper for edge in face.edges()]
+    return any(
+        _whole_circle(edge, axis, radius, below[1]) and any(edge.is_same(other) for other in theirs)
+        for face in lower
+        for edge in face.edges()
+    )
+
+
+def _whole_circle(edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: float, at: float) -> bool:
+    """Whether the edge is one closed circle of the cylinder at ``at`` along its axis: its start and end are one
+    vertex, and its curve is an analytic circle about the axis, at ``radius``, over its full turn. Several arcs that
+    sum to a turn are none (PR #1528 review r1, P0); the circle's own definition is read, no point of it sampled."""
+    if edge.geom_type != bd.GeomType.CIRCLE:
+        return False
+    first, last = TopExp.FirstVertex_s(edge.wrapped, True), TopExp.LastVertex_s(edge.wrapped, True)
+    if not first.IsSame(last):
+        return False
+    curve = BRepAdaptor_Curve(edge.wrapped)
+    if abs(curve.LastParameter() - curve.FirstParameter() - 2 * math.pi) > TURN_PARAM:
+        return False
+    circle = curve.Circle()
+    centre, direction = circle.Location(), circle.Axis().Direction()
+    along, off = _axial(bd.Vector(centre.X(), centre.Y(), centre.Z()), axis)
+    turned = axis[1].cross(bd.Vector(direction.X(), direction.Y(), direction.Z())).length
+    return (
+        abs(circle.Radius() - radius) <= AXIS_MM
+        and abs(along - at) <= AXIS_MM
+        and off.length <= AXIS_MM
+        and turned <= PARALLEL_SIN
+    )
+
+
+def _whole_ring(
+    cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float, span: tuple[float, float]
+) -> bool:
+    """``_whole_wall`` for one ring of cylinder faces, between the ends ``span`` gives: each edge is an arc at one
+    end or a seam the ring closes, and the arcs at each end go once round together."""
     turns = [0.0, 0.0]
     for face in cylinders:
         for edge in face.edges():
