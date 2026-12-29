@@ -274,9 +274,6 @@ FORM_KINDS = frozenset({"surface", "round", "chamfer"})
 """The ``features.json`` kinds that only shape a surface, as the profile that forms a groove does. A named feature of any
 other kind with a face between an axis feature's cylinder faces is a feature of its own there, so the faces stay
 apart (D5)."""
-VOLUME_MM3 = 1e-9
-"""How much material a boolean may leave where the gap must hold none: far below any real feature, above a boolean's
-sliver where faces only touch."""
 
 
 def _extent(face: bd.Face, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
@@ -355,12 +352,13 @@ def _tube(axis: tuple[bd.Vector, bd.Vector], radius: float, gap: tuple[float, fl
     return bd.Solid.make_cylinder(radius, gap[1] - gap[0], bd.Plane(origin=base, z_dir=direction))
 
 
-def _volume(result: bd.Shape | list[bd.Shape] | None) -> float:
-    """The volume a boolean leaves, whether it gives none, one shape or a list of them."""
+def _holds_material(result: bd.Shape | list[bd.Shape] | None) -> bool:
+    """Whether a boolean common leaves any solid of positive volume, however small. Faces that only touch leave faces
+    or edges and no solid, so no volume cutoff is needed, and none can hide a small protrusion."""
     if result is None:
-        return 0.0
+        return False
     parts = result if isinstance(result, list) else [result]
-    return sum(float(part.volume) for part in parts)
+    return any(float(solid.volume) > 0.0 for part in parts for solid in part.solids())
 
 
 def _open_side(
@@ -378,7 +376,7 @@ def _open_side(
     box = shape.bounding_box()
     outer = _tube(axis, radius + box.diagonal + (box.center() - axis[0]).length, gap).cut(inner)
     closed, opened = (inner, outer) if bore else (outer, inner)
-    if _volume(shape.intersect(closed)) > VOLUME_MM3:
+    if _holds_material(shape.intersect(closed)):
         where, what = ("within", "bore") if bore else ("beyond", "shaft")
         raise _Unresolved(
             UNSUPPORTED,

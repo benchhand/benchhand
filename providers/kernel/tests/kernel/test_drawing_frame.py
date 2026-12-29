@@ -537,6 +537,22 @@ def test_a_peg_from_the_groove_out_past_the_shaft_keeps_its_faces_apart() -> Non
     assert resolve_whole_axes(shaft, {"bore": {"locator": {"patches": list(SHAFT_WALLS)}}}, {"bore"}) == {}
 
 
+def test_a_hairline_pin_just_past_the_shaft_s_radius_keeps_its_faces_apart() -> None:
+    """PR #1522 delta review: an R0.001 pin from (0, 3.5, 0) along +y ends 0.00015 mm beyond R5. Its material beyond the
+    radius is under 5e-10 mm³, which a volume cutoff would have taken for faces that only touch. Any solid the common
+    leaves is material, so the shaft is neither resolved nor whole."""
+    pin = bd.Solid.make_cylinder(0.001, 1.50015, bd.Plane(origin=(0, 3.5, 0), z_dir=(0, 1, 0)))
+    shaft = _deep_grooved_shaft() + pin
+    assert _unresolved(shaft, *SHAFT_WALLS) == [
+        (
+            "drawing.unsupported",
+            "feature bore: material of the part lies beyond its radius between its cylinder faces, so they are no "
+            "one shaft",
+        )
+    ]
+    assert resolve_whole_axes(shaft, {"bore": {"locator": {"patches": list(SHAFT_WALLS)}}}, {"bore"}) == {}
+
+
 @pytest.mark.parametrize("kind", [None, "surface", "plane_face"])
 def test_a_named_pin_top_in_the_groove_keeps_the_faces_apart_though_no_chain_reaches_it(
     kind: str | None,
