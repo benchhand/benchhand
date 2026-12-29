@@ -91,7 +91,12 @@ and `test_the_floor_that_caps_a_blind_bore_is_its_floor`.
 ## Verification
 
 - **The strip ladder** (the plan's `probe_lamp_sheets.py`, run on this branch through `task kernel-test --
-  build123d`). Its evidence is `agent-scratch/rev-hdcaj36/probe-evidence-D.jsonl`. The results are in the PR.
+  build123d`). It drops the first refused item and draws again until the sheet draws. Its evidence is
+  `agent-scratch/rev-hdcaj36/probe-evidence-D.jsonl`. On LMP-0001, both ladders end with a clean sheet on A2 at 1:1
+  that keeps `cavity_wall_height`. On LMP-0004, both end with a clean sheet on A2 at 1:2 that keeps
+  `counterbore_depth`, `knuckle_width`, `cap_inner_depth` and `insert_floor_thickness`. The one D item they strip is
+  `cable_entry_depth`, for its ends. On main (batch F's `probe-evidence-F-fix1.jsonl`), all six were stripped as
+  `drawing.unsupported`, and the LMP-0004 ladders took 39 and 37 steps. Here they take 32 and 30.
 - Both lamp sheets were painted through Typst, with the core's guards and its PDF, and inspected. LMP-0001's A-A
   holds the 4 to the left of the plate, its lower extension line running on from the bed face's outline. LMP-0004's
   plan holds `1 +0.1/0` and `7 +0.2/0` beside the knuckle. Its A-A holds 30.231 beside the cap and 2.3 below it.
