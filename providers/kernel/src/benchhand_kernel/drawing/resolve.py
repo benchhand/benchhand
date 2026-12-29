@@ -26,6 +26,9 @@ support type and whose outward normal there is the patch's normal. One witness t
 refuses the whole feature, so a stale witness never hides behind a current one. An id that ``features.json`` lacks,
 or with a witness that matches no face, is refused with ``drawing.feature_unknown``; a witness on a surface other than
 a plane or a cylinder, or faces that aren't one plane, one cylinder, or one cylinder with its floors, with ``drawing.unsupported``.
+``refuse_unlocated`` holds a feature the sheet paints nothing from, which the model defines, to the same witness
+test on a face of any support type, so a locator that matches no face is ``drawing.feature_unknown`` there too and
+never counts as proof that the feature needs no dimension.
 
 All of it reads a STEP that is one valid closed solid (``_not_one_solid``): a face of the part is then a face of its
 one boundary, so no two faces share a boundary to be counted twice, and a wall made of such faces is the wall. Any
@@ -122,6 +125,21 @@ def _matches(face: bd.Face, kind: bd.GeomType, point: bd.Vector, normal: bd.Vect
     return _cosine(face.normal_at(point), normal) >= NORMAL_COSINE
 
 
+def _face(name: str, faces: list[bd.Face], index: int, patch: Mapping[str, Any], kind: bd.GeomType) -> int:
+    """The index of the one face of ``kind`` that patch ``index`` lies on with its normal. ``_Unresolved`` with
+    ``drawing.feature_unknown`` when it matches none, or more than one."""
+    point, normal = bd.Vector(*patch["point_mm"]), bd.Vector(*patch["normal"])
+    on = [number for number, face in enumerate(faces) if _matches(face, kind, point, normal)]
+    if len(on) != 1:
+        found = "no" if not on else f"{len(on)}"
+        message = (
+            f"feature {name}: patch {index} matches {found} {patch['support_type']} face of the part's STEP at its "
+            "witness point with its normal"
+        )
+        raise _Unresolved(FEATURE_UNKNOWN, message)
+    return on[0]
+
+
 def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]) -> list[int]:
     """The index of the face each patch names, each once, in the shape's face order. ``_Unresolved`` names the first
     patch that matches no face, or more than one."""
@@ -134,17 +152,35 @@ def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]
                 UNSUPPORTED,
                 f"feature {name}: patch {index} is on a {support}; the sheet draws planes and cylinders",
             )
-        point, normal = bd.Vector(*patch["point_mm"]), bd.Vector(*patch["normal"])
-        on = [number for number, face in enumerate(faces) if _matches(face, kind, point, normal)]
-        if len(on) != 1:
-            found = "no" if not on else f"{len(on)}"
-            message = (
-                f"feature {name}: patch {index} matches {found} {support} face of the part's STEP at its witness "
-                "point with its normal"
-            )
-            raise _Unresolved(FEATURE_UNKNOWN, message)
-        held.add(on[0])
+        held.add(_face(name, faces, index, patch, kind))
     return sorted(held)
+
+
+def _witnessed(name: str, faces: list[bd.Face], entry: Mapping[str, Any] | None) -> None:
+    """``_Unresolved`` with ``drawing.feature_unknown`` unless ``features.json`` names the feature and each of its
+    witnesses lies on exactly one face of its support type, whatever that type is, with its outward normal there."""
+    if entry is None:
+        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
+    for index, patch in enumerate(entry["locator"]["patches"]):
+        _face(name, faces, index, patch, bd.GeomType[patch["support_type"].upper()])
+
+
+def refuse_unlocated(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> None:
+    """``DrawingRefused`` with ``drawing.feature_unknown`` for each id in ``ids`` that ``features.json`` lacks, or one
+    of whose witnesses matches no face of the STEP, or more than one, of its support type at its point with its
+    normal. The faces need not make any feature the layer resolves: this is the locator's own evidence, for a feature
+    the sheet paints nothing from (``general.model_defined``)."""
+    findings = _solid_findings(shape, ids)
+    if findings:
+        raise DrawingRefused(findings)
+    faces = list(shape.faces()) if ids else []
+    for name in sorted(ids):
+        try:
+            _witnessed(name, faces, features.get(name))
+        except _Unresolved as failure:
+            findings.append(Finding(failure.code, str(failure)))
+    if findings:
+        raise DrawingRefused(findings)
 
 
 def _plane(name: str, faces: list[bd.Face], numbers: Sequence[int]) -> PlaneFeature:

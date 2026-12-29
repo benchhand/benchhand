@@ -41,7 +41,7 @@ other fields that the sheet wouldn't honour."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
@@ -193,6 +193,10 @@ class Annotations:
     notes: tuple[str, ...]
     edges: Edges | None = None
     texture_open: str | None = None  # the record's reason when its general surface texture is open
+    model_defined: tuple[str, ...] = ()
+    """The ``size = "general"`` features the 3D model defines (``general.model_defined``), which the sheet's one
+    general note covers. Not part of the contract's annotation model: the note is in the painted list, and the
+    reconciliation holds a sheet to painting it exactly once when this is not empty."""
 
     def contract(self) -> dict:
         """The annotation model as ``drawing/annotations`` ``DrawingAnnotations``."""
@@ -724,11 +728,12 @@ def centred(annotations: Annotations) -> set[str]:
     return names | {f.feature for f in annotations.frames}
 
 
-def named_features(drawing: ProjectPartDrawing) -> set[str]:
+def named_features(drawing: ProjectPartDrawing, undimensioned: Collection[str] = ()) -> set[str]:
     """Every feature id the table names: its datums, its dimensions' and tolerances' features, its views' normal_to
-    and through, a detail's feature, and each feature it states an intent for."""
+    and through, a detail's feature, and each feature it states an intent for, but for the ``undimensioned`` ones
+    (the model defines them), whose intent alone names them."""
     names = {d.feature for d in (drawing.datum_features or {}).values()}
-    names |= set(drawing.features or {})
+    names |= set(drawing.features or {}) - set(undimensioned)
     names |= {f for d in drawing.dimensions or () for f in d.features}
     names |= {f for t in drawing.geometric_tolerances or () for f in t.features}
     names |= {v.normal_to for v in drawing.views or () if isinstance(v.normal_to, str)}

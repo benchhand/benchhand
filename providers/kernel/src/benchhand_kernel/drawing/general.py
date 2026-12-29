@@ -17,10 +17,18 @@ fit as any size dimension on that feature is (``annotations``), and the core che
 added id (``benchhand_core.kernel.sheet_stage``). An interface size that no fit names gets none: it has no fit to draw
 (``intent``).
 
-Every other such feature keeps the table's refusal (``intent``), as no dimension of its kind is chosen for it: a
-plane, a round, a chamfer, a taper, a slot, an engraving, a cylinder of less than a full turn, a feature of several
-axes, a wall whose trims the resolver doesn't prove whole, and one whose faces don't resolve. So does one whose added
-id the table already uses."""
+Every other ``size = "general"`` feature no fit names, which is no whole bore or shaft, is defined by the model
+(lead's D1(a) on bead bhn-hdcaj.36, batch H(a); backlog bhn-b0lol for a dimension per kind): a plane, a round, a
+chamfer, a taper, a slot, an engraving, a cylinder of less than a full turn, a feature of several axes, a wall whose
+trims the resolver doesn't prove whole. The title block's general tolerance covers it, and the sheet draws one note,
+:data:`MODEL_NOTE`, for all of them (``compose``, ``checks``). The feature counts as covered by that note, never as a
+dimension or a pass of its own, and the reconciliation still covers the table's dimensions only. That holds only when
+the product's ``drawing.definition`` is ``model_and_drawing`` and the STEP is one valid closed solid: otherwise the
+feature keeps the table's refusal (``intent``), as a feature does whose added id the table already uses (a whole
+axis keeps its diameter) or that a fit names (its fit has to be painted on a dimension). A feature whose locator
+holds no evidence is no such proof: ``features.json`` must name it and each of its witnesses must lie on one face of
+its support type with its outward normal there, or the sheet is refused with ``drawing.feature_unknown``
+(``resolve.refuse_unlocated``). A record note with the note's text stands for it, so the sheet never shows it twice."""
 
 from __future__ import annotations
 
@@ -28,11 +36,35 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 import build123d as bd
-from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
+from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 
+from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.intent import sized_features
-from benchhand_kernel.drawing.resolve import resolve_whole_axes
+from benchhand_kernel.drawing.resolve import _not_one_solid, resolve_whole_axes
+
+MODEL_NOTE = "Undimensioned features: per the 3D model, general tolerance applies"
+"""The one general note a sheet draws for every feature the model defines (:func:`model_defined`)."""
+
+
+def is_model_note(text: str) -> bool:
+    """Whether ``text`` is the model note, compared with its whitespace collapsed and its case folded: the one test
+    ``compose`` and ``checks`` share for a record note that stands for it."""
+    return " ".join(text.split()).casefold() == " ".join(MODEL_NOTE.split()).casefold()
+
+
+def refuse_repeated_model_note(drawing: ProjectPartDrawing, model: Collection[str]) -> None:
+    """``DrawingRefused`` when ``model`` holds features and two or more of the record's notes are the model note
+    (:func:`is_model_note`): each would stand for it, and the sheet may keep neither without dropping the other."""
+    notes = [note.text for note in drawing.notes or () if is_model_note(note.text)]
+    if model and len(notes) > 1:
+        message = f"notes: {len(notes)} notes state the model note {MODEL_NOTE!r}; the sheet shows it once"
+        raise DrawingRefused([Finding(UNSUPPORTED, message)])
+
+
+MODEL_DEFINITION = "model_and_drawing"
+"""The ``drawing.definition`` under which the model defines what the drawing doesn't dimension; the contract fixes
+``product.drawing.definition`` to it (``contracts/record/drawing.tsp``)."""
 
 
 def _value(item: object) -> str:
@@ -84,3 +116,30 @@ def with_general_sizes(
         for name in sorted(axes)
     ]
     return drawing.model_copy(update={"dimensions": [*(drawing.dimensions or ()), *added]})
+
+
+def model_defined(
+    shape: bd.Shape,
+    features_entry: Mapping[str, Any],
+    drawing: ProjectPartDrawing,
+    defaults: ProjectProductDrawing,
+    fitted: Collection[str] = (),
+) -> frozenset[str]:
+    """The features of ``drawing``, after :func:`with_general_sizes`, that the 3D model defines under the title
+    block's general tolerance: each of ``size = "general"`` that no size dimension names, that no fit of ``fitted``
+    names, and that is no whole bore or shaft (one whose added diameter the table's id blocks is one, and keeps the
+    refusal). None unless the product's definition is ``model_and_drawing`` and ``shape`` is one valid closed solid,
+    which every other drawing check also reads. A locator that matches no face is no whole axis either, so it is among
+    them: the caller refuses it (``resolve.refuse_unlocated``) before the note may cover it."""
+    if _value(defaults.definition) != MODEL_DEFINITION or _not_one_solid(shape) is not None:
+        return frozenset()
+    sized = sized_features(drawing)
+    general = {
+        name
+        for name, intent in (drawing.features or {}).items()
+        if intent.size is not None
+        and _value(intent.size) == "general"
+        and name not in sized
+        and name not in fitted
+    }
+    return frozenset(general - set(resolve_whole_axes(shape, features_entry, general)))

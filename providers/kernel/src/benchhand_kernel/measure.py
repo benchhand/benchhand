@@ -316,6 +316,23 @@ def faces_at(shape: Any, points: Sequence[Sequence[float]], tolerance_mm: float)
     ]
 
 
+def normal_at(face: Any, point: Sequence[float], tolerance_mm: float) -> Vector | None:
+    """The outward unit normal of ``face``, with its orientation in its shape, at the point of its surface nearest
+    ``point``, found within ``tolerance_mm``, or None where the surface has no normal."""
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.BRepGProp import BRepGProp_Face  # noqa: PLC0415
+    from OCP.gp import gp_Pnt, gp_Vec  # noqa: PLC0415
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface  # noqa: PLC0415
+
+    uv = ShapeAnalysis_Surface(BRep_Tool.Surface_s(face)).ValueOfUV(gp_Pnt(*point), tolerance_mm)
+    at, normal = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), at, normal)
+    if normal.Magnitude() <= 0.0:
+        return None
+    normal.Normalize()
+    return normal.X(), normal.Y(), normal.Z()
+
+
 def compound(shapes: Sequence[Any]) -> Any:
     """One shape that holds ``shapes``, or the shape itself when there is one."""
     from OCP.BRep import BRep_Builder  # noqa: PLC0415
