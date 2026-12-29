@@ -698,11 +698,12 @@ def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
         }
     )
     shape, features = bd.import_step(str(brk_0001.step)), serve._features(request, tmp_path)
-    values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
+    ctx: Any = types.SimpleNamespace(features=(), max_message_bytes=framing.DEFAULT_MAX_MESSAGE_BYTES)  # all _values reads
+    values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "pass"
     size = len(json.dumps(values, separators=(",", ":")).encode())
     monkeypatch.setattr(serve, "MAX_REPLY_BYTES", size - 1)
-    values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
+    values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "fail"
     assert [f["code"] for f in values["findings"]] == ["drawing.over_budget"]
 
