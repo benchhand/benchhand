@@ -21,6 +21,7 @@ CODES: Mapping[str, str] = {
     "jobs.key_conflict": "an idempotency key already belongs to a job with other inputs",
     "jobs.kind_requires_own_tool": "a job kind starts only through its own tool, not jobs.start",
     "jobs.launch_failed": "a job's process couldn't be launched, so the job is recorded failed",
+    "jobs.log_folder_refused": "a folder on the way to .benchhand/logs/jobs below the project is a link or not a folder, so no job file is written there and no job starts",
     "jobs.not_finalised": "a job has no kept result yet, because it is queued, running or interrupted",
     "jobs.owned_elsewhere": "a job is owned by another live server process, so it isn't cancelled here",
     "jobs.provider_not_approved": "a job kind's work names a provider that its registration doesn't list",
