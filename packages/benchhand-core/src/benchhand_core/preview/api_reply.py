@@ -46,12 +46,14 @@ _MOST_FINDINGS = 16
 
 @dataclass(frozen=True)
 class Reply:
-    """A status, a body and its type; ``allow`` is the methods a 405 names."""
+    """A status, a body and its type; ``allow`` is the methods a 405 names, ``policy`` the content security policy of
+    an answer that carries one (the companion page's files)."""
 
     status: int
     body: bytes
     kind: str
     allow: str | None = None
+    policy: str | None = None
 
 
 class ApiError(Exception):

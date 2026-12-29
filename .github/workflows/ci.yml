@@ -832,6 +832,10 @@ jobs:
       - name: Viewer bundle is fresh
         if: matrix.part == 'contracts'
         run: task viewer-check
+      # The companion bundle `serve` serves at / is committed too, built by `task companion` from ui/companion.
+      - name: Companion bundle is fresh
+        if: matrix.part == 'contracts'
+        run: task companion-check
       # On a clean checkout the drift half of contracts-check (a fresh generation compared with the tree) is
       # what `task contracts-drift` checks, so CI runs it once.
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)

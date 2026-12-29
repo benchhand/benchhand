@@ -13,10 +13,9 @@
 // while the camera moves.
 
 import * as THREE from "three";
-import type { Change } from "./adapter/types";
 import { copy } from "./copy";
-import { fmt, h } from "./dom";
-import type { PartChange } from "./record";
+import { h } from "./dom";
+import type { Change, PartChange } from "./record";
 import { isHidden, isSelected, state } from "./state";
 import { type PartMesh, partOf, type View } from "./stage";
 
@@ -92,14 +91,16 @@ const expanded = new Set<string>(); // `${pane}:${pn}` opened with +N more
 let lastKey = "";
 
 /** The lines a label shows for one part, in one pane. Side by side shows that version's value alone. */
-function linesFor(p: PartChange, paneIndex: number, side: boolean): Line[] {
-  if (!p.params.length) {
+function linesFor(p: PartChange): Line[] {
+  if (!p.lines.length) {
     const name: Record<string, string> = { ...copy.viewer.change, ...copy.changes.change };
     const word = name[p.change];
     return word ? [{ name: word }] : [];
   }
-  if (!side) return p.params.map((x) => ({ name: x.name, value: copy.viewer.paramChange(fmt(x.from), fmt(x.to)) }));
-  return p.params.map((x) => ({ name: x.name, value: fmt(paneIndex === 0 ? x.from : x.to) }));
+  return p.lines.map((x) => ({
+    name: copy.changes.change[x.kind === "added" ? "added" : "removed"],
+    value: copy.changes.mm3(x.mm3),
+  }));
 }
 /** One label line: the parameter name, then its values in tabular figures. */
 const lineEl = (l: Line) =>
@@ -202,7 +203,7 @@ export function setLabels(views: View[], parts: PartChange[], side: boolean): vo
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
       const e = entryEl(
-        { pn: p.pn, change: p.change, lines: linesFor(p, i, side), centre: box.getCenter(new THREE.Vector3()), meshes },
+        { pn: p.pn, change: p.change, lines: linesFor(p), centre: box.getCenter(new THREE.Vector3()), meshes },
         i,
       );
       // A label that was on screen before this rebuild keeps its side, height and anchor point.

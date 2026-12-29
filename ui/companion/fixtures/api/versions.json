@@ -1,267 +1,104 @@
 {
-  "latest": "v6",
   "versions": [
     {
-      "label": "v1",
-      "number": 1,
-      "parts": [
-        "DLT-0001",
-        "DLT-0002",
-        "DLT-0003",
-        "DLT-0101",
-        "DLT-0901"
-      ],
-      "glb": null,
-      "gate_events": [],
-      "sealed": false,
-      "checks": [
-        {
-          "family": "cad",
-          "result": "pass",
-          "producer": "cad-model check",
-          "complete": true,
-          "outcomes": 10,
-          "findings": [],
-          "expected": 10,
-          "outcome_counts": {
-            "pass": 10
-          }
-        }
-      ]
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "tag_object": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "version_commit": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+      "previous": null,
+      "message": "Version 0.1.0 of the latch",
+      "author": "agent",
+      "created_at": "2026-12-21T10:00:00Z",
+      "summary": "Version 0.1.0 of the latch",
+      "build": null
     },
     {
-      "label": "v2",
-      "number": 2,
-      "parts": [
-        "DLT-0001",
-        "DLT-0002",
-        "DLT-0003",
-        "DLT-0004",
-        "DLT-0101",
-        "DLT-0901"
-      ],
-      "glb": "data/glb/v2.glb",
-      "gate_events": [],
-      "sealed": false,
-      "checks": [
-        {
-          "family": "cad",
-          "result": "pass",
-          "producer": "cad-model check",
-          "complete": true,
-          "outcomes": 12,
-          "findings": [],
-          "expected": 12,
-          "outcome_counts": {
-            "pass": 12
-          }
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "tag_object": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+      "version_commit": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+      "previous": "0.1.0",
+      "message": "Version 0.2.0 of the latch",
+      "author": "agent",
+      "created_at": "2026-12-22T10:00:00Z",
+      "summary": "Version 0.2.0 of the latch",
+      "build": {
+        "build_commit": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+        "counts": {
+          "pass": 5,
+          "fail": 0,
+          "warn": 0,
+          "unknown": 1,
+          "not_applicable": 0
         }
-      ]
+      }
     },
     {
-      "label": "v3",
-      "number": 3,
-      "parts": [
-        "DLT-0001",
-        "DLT-0002",
-        "DLT-0003",
-        "DLT-0004",
-        "DLT-0101",
-        "DLT-0901"
-      ],
-      "glb": null,
-      "gate_events": [],
-      "sealed": false,
-      "checks": [
-        {
-          "family": "cad",
-          "result": "unknown",
-          "producer": "cad-model check",
-          "complete": true,
-          "outcomes": 12,
-          "findings": [],
-          "expected": 12,
-          "outcome_counts": {
-            "pass": 10,
-            "unknown": 2
-          }
-        }
-      ]
+      "version": "0.3.0",
+      "tag": "v0.3.0",
+      "tag_object": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a",
+      "version_commit": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+      "previous": "0.2.0",
+      "message": "Version 0.3.0 of the latch",
+      "author": "agent",
+      "created_at": "2026-12-23T10:00:00Z",
+      "summary": "Version 0.3.0 of the latch",
+      "build": null
     },
     {
-      "label": "v4",
-      "number": 4,
-      "parts": [
-        "DLT-0001",
-        "DLT-0002",
-        "DLT-0003",
-        "DLT-0004",
-        "DLT-0101",
-        "DLT-0102",
-        "DLT-0901"
-      ],
-      "glb": "data/glb/v4.glb",
-      "gate_events": [
-        {
-          "decision": "DR-003",
-          "gate": "layout",
-          "state": "approved",
-          "version": "v4"
+      "version": "0.4.0",
+      "tag": "v0.4.0",
+      "tag_object": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a",
+      "version_commit": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+      "previous": "0.3.0",
+      "message": "Version 0.4.0 of the latch",
+      "author": "agent",
+      "created_at": "2026-12-24T10:00:00Z",
+      "summary": "Version 0.4.0 of the latch",
+      "build": {
+        "build_commit": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "counts": {
+          "pass": 4,
+          "fail": 2,
+          "warn": 0,
+          "unknown": 1,
+          "not_applicable": 0
         }
-      ],
-      "sealed": false,
-      "checks": [
-        {
-          "family": "cad",
-          "result": "pass",
-          "producer": "cad-model check",
-          "complete": true,
-          "outcomes": 14,
-          "findings": [],
-          "expected": 14,
-          "outcome_counts": {
-            "pass": 14
-          }
-        },
-        {
-          "family": "assembly-access",
-          "result": "fail",
-          "producer": "cad-motion access.py",
-          "complete": true,
-          "outcomes": 35,
-          "findings": [
-            {
-              "id": "hook_insert_blocked",
-              "code": "assembly.part_path_blocked",
-              "severity": "critical",
-              "outcome": "fail",
-              "subject": {
-                "assembly_operation": "op-hook"
-              },
-              "uncertainty": "the hook meets the cover on its way to the pivot",
-              "consequence": "the hook can't be fitted after the cover",
-              "remedy": "fit the hook before the cover, or move the pivot 2 mm"
-            }
-          ],
-          "expected": 35,
-          "outcome_counts": {
-            "pass": 30,
-            "fail": 1,
-            "not_applicable": 4
-          }
-        }
-      ]
+      }
     },
     {
-      "label": "v5",
-      "number": 5,
-      "parts": [
-        "DLT-0001",
-        "DLT-0002",
-        "DLT-0003",
-        "DLT-0004",
-        "DLT-0101",
-        "DLT-0102",
-        "DLT-0901"
-      ],
-      "glb": null,
-      "gate_events": [],
-      "sealed": false,
-      "checks": [
-        {
-          "family": "cad",
-          "result": "pass",
-          "producer": "cad-model check",
-          "complete": true,
-          "outcomes": 14,
-          "findings": [],
-          "expected": 14,
-          "outcome_counts": {
-            "pass": 14
-          }
-        }
-      ]
+      "version": "0.5.0",
+      "tag": "v0.5.0",
+      "tag_object": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "version_commit": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b",
+      "previous": "0.4.0",
+      "message": "Version 0.5.0 of the latch",
+      "author": "agent",
+      "created_at": "2026-12-25T10:00:00Z",
+      "summary": "Version 0.5.0 of the latch",
+      "build": null
     },
     {
-      "label": "v6",
-      "number": 6,
-      "parts": [
-        "DLT-0001",
-        "DLT-0002",
-        "DLT-0003",
-        "DLT-0004",
-        "DLT-0102",
-        "DLT-0901"
-      ],
-      "glb": "data/glb/v6.glb",
-      "gate_events": [],
-      "sealed": false,
-      "checks": [
-        {
-          "family": "cad",
-          "result": "pass",
-          "producer": "cad-model check",
-          "complete": true,
-          "outcomes": 13,
-          "findings": [],
-          "expected": 13,
-          "outcome_counts": {
-            "pass": 13
-          }
-        },
-        {
-          "family": "assembly-access",
-          "result": "fail",
-          "producer": "cad-motion access.py",
-          "complete": true,
-          "outcomes": 35,
-          "findings": [
-            {
-              "id": "hook_insert_blocked",
-              "code": "assembly.part_path_blocked",
-              "severity": "critical",
-              "outcome": "fail",
-              "subject": {
-                "assembly_operation": "op-hook"
-              },
-              "uncertainty": "the hook meets the cover on its way to the pivot",
-              "consequence": "the hook can't be fitted after the cover",
-              "remedy": "fit the hook before the cover, or move the pivot 2 mm"
-            },
-            {
-              "id": "spring_tool_unknown",
-              "code": "assembly.access_unknown",
-              "severity": "major",
-              "outcome": "unknown",
-              "subject": {
-                "assembly_operation": "op-spring"
-              },
-              "uncertainty": "tool 'needle-nose pliers' is a name only: its reach and envelope are unknown",
-              "consequence": "whether the spring reaches its seat is not established",
-              "remedy": "record the pliers' envelope solid, then rerun"
-            },
-            {
-              "id": "cover_path_unknown",
-              "code": "assembly.access_unknown",
-              "severity": "minor",
-              "outcome": "unknown",
-              "subject": {
-                "assembly_operation": "op-cover"
-              },
-              "uncertainty": "op-cover/part/cover: 2 segment(s) not proven clear",
-              "consequence": "whether the cover reaches its place is not established",
-              "remedy": "record the approach direction, then rerun"
-            }
-          ],
-          "expected": 35,
-          "outcome_counts": {
-            "pass": 28,
-            "fail": 1,
-            "unknown": 2,
-            "not_applicable": 4
-          }
+      "version": "0.6.0",
+      "tag": "v0.6.0",
+      "tag_object": "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a",
+      "version_commit": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "previous": "0.5.0",
+      "message": "Version 0.6.0 of the latch",
+      "author": "agent",
+      "created_at": "2026-12-26T10:00:00Z",
+      "summary": "Version 0.6.0 of the latch",
+      "build": {
+        "build_commit": "6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c",
+        "counts": {
+          "pass": 5,
+          "fail": 0,
+          "warn": 1,
+          "unknown": 1,
+          "not_applicable": 1
         }
-      ]
+      }
     }
-  ]
+  ],
+  "previous": "0.6.0"
 }

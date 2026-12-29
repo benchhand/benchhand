@@ -12,7 +12,11 @@
     "noEmit": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "paths": {
+      "three": ["../viewer/node_modules/@types/three"],
+      "three/*": ["../viewer/node_modules/@types/three/*"]
+    }
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "playwright.config.ts"]
 }

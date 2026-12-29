@@ -3,87 +3,96 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Boot: read the record, draw the band, the model, the timeline and the record column, then follow the live
-// stream. A released version moves the view when the owner is watching the newest model; otherwise the band
-// offers it and the view stays where the owner put it.
+// stream. A version the server attaches a build to moves the view when the owner is watching the newest model;
+// otherwise the band offers it and the view stays where the owner put it. The page only reads: it never writes,
+// saves, builds or approves.
 
-import type { Version } from "./adapter/types";
+import type { ServeEvent } from "./adapter/contract";
 import { initBand } from "./band";
 import { copy } from "./copy";
 import { announce, bindTermEscape, byId, errorState, fill, h } from "./dom";
-import { connect, type LiveEvent, onConnection, onEvent, replayTarget } from "./events";
+import { connect, onConnection, onEvent } from "./events";
 import { initLayout } from "./layout";
-import { initPage } from "./page";
-import { initPanel } from "./panel";
-import { byLabel, loadRecord, previousModel, type RecordModel, versionOf, withModel } from "./record";
+import { initPanel, redrawPanel } from "./panel";
+import {
+  byLabel,
+  hasModel,
+  latestOf,
+  loadRecord,
+  previousModel,
+  type RecordModel,
+  refreshRecord,
+  withModel,
+} from "./record";
 import { readCompare, set, state, subscribe } from "./state";
 import { initTimeline, show } from "./timeline";
-import { recordUrl } from "./url";
 import { drawViewer, initViewer, onModelShown } from "./viewer";
 
-let held: Version[] = [];
-const DEBUG = new URLSearchParams(location.search).has("debug");
-
-interface DebugWindow {
-  __bhEvents?: unknown[][];
-}
-
-/** The released version whose model the page will announce once it shows (viewer.ts `onModelShown`). */
+/** The version whose model the page will announce once it shows (viewer.ts `onModelShown`). */
 let announceWhenShown: string | null = null;
 
-/** A release adds the version the replay held back. It is ready, offered or followed, only when it has a model the
- * page may load (url.ts); the page says the model shows it only once that model has loaded. */
-function release(rec: RecordModel, label: string): void {
-  const v = held.find((x) => x.label === label);
-  if (v) {
-    rec.versions.push(v);
-    held = held.filter((x) => x !== v);
-    rec.latest = label;
-  }
-  set({ pending: null, versions: true });
-  if (!v) return;
-  if (!recordUrl(v.glb)) {
-    announce(copy.live.releasedNoModel(label));
-    return;
-  }
-  if (state.follow) {
+/** Read the record again, one read at a time, then tell the views it gained or changed a version. */
+let reading: Promise<void> = Promise.resolve();
+function reread(rec: RecordModel): Promise<void> {
+  reading = reading.then(async () => {
+    await refreshRecord(rec);
+    set({ versions: true });
+  });
+  return reading;
+}
+
+/** A version the server attached a build to: ready, offered or followed, only when it has a model to show. */
+async function attached(rec: RecordModel, label: string): Promise<void> {
+  await reread(rec);
+  set({ pending: state.pending?.version === label ? null : state.pending });
+  const v = byLabel(rec, label);
+  if (!v || !hasModel(v)) return;
+  if (label === state.version) {
+    // The shown version was rebuilt: draw its model, checks and parts again.
+    await drawViewer(true);
+    redrawPanel();
+  } else if (state.follow) {
     announceWhenShown = label;
     show(label);
   } else set({ ready: label });
 }
 
-function onLive(rec: RecordModel, e: LiveEvent): void {
-  if (DEBUG) {
-    const w = window as DebugWindow;
-    w.__bhEvents = w.__bhEvents ?? [];
-    w.__bhEvents.push([Math.round(performance.now()), e.type, e.data.version ?? "", state.version]);
+async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
+  const l = copy.live;
+  switch (e.type) {
+    case "build.queued":
+    case "build.started":
+      set({ pending: { version: e.version } });
+      announce(l.announceBuild(e.version));
+      break;
+    case "build.failed":
+      set({ pending: null });
+      announce(l.failed(e.version, e.reason));
+      break;
+    case "build.attached":
+      await attached(rec, e.version);
+      break;
+    case "version.saved":
+      await reread(rec);
+      announce(l.saved(e.version));
+      break;
+    case "flow.stage_changed": {
+      await reread(rec);
+      announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
+      break;
+    }
+    case "release.composed":
+      await reread(rec);
+      break;
+    case "resync":
+      await reread(rec);
+      announce(l.resync);
+      await drawViewer(true);
+      redrawPanel();
+      break;
+    case "build.finished":
+      break;
   }
-  const d = e.data;
-  const families: Record<string, string> = copy.checks.families;
-  const outcomes: Record<string, string> = copy.checks.outcome;
-  if (e.type === "build.started" && d.version) {
-    set({ pending: { version: d.version, percent: 0 } });
-    announce(copy.live.announceBuild(d.version));
-  } else if (e.type === "build.progress" && state.pending) {
-    set({ pending: { ...state.pending, percent: d.percent ?? 0, step: d.step } });
-  } else if (e.type === "glb.released" && d.version) {
-    release(rec, d.version);
-  } else if (e.type === "job.finished" && d.kind === "check" && d.family && d.version) {
-    // An event carries a result word, not the evidence behind it: a failure or an unverified check is said as it is,
-    // and anything else only as finished, so no announcement claims a pass the Checks tab wouldn't (status.ts).
-    const family = families[d.family] ?? d.family;
-    const bad = d.result === "fail" || d.result === "unknown" ? outcomes[d.result] : null;
-    announce(bad ? copy.live.checkDone(family, d.version, bad) : copy.live.checkFinished(family, d.version));
-  }
-}
-
-/** The replay builds a version the record already holds: start from the record as it stood before it. */
-async function holdReplayed(rec: RecordModel): Promise<void> {
-  const target = await replayTarget();
-  if (!target) return;
-  const n = versionOf(rec, target).number;
-  held = rec.versions.filter((v) => v.number >= n);
-  rec.versions = rec.versions.filter((v) => v.number < n);
-  rec.latest = rec.versions.at(-1)?.label ?? rec.latest;
 }
 
 async function boot(): Promise<void> {
@@ -94,32 +103,30 @@ async function boot(): Promise<void> {
   const rec = await loadRecord();
   byId("skip").textContent = copy.skip;
   byId("panel").setAttribute("aria-label", copy.tabs.label);
-  await holdReplayed(rec);
-  const start = withModel(rec).at(-1) ?? rec.versions.at(-1);
-  if (!start) throw new Error("the record holds no version");
-  // `?compare=none` or `?compare=v33` from the URL; otherwise the closest earlier version with a model.
+  const start = withModel(rec).at(-1) ?? latestOf(rec);
+  if (!start) throw new Error("the record holds no saved version");
+  // `?compare=none` or `?compare=0.2.0` from the URL; otherwise the closest earlier version with a model.
   const asked = readCompare();
   const askedVersion = asked.base ? byLabel(rec, asked.base) : undefined;
-  const askedBase = askedVersion && askedVersion.number < start.number ? askedVersion.label : null;
+  const askedBase =
+    askedVersion && rec.versions.indexOf(askedVersion) < rec.versions.indexOf(start) ? askedVersion.version : null;
   Object.assign(state, {
-    version: start.label,
+    version: start.version,
     noCompare: !!asked.noCompare,
-    base: asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.label ?? null),
+    base: asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.version ?? null),
   });
-  // The band's first frame already says what feeds it: a replay says so from the start.
   onConnection((c) => set({ connection: c }));
   initBand(rec);
   initViewer(rec);
   initTimeline(rec);
   initPanel(rec);
-  initPage(rec);
   initLayout();
   await drawViewer(true);
   onModelShown((label) => {
     if (label === announceWhenShown) announce(copy.live.announceRelease(label));
     announceWhenShown = null;
   });
-  onEvent((e) => onLive(rec, e));
+  onEvent((e) => void onLive(rec, e));
   subscribe((_s, patch) => {
     if (patch.follow && state.ready) {
       const r = state.ready;
@@ -127,7 +134,7 @@ async function boot(): Promise<void> {
       show(r);
     }
   });
-  await connect();
+  connect();
 }
 
 boot().catch((err: unknown) => {

@@ -59,11 +59,19 @@ test("the bundle carries the full licence notices of three.js and fflate", async
     await buildInto(dir);
     const bundle = await readFile(path.join(dir, "app.js"), "utf8");
     const banner = bundle.slice(0, bundle.indexOf("*/"));
-    for (const pkg of ["three", "fflate"]) {
-      const notice = (await readFile(path.join(root, "node_modules", pkg, "LICENSE"), "utf8")).trim();
+    // three.js is ui/viewer's copy, the one the repository carries.
+    for (const folder of ["../viewer/node_modules/three", "node_modules/fflate"]) {
+      const notice = (await readFile(path.join(root, folder, "LICENSE"), "utf8")).trim();
       expect(banner).toContain(notice);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the bundle is the one three.js of ui/viewer: the package declares none of its own", async () => {
+  const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as Record<string, unknown>;
+  for (const field of ["dependencies", "devDependencies"]) {
+    expect(Object.keys((manifest[field] ?? {}) as object)).not.toContain("three");
   }
 });

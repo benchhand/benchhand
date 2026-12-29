@@ -14,9 +14,14 @@ not on the whole request. At most :data:`MOST_HANDLERS` connections are answered
 included; the host closes one past them with a bare 503 before it reads a byte, so no client, however many
 connections it opens, makes the host start more threads (bead bhn-a4rv2).
 
-- ``GET /`` (or ``/index.html``) is the index: each saved version, newest first, with its kept build, attached or a
-  job directory, and a link to that build's ``viewer/index.html`` and ``report/index.html`` when its receipt lists
-  them; a version with none says why (:mod:`~benchhand_core.preview.kept`).
+- ``GET /`` (or ``/index.html``) is the companion page, and the files it loads (``/app.js``, ``/css/...``,
+  ``/vendor/...``) are the files of :mod:`~benchhand_core.preview.companion`, the page ``task companion`` built into
+  the package. Each carries a content security policy that allows its own origin only. A path the page holds no file
+  at is 404.
+- ``GET /builds`` is the index of the builds, which the page took ``/`` from: each saved version, newest first, with
+  its kept build, attached or a job directory, and a link to that build's ``viewer/index.html`` and
+  ``report/index.html`` when its receipt lists them; a version with none says why
+  (:mod:`~benchhand_core.preview.kept`).
 - ``GET /v/<version>/<role>`` is the output ``role`` of that version's kept build, its exact bytes, once read again
   and held to its receipt row. The role must be one its receipt lists, exactly, after percent-decoding, so a path
   with ``..``, an absolute path or a link names nothing that is served.
@@ -60,6 +65,7 @@ from benchhand_contracts import Finding
 from benchhand_core.config import in_force
 from benchhand_core.config.limits import ResolvedLimits
 from benchhand_core.kernel import estimate
+from benchhand_core.preview import companion
 from benchhand_core.preview.api import API_PREFIX, answer, method_not_allowed
 from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.api_reply import BAD_REQUEST, Reply, error_reply
@@ -98,7 +104,6 @@ _BUSY: Final = (
 VIEWER_PAGE: Final = "viewer/index.html"
 REPORT_PAGE: Final = "report/index.html"
 _VERSIONS: Final = "/v/"
-_INDEX_PATHS: Final = frozenset({"/", "/index.html"})
 _HTML: Final = "text/html; charset=utf-8"
 _TEXT: Final = "text/plain; charset=utf-8"
 _OCTETS: Final = "application/octet-stream"
@@ -145,7 +150,7 @@ class PreviewHost:
 
     @property
     def url(self) -> str:
-        """The index's URL, with the port bound."""
+        """The companion page's URL, with the port bound."""
         return f"http://{LOOPBACK}:{self.port}/"
 
     def serve(self) -> None:
@@ -371,6 +376,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         if reply.allow is not None:
             self.send_header("Allow", reply.allow)
+        if reply.policy is not None:
+            self.send_header("Content-Security-Policy", reply.policy)
         self.end_headers()
         if not head:
             self.wfile.write(reply.body)
@@ -429,6 +436,8 @@ def _answered(kept: KeptBuilds, target: str, kernel: Kernel | None) -> Reply:
         return Reply(HTTPStatus.BAD_REQUEST, b"the request target isn't a path that starts with /\n", _TEXT)
     if parts.path.startswith(API_PREFIX):
         return answer(kept, parts.path, parts.query, kernel)
+    if parts.path != companion.BUILDS_PATH and not parts.path.startswith(_VERSIONS):
+        return _page(parts.path)
     try:
         status, body, kind = _answer(kept, parts.path)
     except OSError as failure:
@@ -437,13 +446,13 @@ def _answered(kept: KeptBuilds, target: str, kernel: Kernel | None) -> Reply:
 
 
 def _answer(kept: KeptBuilds, path: str) -> tuple[int, bytes, str]:
-    if path in _INDEX_PATHS:
+    if path == companion.BUILDS_PATH:
         versions = kept.versions()
         if isinstance(versions, Finding):
             return _not_found(versions.message)
         return HTTPStatus.OK, render_index(kept.opened, versions).encode(), _HTML
     if not path.startswith(_VERSIONS):
-        return _not_found("no such page: the index is at /")
+        return _not_found("no such page")
     version, slash, role = path.removeprefix(_VERSIONS).partition("/")
     try:
         version, role = unquote(version, errors="strict"), unquote(role, errors="strict")
@@ -460,6 +469,21 @@ def _answer(kept: KeptBuilds, path: str) -> tuple[int, bytes, str]:
     if isinstance(data, Finding):
         return _not_found(data.message)
     return HTTPStatus.OK, data, _kind(role)
+
+
+def _page(path: str) -> Reply:
+    """The companion page's file at ``path``, with its content security policy, else 404."""
+    try:
+        decoded = unquote(path, errors="strict")
+    except UnicodeDecodeError:
+        decoded = ""
+    asset = companion.page(decoded)
+    if asset is None:
+        status, body, kind = _not_found(
+            f"no such page: the companion is at /, the builds are at {companion.BUILDS_PATH}"
+        )
+        return Reply(status, body, kind)
+    return Reply(HTTPStatus.OK, asset.body, asset.kind, policy=companion.POLICY)
 
 
 def _not_found(why: str) -> tuple[int, bytes, str]:

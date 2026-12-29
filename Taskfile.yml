@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint lint-ast spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check companion-check typecheck lint-ui test-ui reuse lint lint-ast spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -547,18 +547,31 @@ tasks:
     cmds:
       - pnpm --dir ui lint
 
-  # The companion page (M6.2a0, ui/companion): the record, the model and the checks of a build, read from fixtures
-  # until the record server serves them. The build is reproducible: its own test builds twice and compares.
+  # The companion page (ui/companion), the front page of `benchhand serve` (design-v8.8-m6 M6.2): the record, the model and
+  # the checks of a build. `companion` builds it into benchhand-core's package data, which the wheel ships and `serve`
+  # serves at `/`. The bundle is committed, like the viewer's, so a wheel needs no Node; the build is reproducible, and
+  # `companion-check` fails when the committed folder differs from a fresh build.
   companion:
-    desc: Build the companion page into ui/companion/dist, on its fixtures.
+    desc: Build the companion page into benchhand-core's package data (benchhand_core/companion).
     cmds:
       - pnpm --dir ui --filter @benchhand/companion run build
 
-  # The companion page's browser tests (ui/companion/tests): the smoke test in headless Chromium at 1440 px, the
-  # record-origin, check-status, replay and viewer regressions, and the build tests. CI runs them in the `test-ui` job.
+  companion-check:
+    desc: Fail when the committed companion bundle differs from a fresh build.
+    cmds:
+      - |
+        fresh=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-companion.XXXXXX")
+        trap 'rm -rf "$fresh"' EXIT
+        pnpm --dir ui --filter @benchhand/companion run build "$fresh/companion"
+        diff -r "$fresh/companion" packages/benchhand-core/src/benchhand_core/companion \
+          || { echo "the companion bundle is stale: run \`task companion\`" >&2; exit 1; }
+
+  # The companion page's tests (ui/companion/tests): the unit tests of its logic (vitest), then the browser tests in
+  # headless Chromium at 1440 px (Playwright): the smoke test, the record-origin, check-status, live-stream and viewer
+  # regressions, and the build tests. CI runs them in the `test-ui` job.
   # `pnpm --dir ui --filter @benchhand/companion exec playwright install chromium` fetches the browser once.
   test-ui:
-    desc: The companion page's browser tests (Playwright, headless Chromium).
+    desc: The companion page's tests (vitest, then Playwright in headless Chromium).
     cmds:
       - pnpm --dir ui test
 

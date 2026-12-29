@@ -17,6 +17,9 @@ extend-exclude = [
   "ui/shared/contracts/",
   # Written by `task viewer` from three.js, minified; a fix belongs in ui/viewer.
   "packages/benchhand-core/src/benchhand_core/viewer/viewer.js",
+  # Written by `task companion` from ui/companion (three.js, fflate and the page, minified; the fonts and icons are
+  # the vendored files); a fix belongs there.
+  "packages/benchhand-core/src/benchhand_core/companion/",
   "docs/contract/generated/",
   "docs/**/*.svg",
   # Written by tools/inventory from the prototype's docstrings, kept verbatim; a fix belongs in the prototype.

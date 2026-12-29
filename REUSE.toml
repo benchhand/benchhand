@@ -73,6 +73,29 @@ precedence = "closest"
 SPDX-FileCopyrightText = ["2010-2026 three.js authors", "2026 Sjors Robroek"]
 SPDX-License-Identifier = "MIT AND MPL-2.0"
 
+# The companion page, built into package data by `task companion` (ui/companion) and replaced whole by each build, so
+# the table is here and no REUSE.toml sits beside the files. `task companion-check` compares the folder byte for byte.
+# The script holds three.js and fflate (MIT) and the page's own code; index.html and the style sheets carry their own
+# header. The fonts keep their SIL Open Font License and the icons their ISC licence, each with the licence file of its
+# folder (vendor/fonts/LICENSE-IBM-Plex-*, vendor/lucide/LICENSE), copied unmodified from ui/companion/public/vendor.
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/companion/app.js"
+precedence = "closest"
+SPDX-FileCopyrightText = ["2010-2026 three.js authors", "2026 Arjun Barrett", "2026 Sjors Robroek"]
+SPDX-License-Identifier = "MIT AND MPL-2.0"
+
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/companion/vendor/fonts/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2017 IBM Corp.", "2019 IBM Corp."]
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/companion/vendor/lucide/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2022 Lucide Contributors"
+SPDX-License-Identifier = "ISC"
+
 # The prototype's tests and fixtures (reference/, read-only, ADR-0015). The fixtures and the files the
 # tests compare byte for byte cannot take a header.
 [[annotations]]

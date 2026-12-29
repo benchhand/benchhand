@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+import { describe, expect, it } from "vitest";
+import {
+  checksBody,
+  compareBody,
+  eventBody,
+  filesBody,
+  flowBody,
+  type Parser,
+  partsIndexBody,
+  projectBody,
+  ShapeError,
+  versionsBody,
+} from "../../src/adapter/parse";
+import { fixture } from "./fixtures";
+
+const BODIES: [string, string, Parser<unknown>][] = [
+  ["project", "project", projectBody],
+  ["versions", "versions", versionsBody],
+  ["flow", "flow", flowBody],
+  ["parts/index", "parts/index", partsIndexBody],
+  ["files/0.6.0", "files/0.6.0", filesBody],
+  ["checks/0.6.0", "checks/0.6.0", checksBody],
+  ["diff/0.4.0-0.6.0", "diff/0.4.0-0.6.0", compareBody],
+];
+
+describe("the parsers", () => {
+  it.each(BODIES)("accept the fixture body of %s unchanged", (_name, file, parse) => {
+    const body = fixture(file);
+    expect(parse(body, file)).toEqual(body);
+  });
+
+  it("refuse a missing field, naming its path", () => {
+    const body = fixture("versions") as { versions: Record<string, unknown>[] };
+    delete body.versions[2]?.message;
+    expect(() => versionsBody(body, "api/versions")).toThrow("api/versions.versions[2].message is not a string");
+  });
+
+  it("refuse an explicit null where the contract has none", () => {
+    const body = fixture("parts/index") as { parts: Record<string, unknown>[] };
+    body.parts[0] = { ...body.parts[0], title: null };
+    expect(() => partsIndexBody(body, "api/parts/index")).toThrow(ShapeError);
+  });
+
+  it("refuse a count that is not a whole number of zero or more", () => {
+    for (const bad of [-1, 1.5, Number.NaN, "3", null]) {
+      const body = fixture("versions") as { versions: { build: { counts: Record<string, unknown> } | null }[] };
+      const build = body.versions[1]?.build;
+      if (!build) throw new Error("the fixture's 0.2.0 has a build");
+      build.counts.pass = bad;
+      expect(() => versionsBody(body, "api/versions")).toThrow(ShapeError);
+    }
+  });
+
+  it("refuse a status or a supply the contract does not name", () => {
+    const checks = fixture("checks/0.6.0") as { checks: { checks: Record<string, unknown>[] } };
+    checks.checks.checks[0] = { ...checks.checks.checks[0], status: "passed" };
+    expect(() => checksBody(checks, "api/checks/0.6.0")).toThrow("one of pass, fail, warn, unknown, not_applicable");
+    const parts = fixture("parts/index") as { parts: Record<string, unknown>[] };
+    parts.parts[0] = { ...parts.parts[0], supply: "borrow" };
+    expect(() => partsIndexBody(parts, "api/parts/index")).toThrow(ShapeError);
+  });
+
+  it("refuse a body that is not an object", () => {
+    for (const parse of [projectBody, versionsBody, flowBody, filesBody, checksBody, compareBody]) {
+      expect(() => parse([], "api/x")).toThrow(ShapeError);
+      expect(() => parse(null, "api/x")).toThrow(ShapeError);
+    }
+  });
+});
+
+describe("eventBody", () => {
+  it("reads each event of the contract with the fields the page reads", () => {
+    const events = [
+      { type: "version.saved", version: "0.7.0", tag: "v0.7.0", version_commit: "a".repeat(40) },
+      { type: "build.queued", job: "j", version: "0.7.0" },
+      { type: "build.started", job: "j", version: "0.7.0" },
+      { type: "build.finished", job: "j", version: "0.7.0" },
+      { type: "build.attached", version: "0.7.0", build_commit: "b".repeat(40) },
+      { type: "build.failed", job: "j", version: "0.7.0", reason: "stopped" },
+      { type: "release.composed", version: "0.7.0", tag: "v0.7.0" },
+      { type: "flow.stage_changed", from: null, to: "develop" },
+      { type: "resync" },
+    ];
+    for (const e of events) expect(eventBody(e, "api/events")).toEqual(e);
+  });
+
+  it("refuses a type the contract does not have and an event missing what the page reads of it", () => {
+    expect(() => eventBody({ type: "gate.opened" }, "api/events")).toThrow(ShapeError);
+    expect(() => eventBody({ type: "build.attached", version: "0.7.0" }, "api/events")).toThrow(ShapeError);
+    expect(() => eventBody({ type: "flow.stage_changed", to: "develop" }, "api/events")).toThrow(ShapeError);
+    expect(() => eventBody("resync", "api/events")).toThrow(ShapeError);
+  });
+});
