@@ -59,6 +59,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/|\.github/.*\.ya?ml$)
+      - id: lychee
+        name: lychee (links of the generated contract pages, offline)
+        entry: task lint-links
+        language: system
+        pass_filenames: false
+        files: ^(docs/contract/generated/|contracts/)
       - id: typos
         name: typos
         entry: task spell

@@ -30,6 +30,8 @@ pinact = "5.0.2"
 # Structural lint rules (sgconfig.yml, rules/): the test-path guard that `task lint-ast` runs in the hooks and CI.
 # renovate: datasource=github-releases depName=ast-grep/ast-grep
 ast-grep = "0.51.4"
+# Links between the generated contract pages (`task lint-links`, offline).
+lychee = "0.24.2"
 # Known vulnerabilities in uv.lock and both pnpm lockfiles.
 osv-scanner = "2.8.0"
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.

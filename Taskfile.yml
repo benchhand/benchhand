@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check companion-check typecheck lint-ui test-ui reuse lint lint-ast spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check companion-check typecheck lint-ui test-ui reuse lint lint-ast lint-links spell lint-toml lint-workflows dead-code complexity import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -379,6 +379,16 @@ tasks:
       - task: _need
         vars: {tool: ast-grep}
       - ast-grep scan --no-ignore hidden
+
+  # The links and images of the generated contract pages resolve to a file, with lychee offline (no network, so a
+  # remote URL is skipped, not checked). tests/test_contracts_gen_domain_docs.py holds the committed pages equal to
+  # what the generator writes, so this reads what a reader opens. It replaced the hand-rolled link test there.
+  lint-links:
+    desc: The links and images of docs/contract/generated resolve, with lychee offline.
+    cmds:
+      - task: _need
+        vars: {tool: lychee}
+      - lychee --offline --no-progress docs/contract/generated
 
   # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
   # `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
