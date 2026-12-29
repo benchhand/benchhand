@@ -101,6 +101,60 @@ def released(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Released]:
         yield _Released(project, version, composed(project, version).zip, data)
 
 
+_BOTH = ["repo", "license", "function"]
+_NAME_ONLY = ["repo", "license", "licensor", "function"]
+_LICENSOR_ONLY = ["name", "repo", "license", "function"]
+_NEITHER = ["name", "repo", "license", "licensor", "function"]
+
+
+def _okh_document(*, name: bool, licensor: bool, missing: list[str]) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "okhv": "2.4",
+        "version": "0.1.0",
+        "release_date": "2026-12-24",
+        "benchhand": {"partial": True, "source": "manifest.json", "missing": missing},
+    }
+    if name:
+        document["name"] = "Lamp arm"
+    if licensor:
+        document["licensor"] = "Sjors Robroek"
+    return document
+
+
+@pytest.mark.parametrize(
+    ("name", "licensor", "missing"),
+    [
+        (True, True, _BOTH),
+        (True, False, _NAME_ONLY),
+        (False, True, _LICENSOR_ONLY),
+        (False, False, _NEITHER),
+    ],
+)
+def test_the_schema_accepts_the_list_the_renderer_emits_for_each_mix_of_name_and_licensor(
+    name: bool, licensor: bool, missing: list[str]
+) -> None:
+    assert violations(_SCHEMA, _okh_document(name=name, licensor=licensor, missing=missing)) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "licensor", "missing"),
+    [
+        (True, True, ["name", "repo", "function"]),
+        (True, True, _NAME_ONLY),
+        (True, False, _BOTH),
+        (True, False, _NEITHER),
+        (False, True, _NAME_ONLY),
+        (False, True, _NEITHER),
+        (False, False, _LICENSOR_ONLY),
+        (False, False, _BOTH),
+    ],
+)
+def test_the_schema_refuses_a_list_the_renderer_can_not_emit_for_that_mix_of_name_and_licensor(
+    name: bool, licensor: bool, missing: list[str]
+) -> None:
+    assert violations(_SCHEMA, _okh_document(name=name, licensor=licensor, missing=missing)) != []
+
+
 def test_a_waived_lamp_s_okh_toml_validates_against_the_okh_contract(released: _Released) -> None:
     document = _okh(released.project, released.zip)
 

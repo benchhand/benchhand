@@ -36,7 +36,7 @@ class OkhPartial(ContractModel):
     """
     missing: Annotated[list[MissingEnum], Field(max_length=5, min_length=3)]
     """
-    The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them
+    The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them. The root pins the exact list by whether name and licensor are present, so a list the renderer can't emit is refused. benchhand verify still compares the file byte for byte
     """
 
 
