@@ -1229,3 +1229,25 @@ def test_a_project_file_that_became_a_link_is_refused_by_the_save_and_writes_not
     assert result["status"] == "error", result
     assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
     assert _all_refs(world) == refs
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize("path", [PART, "materials.toml"])
+def test_record_edit_of_an_unreadable_file_is_record_unreadable_and_writes_nothing(
+    world: World, path: str
+) -> None:
+    read = _ok(world.call("record.read", {"path": path}))
+    target = world.root / path
+    benchhand = sorted(each.relative_to(world.root) for each in (world.root / ".benchhand").rglob("*"))
+    target.chmod(0)
+    try:
+        result = world.call("record.edit", {"path": path, "start": read["sha256"], "text": read["text"]})
+    finally:
+        target.chmod(0o644)
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.unreadable", path)]
+    assert target.read_text(encoding="utf-8") == read["text"]
+    assert (
+        sorted(each.relative_to(world.root) for each in (world.root / ".benchhand").rglob("*")) == benchhand
+    )

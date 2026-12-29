@@ -141,6 +141,7 @@ CONFLICT = "write.conflict"
 RECOVERED = "write.recovered"
 GOAL_KEPT = "write.goal_kept"
 NOT_RESTORED = "write.not_restored"
+UNREADABLE = "record.unreadable"
 ABSENT = "absent"
 WRITE_PREFIX = "write-"
 PLAN_NAME = "plan.json"
@@ -318,6 +319,8 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
         seen = observe_below(staged.folder, plan.path, write.limit)
     except PathOutsideError:
         return OnePathResult(False, (path_outside(plan.path),)), True
+    except OSError as failed:  # the path, or a folder on the way, that the system won't search or read
+        return OnePathResult(False, (_unreadable(plan.path, failed),)), True
     if (settled := _classified(plan, write, seen)) is not None:
         return (_landed(staged.folder, plan.path) if settled.written else settled), True
     fault_point("classified")
@@ -335,6 +338,16 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
         return _check_and_install(staged, plan, slots)
     except PathOutsideError:
         return OnePathResult(False, (_outside_after(plan.path, slots),)), not slots
+
+
+def _unreadable(path: str, failed: OSError) -> Finding:
+    """``record.unreadable`` for the path whose bytes the classification can't read: nothing moved."""
+    reason = failed.strerror or type(failed).__name__
+    message = (
+        f"{path} can't be read: {reason}, so whether it still holds start isn't known and nothing was written; "
+        "make it readable again, then retry"
+    )
+    return Finding(code=UNREADABLE, severity=Severity.error, path=path, message=message)
 
 
 def _landed(folder: Path, path: str) -> OnePathResult:
