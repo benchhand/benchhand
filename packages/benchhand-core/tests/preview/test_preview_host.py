@@ -602,3 +602,31 @@ def test_a_linked_large_folder_and_a_target_that_is_no_path_get_an_answer_and_a_
     assert (typed.status, typed.kind) == (200, "model/gltf-binary")
     assert linked.status == 404 and b"a link" in linked.body
     assert all(each.startswith(b"HTTP/1.0 400 ") for each in targets), targets
+
+
+@pytest.mark.parametrize("gone", [BrokenPipeError, ConnectionResetError, TimeoutError])
+def test_a_client_that_leaves_mid_answer_prints_nothing_to_stderr(
+    gone: type[OSError], tmp_path: Path, serving: Serving, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The standard library prints a handler's error with its traceback to stderr; a CLI reading stderr (or a test of
+    # one) then sees a traceback no command raised.
+    server = _serve(world(tmp_path), serving).host._server  # noqa: SLF001
+    try:
+        raise gone
+    except OSError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+
+
+def test_any_other_connection_error_goes_to_the_log_not_stderr(
+    tmp_path: Path, serving: Serving, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    server = _serve(world(tmp_path), serving).host._server  # noqa: SLF001
+    try:
+        raise ValueError("a handler bug")
+    except ValueError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+    [record] = [r for r in caplog.records if r.name == "benchhand_core.preview.host"]
+    assert record.exc_info is not None
+    assert record.exc_info[0] is ValueError
