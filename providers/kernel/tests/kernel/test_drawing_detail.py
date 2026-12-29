@@ -24,7 +24,7 @@ from xml.etree import ElementTree
 import pytest
 from provider_driver import provider
 from repo_support import CHECKOUT
-from test_drawing import SUITE, Built, _build, _ref, draw, refusal
+from test_drawing import SUITE, Built, _build, _ref, _staged, draw, refusal
 from test_drawing import TITLE as TITLE_BLOCK
 
 if SUITE != "build123d":
@@ -918,7 +918,8 @@ LEAST_MESSAGE_BYTES = 65536  # provider/protocol's least maxMessageBytes
 
 def test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget(tmp_path: Path) -> None:
     # a plate with a hole in a detail and a pocket of 400 sides, whose sheet fits the default limit, not the least
-    built = _build(tmp_path / "build", PLATE)
+    (tmp_path / "project").mkdir()
+    built = _staged(_build(tmp_path / "build", PLATE), tmp_path / "project")
     table = _block_table([{"id": "detail_hole", "kind": "detail", "feature": "hole", "scale": "5:1"}], [])
     del table["dimensions"]
     request = {
@@ -930,9 +931,8 @@ def test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget(tmp
         "defaults": DEFAULTS,
         "title_block": TITLE_BLOCK,
     }
-    (tmp_path / "project").mkdir()
     (tmp_path / "tmp").mkdir()
-    with provider(tmp_path / "project", tmp_path / "tmp", limit=LEAST_MESSAGE_BYTES) as host:
+    with provider(tmp_path, tmp_path / "tmp", limit=LEAST_MESSAGE_BYTES) as host:
         assert host.initialized.result["limits"]["maxMessageBytes"] == LEAST_MESSAGE_BYTES
         result = host.inspect(tmp_path / "out", request).result
     [(code, message)] = refusal(result)
