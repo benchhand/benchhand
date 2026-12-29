@@ -1,0 +1,41 @@
+{
+  "info": {
+    "name": "benchhand-topopt-scikit",
+    "version": "1.0.0",
+    "yanked": false
+  },
+  "last_serial": 0,
+  "urls": [
+    {
+      "filename": "benchhand_topopt_scikit-1.0.0-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "python_version": "py3",
+      "requires_python": ">=3.12",
+      "size": 4096,
+      "upload_time_iso_8601": "2026-12-30T09:00:00.000000Z",
+      "yanked": false,
+      "url": "https://files.pythonhosted.org/packages/source/b/benchhand_topopt_scikit-1.0.0-py3-none-any.whl",
+      "digests": {
+        "blake2b_256": "155db1f97f7d69053c2a0caab300afc65c8de475387441843321a266755de91e",
+        "md5": "4f9dbc00a0bd6f764589d60b2a8f977b",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "filename": "benchhand_topopt_scikit-1.0.0.tar.gz",
+      "packagetype": "sdist",
+      "python_version": "source",
+      "requires_python": ">=3.12",
+      "size": 4096,
+      "upload_time_iso_8601": "2026-12-30T09:00:00.000000Z",
+      "yanked": false,
+      "url": "https://files.pythonhosted.org/packages/source/b/benchhand_topopt_scikit-1.0.0.tar.gz",
+      "digests": {
+        "blake2b_256": "63920fa30da3f3bf97a1945d3e59ab33c24bd5ccf5efa48267b9e84de16b740c",
+        "md5": "b71eeacf9c4eebac02e98158c9df78bf",
+        "sha256": "12cd36da036216e06a5216591ff539b87d778817b8669338cbc04ff5be2db913"
+      }
+    }
+  ],
+  "vulnerabilities": []
+}

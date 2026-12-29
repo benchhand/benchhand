@@ -220,24 +220,65 @@ def _held(answer: object, what: str) -> dict[str, str]:
     return held
 
 
-def json_api(base: str = JSON_API) -> Fetch:
-    """A Fetch that asks PyPI's JSON API at `base`, bounded in time and size. Raises RuntimeError when the
-    question can't be answered, so a failed request never reads as "nothing there"."""
+_NOT_FOUND = {"message": "Not Found"}
+"""PyPI's own answer to a project or version it lacks, as JSON. A mistyped route or base answers 404 in another form
+(an HTML page, or a server's own text), which is never "PyPI lacks that version"."""
+
+
+def _get(url: str) -> tuple[int, bytes]:
+    """The status (200 or 404) and the body, capped, of a GET. Raises RuntimeError for any other status, a request
+    that fails, or a body over the cap."""
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310 - https or a test's
+    try:
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as answer:  # noqa: S310
+            status, body = answer.status, answer.read(FETCH_CAP + 1)
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            raise RuntimeError(f"{url}: HTTP {err.code}") from err
+        status, body = 404, err.read(FETCH_CAP + 1)
+    except (urllib.error.URLError, OSError) as err:
+        raise RuntimeError(f"{url}: {err}") from err
+    if len(body) > FETCH_CAP:
+        raise RuntimeError(f"{url}: the answer is over {FETCH_CAP} bytes")
+    return status, body
+
+
+def _says_not_found(body: bytes) -> bool:
+    try:
+        return json.loads(body) == _NOT_FOUND
+    except ValueError:
+        return False
+
+
+def _project_answers(url: str) -> bool:
+    """Whether the project route `url` is PyPI's answer: the project's own JSON, or PyPI's "Not Found" for a project
+    with no release yet (it answers that for a registered project that has no file too)."""
+    status, body = _get(url)
+    if status == 404:
+        return _says_not_found(body)
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and isinstance(document.get("info"), dict)
+
+
+def json_api(base: str | None = None) -> Fetch:
+    """A Fetch that asks PyPI's JSON API at `base` (JSON_API when None), bounded in time and size. Raises
+    RuntimeError when the question can't be answered, so a failed request never reads as "nothing there". A 404 for
+    the version means "nothing there" only when PyPI itself said so, and its route for the project answers too; a
+    base that is wrong answers 404 to every route and so fails."""
+    base = base or JSON_API
 
     def fetch(project: str, version: str) -> dict[str, str] | None:
         url = f"{base}/{project}/{version}/json"
-        request = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310 - https or a test's
-        try:
-            with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as answer:  # noqa: S310
-                body = answer.read(FETCH_CAP + 1)
-        except urllib.error.HTTPError as err:
-            if err.code == 404:
-                return None
-            raise RuntimeError(f"{url}: HTTP {err.code}") from err
-        except (urllib.error.URLError, OSError) as err:
-            raise RuntimeError(f"{url}: {err}") from err
-        if len(body) > FETCH_CAP:
-            raise RuntimeError(f"{url}: the answer is over {FETCH_CAP} bytes")
+        status, body = _get(url)
+        if status == 404:
+            if not (_says_not_found(body) and _project_answers(f"{base}/{project}/json")):
+                raise RuntimeError(
+                    f"{url}: HTTP 404 that is not PyPI's answer for a missing version; is {base} PyPI's JSON API?"
+                )
+            return None
         try:
             return _held(json.loads(body), url)
         except (ValueError, UnicodeDecodeError) as err:
