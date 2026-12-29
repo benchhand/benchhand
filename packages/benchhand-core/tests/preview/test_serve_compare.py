@@ -27,8 +27,10 @@ from benchhand_contracts import violations
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.kernel.attach import attach
 from benchhand_core.middleware import CallState
+from benchhand_core.preview import api_diff
 from benchhand_core.preview.api_diff import CACHE, Kernel
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from benchhand_core.preview.kept import KeptBuilds
 from kernel.test_attach import _build
 from kernel.test_built_version import context
 from kernel.test_drift import LAMP, _edit
@@ -206,3 +208,91 @@ def test_a_name_that_splits_into_no_two_saved_versions_is_404(lamp: World) -> No
 
     assert status == 404
     assert json.loads(body)["findings"][0]["code"] == "serve.not_found"
+
+
+def test_a_cached_body_that_leaves_out_the_changed_part_is_recomputed_never_given(lamp: World) -> None:
+    cache = _cache(lamp)
+    shutil.rmtree(cache, ignore_errors=True)
+    link = Link()
+    with _serving(lamp, link) as port:
+        first = _compare(port, "0.1.0-0.2.0")
+        (kept,) = cache.iterdir()
+        partial = json.loads(kept.read_bytes())
+        partial["parts"] = [row for row in partial["parts"] if row["pn"] != "LMP-0004"]
+        assert (partial["complete"], violations(SCHEMA, partial)) == (True, [])
+        kept.write_text(json.dumps(partial))
+        again = _compare(port, "0.1.0-0.2.0")
+
+    assert len(link.requests) == 2  # the partial cache was no hit  # noqa: PLR2004
+    assert again == first
+    assert _rows(again)["LMP-0004"]["state"] == "changed"
+    assert json.loads(kept.read_bytes()) == first
+
+
+def test_a_cached_body_that_names_a_shared_part_added_is_recomputed(lamp: World) -> None:
+    cache = _cache(lamp)
+    shutil.rmtree(cache, ignore_errors=True)
+    link = Link()
+    with _serving(lamp, link) as port:
+        first = _compare(port, "0.1.0-0.2.0")
+        (kept,) = cache.iterdir()
+        wrong = json.loads(kept.read_bytes())
+        wrong["parts"] = [
+            {"pn": row["pn"], "state": "added"} if row["pn"] == "LMP-0004" else row for row in wrong["parts"]
+        ]
+        assert violations(SCHEMA, wrong) == []
+        kept.write_text(json.dumps(wrong))
+        again = _compare(port, "0.1.0-0.2.0")
+
+    assert len(link.requests) == 2  # noqa: PLR2004
+    assert again == first
+
+
+@pytest.fixture(scope="module")
+def moved(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str, str, str]:
+    """The lamp saved as 0.1.0 and as 0.2.0 with LMP-0004's ``cap_wall`` 3.25, both built and attached, and a second
+    valid 0.2.0 tag object, saved with ``cap_wall`` 3.5: the tag's ref name and the two objects it can name."""
+    project = world(tmp_path_factory.mktemp("moved"), lamp=True)
+    assert attach(project.open(), _build(project, saved(project.save("the lamp", version="0.1.0")).version))
+    _edit(project, "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.25")
+    assert attach(
+        project.open(), _build(project, saved(project.save("a thicker cap", version="0.2.0")).version)
+    )
+    (ref,) = project.git("for-each-ref", "--format=%(refname)", "refs/tags/*0.2.0").split()
+    pinned = project.git("rev-parse", ref).strip()
+    project.git("update-ref", "-d", ref)
+    _edit(project, "parts/LMP-0004/part.toml", "cap_wall = 3.25", "cap_wall = 3.5")
+    saved(project.save("a thicker cap again", version="0.2.0"))
+    other = project.git("rev-parse", ref).strip()
+    assert other != pinned
+    project.git("update-ref", ref, pinned)
+    return project, ref, pinned, other
+
+
+def test_the_entity_diff_is_of_the_commits_the_sides_pinned_even_when_b_s_tag_moves_between_the_reads(
+    moved: tuple[World, str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, ref, pinned, other = moved
+    real = api_diff._side
+
+    def pin_then_move(kept: KeptBuilds, version: str) -> Any:
+        side = real(kept, version)
+        if version == "0.2.0":
+            project.git("update-ref", ref, other)
+        return side
+
+    monkeypatch.setattr(api_diff, "_side", pin_then_move)
+    try:
+        with _serving(project, Link()) as port:
+            document = _compare(port, "0.1.0-0.2.0")
+    finally:
+        project.git("update-ref", ref, pinned)
+
+    b_commit = project.git("rev-parse", f"{pinned}^{{commit}}").strip()
+    assert document["b"]["version_commit"] == b_commit
+    changes = [
+        (change["key"], change["before"], change["after"]) for change in document["entities"]["changes"]
+    ]
+    assert changes == [("LMP-0004/cap_wall", 3, 3.25)]
+    (kept,) = _cache(project).iterdir()
+    assert json.loads(kept.read_bytes()) == document

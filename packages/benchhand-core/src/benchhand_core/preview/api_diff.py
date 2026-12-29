@@ -4,9 +4,9 @@
 
 """The compare route of the read API, ``GET /api/diff/<A>-<B>`` (design-v8.8-m6 §M6.1 Compare; bead bhn-bn3w.9.2).
 
-The body is ``serve/diff``'s ``ServeCompare``: ``version.diff``'s entity diff from A to B
-(:func:`~benchhand_core.project.version_diff.diff_versions`) merged with the geometry of the two kept builds, one row
-per part of either saved tree's manifest, by part number.
+The body is ``serve/diff``'s ``ServeCompare``: ``version.diff``'s entity diff from A to B, read at the
+commits the sides pinned (:func:`~benchhand_core.project.version_diff.diff_tags`), merged with the geometry
+of the two kept builds, one row per part of either saved tree's manifest, by part number.
 
 - A part only one tree holds is ``added`` or ``removed``.
 - A part whose side has no kept build, or whose build has no STEP of it that reads as its receipt lists it, is
@@ -20,8 +20,9 @@ per part of either saved tree's manifest, by part number.
   gives no usable row is ``unknown`` with ``diff.provider_failed``. A part with no answer is never ``unchanged``.
 
 A complete body of two kept builds is cached at ``.benchhand/cache/serve/diff/<buildA>-<buildB>.json`` and given
-again while its sides and its budget are the request's. A cached file that doesn't read, doesn't fit the contract or
-names other sides is ignored and replaced, and a cache that can't be written only loses the cache: deleting the
+again while its sides and its budget are the request's and its rows still account for every part of the two pinned
+manifests once, with their presence and none unknown; its stored ``complete`` is never trusted. A cached file that
+doesn't read, doesn't fit the contract, names other sides or leaves a part out is ignored and replaced, and a cache that can't be written only loses the cache: deleting the
 folder changes nothing else, and the next request computes the same body again. The STEP files go below a request
 root of ``.benchhand/work/kernel/``, removed after the request. Nothing of the record is written and no lock is
 taken."""
@@ -48,7 +49,7 @@ from benchhand_core.middleware import CallState
 from benchhand_core.preview.api_reply import BAD_REQUEST, NOT_FOUND, ApiError, Reply, json_reply
 from benchhand_core.preview.api_saved import RECORD_MAX_BYTES, Saved, find_attached, open_saved
 from benchhand_core.preview.kept import KeptBuilds
-from benchhand_core.project.version_diff import diff_payload, diff_versions
+from benchhand_core.project.version_diff import diff_payload, diff_tags
 from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
@@ -99,7 +100,7 @@ def compare(kept: KeptBuilds, named: str, kernel: Kernel | None) -> Reply:
         {
             "a": a.model(),
             "b": b.model(),
-            "entities": _entities(kept, a, b),
+            "entities": _entities(a, b),
             "parts": (parts := _parts(kept, (a, b), budget, kernel)),
             "budget_s": budget,
             "complete": not any(row["state"] in ("unknown", "error") for row in parts),
@@ -137,9 +138,10 @@ def _side(kept: KeptBuilds, version: str) -> _Side:
     return _Side(saved, found if isinstance(found, AttachedBuild) else None)
 
 
-def _entities(kept: KeptBuilds, a: _Side, b: _Side) -> dict[str, Any]:
-    names = (a.saved.version, b.saved.version)
-    diff = diff_versions(a.saved.store.repo, kept.opened.project_id, kept.opened.project_path, names)
+def _entities(a: _Side, b: _Side) -> dict[str, Any]:
+    """The entity diff of the two sides, read at the commits the sides pinned, never at the version names read
+    again, so a tag moved between the reads can't pair one commit's geometry with another's entities."""
+    diff = diff_tags(a.saved.store.repo, (a.saved.tag, b.saved.tag))
     if isinstance(diff, Finding):
         raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, [diff])
     payload = diff_payload(diff)
@@ -257,15 +259,32 @@ def _cache_file(kept: KeptBuilds, a: _Side, b: _Side) -> Path | None:
 
 
 def _cached(path: Path, a: _Side, b: _Side, budget: float) -> ServeCompare | None:
-    """The cached body at ``path`` when it reads, fits the contract and is of these sides and this budget."""
+    """The cached body at ``path`` when it reads, fits the contract, is of these sides and this budget, and accounts
+    for the pinned manifests' parts as a complete compare does (:func:`_accounts`). Its ``complete`` isn't trusted."""
     try:
         body = ServeCompare.model_validate_json(read_regular(path, RECORD_MAX_BYTES))
     except (OSError, ValueError, ValidationError):
         return None
     sides = body.model_dump(mode="json", include={"a", "b"})
-    if sides != {"a": a.model(), "b": b.model()} or body.budget_s != budget or not body.complete:
+    if sides != {"a": a.model(), "b": b.model()} or body.budget_s != budget:
         return None
-    return body
+    return body if _accounts(body.model_dump(mode="json")["parts"], a, b) else None
+
+
+def _accounts(rows: list[dict[str, Any]], a: _Side, b: _Side) -> bool:
+    """Whether ``rows`` name every part of the two sides' manifests exactly once, in part-number order, a part only
+    A's manifest holds as ``removed``, one only B's holds as ``added``, one both hold as neither, and none as
+    ``unknown`` or ``error``: what a complete compare of these sides gives."""
+    first, second = a.saved.manifest.parts.keys(), b.saved.manifest.parts.keys()
+    if [row["pn"] for row in rows] != sorted(first | second):
+        return False
+    for row in rows:
+        pn, state = row["pn"], row["state"]
+        presence = "removed" if pn not in second else "added" if pn not in first else None
+        held = state if state in ("added", "removed") else None
+        if state in ("unknown", "error") or held != presence:
+            return False
+    return True
 
 
 def _keep(path: Path, body: ServeCompare) -> None:

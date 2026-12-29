@@ -103,6 +103,7 @@ __all__ = [
     "VersionsDiff",
     "Working",
     "diff_payload",
+    "diff_tags",
     "diff_versions",
     "read_working",
     "saved_snapshot",
@@ -214,6 +215,23 @@ def diff_versions(
             return side
         sides.append(side)
     old, new = sides
+    return _diffed(old, new)
+
+
+def diff_tags(repo: pygit2.Repository, pinned: tuple[VersionTag, VersionTag]) -> VersionsDiff | Finding:
+    """The diff from the first of the saved versions ``pinned`` to the second, each read at the commit its tag
+    peeled to when it was found, so a tag moved since then can't put another commit's documents on a side."""
+    sides: list[_Side] = []
+    for tag in pinned:
+        side = _saved(repo, (tag,), tag.version)
+        if isinstance(side, Finding):
+            return side
+        sides.append(side)
+    old, new = sides
+    return _diffed(old, new)
+
+
+def _diffed(old: _Side, new: _Side) -> VersionsDiff | Finding:
     entities = diff_entities(old.documents, new.documents)
     if isinstance(entities, Finding):
         return entities
