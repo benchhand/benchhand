@@ -3054,9 +3054,11 @@ def _skipped(call: BuildCall, built: _Rows) -> Finding | None:
 def _no_assembly(parts: Mapping[str, object]) -> str:
     """Why a version with no assembly has no viewer or report, and what to add: an ``assembly.toml`` that places each
     part once, so the build sends an assemble stage and makes the product STEP, the viewer page and the report that
-    every build plans (design-v8.7 §2, Required outputs; bead bhn-uapln)."""
+    every build plans (design-v8.7 §2, Required outputs; bead bhn-uapln). The example id is the part number in lower
+    case with ``-1``: the part number itself in lower case is the id of the part's implicit occurrence, which the
+    kernel refuses as an explicit one."""
     first = min(parts, default="<PN>")
-    occurrence = first.lower() if _OCCURRENCE_ID.fullmatch(first.lower()) else "part-1"
+    occurrence = f"{first.lower()}-1" if _OCCURRENCE_ID.fullmatch(first.lower()) else "part-1"
     return (
         "the version has no assembly, so there is no product STEP, GLB or BOM; add assembly.toml that places each "
         f'part once, such as [occurrence.{occurrence}] with pn = "{first}", save and build again'
