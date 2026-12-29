@@ -17,6 +17,7 @@ import type {
   ServeEvent,
   ServeFiles,
   ServeFlow,
+  ServePart,
   ServePartsIndex,
   ServeProject,
   ServeVersions,
@@ -104,6 +105,12 @@ export const partsIndexBody: Parser<ServePartsIndex> = body({
   parts: list(shape({ pn: str, title: str, supply: oneOf("make", "buy", "existing") })),
 });
 
+export const partBody: Parser<ServePart> = body({
+  version: str,
+  pn: str,
+  part: shape({ title: str, supply: oneOf("make", "buy", "existing") }),
+});
+
 export const checksBody: Parser<ServeChecks> = body({
   version: str,
   build_commit: str,
@@ -115,6 +122,8 @@ export const checksBody: Parser<ServeChecks> = body({
         subject: str,
         status: STATUS,
         message: str,
+        basis: opt(oneOf("machine", "calibrated", "generic")),
+        reason: opt(str),
         measured: opt(shape({ quantity: str, value: num, unit: str })),
       }),
     ),
@@ -130,6 +139,9 @@ const ROW_STATE = oneOf("unchanged", "changed", "added", "removed", "error", "un
 export const compareBody: Parser<ServeCompare> = body({
   a: shape({ version: str }),
   b: shape({ version: str }),
+  entities: shape({
+    changes: list(shape({ kind: str, key: str, field: opt(str), op: oneOf("added", "removed", "changed") })),
+  }),
   parts: list(shape({ pn: str, state: ROW_STATE })),
   complete: (x, at) => (typeof x === "boolean" ? x : fail(at, "true or false")),
 });

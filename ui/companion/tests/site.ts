@@ -70,24 +70,28 @@ const NOT_FOUND = (message: string): Answer => ({
   }),
 });
 
+/** The project a stand-in answers for: the latch (every check status) or the lamp (lamp-fdm's shape). */
+export type Project = "latch" | "lamp";
+const folder = (project: Project): string => path.join(root, project === "lamp" ? "fixtures/lamp" : "fixtures");
+
 /** The fixture body at `api/<name>.json`, as JSON. */
-export async function fixture(name: string): Promise<unknown> {
-  return JSON.parse(await readFile(path.join(root, "fixtures/api", `${name}.json`), "utf8"));
+export async function fixture(name: string, project: Project = "latch"): Promise<unknown> {
+  return JSON.parse(await readFile(path.join(folder(project), "api", `${name}.json`), "utf8"));
 }
 
-async function answerOf(route: string, query: URLSearchParams): Promise<Answer> {
+async function answerOf(project: Project, route: string, query: URLSearchParams): Promise<Answer> {
   const [head, ...rest] = route.split("/");
   try {
     if (head === "model" && rest.length === 1) {
-      const body = await readFile(path.join(root, "fixtures/data/glb", `${rest[0]}.glb`));
+      const body = await readFile(path.join(folder(project), "data/glb", `${rest[0]}.glb`));
       return { headers: { "content-type": "model/gltf-binary" }, body };
     }
     if (head === "files" && rest.length > 1) {
       return { headers: { "content-type": "text/plain" }, body: `${rest.join("/")}\n` };
     }
     const version = query.get("version");
-    const file = head === "parts" && rest[0] === "index" && version ? `parts/index@${version}` : route;
-    const body = await readFile(path.join(root, "fixtures/api", `${file}.json`));
+    const file = head === "parts" && rest.length === 1 && version ? `parts/${rest[0]}@${version}` : route;
+    const body = await readFile(path.join(folder(project), "api", `${file}.json`));
     return { headers: { "content-type": "application/json" }, body };
   } catch {
     return NOT_FOUND(`no such route: ${route}`);
@@ -95,7 +99,7 @@ async function answerOf(route: string, query: URLSearchParams): Promise<Answer> 
 }
 
 /** Build the page and serve it, with the stand-in's routes, on a free port of the loopback interface. */
-export async function startSite(): Promise<Site> {
+export async function startSite(project: Project = "latch"): Promise<Site> {
   const dir = await scratchDir();
   await buildInto(dir);
   const requests: string[] = [];
@@ -119,7 +123,7 @@ export async function startSite(): Promise<Site> {
     const route = decodeURIComponent(url.pathname.slice("/api/".length));
     if (route === "events") return events(res);
     const key = url.search ? `${route}${url.search}` : route;
-    const answer = overrides.get(key) ?? overrides.get(route) ?? (await answerOf(route, url.searchParams));
+    const answer = overrides.get(key) ?? overrides.get(route) ?? (await answerOf(project, route, url.searchParams));
     res.writeHead(answer.status ?? 200, answer.headers ?? { "content-type": "application/json" });
     res.end(req.method === "HEAD" ? undefined : answer.body);
   };

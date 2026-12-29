@@ -21,46 +21,55 @@ import pytest
 from benchhand_contracts import violations
 from repo_support import CHECKOUT
 
-FIXTURES = CHECKOUT / "ui" / "companion" / "fixtures"
+ROOT = CHECKOUT / "ui" / "companion" / "fixtures"
 SERVE = "https://benchhand.dev/contracts/serve/"
+# The latch (every check status) and the lamp (lamp-fdm's part numbers and versions, with entity changes).
+PROJECTS = {"latch": ROOT, "lamp": ROOT / "lamp"}
 
 
-def _read(name: str) -> Any:
-    return json.loads((FIXTURES / "api" / f"{name}.json").read_text())
+def _read(project: str, name: str) -> Any:
+    return json.loads((PROJECTS[project] / "api" / f"{name}.json").read_text())
 
 
 def _schema(name: str) -> str:
     """The contract of the fixture at ``api/<name>.json``: its route's own."""
     head = name.split("/")[0]
-    return f"{SERVE}{'parts-index' if head == 'parts' else head}.schema.json"
+    if head == "parts":
+        kind = "parts-index" if name.startswith("parts/index") else "part"
+        return f"{SERVE}{kind}.schema.json"
+    return f"{SERVE}{head}.schema.json"
 
 
-def _names() -> list[str]:
-    root = FIXTURES / "api"
+def _names(project: str) -> list[str]:
+    root = PROJECTS[project] / "api"
     return sorted(each.relative_to(root).with_suffix("").as_posix() for each in root.rglob("*.json"))
 
 
-def test_the_fixtures_cover_every_route_the_page_reads() -> None:
-    heads = {name.split("/")[0] for name in _names()}
-    assert heads == {"project", "versions", "flow", "parts", "files", "checks", "diff"}
+CASES = [(project, name) for project in PROJECTS for name in _names(project)]
 
 
-@pytest.mark.parametrize("name", _names())
-def test_each_fixture_is_a_valid_body_of_its_route_s_contract(name: str) -> None:
-    assert violations(_schema(name), _read(name)) == [], name
+@pytest.mark.parametrize("project", PROJECTS)
+def test_the_fixtures_cover_every_route_the_page_reads(project: str) -> None:
+    heads = {name.split("/")[0] for name in _names(project)}
+    assert heads >= {"project", "versions", "flow", "parts", "files", "checks", "diff"}
 
 
-def test_a_version_s_counts_are_the_tally_of_its_build_s_check_rows_and_a_model_means_a_build() -> None:
-    versions = _read("versions")["versions"]
-    built = [each for each in versions if each["build"] is not None]
-    assert 0 < len(built) < len(versions)
+@pytest.mark.parametrize(("project", "name"), CASES)
+def test_each_fixture_is_a_valid_body_of_its_route_s_contract(project: str, name: str) -> None:
+    assert violations(_schema(name), _read(project, name)) == [], (project, name)
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_a_version_s_counts_are_the_tally_of_its_build_s_check_rows_and_a_model_means_a_build(project: str) -> None:
+    versions = _read(project, "versions")["versions"]
+    assert any(each["build"] is not None for each in versions)
     for each in versions:
-        model = FIXTURES / "data" / "glb" / f"{each['version']}.glb"
-        checks = FIXTURES / "api" / "checks" / f"{each['version']}.json"
+        model = PROJECTS[project] / "data" / "glb" / f"{each['version']}.glb"
+        checks = PROJECTS[project] / "api" / "checks" / f"{each['version']}.json"
         assert model.is_file() == checks.is_file() == (each["build"] is not None), each["version"]
         if each["build"] is None:
             continue
-        body = _read(f"checks/{each['version']}")
+        body = _read(project, f"checks/{each['version']}")
         assert body["build_commit"] == each["build"]["build_commit"]
         tally = Counter(row["status"] for row in body["checks"]["checks"])
         assert each["build"]["counts"] == {
@@ -68,12 +77,13 @@ def test_a_version_s_counts_are_the_tally_of_its_build_s_check_rows_and_a_model_
         }
 
 
-def test_each_compare_names_its_two_versions_and_each_version_s_commits() -> None:
-    versions = {each["version"]: each for each in _read("versions")["versions"]}
-    names = [name for name in _names() if name.startswith("diff/")]
+@pytest.mark.parametrize("project", PROJECTS)
+def test_each_compare_names_its_two_versions_and_each_version_s_commits(project: str) -> None:
+    versions = {each["version"]: each for each in _read(project, "versions")["versions"]}
+    names = [name for name in _names(project) if name.startswith("diff/")]
     assert len(names) == len(versions) * (len(versions) - 1) // 2
     for name in names:
-        body = _read(name)
+        body = _read(project, name)
         assert name == f"diff/{body['a']['version']}-{body['b']['version']}"
         for side in ("a", "b"):
             ours = versions[body[side]["version"]]
@@ -81,27 +91,55 @@ def test_each_compare_names_its_two_versions_and_each_version_s_commits() -> Non
             assert body[side]["build_commit"] == (ours["build"] or {}).get("build_commit")
 
 
-def test_a_compare_with_a_version_that_has_no_build_says_unknown_for_the_parts_it_holds_never_unchanged() -> (
-    None
-):
-    for name in (each for each in _names() if each.startswith("diff/")):
-        body = _read(name)
+@pytest.mark.parametrize("project", PROJECTS)
+def test_a_compare_with_a_version_that_has_no_build_says_unknown_for_the_parts_it_holds_never_unchanged(
+    project: str,
+) -> None:
+    for name in (each for each in _names(project) if each.startswith("diff/")):
+        body = _read(project, name)
         built = body["a"]["build_commit"] is not None and body["b"]["build_commit"] is not None
         states = {row["state"] for row in body["parts"]}
         if not built:
             assert not states & {"unchanged", "changed"}, name
-            assert body["complete"] is False, name
+        # complete is false exactly when a row is unknown or an error
+        assert body["complete"] is (not states & {"unknown", "error"}), name
 
 
-def test_the_parts_of_each_version_are_those_its_files_hold() -> None:
-    for each in _read("versions")["versions"]:
+@pytest.mark.parametrize("project", PROJECTS)
+def test_the_parts_of_each_version_are_those_its_files_hold(project: str) -> None:
+    for each in _read(project, "versions")["versions"]:
         parts = {
-            row["pn"] for row in _read(f"parts/index@{each['version']}")["parts"] if row["supply"] == "make"
+            row["pn"]
+            for row in _read(project, f"parts/index@{each['version']}")["parts"]
+            if row["supply"] == "make"
         }
         made = {
             Path(row["path"]).parts[1]
-            for row in _read(f"files/{each['version']}")["files"]
+            for row in _read(project, f"files/{each['version']}")["files"]
             if "/" in row["path"]
         }
         assert parts == made, each["version"]
-    assert _read("parts/index") == _read(f"parts/index@{_read('versions')['versions'][-1]['version']}")
+    newest = _read(project, "versions")["versions"][-1]["version"]
+    assert _read(project, "parts/index") == _read(project, f"parts/index@{newest}")
+
+
+def test_the_lamp_names_lmp_0004_changed_in_0_2_0_alone_and_unknown_where_a_build_holds_no_step() -> None:
+    changed = _read("lamp", "diff/0.1.0-0.2.0")
+    assert {row["pn"]: row["state"] for row in changed["parts"] if row["state"] != "unchanged"} == {
+        "LMP-0004": "changed"
+    }
+    assert [(c["kind"], c["key"], c["before"], c["after"]) for c in changed["entities"]["changes"]] == [
+        ("parameter", "LMP-0004/cap_wall", 3, 3.25)
+    ]
+    assert changed["complete"] is True
+    # 0.3.0's build holds no STEP for LMP-0004: its geometry is unknown, never unchanged, and no other part is.
+    for name in ("diff/0.2.0-0.3.0", "diff/0.1.0-0.3.0"):
+        rows = {row["pn"]: row for row in _read("lamp", name)["parts"]}
+        assert (rows["LMP-0004"]["state"], rows["LMP-0004"]["reason"]) == ("unknown", "diff.no_geometry")
+        assert {pn for pn, row in rows.items() if row["state"] != "unchanged"} == {"LMP-0004"}
+        assert _read("lamp", name)["complete"] is False
+
+
+def test_every_part_file_of_the_lamp_holds_the_parameters_its_compare_reports() -> None:
+    first, second = (_read("lamp", f"parts/LMP-0004@{v}")["part"]["parameters"] for v in ("0.1.0", "0.2.0"))
+    assert {k: (first[k], second[k]) for k in first if first[k] != second[k]} == {"cap_wall": (3, 3.25)}

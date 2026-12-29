@@ -1,0 +1,70 @@
+{
+  "version": "0.3.0",
+  "build_commit": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+  "checks": {
+    "format": "benchhand.checks/1",
+    "version_commit": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+    "checks": [
+      {
+        "milestone": "build",
+        "check": "cad.solid_valid",
+        "subject": "LMP-0001",
+        "status": "pass",
+        "message": "LMP-0001 is a valid closed solid"
+      },
+      {
+        "milestone": "build",
+        "check": "cad.solid_valid",
+        "subject": "LMP-0004",
+        "status": "pass",
+        "message": "LMP-0004 is a valid closed solid"
+      },
+      {
+        "milestone": "build",
+        "check": "fdm.min_feature",
+        "subject": "LMP-0004",
+        "status": "warn",
+        "basis": "machine",
+        "message": "a sampled wall of 0.6 mm is under the 0.8 mm limit"
+      },
+      {
+        "milestone": "build",
+        "check": "fdm.min_feature",
+        "subject": "LMP-0001",
+        "status": "unknown",
+        "basis": "machine",
+        "reason": "wall.sampled",
+        "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 3 mm over 4096 samples"
+      },
+      {
+        "milestone": "build",
+        "check": "mass_target",
+        "subject": "LMP-0004",
+        "status": "pass",
+        "basis": "generic",
+        "measured": {
+          "quantity": "mass",
+          "value": 60.1,
+          "unit": "g"
+        },
+        "message": "60.1 g, within the 62 g target"
+      },
+      {
+        "milestone": "build",
+        "check": "fea.safety_factor",
+        "subject": "LMP-0004",
+        "status": "unknown",
+        "reason": "check.not_run",
+        "message": "no load simulation has run"
+      },
+      {
+        "milestone": "build",
+        "check": "drawing.sheet",
+        "subject": "LMP-0001",
+        "status": "not_applicable",
+        "reason": "check.not_requested",
+        "message": "no drawing is asked for"
+      }
+    ]
+  }
+}

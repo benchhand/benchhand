@@ -8,7 +8,14 @@
 // holds under another name. No words of its own.
 
 import { forget, getCompare, getFlow, getProject, getVersions } from "./adapter/api";
-import type { CheckResult, CompareRow, ServeFlow, ServeProject, ServeVersion } from "./adapter/contract";
+import type {
+  CheckResult,
+  CompareRow,
+  EntityDiffChange,
+  ServeFlow,
+  ServeProject,
+  ServeVersion,
+} from "./adapter/contract";
 import { countsStatus, type CheckStatus } from "./status";
 
 export interface RecordModel {
@@ -78,34 +85,71 @@ export interface ChangeLine {
   kind: "added" | "removed";
   mm3: number;
 }
-/** A part the compare found added, removed or changed, with the lines of what the compare measured. */
+/** What one entity of the record held on each side of a compare: the contract's own `before` and `after`, which are
+ * absent for something added or removed. */
+export type Sides = Pick<EntityDiffChange, "before" | "after">;
+/** A parameter of a part that the compare changed: its name and the value each side holds. */
+export interface ParameterDelta extends Sides {
+  name: string;
+  op: EntityDiffChange["op"];
+}
+/** A part the compare found added, removed or changed, with the lines of what the compare measured and the
+ * parameters the entity diff changed. */
 export interface PartChange {
   pn: string;
   change: Change;
   lines: ChangeLine[];
+  parameters: ParameterDelta[];
 }
 /** A part the compare could not judge: its row says why, and the page never reads it as unchanged. */
 export interface Uncompared {
   pn: string;
   message: string;
 }
+/** A change of the entity diff that is no parameter of a listed part: shown as the record holds it. */
+export type RecordChange = Pick<EntityDiffChange, "kind" | "key" | "field" | "index" | "op" | "before" | "after">;
 export interface Changes {
   parts: PartChange[];
   uncompared: Uncompared[];
+  /** Entity changes the part lines don't hold: other kinds, and parameters of a part no row lists as changed. */
+  record: RecordChange[];
   /** The compare's own word that every part got an answer. */
   complete: boolean;
 }
 
 function partChange(row: CompareRow, flip: boolean): PartChange | null {
   if (row.state === "added" || row.state === "removed") {
-    return { pn: row.pn, change: flip ? FLIP[row.state] : row.state, lines: [] };
+    return { pn: row.pn, change: flip ? FLIP[row.state] : row.state, lines: [], parameters: [] };
   }
   if (row.state !== "changed") return null;
   const [gained, lost] = flip ? [row.a_only_mm3, row.b_only_mm3] : [row.b_only_mm3, row.a_only_mm3];
   const lines: ChangeLine[] = [];
   if (gained > 0) lines.push({ kind: "added", mm3: gained });
   if (lost > 0) lines.push({ kind: "removed", mm3: lost });
-  return { pn: row.pn, change: "changed", lines };
+  return { pn: row.pn, change: "changed", lines, parameters: [] };
+}
+
+const OP_FLIP: Record<EntityDiffChange["op"], EntityDiffChange["op"]> = {
+  added: "removed",
+  removed: "added",
+  changed: "changed",
+};
+
+/** One entity change read from `from` to `to`: the same change read the other way round swaps its sides. */
+function oriented(c: EntityDiffChange, flip: boolean): EntityDiffChange {
+  if (!flip) return c;
+  const { before, after, ...rest } = c;
+  const out: EntityDiffChange = { ...rest, op: OP_FLIP[c.op] };
+  if (after !== undefined) out.before = after;
+  if (before !== undefined) out.after = before;
+  return out;
+}
+
+/** A parameter's key is `<PN>/<name>` and its field is `value`: the part and the name the model reads. */
+function parameterOf(c: EntityDiffChange): { pn: string; name: string } | null {
+  if (c.kind !== "parameter" || c.field !== "value" || c.index !== undefined) return null;
+  const at = c.key.indexOf("/");
+  return at > 0 && at < c.key.length - 1 ? { pn: c.key.slice(0, at), name: c.key.slice(at + 1) } : null;
 }
 
 /** Changes from `from` to `to`, from the server's compare of the two. The compare is asked in version order, so a
@@ -114,10 +158,38 @@ export async function changesBetween(rec: RecordModel, from: ServeVersion, to: S
   const flip = numberOf(rec, from) > numberOf(rec, to);
   const d = await (flip ? getCompare(to.version, from.version) : getCompare(from.version, to.version));
   const parts = d.parts.flatMap((row) => partChange(row, flip) ?? []);
+  const byPn = new Map(parts.map((p) => [p.pn, p]));
+  const record: RecordChange[] = [];
+  for (const c of d.entities.changes) {
+    const read = oriented(c, flip);
+    const param = parameterOf(read);
+    const owner = param ? byPn.get(param.pn) : undefined;
+    if (param && owner)
+      owner.parameters.push({ name: param.name, op: read.op, before: read.before, after: read.after });
+    else
+      record.push({
+        kind: read.kind,
+        key: read.key,
+        field: read.field,
+        index: read.index,
+        op: read.op,
+        before: read.before,
+        after: read.after,
+      });
+  }
   const uncompared = d.parts.flatMap((row) =>
     row.state === "error" || row.state === "unknown" ? [{ pn: row.pn, message: row.message }] : [],
   );
-  return { parts, uncompared, complete: d.complete };
+  return { parts, uncompared, record, complete: d.complete };
+}
+
+/** A value of the record as the page prints it: a number or a word as it is, a list in brackets, anything else as
+ * JSON. The record's own value, never a rounding of it. */
+export function valueText(value: unknown): string {
+  if (value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return `[${value.map(valueText).join(", ")}]`;
+  return JSON.stringify(value);
 }
 
 /** Part number -> the worst result of a check that names it, "fail" or "warn" (not verified), over the part numbers

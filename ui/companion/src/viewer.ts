@@ -28,7 +28,7 @@ import {
   versionOf,
 } from "./record";
 import { isHidden, isSelected, set, state, subscribe } from "./state";
-import { type Look, loadScene, type PaintSpec, partOf, Stage } from "./stage";
+import { type Look, loadScene, type PaintSpec, partOf, Stage, type View } from "./stage";
 
 let stage: Stage | null = null;
 let rec: RecordModel | null = null;
@@ -136,11 +136,26 @@ function applyLights(view: { scene: THREE.Scene }): void {
   rim.intensity = lights.rim;
 }
 
+/** Paint one view, and say in its canvas's `data-tinted` which parts the compare tints there, as `PN:change`, so the
+ * paint can be read without reading pixels. A part the selection or a hidden flag overrides is not listed. */
+function paintView(v: View, index: number, side: boolean): void {
+  const c = paintColours();
+  const paint = look(index, side);
+  const tinted: string[] = [];
+  v.paint((pn) => {
+    const spec = paint(pn);
+    const kind = changes.get(pn)?.change;
+    if (kind && state.base && state.tab !== "checks" && spec?.color === c[kind]) tinted.push(`${pn}:${kind}`);
+    return spec;
+  });
+  v.renderer.domElement.dataset.tinted = tinted.sort().join(" ");
+}
+
 function repaint(): void {
   const views = stage?.views ?? [];
   const side = state.mode === "side" && views.length > 1;
   for (const v of views) applyLights(v);
-  for (const [i, v] of views.entries()) v.paint(look(i, side));
+  for (const [i, v] of views.entries()) paintView(v, i, side);
   drawLegend();
   refreshLabels();
   drawViewControls();

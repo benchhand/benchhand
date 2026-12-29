@@ -106,17 +106,21 @@ async function boot(): Promise<void> {
   const rec = await loadRecord();
   byId("skip").textContent = copy.skip;
   byId("panel").setAttribute("aria-label", copy.tabs.label);
-  const start = withModel(rec).at(-1) ?? latestOf(rec);
-  if (!start) throw new Error("the record holds no saved version");
-  // `?compare=none` or `?compare=0.2.0` from the URL; otherwise the closest earlier version with a model.
   const asked = readCompare();
+  const askedStart = asked.version ? byLabel(rec, asked.version) : undefined;
+  const start = askedStart ?? withModel(rec).at(-1) ?? latestOf(rec);
+  if (!start) throw new Error("the record holds no saved version");
+  // `?compare=none` or `?compare=0.1.0` from the URL; otherwise the closest earlier version with a model.
   const askedVersion = asked.base ? byLabel(rec, asked.base) : undefined;
   const askedBase =
     askedVersion && rec.versions.indexOf(askedVersion) < rec.versions.indexOf(start) ? askedVersion.version : null;
+  const base = asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.version ?? null);
   Object.assign(state, {
     version: start.version,
     noCompare: !!asked.noCompare,
-    base: asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.version ?? null),
+    base,
+    mode: base ? (asked.mode ?? "single") : "single",
+    tab: asked.tab ?? "changes",
   });
   onConnection((c) => set({ connection: c }));
   initBand(rec);

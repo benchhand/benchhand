@@ -1,0 +1,68 @@
+{
+  "versions": [
+    {
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "tag_object": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "version_commit": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+      "previous": null,
+      "message": "the lamp",
+      "author": "agent",
+      "created_at": "2026-12-21T10:00:00Z",
+      "summary": "the lamp",
+      "build": {
+        "build_commit": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c",
+        "counts": {
+          "pass": 3,
+          "fail": 1,
+          "warn": 0,
+          "unknown": 2,
+          "not_applicable": 1
+        }
+      }
+    },
+    {
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "tag_object": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+      "version_commit": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+      "previous": "0.1.0",
+      "message": "a thicker cap",
+      "author": "agent",
+      "created_at": "2026-12-22T10:00:00Z",
+      "summary": "a thicker cap",
+      "build": {
+        "build_commit": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+        "counts": {
+          "pass": 3,
+          "fail": 0,
+          "warn": 1,
+          "unknown": 2,
+          "not_applicable": 1
+        }
+      }
+    },
+    {
+      "version": "0.3.0",
+      "tag": "v0.3.0",
+      "tag_object": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a",
+      "version_commit": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+      "previous": "0.2.0",
+      "message": "the spec",
+      "author": "agent",
+      "created_at": "2026-12-23T10:00:00Z",
+      "summary": "the spec",
+      "build": {
+        "build_commit": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+        "counts": {
+          "pass": 3,
+          "fail": 0,
+          "warn": 1,
+          "unknown": 2,
+          "not_applicable": 1
+        }
+      }
+    }
+  ],
+  "previous": "0.3.0"
+}

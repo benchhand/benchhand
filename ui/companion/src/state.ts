@@ -86,11 +86,19 @@ function writeHash(): void {
   if (url !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(null, "", url);
 }
 
-function writeCompare(): void {
+/** The query holds the view: `?version=0.2.0&compare=0.1.0&mode=overlay&tab=checks`. A value that is the page's
+ * default is left out, so a link to the newest version has no query of its own. */
+function writeQuery(): void {
   const url = new URL(location.href);
-  if (state.noCompare) url.searchParams.set("compare", "none");
-  else if (state.base) url.searchParams.set("compare", state.base);
-  else url.searchParams.delete("compare");
+  const q = url.searchParams;
+  q.set("version", state.version);
+  if (state.noCompare) q.set("compare", "none");
+  else if (state.base) q.set("compare", state.base);
+  else q.delete("compare");
+  if (state.mode !== "single" && state.base) q.set("mode", state.mode);
+  else q.delete("mode");
+  if (state.tab !== "changes") q.set("tab", state.tab);
+  else q.delete("tab");
   if (url.href !== location.href) history.replaceState(null, "", url);
 }
 
@@ -100,7 +108,7 @@ export function set(patch: Patch): void {
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
   if ("hidden" in patch) writeHash();
-  if ("base" in patch || "noCompare" in patch) writeCompare();
+  if (["version", "base", "noCompare", "mode", "tab"].some((k) => k in patch)) writeQuery();
   for (const fn of listeners) fn(state, patch);
 }
 export function subscribe(fn: Listener): () => void {
@@ -130,9 +138,28 @@ export function withVisibility(pns: string[], show: boolean): string[] {
   return [...next];
 }
 
-/** `?compare=none` or `?compare=v33`: the compare the page opens with. */
-export function readCompare(): { noCompare?: boolean; base?: string } {
-  const v = new URLSearchParams(location.search).get("compare");
-  if (v === "none") return { noCompare: true };
-  return v ? { base: v } : {};
+/** The view the query asks for: `?version=`, `?compare=none` or `?compare=0.1.0`, `?mode=` and `?tab=`. A value that
+ * isn't one of the page's is left out, never guessed. */
+export interface AskedView {
+  version?: string;
+  noCompare?: boolean;
+  base?: string;
+  mode?: Mode;
+  tab?: Tab;
+}
+const MODES: readonly Mode[] = ["single", "overlay", "side"];
+const TAB_NAMES: readonly Tab[] = ["changes", "checks", "parts", "files"];
+export function readCompare(search: string = location.search): AskedView {
+  const q = new URLSearchParams(search);
+  const out: AskedView = {};
+  const version = q.get("version");
+  if (version) out.version = version;
+  const compare = q.get("compare");
+  if (compare === "none") out.noCompare = true;
+  else if (compare) out.base = compare;
+  const mode = MODES.find((m) => m === q.get("mode"));
+  if (mode) out.mode = mode;
+  const tab = TAB_NAMES.find((t) => t === q.get("tab"));
+  if (tab) out.tab = tab;
+  return out;
 }

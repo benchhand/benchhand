@@ -122,6 +122,12 @@ export const copy = {
     uncomparedNote: "The compare could not judge these parts. They are not shown as unchanged.",
     incomplete: "The compare is not complete: some parts have no answer.",
     mm3: (n: number) => `${Number(n.toFixed(1))} mm³`,
+    record: "Record",
+    recordNote: "Changes of the record that no part above holds.",
+    recordOp: { added: "added", removed: "removed", changed: "changed" },
+    paramOp: { added: "added", removed: "removed" },
+    arrow: "→",
+    from: (v: string) => `in ${v}`,
   },
 
   checks: {
@@ -137,7 +143,14 @@ export const copy = {
       ].join(" · "),
     none: (v: string) => `No check ran on ${v}`,
     milestone: { save: "Save", build: "Build", release: "Release" },
-    measured: (value: number, unit: string) => `${Number(value.toFixed(4))} ${unit}`,
+    measured: (quantity: string, value: number, unit: string) =>
+      `Measured ${quantity} ${Number(value.toFixed(4))} ${unit}`,
+    basis: {
+      machine: "Limit from the machine",
+      calibrated: "Limit from its calibration",
+      generic: "Limit from a generic rule",
+    },
+    reason: (code: string) => `Reason ${code}`,
   },
 
   status: {
@@ -163,6 +176,13 @@ export const copy = {
     hideTip: (pn: string) => `Hide ${pn}`,
     selectTip: (title: string) => `${title}. Shift-click or Shift and an arrow key adds to the selection.`,
     selectedCount: (n: number) => `${n} selected`,
+    expand: (pn: string) => `Show the parameters of ${pn}`,
+    collapse: (pn: string) => `Hide the parameters of ${pn}`,
+    parameters: (v: string) => `Parameters · values on ${v}`,
+    noParameters: "This part has no parameters.",
+    notHeld: (v: string) => `not in ${v}`,
+    parameter: "Parameter",
+    couldNot: (pn: string, why: string) => `The parameters of ${pn} didn't load: ${why}`,
   },
 
   files: {

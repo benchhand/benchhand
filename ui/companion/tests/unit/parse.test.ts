@@ -10,6 +10,7 @@ import {
   filesBody,
   flowBody,
   type Parser,
+  partBody,
   partsIndexBody,
   projectBody,
   ShapeError,
@@ -64,8 +65,41 @@ describe("the parsers", () => {
     expect(() => partsIndexBody(parts, "api/parts/index")).toThrow(ShapeError);
   });
 
+  it("refuse a status no serve check result has: not_assessed and waived are not among the contract's", () => {
+    for (const bad of ["not_assessed", "waived", "PASS", "", null]) {
+      const checks = fixture("checks/0.6.0") as { checks: { checks: Record<string, unknown>[] } };
+      checks.checks.checks[1] = { ...checks.checks.checks[1], status: bad };
+      expect(() => checksBody(checks, "api/checks/0.6.0")).toThrow("checks.checks[1].status is not one of");
+    }
+  });
+
+  it("read a check's basis and reason when it has them, and refuse a basis the contract does not name", () => {
+    const checks = fixture("checks/0.2.0", "lamp") as never;
+    expect(() => checksBody(checks, "api/checks/0.2.0")).not.toThrow();
+    const body = fixture("checks/0.2.0", "lamp") as { checks: { checks: Record<string, unknown>[] } };
+    body.checks.checks[0] = { ...body.checks.checks[0], basis: "guess" };
+    expect(() => checksBody(body, "api/checks/0.2.0")).toThrow("one of machine, calibrated, generic");
+  });
+
+  it("refuse a compare with no entity diff, or an entity change with no kind, key or op", () => {
+    const compare = fixture("diff/0.1.0-0.2.0", "lamp") as { entities?: unknown };
+    expect(compareBody(compare, "api/diff/0.1.0-0.2.0")).toEqual(compare);
+    delete compare.entities;
+    expect(() => compareBody(compare, "api/diff/0.1.0-0.2.0")).toThrow("entities is not an object");
+    const bad = fixture("diff/0.1.0-0.2.0", "lamp") as { entities: { changes: Record<string, unknown>[] } };
+    bad.entities.changes[0] = { ...bad.entities.changes[0], op: "replaced" };
+    expect(() => compareBody(bad, "api/diff/0.1.0-0.2.0")).toThrow("one of added, removed, changed");
+  });
+
+  it("read a part's number, its title and its supply, and refuse a supply the contract does not name", () => {
+    const part = fixture("parts/LMP-0004@0.2.0", "lamp") as { part: Record<string, unknown> };
+    expect(partBody(part, "api/parts/LMP-0004")).toEqual(part);
+    part.part = { ...part.part, supply: "borrow" };
+    expect(() => partBody(part, "api/parts/LMP-0004")).toThrow(ShapeError);
+  });
+
   it("refuse a body that is not an object", () => {
-    for (const parse of [projectBody, versionsBody, flowBody, filesBody, checksBody, compareBody]) {
+    for (const parse of [projectBody, versionsBody, flowBody, filesBody, checksBody, compareBody, partBody]) {
       expect(() => parse([], "api/x")).toThrow(ShapeError);
       expect(() => parse(null, "api/x")).toThrow(ShapeError);
     }
