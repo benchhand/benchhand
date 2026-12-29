@@ -60,7 +60,9 @@ def test_each_fixture_is_a_valid_body_of_its_route_s_contract(project: str, name
 
 
 @pytest.mark.parametrize("project", PROJECTS)
-def test_a_version_s_counts_are_the_tally_of_its_build_s_check_rows_and_a_model_means_a_build(project: str) -> None:
+def test_a_version_s_counts_are_the_tally_of_its_build_s_check_rows_and_a_model_means_a_build(
+    project: str,
+) -> None:
     versions = _read(project, "versions")["versions"]
     assert any(each["build"] is not None for each in versions)
     for each in versions:
