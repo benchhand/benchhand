@@ -22,6 +22,8 @@ export const copy = {
     label: "Live updates",
     open: "Live",
     closed: "Not connected",
+    stale: "Record out of date",
+    staleTip: "The last read of the record failed, so what the page shows may be old. The next change reads it again.",
     closedTip: "The live stream isn't connected. Reload the page to reconnect.",
     connecting: "Connecting",
     follow: "Follow latest",
@@ -98,6 +100,8 @@ export const copy = {
     building: (v: string) => `${v}, building`,
     base: "compared",
     noResult: "no kept build",
+    /** A version whose kept build the page can no longer vouch for: its tally is not shown. */
+    unconfirmed: "result not confirmed",
     /** What a version's kept build recorded: a tally of its checks. It is not a verdict on the version. */
     tally: (c: ServeCheckCounts) =>
       [

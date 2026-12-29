@@ -31,8 +31,8 @@ const TYPES: Record<string, string> = {
 };
 
 /** Build the page into `outdir` with the build script, in its own process. */
-export async function buildInto(outdir: string): Promise<void> {
-  await run(process.execPath, [path.join(root, "scripts/build.mjs"), outdir]);
+export async function buildInto(outdir: string, env: NodeJS.ProcessEnv = {}): Promise<void> {
+  await run(process.execPath, [path.join(root, "scripts/build.mjs"), outdir], { env: { ...process.env, ...env } });
 }
 
 export async function scratchDir(): Promise<string> {

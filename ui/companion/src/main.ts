@@ -32,21 +32,29 @@ import { drawViewer, initViewer, onModelShown } from "./viewer";
 let announceWhenShown: string | null = null;
 
 /** Read the record again, one read at a time, then tell the views it gained or changed a version. */
-let reading: Promise<void> = Promise.resolve();
-function reread(rec: RecordModel): Promise<void> {
+let reading: Promise<boolean> = Promise.resolve(true);
+/** Resolves true when the record is current. A read that fails (the server is down, or a body breaks its contract)
+ * marks the page stale, with no tally shown as current and no Live, and never rejects: the next event reads again. */
+function reread(rec: RecordModel): Promise<boolean> {
   reading = reading.then(async () => {
-    await refreshRecord(rec);
+    try {
+      await refreshRecord(rec);
+    } catch (err) {
+      set({ stale: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
     // An offer the refreshed record disproves (its build is gone, or the version) is withdrawn with its button.
     const offered = state.ready ? byLabel(rec, state.ready) : null;
     if (state.ready && !(offered && hasModel(offered))) set({ ready: null });
-    set({ versions: true });
+    set({ stale: null, versions: true });
+    return true;
   });
   return reading;
 }
 
 /** A version the server attached a build to: ready, offered or followed, only when it has a model to show. */
 async function attached(rec: RecordModel, label: string): Promise<void> {
-  await reread(rec);
+  if (!(await reread(rec))) return;
   set({ pending: state.pending?.version === label ? null : state.pending });
   const v = byLabel(rec, label);
   if (!v || !hasModel(v)) return;
@@ -76,19 +84,17 @@ async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
       await attached(rec, e.version);
       break;
     case "version.saved":
-      await reread(rec);
-      announce(l.saved(e.version));
+      if (await reread(rec)) announce(l.saved(e.version));
       break;
     case "flow.stage_changed": {
-      await reread(rec);
-      announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
+      if (await reread(rec)) announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
       break;
     }
     case "release.composed":
       await reread(rec);
       break;
     case "resync":
-      await reread(rec);
+      if (!(await reread(rec))) break;
       announce(l.resync);
       await drawViewer(true);
       redrawPanel();
@@ -125,7 +131,7 @@ async function boot(): Promise<void> {
   onConnection((c) => set({ connection: c }));
   initBand(rec);
   initViewer(rec);
-  initTimeline(rec);
+  initTimeline(rec, () => void reread(rec));
   initPanel(rec);
   initLayout();
   await drawViewer(true);

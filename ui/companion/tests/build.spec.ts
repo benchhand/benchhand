@@ -53,6 +53,20 @@ test("a build into a directory that holds files refuses and leaves them in place
   }
 });
 
+test("a build with validators that are not those of the current contracts fails, and writes no bundle", async () => {
+  const out = await scratchDir();
+  const stale = await scratchDir();
+  try {
+    // The set an older checkout left behind: its stamp is the digest of other inputs.
+    await writeFile(path.join(stale, ".inputs.sha256"), "a digest of other inputs\n");
+    await expect(buildInto(out, { BENCHHAND_VALIDATORS_DIR: stale })).rejects.toThrow(/validators are stale/);
+    expect(await readdir(out)).not.toContain("app.js");
+  } finally {
+    await rm(out, { recursive: true, force: true });
+    await rm(stale, { recursive: true, force: true });
+  }
+});
+
 test("the bundle carries the full licence notices of three.js and fflate", async () => {
   const dir = await scratchDir();
   try {

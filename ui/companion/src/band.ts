@@ -35,9 +35,13 @@ function stage() {
 function live() {
   const l = copy.live;
   const c = state.connection;
-  const words = { open: l.open, closed: l.closed, connecting: l.connecting }[c];
-  const tip = c === "closed" ? l.closedTip : null;
-  const bits = [h(`span.live-dot.live-${c}`, { "aria-hidden": "true" }), tip ? term(words, tip) : h("span", {}, words)];
+  // A page whose last read of the record failed never says Live: what it shows may be old.
+  const words = state.stale ? l.stale : { open: l.open, closed: l.closed, connecting: l.connecting }[c];
+  const tip = state.stale ? l.staleTip : c === "closed" ? l.closedTip : null;
+  const bits = [
+    h(`span.live-dot.live-${state.stale ? "closed" : c}`, { "aria-hidden": "true" }),
+    tip ? term(words, tip) : h("span", {}, words),
+  ];
   if (state.pending) bits.push(h("span.live-build", {}, l.building(state.pending.version)));
   if (state.ready && state.ready !== state.version) {
     bits.push(
@@ -116,7 +120,8 @@ export function drawBand(): void {
 export function initBand(record: RecordModel): void {
   rec = record;
   subscribe((_s, patch) => {
-    if (["connection", "pending", "ready", "versions", "follow", "version"].some((k) => k in patch)) drawBand();
+    if (["connection", "pending", "ready", "versions", "follow", "version", "stale"].some((k) => k in patch))
+      drawBand();
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();

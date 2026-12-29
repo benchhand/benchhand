@@ -107,6 +107,45 @@ test("a resync that shows an offered build is gone withdraws the offer and its m
   await expect(page.locator('.step[aria-checked="true"]')).toHaveAttribute("data-v", "0.6.0");
 });
 
+test("a refresh whose body breaks its contract says it didn't load, drops the old tally and reads again on the next event", async ({
+  page,
+}) => {
+  // 0.6.0 starts with a build whose checks all passed.
+  const fixed = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const withBuild = (counts: Record<string, number>, keepTagObject: boolean): string =>
+    JSON.stringify({
+      ...fixed,
+      versions: fixed.versions.map((v) => {
+        if (v.version !== "0.6.0") return v;
+        const { tag_object, ...rest } = v;
+        return { ...(keepTagObject ? { ...rest, tag_object } : rest), build: { build_commit: "6".repeat(40), counts } };
+      }),
+    });
+  const pass = { pass: 3, fail: 0, warn: 0, unknown: 0, not_applicable: 0 };
+  const fail = { pass: 0, fail: 1, warn: 0, unknown: 0, not_applicable: 0 };
+  site.override("versions", { body: withBuild(pass, true) });
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  const step = page.locator('.step[data-v="0.6.0"]');
+  await expect(step).toHaveClass(/result-pass\b/);
+  await expect(page.locator(".live")).toContainText("Live");
+
+  // The server now answers with a failed build on 0.6.0 whose row lacks `tag_object`, which the contract requires.
+  site.override("versions", { body: withBuild(fail, false) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".state-error")).toContainText("The record didn't load");
+  await expect(step).not.toHaveClass(/result-pass\b/);
+  await expect(step).not.toHaveAttribute("aria-label", /passed/);
+  await expect(page.locator(".live")).not.toContainText(/\bLive\b/);
+
+  // The next event reads again, and the page shows the failed build.
+  site.override("versions", { body: withBuild(fail, true) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".state-error")).toHaveCount(0);
+  await expect(step).toHaveClass(/result-fail\b/);
+  await expect(page.locator(".live")).toContainText("Live");
+});
+
 test("a message the page can't read makes it read the record again", async ({ page }) => {
   await page.goto(site.url);
   await expect.poll(() => site.streams()).toBe(1);

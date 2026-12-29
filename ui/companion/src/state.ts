@@ -53,6 +53,7 @@ export interface State {
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
   connection: Connection;
+  stale: string | null; // why the last read of the record failed: what the page holds is no longer current
 }
 
 /** A change to the state. `versions` announces that the record gained a version. */
@@ -74,6 +75,7 @@ export const state: State = {
   ready: null,
   follow: true,
   connection: "connecting",
+  stale: null,
 };
 
 /** Write the hash from the state. */

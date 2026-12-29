@@ -196,6 +196,8 @@ function checkRow(r: CheckResult) {
 
 async function checksTab(cur: ServeVersion): Promise<Child[]> {
   if (!cur.build) return [emptyState(copy.checks.notBuilt(cur.version))];
+  // The tally comes from a record the page could not read again: it is not shown as current.
+  if (state.stale) return [errorState(copy.tabs.checks, state.stale)];
   const [checks] = await Promise.all([getChecks(cur.version), partsOf(cur)]);
   const results = checks.checks.checks;
   return [
@@ -684,6 +686,7 @@ export function initPanel(record: RecordModel): void {
   byId("tabs").setAttribute("aria-label", copy.tabs.label);
   subscribe((_s, patch) => {
     if ("tab" in patch) drawTabs();
+    if ("stale" in patch && state.tab === "checks") void drawBody(true);
     if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch || "hidden" in patch) {
       void drawBody();
     }
