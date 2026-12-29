@@ -74,6 +74,8 @@ MOST_CLIENTS: Final = 8
 """The most streams open at once; another is refused with 503."""
 RING: Final = 256
 """The most events kept for a client that reconnects with ``Last-Event-ID``."""
+_MOST_CURSOR_DIGITS: Final = 18
+"""The most digits of an event number a resumed id may carry; the ring never holds a number so long."""
 JOURNAL_MAX_BYTES: Final = 64 * 1024 * 1024
 """The most bytes of the journal's file, and of its ``-wal``, the poller copies; past it no job event is read."""
 BUILD_TOOL: Final = "model.build"
@@ -99,6 +101,11 @@ _JOB_EVENTS: Final = {
     "failed": "build.failed",
     "interrupted": "build.failed",
 }
+
+
+def _is_cursor(text: str) -> bool:
+    """Whether ``text`` is a short ASCII decimal number: ``str.isdigit`` accepts digits ``int`` rejects, and any length."""
+    return text.isascii() and text.isdecimal() and len(text) <= _MOST_CURSOR_DIGITS
 
 
 @dataclass(frozen=True)
@@ -131,7 +138,8 @@ class Stream:
         longer holds the cursor; None once the source stops."""
         if self.resync:
             self.resync = False
-            return [(self._source.newest(), {"type": "resync"})]
+            self.cursor = self._source.newest()  # what the resync advertises, so no older id follows it
+            return [(self.cursor, {"type": "resync"})]
         found = self._source.wait(self.cursor, wait_s)
         if found is None:
             return None
@@ -184,11 +192,10 @@ class EventSource:
         """A stream resuming after ``last_event_id``, for the length of the block; None when
         :data:`MOST_CLIENTS` streams are open already."""
         with self._changed:
-            if self._clients >= MOST_CLIENTS:
-                opened = None
-            else:
+            opened = None
+            if self._clients < MOST_CLIENTS:
+                opened = Stream(self, *self._resumed(last_event_id))  # built first: a failure charges no slot
                 self._clients += 1
-                opened = Stream(self, *self._resumed(last_event_id))
         try:
             yield opened
         finally:
@@ -203,7 +210,7 @@ class EventSource:
         if last_event_id is None:
             return newest, False
         run, _, number = last_event_id.strip().rpartition("-")
-        if run != self.run or not number.isdigit():
+        if run != self.run or not _is_cursor(number):
             return newest, True
         last = int(number)
         oldest = self._ring.events[0][0] if self._ring.events else newest + 1

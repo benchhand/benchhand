@@ -213,6 +213,44 @@ def test_a_reconnect_with_a_last_event_id_older_than_the_ring_gets_resync_and_on
     assert got[2] == [(newest, {"type": "resync"})]  # an id with no run is no id of this one
 
 
+def test_a_malformed_cursor_is_a_resync_and_charges_no_client_slot(lamp: World) -> None:
+    """``str.isdigit`` accepts a superscript two, which ``int`` rejects; a cursor of thousands of digits is no
+    cursor either. Either gave an error after the slot was charged, so enough of them filled all of the slots
+    (bead bhn-a4rv2)."""
+    with _serving(lamp) as host:
+        run = host.events.run
+        for cursor in ("\u00b2", "\u0663", "9" * 5000, "-1", ""):
+            for _ in range(events.MOST_CLIENTS + 1):
+                with host.events.stream(f"{run}-{cursor}") as stream:
+                    assert stream is not None
+                    assert stream.resync
+        opened = [host.events.stream(None) for _ in range(events.MOST_CLIENTS)]
+        with contextlib.ExitStack() as stack:
+            streams = [stack.enter_context(each) for each in opened]
+
+    assert all(each is not None for each in streams)
+
+
+def test_a_resync_leaves_the_stream_at_the_sequence_it_advertised(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A poll lands between the stream's admission and its first read: the resync carries the newer sequence, and
+    nothing older follows it (bead bhn-a4rv2)."""
+    queued: dict[str, tuple[str, str]] = {}
+    monkeypatch.setattr(events, "_jobs", lambda _folder: dict(queued))
+    with _serving(lamp) as host, host.events.stream("another-run-1") as stream:
+        assert stream is not None
+        queued.update(_jobs(3))
+        host.events.poll()
+        newest = host.events.newest()
+        assert newest >= 3  # noqa: PLR2004 - a job event for each
+        first = stream.next(0)
+        after = stream.next(0)
+
+    assert first == [(newest, {"type": "resync"})]
+    assert after == []
+
+
 def test_a_reconnect_after_a_restart_gets_resync_even_when_the_new_run_holds_its_old_number(
     lamp: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
