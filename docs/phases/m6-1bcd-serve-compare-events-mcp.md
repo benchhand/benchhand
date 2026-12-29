@@ -56,3 +56,9 @@ A copy of `tests/fixtures/lamp-fdm` with EX-001's first round was opened and sav
 - `tests/test_acceptance_serve_mcp.py` and the f01 and f06 fuzz cells beyond the serve seeds weren't run here, as the lane runs no wheel or fuzz suite. The serve seeds of f01 and the f06 family checks were run.
 - The real kernels weren't used: the compare's partition ran on the tests' link, and the real-record copy had no build.
 - macOS is untested.
+
+## Follow-ups
+
+- **Event ids carry the host's run** (bhn-a4rv2). An id is `<run>-<n>`, where the run is a random token each host draws when it starts. A `Last-Event-ID` of another run gets `resync`, even when its `n` is one the new run holds.
+- **One bad journal row doesn't stop the feed** (bhn-a4rv2). A row whose `arguments` isn't an object is skipped. An event that doesn't fit `serve/events` is dropped alone, and the rest of its poll is kept. The poller survives any failed poll.
+- **At most 32 connections at once** (bhn-a4rv2). The host answers at most 32 connections, event streams included, each in a thread. It answers one more with a bare 503 before it reads anything, and starts no thread for it.

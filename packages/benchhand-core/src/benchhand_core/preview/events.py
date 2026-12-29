@@ -21,20 +21,28 @@ files. Instead its file and ``-wal`` are copied, each at most :data:`JOURNAL_MAX
 the copy is read; a copy whose files changed while it was taken is dropped, and that poll keeps the jobs it read
 before. A source that can't be read keeps its last state, so it never reports a change it didn't see.
 
-Events go into a ring of the newest :data:`RING` events, each with its id, counted from 1 for each run of the host.
-A stream starts at the newest event, or after its ``Last-Event-ID`` when the ring still holds it; an id it doesn't
-hold, older than the ring or of another run, gets ``resync`` first, and so does a client that fell behind the ring.
-At most :data:`MOST_CLIENTS` streams are open at once. Nothing is written in the project and no lock is taken."""
+Events go into a ring of the newest :data:`RING` events. Each event's id is ``<run>-<n>``: the run, a random token
+each host draws when it starts, and ``n``, counted from 1 in that run. A stream starts at the newest event, or after
+its ``Last-Event-ID`` when the ring still holds it; an id it doesn't hold, older than the ring or of another run,
+gets ``resync`` first, and so does a client that fell behind the ring. So a client that reconnects to a restarted
+host gets ``resync`` even when its old ``n`` is one the new run holds (bead bhn-a4rv2). At most
+:data:`MOST_CLIENTS` streams are open at once.
+
+One bad source never stops or silences the feed. A journal row that doesn't read as a ``model/build`` job is
+skipped, an event that doesn't fit the contract is dropped alone, with every other event of its poll kept, and a
+poll that fails in any other way keeps the last state and is tried again at the next. Nothing is written in the
+project and no lock is taken."""
 
 from __future__ import annotations
 
 import contextlib
 import json
 import os
+import secrets
 import sqlite3
 import tempfile
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,6 +80,8 @@ BUILD_TOOL: Final = "model.build"
 _FAILED_JOB = "serve.build_job_failed"
 _INTERRUPTED_JOB = "serve.build_job_interrupted"
 _LOG_MAX_BYTES = 1024 * 1024
+_FAILED_HELD: Final = 4 * RING
+"""The most failed jobs the poller remembers as told, so a failure the journal and its ref both show is told once."""
 _RELEASES = "refs/tags/release/"
 _STEPS: Final = {
     "queued": ("queued",),
@@ -141,7 +151,9 @@ class EventSource:
         self._changed = threading.Condition()
         self._stopping = threading.Event()
         self._clients = 0
-        self._failed: set[str] = set()
+        self.run = secrets.token_hex(8)
+        """This host's run, the first part of each event's id: another run's id is never resumed."""
+        self._failed: OrderedDict[str, None] = OrderedDict()
         self._polling = threading.Lock()
         self._state = self._read()
         self._thread: threading.Thread | None = None
@@ -163,6 +175,10 @@ class EventSource:
         with self._changed:
             return self._ring.newest
 
+    def event_id(self, number: int) -> str:
+        """The SSE id of this run's event ``number``."""
+        return f"{self.run}-{number}"
+
     @contextlib.contextmanager
     def stream(self, last_event_id: str | None) -> Iterator[Stream | None]:
         """A stream resuming after ``last_event_id``, for the length of the block; None when
@@ -181,14 +197,15 @@ class EventSource:
                     self._clients -= 1
 
     def _resumed(self, last_event_id: str | None) -> tuple[int, bool]:
-        """Where a stream starts: the newest event with no id, after the id the ring still holds, else resync."""
+        """Where a stream starts: the newest event with no id, after the id of this run the ring still holds, else
+        resync."""
         newest = self._ring.newest
         if last_event_id is None:
             return newest, False
-        try:
-            last = int(last_event_id.strip())
-        except ValueError:
+        run, _, number = last_event_id.strip().rpartition("-")
+        if run != self.run or not number.isdigit():
             return newest, True
+        last = int(number)
         oldest = self._ring.events[0][0] if self._ring.events else newest + 1
         if last == newest or oldest - 1 <= last < newest:
             return last, False
@@ -208,12 +225,12 @@ class EventSource:
             found = self._read()
             store = self._kept.store()
             repo = None if isinstance(store, Finding) else store.repo
-            events = [each for each in _changes(self._state, found, repo) if self._first(each)]
+            events = [
+                each for each in _changes(self._state, found, repo) if _fits(each) and self._first(each)
+            ]
             self._state = _kept_state(self._state, found)
             if not events:
                 return
-            for event in events:
-                ServeEvent.model_validate(event)
             with self._changed:
                 for event in events:
                     self._ring.newest += 1
@@ -221,8 +238,10 @@ class EventSource:
                 self._changed.notify_all()
 
     def _run(self) -> None:
+        """Poll until the source stops. A poll that fails keeps the last state and the poller goes on: one bad
+        read of the project must never end the feed."""
         while not self._stopping.wait(POLL_S):
-            with contextlib.suppress(ValidationError, ValueError, OSError, pygit2.GitError, sqlite3.Error):
+            with contextlib.suppress(Exception):  # the poller is the feed's only thread; nothing may end it
                 self.poll()
 
     def _read(self) -> _State:
@@ -246,8 +265,20 @@ class EventSource:
             return True
         if event["job"] in self._failed:
             return False
-        self._failed.add(event["job"])
+        self._failed[event["job"]] = None
+        if len(self._failed) > _FAILED_HELD:
+            self._failed.popitem(last=False)
         return True
+
+
+def _fits(event: Mapping[str, Any]) -> bool:
+    """Whether ``event`` fits ``serve/events``: one that doesn't, from a row or ref of the project that doesn't read
+    as it should, is dropped alone."""
+    try:
+        ServeEvent.model_validate(event)
+    except ValidationError:
+        return False
+    return True
 
 
 def _refs(repo: pygit2.Repository, project_id: str, tags: Mapping[str, tuple[str, str]]) -> Iterator[str]:
@@ -408,5 +439,6 @@ def _build_version(entry: object) -> str | None:
         return None
     if not isinstance(document, dict) or document.get("tool") != BUILD_TOOL:
         return None
-    version = (document.get("arguments") or {}).get("version")
+    arguments = document.get("arguments")
+    version = arguments.get("version") if isinstance(arguments, dict) else None
     return version if isinstance(version, str) else None
