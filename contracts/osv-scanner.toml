@@ -10,6 +10,23 @@
 # Remove every tar entry once a @typespec/compiler release allows tar 8 (its `tar` range is ^7.5.22 today;
 # tar 8 has no `tar/extract` export, so the compiler cannot take it), then drop the ignores.
 
+
+# tar is covered as a package, not advisory by advisory: new tar 7.x advisories keep landing (three in one day,
+# 2026-12-29), and every one is in extraction, which this repository never reaches (the reasoning above). The entry
+# lapses with the per-advisory ones; the IgnoredVulns below stay as the record of those already read.
+[[PackageOverrides]]
+name = "tar"
+ecosystem = "npm"
+version = "7.5.24"
+vulnerability.ignore = true
+effectiveUntil = 2027-01-15
+reason = """\
+tar 7.5.24 is a dev-only dependency of @typespec/compiler 1.18.0 (range ^7.5.22), reached only by its package download for \
+`tsp install` and `tsp init`, which this repository never runs (tests/test_tsp_install_guard.py); `tsp compile` never \
+calls extract. Every tar advisory so far is in extraction or archive parsing. Drop this once the compiler allows tar 8 \
+(bhn-nrj2), or re-check when the tar version in contracts/pnpm-lock.yaml changes, since the override names 7.5.24 only.\
+"""
+
 [[IgnoredVulns]]
 id = "GHSA-25mm-r35j-6hgm"
 effectiveUntil = 2027-01-15
