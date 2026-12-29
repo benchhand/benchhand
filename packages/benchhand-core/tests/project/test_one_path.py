@@ -35,6 +35,7 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import hold_store_lock
 from git_support import snapshot
+from pause_support import wait_until_ready
 
 SPEC = "spec.md"
 START = b"# Lamp\n\nA desk lamp.\n"
@@ -150,11 +151,13 @@ def _child(
     os._exit(code)
 
 
-def _ready(signals: Path, point: str) -> None:
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not (signals / f"{point}.ready").exists():
-        assert time.monotonic() < deadline, f"the child never reached {point}"
-        time.sleep(0.001)
+def _ready(signals: Path, point: str, pid: int) -> None:
+    """Return once the child ``pid`` has written ``<point>.ready``; a child that left first fails the test."""
+    wait_until_ready(
+        signals / f"{point}.ready",
+        lambda: bool(os.waitpid(pid, os.WNOHANG)[0]),
+        lambda: f"the child left before {point}",
+    )
 
 
 def _release(signals: Path, point: str) -> None:
@@ -209,9 +212,9 @@ def _open_waiting(folder: Path, signals: Path) -> tuple[threading.Thread, list[O
 
     thread = threading.Thread(target=run)
     thread.start()
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not (signals / "open.locking.ready").exists() and thread.is_alive():
-        assert time.monotonic() < deadline, "the open never reached the store lock"
+    while (
+        not (signals / "open.locking.ready").exists() and thread.is_alive()
+    ):  # an open that left needs no lock wait
         time.sleep(0.001)
     return thread, result
 
@@ -1053,7 +1056,7 @@ def test_killed_after_a_checkout_put_a_folder_at_the_path_open_puts_the_folder_b
     folder = _project(tmp_path)
     signals = tmp_path / "signals"
     pid = _child(lambda: _write(folder), signals, pause=("classified",), kill="displaced")
-    _ready(signals, "classified")
+    _ready(signals, "classified", pid)
     _make_folder(folder / SPEC)
     _release(signals, "classified")
     _killed(pid)
@@ -1092,7 +1095,7 @@ def test_wb8a_live_a_second_editor_save_after_the_put_back_leaves_the_first_edit
     folder = _project(tmp_path)
     signals = tmp_path / "signals"
     pid = _child(lambda: _write(folder), signals, pause=("classified",), kill="putback.linked")
-    _ready(signals, "classified")
+    _ready(signals, "classified", pid)
     _rename_save(folder / SPEC, EDITOR)
     fd1 = _held(folder / SPEC)
     _release(signals, "classified")
@@ -1133,7 +1136,7 @@ def test_wb8a_rollback_a_second_editor_save_after_the_rollback_link_leaves_start
     fd1 = _held(folder / SPEC)
     _killed_write(folder, "displaced", signals)
     pid = _child(lambda: open_project(folder), signals, pause=("rollback.linked",), kill="rollback.linked")
-    _ready(signals, "rollback.linked")
+    _ready(signals, "rollback.linked", pid)
     _rename_save(folder / SPEC, SECOND)
     _release(signals, "rollback.linked")
     _killed(pid)
@@ -1192,7 +1195,7 @@ def test_an_open_while_a_write_of_the_project_is_paused_waits_for_its_lock_and_l
     folder = _project(tmp_path)
     signals = tmp_path / "signals"
     pid = _child(lambda: _write(folder), signals, pause=("plan.synced",))
-    _ready(signals, "plan.synced")
+    _ready(signals, "plan.synced", pid)
     _without_id(folder)
 
     thread, result = _open_waiting(folder, signals)
@@ -1221,7 +1224,7 @@ def test_an_open_reads_benchhand_toml_again_under_the_store_lock(tmp_path: Path,
     signals = tmp_path / "signals"
     write = lambda: _write(folder, edited, start=original, path="benchhand.toml")  # noqa: E731
     pid = _child(write, signals, pause=("plan.synced",))
-    _ready(signals, "plan.synced")
+    _ready(signals, "plan.synced", pid)
 
     thread, result = _open_waiting(folder, signals)
     _release(signals, "plan.synced")

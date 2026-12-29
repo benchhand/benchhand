@@ -16,7 +16,6 @@ import json
 import os
 import shutil
 import signal
-import time
 import tomllib
 import traceback
 from pathlib import Path
@@ -28,13 +27,13 @@ from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay, replay_
 from benchhand_core.project.slots import TMP_DIR
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
+from pause_support import wait_until_ready
 
 from .decision_support import Inputs, Project, codes, open_project, server
 from .plan_support import copy, intent_exists, site_at
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
-_WAIT_SECONDS = 20.0
 WRITE = "record.write_exploration"
 FOLDER = "explorations/EX-001-harness-anchor"
 ROUND_1 = f"{FOLDER}/round-01.toml"
@@ -76,13 +75,11 @@ def _killed_at(folder: Path, arguments: dict[str, Any], point: str) -> None:
             status = 1
         finally:
             os._exit(status)
-    ready = signal_file(pauses, point, "ready")
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not ready.exists():
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        assert not done, f"the child left before {point}: {outcome.read_text()}"
-        assert time.monotonic() < deadline, f"the child never reached {point}"
-        time.sleep(0.002)
+    wait_until_ready(
+        signal_file(pauses, point, "ready"),
+        lambda: bool(os.waitpid(pid, os.WNOHANG)[0]),
+        lambda: f"the child left before {point}: {outcome.read_text()}",
+    )
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
     shutil.rmtree(pauses)

@@ -17,7 +17,6 @@ import json
 import os
 import shutil
 import signal
-import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -34,14 +33,13 @@ from benchhand_core.project.refs import WorktreeState, create_ref
 from benchhand_core.project.slots import Slot, plan_ids, read_slots
 from benchhand_core.project.store import Store, find_store, new_ulid
 from git_support import repository
+from pause_support import wait_until_ready
 
 A = "parts/a.toml"
 B = "b.toml"
 EA, EB = b'name = "Ea"\n', b'name = "Eb"\n'
 TA, TB = b'name = "Ta"\n', b'name = "Tb"\n'
 MODE = 0o644
-_WAIT_SECONDS = 20.0
-_POLL_SECONDS = 0.002
 
 
 @dataclass(frozen=True)
@@ -225,15 +223,11 @@ class Child:
 
     def wait_for(self, point: str) -> None:
         """Block until the child reaches ``point``; a child that leaves first fails the test."""
-        ready = signal_file(self.pauses, point, "ready")
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not ready.exists():
-            done, _ = os.waitpid(self.pid, os.WNOHANG)
-            if done:
-                raise AssertionError(f"the child left before {point}: {self._read()}")
-            if time.monotonic() > deadline:
-                raise AssertionError(f"the child never reached {point}")
-            time.sleep(_POLL_SECONDS)
+        wait_until_ready(
+            signal_file(self.pauses, point, "ready"),
+            lambda: bool(os.waitpid(self.pid, os.WNOHANG)[0]),
+            lambda: f"the child left before {point}: {self._read()}",
+        )
 
     def release(self, point: str) -> None:
         signal_file(self.pauses, point, "go").write_bytes(b"")
