@@ -18,6 +18,7 @@ class Operation(Enum):
     diameter = "diameter"
     radius = "radius"
     depth = "depth"
+    location = "location"
 
 
 class Characteristic(Enum):
@@ -85,7 +86,7 @@ class AnnotationDimension(ContractModel):
         Field(max_length=1024, min_length=1),
     ]
     """
-    The features it measures: one or two, or for a radius with count every feature whose radius it states
+    The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor
     """
     value_mm: Annotated[float, Field(ge=0.0)]
     """

@@ -4,7 +4,7 @@
   "title": "DrawingAnnotations",
   "description": "Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -138,11 +138,12 @@
             "axis_distance",
             "diameter",
             "radius",
-            "depth"
+            "depth",
+            "location"
           ]
         },
         "features": {
-          "description": "The features it measures: one or two, or for a radius with count every feature whose radius it states",
+          "description": "The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor",
           "type": "array",
           "minItems": 1,
           "maxItems": 1024,

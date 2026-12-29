@@ -21,7 +21,7 @@ whose lower deviation is above the upper are ``drawing.tolerance_invalid``."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -122,6 +122,37 @@ def by_feature(fits: Iterable[Fit]) -> dict[str, list[Fit]]:
     for fit in fits:
         held.setdefault(fit.feature, []).append(fit)
     return held
+
+
+SIZE_OPERATIONS = {"diameter", "radius", "plane_separation", "thickness", "width", "length"}
+"""The dimensions that give a feature's size; an axis_distance locates a feature and gives none."""
+
+
+def sized_by(dimension: Any, axes: Collection[str] = ()) -> tuple[str, ...]:
+    """The features a dimension gives the size of, which a fit on them follows: every feature a size dimension
+    names, except that a ``length`` of one bore or shaft, between its ends, sizes none, and a ``thickness`` of two
+    features sizes neither of ``axes``, the bore it is measured from the floor of (``axis_features``). Either's fit
+    follows its diameter (``annotations._fitted``), so a feature whose only size is such a dimension gets its diameter
+    added to carry its fit (``general``). The host holds the same rule (``benchhand_core.checks.fits.sized_by``; PR
+    #1537 review r1, P0)."""
+    operation = str(getattr(dimension.operation, "value", dimension.operation))
+    features = tuple(dimension.features)
+    if operation not in SIZE_OPERATIONS or (operation == "length" and len(features) == 1):
+        return ()
+    if operation == "thickness" and len(features) == 2:
+        return tuple(feature for feature in features if feature not in axes)
+    return features
+
+
+def axis_features(features_entry: Mapping[str, Any]) -> frozenset[str]:
+    """The features of a part's ``features.json`` entry that are axes, a bore or a shaft: those whose locator holds
+    a cylinder patch, as ``resolve`` resolves a feature with a cylinder face to its axis. The host reads the same
+    (``benchhand_core.checks.fits.axis_features``)."""
+    return frozenset(
+        name
+        for name, feature in features_entry.items()
+        if any(patch.get("support_type") == "cylinder" for patch in feature["locator"]["patches"])
+    )
 
 
 def dimension_fit(dimension: Any, operation: str, value: float, fits: Mapping[str, list[Fit]]) -> str:

@@ -42,17 +42,21 @@ from benchhand_kernel.drawing.detail import (
     shows,
     text_of,
 )
+from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM
 from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, UNSUPPORTED, refused
-from benchhand_kernel.drawing.geometry import Box, Point
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment
 from benchhand_kernel.drawing.layout import LEADER_ANGLES, along_view, leader_direction
 from benchhand_kernel.drawing.plan import View
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, cross, dot
 from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
 
 RIM_INSET_MM = (
     1e-4  # the rays start this far inside the rim, toward the axis: a hundredth of the circle's match
 )
 RAYS = 8  # round the rim, for a detail's parent
+PLANE_LIFT_MM = 1e-4
+"""How far off a plane, on its outward side, the ray from its corner starts: a ray started on the plane runs along
+a coplanar face beside it, as the other half of an end face a notch splits, and would read that face as material."""
 RAY_MET_MM = 1e-6  # a ray that runs through more material than this is blocked
 ON_FACE_MM = 1e-4  # a point this near a face of the part is on it
 ON_RIM_MM = 1e-3  # the face of a feature's cylinder is tested this far back from its rim
@@ -220,6 +224,54 @@ def with_rims(
             ):
                 rims[key].add((feature.id, angle))
     return {key: replace(view, rims=frozenset(rims[key])) for key, view in views.items()}
+
+
+def with_plane_edges(
+    shape: bd.Shape, views: dict[str, View], features: dict[str, Feature]
+) -> dict[str, View]:
+    """Each view with its planes' own drawn corners (``View.edges``), for each plane feature the view sees edge-on
+    (``_drawn_corners``)."""
+    planes = [f for f in features.values() if isinstance(f, PlaneFeature)]
+    return {
+        key: replace(
+            view,
+            edges=tuple(
+                (plane.id, _drawn_corners(shape, view, plane))
+                for plane in planes
+                if abs(dot(plane.normal, view.plan.direction)) <= 1e-9
+            ),
+        )
+        for key, view in views.items()
+    }
+
+
+def _drawn_corners(shape: bd.Shape, view: View, plane: PlaneFeature) -> tuple[Point, ...]:
+    """The plane's projected corners the view draws as its own: each whose ray toward the viewer, from the plane's
+    own corner nearest the viewer that projects there, ``PLANE_LIFT_MM`` off the plane on its outward side, meets no
+    material of the part (``_ray_clear``), so its own
+    edge is the visible stroke there; or, behind material, where the view draws a hidden stroke on it and no visible
+    one, so its own hidden edge is the only stroke there. A visible stroke over a hidden corner is another face's,
+    as a foreground step's edge over a floor's projection is (PR #1537 review r1, P0)."""
+    direction = view.plan.direction
+    lift = bd.Vector(*plane.normal) * PLANE_LIFT_MM
+    nearest: list[tuple[Point, Vector]] = []
+    for corner in plane.vertices:
+        point = view.to_sheet(corner)
+        at = next((i for i, (p, _) in enumerate(nearest) if (p - point).length() <= ON_GEOMETRY_MM), None)
+        if at is None:
+            nearest.append((point, corner))
+        elif dot(corner, direction) > dot(nearest[at][1], direction):
+            nearest[at] = (nearest[at][0], corner)
+    return tuple(
+        p
+        for p, corner in nearest
+        if _ray_clear(shape, bd.Vector(*corner) + lift, direction)
+        or (_on_any(p, view.hidden) and not _on_any(p, view.visible))
+    )
+
+
+def _on_any(point: Point, segments: tuple[Segment, ...]) -> bool:
+    return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in segments)
 
 
 @dataclass(frozen=True)
