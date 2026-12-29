@@ -67,6 +67,7 @@ commits: ``benchhand serve`` shows a build of a job directory so (spec 009, FR-0
 from __future__ import annotations
 
 import contextlib
+import enum
 import errno
 import hashlib
 import json
@@ -99,11 +100,10 @@ from benchhand_core.checks.outputs import (
 )
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
-from benchhand_core.kernel.part_key import staged_files_or_none
+from benchhand_core.kernel.part_key import staged_paths_or_none
 from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
-from benchhand_core.middleware.digest import file_sha256
 from benchhand_core.project.committed import CommittedVersion, committed_version
 from benchhand_core.project.job import SOURCE_DIR
 from benchhand_core.project.manifest import MANIFEST_FILE
@@ -148,6 +148,8 @@ DONE = frozenset({"built", "reused"})
 """The part states a kept payload reports a part's outputs with, each of which the receipt has a row for."""
 GLB_MAX_BYTES = 1 << 28
 """The most bytes of a part's GLB :func:`built_version` hashes: 256 MiB."""
+STAGED_MAX_BYTES = GLB_MAX_BYTES
+"""The most bytes of one staged source file a build's credit hashes: a file over it is not the manifest's."""
 SCAN_LIMIT = 64
 """The most job directories :func:`receipts_of` looks at, newest first."""
 READ_FILES = ("benchhand.toml", "materials.toml")
@@ -936,7 +938,7 @@ def _read_held(source: Path, pn: str, version: _Version, digests: dict[Path, str
     if own not in version.manifest.source:
         return False
     return all(
-        _staged_sha256(source / path, digests) == version.manifest.source.get(path)
+        _matches(_staged_sha256(source / path, digests), version.manifest.source.get(path))
         for path in (own, *READ_FILES)
     )
 
@@ -944,10 +946,15 @@ def _read_held(source: Path, pn: str, version: _Version, digests: dict[Path, str
 def _unkeyed_held(source: Path, pn: str, version: _Version, digests: dict[Path, str]) -> bool:
     """Whether every staged file a part with no key is built from, its ``part.toml``, its files and ``lib/``, is
     the version commit's: exactly the manifest's files there, by sha256. A part the build credits has no key when
-    its provider's code isn't keyed, and its model is no less the version's for that."""
-    return staged_files_or_none(source, pn, digests) == _listed(version, pn) and _read_held(
-        source, pn, version, digests
-    )
+    its provider's code isn't keyed, and its model is no less the version's for that. The names are compared to the
+    manifest's before any file is read, so a file the manifest doesn't list is never hashed."""
+    listed = _listed(version, pn)
+    staged = staged_paths_or_none(source, pn)
+    if staged is None or staged.keys() != listed.keys():
+        return False
+    return all(
+        _matches(_staged_sha256(path, digests), listed[name]) for name, path in staged.items()
+    ) and _read_held(source, pn, version, digests)
 
 
 def _committed(source: Path, document: PartKeyDocument, version: _Version, digests: dict[Path, str]) -> bool:
@@ -961,19 +968,48 @@ def _committed(source: Path, document: PartKeyDocument, version: _Version, diges
     if not isinstance(process, str):
         return True
     snapshot = f"{SNAPSHOT_DIR}/{process}.json"
-    return _staged_sha256(source / snapshot, digests) == _blob_sha256(version.tree, snapshot)
+    return _matches(_staged_sha256(source / snapshot, digests), _blob_sha256(version.tree, snapshot))
 
 
-def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | None:
-    """The sha256 of the staged regular file ``path``, kept in ``digests``; None when there is none."""
+class Staged(enum.Enum):
+    """What a staged path holds when it isn't a regular file read whole: nothing at all, or something not read."""
+
+    ABSENT = "nothing exists at the path"
+    UNREADABLE = "a link, a directory, a file over the bound, or a file that can't be read"
+
+
+def _matches(staged: str | Staged, expected: str | None) -> bool:
+    """Whether a staged path is the manifest's: its sha256 is the one listed, or, where the manifest lists none,
+    nothing exists there. A path that holds something not read is never the manifest's, listed or not."""
+    if isinstance(staged, Staged):
+        return staged is Staged.ABSENT and expected is None
+    return staged == expected
+
+
+def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | Staged:
+    """The sha256 of the staged regular file ``path``, kept in ``digests``, read within :data:`STAGED_MAX_BYTES`
+    with no link followed; :attr:`Staged.ABSENT` when nothing exists there, and :attr:`Staged.UNREADABLE` when
+    something does that is a link, not a regular file, over the bound or can't be read."""
+    if path in digests:
+        return digests[path]
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None
-    except FileNotFoundError:
-        return None
-    if path not in digests:
-        digests[path] = file_sha256(path)
-    return digests[path]
+        fd = os.open(path, _FILE)
+    except (FileNotFoundError, NotADirectoryError):
+        return Staged.ABSENT
+    except OSError:
+        return Staged.UNREADABLE
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return Staged.UNREADABLE
+        digest, size = _hash_into(fd, STAGED_MAX_BYTES)
+    except OSError:
+        return Staged.UNREADABLE
+    finally:
+        os.close(fd)
+    if size > STAGED_MAX_BYTES:
+        return Staged.UNREADABLE
+    digests[path] = digest
+    return digest
 
 
 def _blob_sha256(tree: pygit2.Tree, path: str) -> str | None:

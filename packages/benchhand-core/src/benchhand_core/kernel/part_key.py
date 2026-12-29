@@ -107,7 +107,8 @@ __all__ = [
     "part_key",
     "selected_key_document",
     "staged_files",
-    "staged_files_or_none",
+    "staged_paths",
+    "staged_paths_or_none",
     "typed",
 ]
 
@@ -410,31 +411,37 @@ def key_files(
     return staged_files(source, request.pn, digests)
 
 
-def staged_files(source: Path, pn: str, digests: dict[Path, str] | None = None) -> dict[str, str]:
-    """The sha256 of each staged file under ``parts/<pn>/`` and ``lib/``, by its path below ``source``, except
-    ``parts/<pn>/part.toml``, each taken from ``digests`` when it holds the path and kept there once hashed.
-    ``_NoKey`` for an entry that is neither a regular file nor a folder, such as a link:
-    the kernel could read other bytes through it than the ones hashed here."""
-    found: dict[str, str] = {}
+def staged_paths(source: Path, pn: str) -> dict[str, Path]:
+    """Each staged file under ``parts/<pn>/`` and ``lib/``, except ``parts/<pn>/part.toml``, by its path below
+    ``source``, with nothing read: only the names are listed. ``_NoKey`` for an entry that is neither a regular
+    file nor a folder, such as a link: the kernel could read other bytes through it than the ones hashed."""
     left_out = part_file(pn)
-    for top in (f"{PARTS_DIR}/{pn}", LIB_DIR):
-        for relative, path in _walk(source, top):
-            if relative == left_out:
-                continue
-            if digests is None:
-                found[relative] = file_sha256(path)
-            else:
-                found[relative] = digests.get(path) or digests.setdefault(path, file_sha256(path))
+    found = {
+        relative: path
+        for top in (f"{PARTS_DIR}/{pn}", LIB_DIR)
+        for relative, path in _walk(source, top)
+        if relative != left_out
+    }
     return dict(sorted(found.items()))
 
 
-def staged_files_or_none(
-    source: Path, pn: str, digests: dict[Path, str] | None = None
-) -> dict[str, str] | None:
-    """:func:`staged_files`, or None for an entry the key can't read, such as a link, or a file that can't be read:
-    the staged files of an unkeyed part, which a build credits all the same."""
+def staged_files(source: Path, pn: str, digests: dict[Path, str] | None = None) -> dict[str, str]:
+    """The sha256 of each file :func:`staged_paths` lists, by its path below ``source``, each taken from
+    ``digests`` when it holds the path and kept there once hashed. ``_NoKey`` as :func:`staged_paths`."""
+    found: dict[str, str] = {}
+    for relative, path in staged_paths(source, pn).items():
+        if digests is None:
+            found[relative] = file_sha256(path)
+        else:
+            found[relative] = digests.get(path) or digests.setdefault(path, file_sha256(path))
+    return found
+
+
+def staged_paths_or_none(source: Path, pn: str) -> dict[str, Path] | None:
+    """:func:`staged_paths`, or None for an entry the key can't read, such as a link: the staged files of an
+    unkeyed part, which a build credits all the same."""
     try:
-        return staged_files(source, pn, digests)
+        return staged_paths(source, pn)
     except (_NoKey, OSError):
         return None
 
