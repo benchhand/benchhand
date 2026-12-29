@@ -6,6 +6,8 @@
 // literals of their own: they take one from here and fill it with record fields. A template is a function
 // of record values; it adds no claim the record does not hold.
 
+import type { ServeCheckCounts } from "./adapter/contract";
+
 export const copy = {
   product: "benchhand",
   skip: "Skip to the model",
@@ -97,7 +99,7 @@ export const copy = {
     base: "compared",
     noResult: "no kept build",
     /** What a version's kept build recorded: a tally of its checks. It is not a verdict on the version. */
-    tally: (c: { pass: number; fail: number; warn: number; unknown: number; not_applicable: number }) =>
+    tally: (c: ServeCheckCounts) =>
       [
         `${c.pass} ${c.pass === 1 ? "check" : "checks"} passed`,
         `${c.fail} failed`,
