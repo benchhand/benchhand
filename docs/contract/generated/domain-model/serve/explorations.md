@@ -46,7 +46,7 @@ An exploration: its folder in the tree, its exploration.toml, its round count an
 | `path` | `string` | yes | The folder in the version's tree, explorations/ and its name |
 | `file` | `exploration` | yes |  |
 | `rounds` | `integer` | yes | The number of its round files |
-| `first_version` | `ManifestSemver` | yes | The oldest saved version, up to this one, whose tree holds the exploration.toml at path |
+| `first_version` | `ManifestSemver or null` | yes | The oldest saved version, up to this one, whose tree holds the exploration.toml at path; null when the history walk could not see every older version, so the oldest is unknown |
 
 ### `explorations`
 
@@ -70,7 +70,7 @@ One round: its round file, the status its decision reads as, whether its fates a
 | `decision_status` | `ProjectDecisionStatus = proposed\|accepted\|rejected or null` | yes | The status the round's decision reads as in this version, proposed unless the user's approval of it counts; null when the round names no decision or the version holds none of that id |
 | `fate_shown` | `boolean` | yes | True exactly when decision_status is accepted or rejected: only then is a concept's fate shown |
 | `concepts` | `ServeConcept[0..12]` | yes | Each concept, in the round file's order |
-| `first_version` | `ManifestSemver` | yes | The oldest saved version, up to this one, whose tree holds the round file |
+| `first_version` | `ManifestSemver or null` | yes | The oldest saved version, up to this one, whose tree holds the round file; null when the history walk could not see every older version, so the oldest is unknown |
 
 ### `ServeConcept`
 

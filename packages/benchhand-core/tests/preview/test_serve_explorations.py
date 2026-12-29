@@ -19,6 +19,7 @@ import shutil
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -318,13 +319,54 @@ def test_past_the_round_cap_the_detail_is_read_failed_before_any_file_is_read(
     assert loads.paths == []
 
 
-def test_the_first_version_walk_reads_no_more_versions_than_its_budget(
+def test_a_walk_cut_by_its_budget_gives_no_first_version_on_either_route(
     lamp: Lamp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With a budget of one older version, 0.4.0's walk reads only 0.3.0, so the round first saved in 0.1.0 reads
-    as first in 0.3.0, the oldest the walk reached."""
+    """With a budget of one older version, 0.4.0's walk reads only 0.3.0. The round first saved in 0.1.0 would read
+    as first in 0.3.0, the oldest version visited, a known-wrong origin: it is unknown (null) instead (bead
+    bhn-9wl3n)."""
     monkeypatch.setattr(api_explorations, "MOST_VERSIONS_WALKED", 1)
+    listed = lamp.ok("/api/explorations?version=0.4.0", "explorations")
     body = lamp.ok("/api/explorations/EX-001?version=0.4.0", "exploration")
 
-    assert body["exploration"]["first_version"] == "0.3.0"
-    assert [each["first_version"] for each in body["rounds"]] == ["0.3.0", "0.3.0"]
+    assert [each["first_version"] for each in listed["explorations"]] == [None]
+    assert body["exploration"]["first_version"] is None
+    assert [each["first_version"] for each in body["rounds"]] == [None, None]
+
+
+def test_a_complete_walk_gives_the_first_version(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.4.0", "exploration")
+
+    assert body["exploration"]["first_version"] == "0.1.0"
+
+
+@dataclass
+class _Tag:
+    version: str
+    commit: str | None = "c"
+
+
+class _Kept:
+    def __init__(self, tags: list[_Tag]) -> None:
+        self._tags = tags
+
+    def tags(self, _store: Any) -> list[_Tag]:
+        return self._tags
+
+
+def test_more_versions_than_the_cap_leave_an_origin_the_walk_did_not_reach_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """513 older versions: the nearest 512 hold nothing of the round, and the oldest, never read, might."""
+    count = api_explorations.MOST_VERSIONS_WALKED + 1
+    tags = [_Tag(f"1.{index}.0") for index in range(count, -1, -1)]  # newest first; tags[0] is the saved one
+    saved = SimpleNamespace(version=tags[0].version, store=None)
+    monkeypatch.setattr(api_explorations, "saved_at", lambda *_: SimpleNamespace(tree=None))
+    monkeypatch.setattr(api_explorations, "_identities", lambda _tree: set())
+
+    first = api_explorations._first_versions(_Kept(tags), saved, ["EX-001"])  # type: ignore[arg-type]
+
+    assert first == {"EX-001": None}
+    monkeypatch.setattr(api_explorations, "MOST_VERSIONS_WALKED", count)
+    first = api_explorations._first_versions(_Kept(tags), saved, ["EX-001"])  # type: ignore[arg-type]
+    assert first == {"EX-001": tags[0].version}

@@ -22,7 +22,7 @@ Each reads the saved version's tree, never the live folder: every ``explorations
   (:func:`~benchhand_core.project.explorations.round_key`), whatever the folder's slug was then: a renamed slug
   keeps the exploration's history (bead bhn-9wl3n). The walk reads each older version's folder listings, never its
   files, and at most :data:`MOST_VERSIONS_WALKED` of the versions before this one, the nearest; past them a first
-  version is the oldest of those it walked.
+  version is unknown (null) unless every older version was read.
 - **Bounds.** A version whose tree holds more than :data:`MOST_EXPLORATIONS` exploration folders, or an exploration
   more than :data:`MOST_ROUNDS` round files, is ``serve.read_failed``, judged by the tree's listings before any file
   is read. The list reads each ``exploration.toml`` and counts the round files by name; only the detail reads the
@@ -34,7 +34,7 @@ Nothing is written and no lock is taken."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Final
@@ -207,7 +207,7 @@ def _names(tree: pygit2.Tree, path: str, *, folders: bool, most: int) -> list[st
     return sorted(child.name for child in entry if child.name is not None and isinstance(child, kind))
 
 
-def _entry(listed: _Listed, file: ExplorationFile, first: dict[str, str]) -> dict[str, Any]:
+def _entry(listed: _Listed, file: ExplorationFile, first: Mapping[str, str | None]) -> dict[str, Any]:
     return {
         "id": listed.key,
         "path": listed.path,
@@ -217,7 +217,7 @@ def _entry(listed: _Listed, file: ExplorationFile, first: dict[str, str]) -> dic
     }
 
 
-def _round(saved: Saved, path: str, model: RoundFile, scale: int, first: str) -> dict[str, Any]:
+def _round(saved: Saved, path: str, model: RoundFile, scale: int, first: str | None) -> dict[str, Any]:
     status = _decision_status(saved, model.decision)
     shown = status in _SHOWN
     accepted = status == "accepted"
@@ -298,27 +298,36 @@ def _decision_status(saved: Saved, identifier: str | None) -> str | None:
     return read_status(front, loaded.body or "")[0]
 
 
-def _first_versions(kept: KeptBuilds, saved: Saved, identities: Iterable[str]) -> dict[str, str]:
+def _first_versions(kept: KeptBuilds, saved: Saved, identities: Iterable[str]) -> dict[str, str | None]:
     """The oldest saved version, up to ``saved``, whose tree holds each of ``identities``, an exploration's key or a
-    round's key, at any folder of that key: ``saved``'s own for one no older version holds. Only the nearest
-    :data:`MOST_VERSIONS_WALKED` older versions are walked, oldest first, and only their listings are read."""
+    round's key, at any folder of that key: ``saved``'s own for one that no older version holds. Only the nearest
+    :data:`MOST_VERSIONS_WALKED` older versions are walked, oldest first, and only their listings are read.
+
+    None is *unknown*: the answer is only exact when every version older than the one it names was read. A walk
+    cut by the cap, or past a version that has no commit, doesn't read or lists past a cap, can't say that an
+    older version holds nothing, so what it finds after the gap, and what it doesn't find, are None, never the
+    oldest version it visited."""
     wanted = set(identities)
-    found: dict[str, str] = {}
+    found: dict[str, str | None] = {}
     store = saved.store
     tags = kept.tags(store)
     at = next((index for index, tag in enumerate(tags) if tag.version == saved.version), 0)
-    for tag in reversed(tags[at + 1 : at + 1 + MOST_VERSIONS_WALKED]):
-        if tag.commit is None:
-            continue
+    older = tags[at + 1 :]
+    complete = len(older) <= MOST_VERSIONS_WALKED
+    for tag in reversed(older[:MOST_VERSIONS_WALKED]):
         try:
-            held = _identities(saved_at(kept, store, tag).tree)
+            held = _identities(saved_at(kept, store, tag).tree) if tag.commit is not None else None
         except (ApiError, _OverCap):
-            continue  # a version that doesn't read, or lists past a cap, holds nothing shown as first
+            held = None  # a version that doesn't read, or lists past a cap
+        if held is None:
+            complete = False
+            continue
         for identity in (wanted & held) - found.keys():
-            found[identity] = tag.version
+            found[identity] = tag.version if complete else None
         if len(found) == len(wanted):
             break
-    return {identity: found.get(identity, saved.version) for identity in wanted}
+    unseen = saved.version if complete else None
+    return {identity: found.get(identity, unseen) for identity in wanted}
 
 
 def _identities(tree: pygit2.Tree) -> set[str]:

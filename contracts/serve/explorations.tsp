@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `serve/explorations.schema.json` moves from 0.1.0 to 0.2.0, an additive change (review of bead `bhn-9wl3n`). The `first_version` of an exploration entry and of a round is now `ManifestSemver | null`: null when the history walk stopped at its 512-version cap, or could not read an older version, so an earlier version might hold the file, and the oldest version it did read would only be a guess. Before, the walk gave that guess as the exact origin. Migration note: nothing stored changes; a client that validates the body takes 0.2.0's schema and treats a null `first_version` as unknown, never as the saved version itself.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `serve/explorations.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-bn3w.9.29`, M6.10c). Its root, `ServeExplorations`, is the body of `GET /api/explorations`: each exploration of a saved version's tree, by id, with its round count and `first_version`, the oldest saved version whose tree holds its `exploration.toml`. It also holds what `serve/exploration`, the body of `GET /api/explorations/<EX>`, shows of each round. A round gives `decision_status`, the status its decision reads as, `proposed` unless the user's approval counts, and `fate_shown`, true exactly when that status is `accepted` or `rejected`: a concept's `fate` is its status in the round file when `fate_shown`, else null, so a fate the user hasn't approved is never shown, and `chosen` only when `decision_status` is `accepted`: under a rejected decision a chosen concept's `fate` is null, a recommendation the user turned down, while `round` keeps the round file's status. Each concept gives its `total`, derived from its scores, never stored, and `incomplete`, true when a criterion has no score, so the total is null and never counts the gap as 0. A sketch is its path in the tree and its URL on the bounded file route, `/api/files/<V>/<path>`, or null when the file route serves no such file, a link or a hidden name among them. Migration note: none, the contract is new.
@@ -35,7 +41,7 @@ namespace Serve.Explorations;
 /** Provisional: the body of GET /api/explorations, the explorations of a saved version's tree, by id. A folder whose name isn't EX-nnn or EX-nnn-<slug> is no exploration of it. The object is closed */
 @summary("ServeExplorations")
 @id("https://benchhand.dev/contracts/serve/explorations.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/explorations")
 model ServeExplorations {
@@ -63,8 +69,8 @@ model ServeExplorationEntry {
   @maxValue(99)
   rounds: int32;
 
-  /** The oldest saved version, up to this one, whose tree holds the exploration.toml at path */
-  first_version: Store.Manifest.ManifestSemver;
+  /** The oldest saved version, up to this one, whose tree holds the exploration.toml at path; null when the history walk could not see every older version, so the oldest is unknown */
+  first_version: Store.Manifest.ManifestSemver | null;
 }
 
 /** One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted */
@@ -99,8 +105,8 @@ model ServeRound {
   @maxItems(12)
   concepts: ServeConcept[];
 
-  /** The oldest saved version, up to this one, whose tree holds the round file */
-  first_version: Store.Manifest.ManifestSemver;
+  /** The oldest saved version, up to this one, whose tree holds the round file; null when the history walk could not see every older version, so the oldest is unknown */
+  first_version: Store.Manifest.ManifestSemver | null;
 }
 
 /** One concept as serve shows it */
