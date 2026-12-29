@@ -19,6 +19,7 @@ from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from .. import contract
 from . import expect, messages
 from .cases import CASES, Kit
+from .kit import refuse_links
 from .session import (
     CaseFailure,
     CaseIncomplete,
@@ -36,6 +37,15 @@ UNKNOWN = "unknown"
 INPUT_KINDS = ("call", "slow", "outside", "overlap", "expect")
 SEVERAL = ("call", "expect")
 """The kinds of input that may be a list of objects, one per ``call``."""
+FIXTURES_KEY = "$fixtures"
+"""The inputs file's key for a folder of fixtures the kit copies into each session's project root."""
+
+
+class Inputs(dict[str, dict[str, Any]]):
+    """What :func:`load_inputs` returns: the per-hook inputs, and the fixtures folder the file declared, if any
+    (``None`` for a file without ``$fixtures``). ``run_conformance`` reads it from here."""
+
+    fixtures: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -100,7 +110,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
     return manifest
 
 
-def load_inputs(path: Path) -> dict[str, dict[str, Any]]:
+def load_inputs(path: Path) -> Inputs:
     """Per-hook inputs: ``{"<kind>/<hook>": {"call": {...}, "slow": {...}, "outside": {...}, "overlap": {...}}}``.
 
     Each value is a hook's ``input`` object. ``call`` is a normal input (default ``{}``), or a list of them, each
@@ -110,16 +120,38 @@ def load_inputs(path: Path) -> dict[str, dict[str, Any]]:
     (``expect.EXPECT_KEYS``): the coverage status, the artifacts and a subset of the ``output``. Whatever it
     says, a hook with a typed ``input`` and ``output`` in the contract is held to them (``expect``). In any
     string, ``${inputsDir}`` is the folder of this file, for a fixture beside it; the kit fills in ``${outDir}``
-    and ``${projectRoot}`` for each call."""
+    and ``${projectRoot}`` for each call. A hook hands the provider a path only beneath its project root, so a
+    file it reads from a fixture folder must be in that root: the optional ``"$fixtures"`` key names a folder
+    (relative to this file) that the kit copies into each session's project root as ``fixtures/``, and an input
+    names a file in it as ``${projectRoot}/fixtures/<name>``. A file without the key behaves as before."""
     inputs = json.loads(path.read_text(encoding="utf-8"))
+    fixtures = _fixtures_folder(path, inputs.pop(FIXTURES_KEY, _ABSENT))
     for method, entry in inputs.items():
         if method not in contract.HOOK_METHODS:
             raise SuiteError(f"{path}: {method} is not a hook method")
         for which, value in entry.items():
             _check_input(path, method, which, value)
         _check_expect(path, method, entry)
-    expanded: dict[str, dict[str, Any]] = messages.expand(inputs, {"inputsDir": str(path.resolve().parent)})
+    expanded = Inputs(messages.expand(inputs, {"inputsDir": str(path.resolve().parent)}))
+    expanded.fixtures = fixtures
     return expanded
+
+
+_ABSENT = object()
+"""What ``$fixtures`` holds when the key is missing, so an explicit ``null`` is told apart and refused."""
+
+
+def _fixtures_folder(path: Path, declared: Any) -> Path | None:
+    """The folder ``$fixtures`` names, resolved beside ``path``; ``None`` when the key is absent."""
+    if declared is _ABSENT:
+        return None
+    if not isinstance(declared, str) or not declared or Path(declared).is_absolute():
+        raise SuiteError(f"{path}: {FIXTURES_KEY} must be a folder, relative to this file")
+    folder = (path.resolve().parent / declared).resolve()
+    if not folder.is_dir():
+        raise SuiteError(f"{path}: {FIXTURES_KEY} names {declared}, which is not a folder")
+    refuse_links(folder)
+    return folder
 
 
 def _check_input(path: Path, method: str, which: str, value: Any) -> None:
@@ -172,6 +204,7 @@ def run_conformance(  # noqa: PLR0913 - the CLI's options, passed through
             timers=timers,
             manifest=manifest,
             inputs=inputs or {},
+            fixtures=inputs.fixtures if isinstance(inputs, Inputs) else None,
             probe_deadline=probe_deadline,
         )
         for selected_case in selected:

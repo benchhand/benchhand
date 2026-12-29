@@ -118,7 +118,7 @@ class World:
         """One request in a provider of its own, with the record checked against change."""
         before = self.files()
         self.runs += 1
-        with provider(self.project, self.base / "tmp", features) as host:
+        with provider(self.base, self.base / "tmp", features) as host:
             result = host.export(self.out(), request)
         assert self.files() == before, "an export changed the record"
         return result

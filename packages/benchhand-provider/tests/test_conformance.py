@@ -787,6 +787,101 @@ def test_an_input_names_a_fixture_beside_its_file_and_the_outdir_and_project_roo
     assert (root / "out" / "7").is_dir()
 
 
+def _fixtures_inputs(folder: Path, declared: Any) -> Path:
+    path = folder / "conformance-inputs.json"
+    path.write_text(
+        json.dumps({"$fixtures": declared, "cli/run": {"call": {"command": "probe", "args": []}}}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_a_fixtures_folder_the_file_declares_is_copied_into_each_sessions_project_root(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "box.step").write_text("STEP", encoding="utf-8")
+    kit_folder = tmp_path / "kit"
+    kit_folder.mkdir()
+    inputs = load_inputs(_fixtures_inputs(kit_folder, "../shared"))
+    assert inputs.fixtures == (tmp_path / "shared").resolve()
+    assert "$fixtures" not in inputs
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    kit = Kit(
+        command=[sys.executable, str(RAW)], scratch=scratch, env={}, inputs=inputs, fixtures=inputs.fixtures
+    )
+
+    for _ in range(2):
+        with kit.session() as session:
+            assert (session.project_root / "fixtures" / "box.step").read_text(encoding="utf-8") == "STEP"
+            session.close()
+
+    assert (tmp_path / "shared" / "box.step").read_text(encoding="utf-8") == "STEP"
+
+
+def test_a_file_without_fixtures_seeds_no_fixtures_folder(tmp_path: Path) -> None:
+    inputs = load_inputs(_inputs_file(tmp_path, {"command": "probe", "args": []}))
+    assert inputs.fixtures is None
+    kit = Kit(command=[sys.executable, str(RAW)], scratch=tmp_path / "s", env={}, inputs=inputs)
+    (tmp_path / "s").mkdir()
+    with kit.session() as session:
+        assert not (session.project_root / "fixtures").exists()
+        session.close()
+
+
+@pytest.mark.parametrize(
+    ("declared", "diagnostic"),
+    [
+        ("missing", r"\$fixtures names missing, which is not a folder"),
+        ("/etc", r"\$fixtures must be a folder, relative to this file"),
+        ("", r"\$fixtures must be a folder, relative to this file"),
+        (3, r"\$fixtures must be a folder, relative to this file"),
+        (["a"], r"\$fixtures must be a folder, relative to this file"),
+        (None, r"\$fixtures must be a folder, relative to this file"),
+    ],
+    ids=["absent", "absolute", "empty", "int", "list", "null"],
+)
+def test_a_fixtures_key_that_is_not_an_existing_relative_folder_is_refused(
+    tmp_path: Path, declared: Any, diagnostic: str
+) -> None:
+    with pytest.raises(kit_session.SuiteError, match=diagnostic):
+        load_inputs(_fixtures_inputs(tmp_path, declared))
+
+
+def test_a_fixtures_folder_holding_a_link_is_refused_before_any_provider_runs(tmp_path: Path) -> None:
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "real.step").write_text("STEP", encoding="utf-8")
+    (tmp_path / "shared" / "linked.step").symlink_to(tmp_path / "real.step")
+    started = tmp_path / "started"
+    command_line = [sys.executable, "-c", f"open({str(started)!r}, 'w').close()"]
+
+    with pytest.raises(kit_session.SuiteError, match=r"holds a symlink, linked\.step"):
+        run_conformance(command_line, inputs=load_inputs(_fixtures_inputs(tmp_path, "shared")))
+
+    assert not started.exists()
+    assert (tmp_path / "real.step").read_text(encoding="utf-8") == "STEP"
+
+
+def test_a_kit_given_a_fixtures_folder_with_a_link_in_a_subfolder_refuses_it_before_launch(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "shared" / "sub").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "shared" / "sub" / "dir-link").symlink_to(tmp_path / "outside", target_is_directory=True)
+    (tmp_path / "scratch").mkdir()
+    started = tmp_path / "started"
+    kit = Kit(
+        command=[sys.executable, "-c", f"open({str(started)!r}, 'w').close()"],
+        scratch=tmp_path / "scratch",
+        env={},
+        fixtures=tmp_path / "shared",
+    )
+    with pytest.raises(kit_session.SuiteError, match=r"holds a symlink, sub/dir-link"), kit.session():
+        pass
+    assert not started.exists()
+
+
 def test_the_call_case_puts_each_call_input_and_names_the_one_that_fails(tmp_path: Path) -> None:
     command_line = [sys.executable, str(RAW)]
     both = [{"command": "probe", "args": []}, {"command": "probe", "args": ["--outside"]}]

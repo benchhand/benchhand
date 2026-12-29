@@ -32,7 +32,7 @@ from benchhand_kernel.drawing.compose import Asked, draw_sheet
 from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, Finding
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
-from benchhand_kernel.inspection import Refusal, read_features, refused, scratch, verified_copy
+from benchhand_kernel.inspection import Refusal, Work, read_features, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
 REPLY_ENVELOPE_BYTES = 4096
@@ -44,12 +44,12 @@ MAX_REPLY_BYTES = 12 * 1024 * 1024
 reply's envelope, so a sheet past it is refused with ``drawing.over_budget`` rather than failing on the wire."""
 
 
-def _features(request: KernelDrawSheetInput) -> dict[str, Any]:
+def _features(request: KernelDrawSheetInput, root: Path) -> dict[str, Any]:
     """The part's features by id, from the request's features file (:func:`~benchhand_kernel.inspection.read_features`)."""
-    return read_features(request.features, request.pn)
+    return read_features(request.features, request.pn, root)
 
 
-def _shape(request: KernelDrawSheetInput, work: Path) -> bd.Shape:
+def _shape(request: KernelDrawSheetInput, work: Work) -> bd.Shape:
     """The part's STEP, read by OCCT from its verified copy; one it can't read, or that holds no face, is refused."""
     copy = verified_copy(request.step, work, "the part's STEP")
     try:
@@ -96,8 +96,8 @@ def serve_draw_sheet(
     """Answer one ``draw_sheet`` request."""
     # the sheet is the reply's output, not an artifact: of ctx, only the negotiated message limit matters
     try:
-        with scratch(Path(params.out_dir)) as work:
-            features = _features(request)
+        with scratch(Path(params.out_dir), Path(params.project_root)) as work:
+            features = _features(request, work.root)
             shape = _shape(request, work)
             values, coverage = _values(request, shape, features, ctx.max_message_bytes)
     except Refusal as refusal:

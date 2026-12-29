@@ -514,8 +514,8 @@ def _judged_here(
         "features": features,
     }
     staged()
-    work = world.base / "tmp"
-    work.mkdir(exist_ok=True)
+    work = inspection.Work(world.base / "tmp", world.base)
+    work.folder.mkdir(exist_ok=True)
     found = inspection.op_support_map(inspection.KernelSupportMapInput.model_validate(request), work)
     (row,) = json.loads(json.dumps(found.values))["parts"]
     return supports.protect_supports(_inputs(shape, hints, row))

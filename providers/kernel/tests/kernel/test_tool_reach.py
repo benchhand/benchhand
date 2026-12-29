@@ -274,7 +274,7 @@ def test_an_approach_of_any_nonzero_length_names_the_same_direction(tmp_path: Pa
     assert found[0] | {"id": "tiny/0"} == found[1]
 
 
-def _counting(work: Path, calls: list[str]) -> Any:
+def _counting(work: inspection.Work, calls: list[str]) -> Any:
     def sourced(ref: KernelFileRef) -> Any:
         calls.append(ref.path)
         return measure.compound(inspection.load_step(ref, work, "the envelope"))
@@ -288,7 +288,7 @@ def test_an_envelope_shared_by_six_reaches_is_read_once(tmp_path: Path) -> None:
     request = KernelToolReachInput.model_validate(socket_request(world))
     calls: list[str] = []
 
-    with inspection.scratch(tmp_path / "out") as work:
+    with inspection.scratch(tmp_path / "out", tmp_path) as work:
         values = reach.tool_reach(
             request, inspection.Parts(request.geometry, work).shape, _counting(work, calls)
         )
@@ -521,11 +521,11 @@ def test_the_real_host_asks_a_tool_reach_only_of_a_provider_that_lists_reach_eng
     out = world.out_path("unused").parent
     manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
     command = [sys.executable, "-m", "benchhand_kernel"] if listed else [sys.executable, "-c", OLDER_PROVIDER]
-    connection = start_provider(manifest, command, project_root=world.project)
+    connection = start_provider(manifest, command, project_root=world.base)
     assert not isinstance(connection, ProviderFailure), connection
     try:
         assert ("reach-engagement" in connection.negotiated.features) is listed
-        params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
+        params = {"projectRoot": str(world.base), "outDir": str(out), "input": request}
         pending = call_hook([connection], HookRequest("kernel", "inspect", params))
         outcome = pending.result(timeout=300)
     finally:

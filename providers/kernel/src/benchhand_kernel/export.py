@@ -69,7 +69,7 @@ from benchhand_kernel import (
     threemf,
 )
 from benchhand_kernel import plates as plating
-from benchhand_kernel.inspection import Parts, Refusal, scratch
+from benchhand_kernel.inspection import Parts, Refusal, Work, scratch
 
 EXPORT_FAILED = "kernel.export_failed"
 STL_FORMAT, THREEMF_FORMAT = "stl", "3mf"
@@ -372,7 +372,7 @@ def _empty(coverage: Coverage, kernel: KernelIdentity) -> HookResultBase:
     return HookResultBase(coverage=coverage, artifacts=[], output=_output(kernel, [], [], []))
 
 
-def _made_plates(request: KernelExportInput, geometry: Parts, work: Path) -> list[plating.Plate]:
+def _made_plates(request: KernelExportInput, geometry: Parts, work: Work) -> list[plating.Plate]:
     """The request's plates, each part on one turned by its rotation as its own 3MF is."""
     if not request.plates:
         return []
@@ -419,7 +419,7 @@ def serve_export(
     out_dir = Path(params.out_dir)
     try:
         _refuse_request(request)
-        with scratch(out_dir) as work:
+        with scratch(out_dir, Path(params.project_root)) as work:
             geometry = Parts(request.geometry, work)
             found, readback = _files(request, geometry)
             made = _made_plates(request, geometry, work)
