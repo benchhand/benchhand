@@ -115,6 +115,10 @@ class Dimension:
     count: int = 1  # how many equal radii a radius with count states
     centre: tuple[str, ...] = ()  # the datums a radius's arc centre is located from
     arc: str = ""  # for a coordinate of a radius's arc centre, the arc it locates
+    across: bool = False
+    """For a diameter the layout draws across the outline in a section, on its feature's own wall there, not on a
+    leader to a rim (``section_layout``); its feature is one of size all the same, whose centre lines every view
+    draws."""
 
     @property
     def text(self) -> str:

@@ -37,8 +37,8 @@ from benchhand_kernel.drawing.extension import (
     leader_tip,
     leaders,
 )
-from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap, leader_direction
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, DrawingRefused, Finding, refused
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, collinear_overlap, leader_direction, runs
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
     Circle,
@@ -223,9 +223,18 @@ def _along(outward: Point) -> Point:
 def linear_dimension(
     dimension: Dimension, place: LinearPlace | AlignedPlace, view: View, features: dict[str, Feature]
 ) -> Layout:
-    slanted = isinstance(place, AlignedPlace)
     outward = place.outward if isinstance(place, AlignedPlace) else OUTWARD[place.side]
     points = [_feature_point(view, features[f], outward, f == dimension.arc) for f in dimension.features]
+    return _linear_between(dimension, points, place, view)
+
+
+def _linear_between(
+    dimension: Dimension, points: list[FeaturePoint], place: LinearPlace | AlignedPlace, view: View
+) -> Layout:
+    """A linear dimension between the feature ``points``: their extension lines away from the view, the dimension
+    line at the place's tier beyond it, its arrows and its value."""
+    slanted = isinstance(place, AlignedPlace)
+    outward = place.outward if isinstance(place, AlignedPlace) else OUTWARD[place.side]
     box = view.box
     corners = [Point(x, y) for x in (box.x0, box.x1) for y in (box.y0, box.y1)]
     at = max(_dot(c, outward) for c in corners) + FIRST_OFFSET_MM + (place.tier - 1) * TIER_STEP_MM
@@ -236,18 +245,24 @@ def linear_dimension(
         key=lambda p: _dot(p, along),
     )
     span = _dot(ends[1] - ends[0], along)
+    width = text_size(dimension.text, TEXT_MM)[0]
+    beside = not slanted and width > span  # ISO 129-1: a value too wide to stand between goes beyond an arrow
     prims: list[Primitive] = list(extensions)
-    if span >= 2 * ARROW_LENGTH + 1.0:
+    if span >= 2 * ARROW_LENGTH + 1.0 and not beside:
         dim_line = line(ends[0], ends[1], NARROW_MM, Tag("dimension", dimension.id))
         prims += [_arrow(ends[0], along.scaled(-1), dimension.id), _arrow(ends[1], along, dimension.id)]
-    else:  # arrows outside, pointing in
+    else:  # arrows outside, pointing in; a value beside stands on the line's run beyond the second arrow
         reach = along.scaled(ARROW_LENGTH + 2.0)
-        dim_line = line(ends[0] - reach, ends[1] + reach, NARROW_MM, Tag("dimension", dimension.id))
+        past = along.scaled(TEXT_GAP_MM + width + TEXT_GAP_MM) if beside else Point(0, 0)
+        dim_line = line(ends[0] - reach, ends[1] + reach + past, NARROW_MM, Tag("dimension", dimension.id))
         prims += [_arrow(ends[0], along, dimension.id), _arrow(ends[1], along.scaled(-1), dimension.id)]
+    middle = (ends[0] + ends[1]).scaled(0.5)
+    if beside:
+        middle = ends[1] + along.scaled(ARROW_LENGTH + 2.0 + TEXT_GAP_MM + width / 2)
     text, extra = (
-        _slanted_value(dimension, (ends[0] + ends[1]).scaled(0.5), outward)
+        _slanted_value(dimension, middle, outward)
         if slanted
-        else _value_text(dimension, (ends[0] + ends[1]).scaled(0.5), outward.x == 0)
+        else _value_text(dimension, middle, outward.x == 0)
     )
     prims += [dim_line, text, *extra]
     placed = PlacedDimension(
@@ -367,11 +382,54 @@ def diameter_with_frames(
     return Layout(prims, [placed], placed_frames)
 
 
-def _surface_target(view: View, feature: PlaneFeature, place: SurfacePlace) -> tuple[Point, Point]:
+def _surface_target(
+    view: View, feature: PlaneFeature, place: SurfacePlace, half: float = 0.0
+) -> tuple[Point, Point]:
+    """Where on the plane's own edge a mark stands: ``place.at`` of the way along the spans it may stand on
+    (``mark_spans``), taken end to end. A mark ``half`` wide each way along the edge stands, in a section, wholly on
+    one run of the plane's own trace."""
     outward = OUTWARD[place.side]
-    edge = edge_points(view, feature, outward)
-    first, last = edge[0], edge[-1]
-    return first + (last - first).scaled(place.at), outward
+    spans = mark_spans(view, feature, outward, half)
+    if len(spans) == 1:  # a view of the whole part, or a trace with no gap
+        first, last = spans[0].a, spans[0].b
+        return first + (last - first).scaled(place.at), outward
+    reach = sum(s.length() for s in spans) * place.at
+    for span in spans[:-1]:
+        if reach <= span.length():
+            return span.a + (span.b - span.a).scaled(reach / span.length()), outward
+        reach -= span.length()
+    last = spans[-1]
+    return last.a + (last.b - last.a).scaled(min(reach / last.length(), 1.0)), outward
+
+
+def edge_spans(view: View, feature: PlaneFeature, outward: Point) -> list[Segment]:
+    """The stretches of the plane's own edge nearest ``outward`` that a mark may stand on, in sheet order: in a view
+    of the whole part the one line through its projected corners there; in a section each segment of its own trace
+    on that line, never the gaps between them, where the cut meets no face of the plane."""
+    trace = view.trace(feature.id)
+    if trace is None:
+        edge = edge_points(view, feature, outward)
+        return [Segment(edge[0], edge[-1])]
+    far = max(_dot(p, outward) for s in trace for p in (s.a, s.b))
+    on = [s for s in trace if min(_dot(s.a, outward), _dot(s.b, outward)) > far - 1e-6 and s.length() > 0]
+    ordered = [Segment(*sorted((s.a, s.b), key=lambda p: (p.x, p.y))) for s in runs(on, ON_GEOMETRY_MM)]
+    return sorted(ordered, key=lambda s: (s.a.x, s.a.y))
+
+
+def mark_spans(view: View, feature: PlaneFeature, outward: Point, half: float) -> list[Segment]:
+    """Where on the plane's own edge the middle of a mark ``half`` wide each way along it may stand (``edge_spans``):
+    in a section each run of the plane's own trace narrowed by ``half`` at both ends, so the whole mark stands on
+    that run and none of it over a gap, and no run shorter than the mark. A view of the whole part keeps its one
+    line."""
+    spans = edge_spans(view, feature, outward)
+    if half <= 0 or view.trace(feature.id) is None:
+        return spans
+    narrowed = []
+    for span in spans:
+        if span.length() > 2 * half:
+            u = (span.b - span.a).unit()
+            narrowed.append(Segment(span.a + u.scaled(half), span.b - u.scaled(half)))
+    return narrowed
 
 
 def surface_frame(frame: ToleranceFrame, place: SurfacePlace, view: View, feature: PlaneFeature) -> Layout:
@@ -403,8 +461,9 @@ def rim_frame(frame: ToleranceFrame, place: LeaderPlace, view: View, feature: Ax
 
 
 def datum_indicator(label: str, place: SurfacePlace, view: View, feature: PlaneFeature) -> Layout:
-    """ISO 5459: a filled triangle on the edge, a stem, and the label in a square frame."""
-    target, outward = _surface_target(view, feature, place)
+    """ISO 5459: a filled triangle on the edge, a stem, and the label in a square frame. In a section the triangle's
+    whole base stands on one run of the plane's own trace (``mark_spans``)."""
+    target, outward = _surface_target(view, feature, place, DATUM_TRIANGLE_HALF)
     return Layout(_datum_marks(label, target, outward, place.offset), [], [])
 
 
@@ -453,7 +512,7 @@ def centre_lines(view: View, feature: AxisFeature) -> list[Primitive]:
 # --- the automatic placer -----------------------------------------------------------------------------------------
 
 
-def _sheet_direction(view: View, normal: tuple[float, float, float]) -> str | None:
+def sheet_direction(view: View, normal: tuple[float, float, float]) -> str | None:
     """The side of the view a plane's outward normal points to on the sheet, or None when it points elsewhere."""
     x, y = dot(normal, view.plan.right), -dot(normal, view.plan.up)
     for side, unit in OUTWARD.items():
@@ -501,7 +560,7 @@ def _measured_side(view: View, dimension: Dimension, features: dict[str, Feature
             normal = feature.normal
         elif not along_view(view, feature):
             return None
-    side = _sheet_direction(view, normal) if normal is not None else None
+    side = sheet_direction(view, normal) if normal is not None else None
     if side is None:
         return None
     return ("above", "below") if side in {"left", "right"} else ("left", "right")
@@ -517,7 +576,7 @@ def _slant_outwards(view: View, dimension: Dimension, features: dict[str, Featur
     assert isinstance(first, PlaneFeature)
     normal = first.normal
     across = Point(dot(normal, view.plan.right), -dot(normal, view.plan.up))
-    if _sheet_direction(view, normal) is not None or across.length() < 1 - 1e-9:
+    if sheet_direction(view, normal) is not None or across.length() < 1 - 1e-9:
         return ()
     edge = Point(-across.y, across.x).unit()
     return (edge, edge.scaled(-1)) if edge.y <= 0 else (edge.scaled(-1), edge)
@@ -586,13 +645,84 @@ def _leader_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Pla
                 yield LeaderPlace(view.plan.id, angle, length)
 
 
+# --- a diameter across the outline in a section ----------------------------------------------------------------
+
+
+def _sheet_axis(view: View, feature: AxisFeature) -> Point:
+    """The feature's axis direction drawn on the sheet."""
+    d = feature.direction
+    return Point(dot(d, view.plan.right), -dot(d, view.plan.up))
+
+
+ACROSS_MIN_RADIUS_MM = 2 * ON_GEOMETRY_MM
+"""The least sheet radius a diameter across the outline is drawn at: below it the two lines of its wall lie within two
+tolerances of each other, so no check could tell one side's extension line and arrow from the other's."""
+SIDE_FRACTION = 0.25
+"""How far, as a share of the sheet radius, a wall segment may lie off its side's line and still be on it."""
+
+
+def wall_sides(view: View, feature: AxisFeature) -> tuple[list[Segment], list[Segment]] | None:
+    """The feature's own wall in a section on each side of its axis: the segments of ``View.walls`` that run along
+    the axis at the feature's radius from it on the sheet, one side and then the other. Each segment is given the
+    side its signed offset from the axis lies on, before it is matched to that side's line within a tolerance
+    smaller than the radius, so one segment never counts for both. None unless the view draws the axis square to the
+    sheet's x or y, the sheet radius is at least ``ACROSS_MIN_RADIUS_MM``, and its own wall stands on both sides, so
+    the two lines a diameter across the outline joins are both the feature's, and distinct."""
+    wall = view.wall(feature.id)
+    radius = feature.radius * view.scale
+    if not wall or sheet_direction(view, feature.direction) is None or radius < ACROSS_MIN_RADIUS_MM:
+        return None
+    axis = _sheet_axis(view, feature)
+    across, centre = Point(-axis.y, axis.x), view.to_sheet(feature.point)
+    tolerance = min(ON_GEOMETRY_MM, SIDE_FRACTION * radius)
+    sides: tuple[list[Segment], list[Segment]] = ([], [])
+    for segment in wall:
+        offsets = [_dot(p - centre, across) for p in (segment.a, segment.b)]
+        sign = 1.0 if offsets[0] > 0 else -1.0
+        if all(abs(offset - sign * radius) <= tolerance for offset in offsets):
+            sides[sign > 0].append(segment)
+    return sides if all(sides) else None
+
+
+def _wall_end(side: Sequence[Segment], outward: Point) -> Point:
+    """The end of one side of the wall farthest toward ``outward``, which the extension line leaves."""
+    return max((p for s in side for p in (s.a, s.b)), key=lambda p: (_dot(p, outward), p.x, p.y))
+
+
+def across_dimension(dimension: Dimension, place: LinearPlace, view: View, feature: AxisFeature) -> Layout:
+    """A diameter across the outline in a section: extension lines along the axis from the ends of the feature's
+    own wall on its two sides (``wall_sides``), a dimension line across them beyond the view and its value."""
+    sides = wall_sides(view, feature)
+    assert sides is not None  # a place is offered only where the view proves the wall
+    outward = OUTWARD[place.side]
+    points = [FeaturePoint(_wall_end(side, outward), 0.0, feature.id) for side in sides]
+    return _linear_between(dimension, points, place, view)
+
+
+def _across_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Place]:
+    for view in views.values():
+        if wall_sides(view, feature) is None:
+            continue
+        side = sheet_direction(view, feature.direction)
+        choices = ("above", "below") if side in {"above", "below"} else ("left", "right")
+        for chosen in _sides(view, list(views.values()), choices):
+            for tier in TIERS:
+                yield LinearPlace(view.plan.id, chosen, tier)
+
+
 def _surface_places(
-    feature: PlaneFeature, views: dict[str, View], offsets: Sequence[float], vertical_only: bool
+    feature: PlaneFeature,
+    views: dict[str, View],
+    offsets: Sequence[float],
+    vertical_only: bool,
+    half: float = 0.0,
 ) -> Iterator[Place]:
     for view in views.values():
-        side = _sheet_direction(view, feature.normal) if edge_on(view, feature) else None
+        side = sheet_direction(view, feature.normal) if edge_on(view, feature) else None
         if side is None or (vertical_only and side in {"left", "right"}):
             continue
+        if not mark_spans(view, feature, OUTWARD[side], half):
+            continue  # no run of the section's trace holds the whole mark
         for offset in offsets:
             for at in ALONG:
                 yield SurfacePlace(view.plan.id, at, side, offset)
@@ -648,7 +778,10 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
         _diameter_item(d, features, views, on_size, axis_datums)
         for operation in LEADER_OPERATIONS
         for d in dimensions
-        if d.operation == operation
+        if d.operation == operation and not d.across
+    ]
+    items += [
+        _across_item(d, features, views) for d in dimensions if d.across and _walled(d, features, views)
     ]
     items += [
         _datum_item(d.label, _plane(features, d.feature), views)
@@ -665,6 +798,26 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     ]
     linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
     return items + [_linear_item(d, features, views) for d in linear]
+
+
+def _walled(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> bool:
+    """Whether one of ``views`` proves the diameter's feature's own wall: an across diameter is placed only among
+    the sections, and the orthographic views' placer leaves it out."""
+    feature = features[dimension.features[0]]
+    return isinstance(feature, AxisFeature) and any(
+        wall_sides(v, feature) is not None for v in views.values()
+    )
+
+
+def _across_item(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> Item:
+    feature = features[dimension.features[0]]
+    assert isinstance(feature, AxisFeature)  # _walled
+
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, LinearPlace)
+        return across_dimension(dimension, place, placed[place.view], feature)
+
+    return Item(f"dimension {dimension.id}", lambda: _across_places(feature, views), draw)
 
 
 def _diameter_item(
@@ -699,7 +852,11 @@ def _datum_item(label: str, feature: PlaneFeature, views: dict[str, View]) -> It
         assert isinstance(place, SurfacePlace)
         return datum_indicator(label, place, placed[place.view], feature)
 
-    return Item(f"datum {label}", lambda: _surface_places(feature, views, DATUM_STEMS, False), draw)
+    return Item(
+        f"datum {label}",
+        lambda: _surface_places(feature, views, DATUM_STEMS, False, DATUM_TRIANGLE_HALF),
+        draw,
+    )
 
 
 def _surface_item(frame: ToleranceFrame, feature: PlaneFeature, views: dict[str, View]) -> Item:
@@ -826,8 +983,18 @@ def place(
                 chosen.append(candidate)
                 break
         else:
-            raise refused(LAYOUT_UNPLACED, f"{item.key}: no placement on its views passes the overlap lint")
+            raise Unplaced(item.key)
     return chosen
+
+
+class Unplaced(DrawingRefused):
+    """``drawing.layout_unplaced`` for the annotation ``key`` names, as ``place`` refuses it."""
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+        super().__init__(
+            [Finding(LAYOUT_UNPLACED, f"{key}: no placement on its views passes the overlap lint")]
+        )
 
 
 def lay_out(
@@ -850,9 +1017,16 @@ def _centre_lines(
         p
         for view in views.values()
         for name, feature in sorted(features.items())
-        if isinstance(feature, AxisFeature) and name in sized
+        if isinstance(feature, AxisFeature) and name in sized and keeps_axis(view, feature)
         for p in centre_lines(view, feature)
     ]
+
+
+def keeps_axis(view: View, feature: AxisFeature) -> bool:
+    """Whether ``view`` may draw the feature's centre lines: a view of the whole part always, a section only where
+    its kept side proves the feature's own wall on both sides of the axis (``wall_sides``). A section whose cut
+    discards the bore, or meets it only on a chord, draws no axis of it."""
+    return view.traces is None or wall_sides(view, feature) is not None
 
 
 def _geometry(views: dict[str, View]) -> list[Segment]:

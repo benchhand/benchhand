@@ -178,6 +178,11 @@ class View:
     """For a section, which draws only the part's kept side: each named plane's own drawn edge, its faces' trace on
     the cutting plane as sheet segments, and only for a plane the cut meets. None for a view of the whole part, where
     a plane seen edge-on is drawn along its projected corners."""
+    walls: tuple[tuple[str, tuple[Segment, ...]], ...] = field(default=(), kw_only=True)
+    """For a section whose cutting plane holds an axis feature's axis: the feature's own wall in the cut, the edges
+    in the cutting plane of the kept faces that descend, by the split's own history, from the feature's own cylinder
+    faces, as sheet segments. A coaxial bore's faces, or a face imprinted on the wall, never descend from the
+    feature's, so their walls never stand for the feature's. Empty in a view of the whole part."""
 
     def trace(self, feature: str) -> tuple[Segment, ...] | None:
         """The plane's own drawn edge in a section, empty when the cut doesn't meet it; None in a view of the whole
@@ -185,6 +190,10 @@ class View:
         if self.traces is None:
             return None
         return next((segments for name, segments in self.traces if name == feature), ())
+
+    def wall(self, feature: str) -> tuple[Segment, ...]:
+        """The axis feature's own wall in a section (``walls``), empty when the section proves none."""
+        return next((segments for name, segments in self.walls if name == feature), ())
 
     def to_sheet(self, p: Vector) -> Point:
         return Point(
@@ -214,4 +223,5 @@ class View:
             traces=None
             if self.traces is None
             else tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.traces),
+            walls=tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.walls),
         )

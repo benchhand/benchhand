@@ -20,12 +20,14 @@ features are, and the painted list decides whether it is there and attached.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
   radius a leader that ends with its arrow where a view draws the feature's circle and sees the feature's own rim at
-  that tip (not another feature's rim on the same circle) and a shoulder under its value; a radius with ``count``
+  that tip (not another feature's rim on the same circle) and a shoulder under its value, or for a diameter drawn
+  across the outline in a section its two extension lines leaving its feature's own wall there, one on each side of
+  the axis (``View.walls``), never a coaxial bore's; a radius with ``count``
   reads its number of features, as 2x R3, and a radius with ``centre`` has each coordinate of its arc's centre from
   its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
   stroke, on its feature (a runout frame's own leader ending, under its arrow, on the feature's own rim); each datum
-  indicator on its plane, or for an axis datum hanging from its feature's
+  indicator on its plane (in a section, on a segment of the plane's own trace), or for an axis datum hanging from its feature's
   diameter's shoulder, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
   block's values as the request and the record give them. One left out, dropped or moved is
@@ -44,6 +46,7 @@ from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
     ON_GEOMETRY_MM,
+    centre_owner,
     extension_findings,
     from_arc_centre,
     leader_findings,
@@ -54,18 +57,29 @@ from benchhand_kernel.drawing.extension import (
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_line, distance_to_segment
+from benchhand_kernel.drawing.geometry import (
+    Box,
+    Point,
+    Segment,
+    distance_to_line,
+    distance_to_segment,
+    runs,
+    segment_hits_box,
+)
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
+    CENTRE_OVERSHOOT_MM,
     FRAME_HEIGHT_MM,
     along_view,
     centre_lines,
     edge_on,
+    keeps_axis,
     on_own_rim,
     plane_edge,
     sees_rim,
     symbol,
     tolerance_frame,
+    wall_sides,
 )
 from benchhand_kernel.drawing.marks import texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View
@@ -383,24 +397,31 @@ def _drawn_as_dimension(sheet: Sheet, owner: str, operation: str) -> str | None:
     return None
 
 
+def _from_start(tip: Point, extension: Segment) -> bool:
+    """Whether ``tip`` lies on the extension's line at or past its start: on the painted run, or past its end, which
+    the overshoot refuses."""
+    u = (extension.b - extension.a).unit()
+    reach = (tip.x - extension.a.x) * u.x + (tip.y - extension.a.y) * u.y
+    return distance_to_line(tip, extension) <= ON_GEOMETRY_MM and reach >= -ON_GEOMETRY_MM
+
+
 def _arrows_on_extensions(sheet: Sheet, owner: str, arrows: Sequence[Polygon]) -> bool:
-    """Whether each arrow's tip is on the painted dimension line where the line of a painted extension line crosses
-    it, the two on two different extension lines. How far each extension line runs is the extension check's."""
+    """Whether each arrow is a filled triangle of nonzero area (``_spans_area``) whose tip is on the painted dimension
+    line where it meets a painted extension line, never before that line's start, where the marks would leave a gap,
+    the two tips apart and on two different extension lines. How far each extension line runs is the extension
+    check's."""
     level = _owned(sheet.annotations, owner, Line, "dimension")[0].segment
     extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
     met = []
     for arrow in arrows:
         tip = arrow.points[0]
+        if not arrow.filled or len(arrow.points) != 3 or not _spans_area(tuple(arrow.points)):
+            return False
         if distance_to_segment(tip, level) > ON_GEOMETRY_MM:
             return False
-        met.append(
-            {
-                i
-                for i, s in enumerate(extensions)
-                if s.length() > 0 and distance_to_line(tip, s) <= ON_GEOMETRY_MM
-            }
-        )
-    return all(met) and len(met[0] | met[1]) >= 2
+        met.append({i for i, s in enumerate(extensions) if s.length() > 0 and _from_start(tip, s)})
+    tips_apart = (arrows[0].points[0] - arrows[1].points[0]).length() > ON_GEOMETRY_MM
+    return tips_apart and all(met) and len(met[0] | met[1]) >= 2
 
 
 def _shouldered(sheet: Sheet, owner: str, value: Text) -> bool:
@@ -427,6 +448,56 @@ def _boxed(sheet: Sheet, owner: str, value: Text) -> bool:
     )
 
 
+def _painted_across(sheet: Sheet, owner: str, measured: Dimension) -> bool:
+    """Whether an ordinary view's diameter is painted across an outline, with a dimension line and no leader, as a
+    section draws it: then it is held to its feature's own wall in a section (``_across_reaches``)."""
+    return (
+        measured.operation == "diameter"
+        and measured.detail is None
+        and bool(_owned(sheet.annotations, owner, Line, "dimension"))
+        and not leaders(sheet.annotations, owner)
+    )
+
+
+def _leaves_wall(extension: Segment, side: Sequence[Segment]) -> bool:
+    """Whether ``extension`` leaves one side of the feature's own wall: it lies on the line of one of the side's
+    segments and starts the extension gap beyond that segment's end, running away from it."""
+    for segment in side:
+        if segment.length() <= 0 or distance_to_line(extension.a, segment) > ON_GEOMETRY_MM:
+            continue
+        if distance_to_line(extension.b, segment) > ON_GEOMETRY_MM:
+            continue
+        gap = distance_to_segment(extension.a, segment)
+        if (
+            abs(gap - EXTENSION_GAP_MM) <= EXTENSION_TOLERANCE_MM
+            and distance_to_segment(extension.b, segment) > gap
+        ):
+            return True
+    return False
+
+
+def _across_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
+    """Whether a diameter painted across the outline stands on its feature's own wall in one section: two painted
+    extension lines, each leaving one side of the wall the section proves (``wall_sides``), the feature's own cylinder
+    faces cut in the kept side, so no coaxial bore's wall stands for it."""
+    if not isinstance(feature, AxisFeature):
+        return False
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
+    if len(extensions) != 2:
+        return False
+    for section in sheet.sections:
+        sides = wall_sides(section.view, feature)
+        if sides is None:
+            continue
+        first, second = sides
+        if any(
+            _leaves_wall(a, first) and _leaves_wall(b, second)
+            for a, b in (tuple(extensions), tuple(reversed(extensions)))
+        ):
+            return True
+    return False
+
+
 def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> str | None:
     measured = next((d for d in sheet.model.dimensions if d.id == request_id), None)
     if measured is None:
@@ -435,16 +506,21 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
     if [t.text for t in values] != [measured.text]:
         texts = [t.text for t in values]
         return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
-    drawn_as = "distance" if measured.detail else measured.operation  # a detail's diameter is drawn across
+    across = _painted_across(sheet, request_id, measured)
+    drawn_as = (
+        "distance" if measured.detail or across else measured.operation
+    )  # a detail's diameter is drawn across
     lacking = _drawn_as_dimension(sheet, request_id, drawn_as)
     if lacking is not None:
         return f"the sheet paints {lacking} for {measured.text}"
     if measured.basic and not _boxed(sheet, request_id, values[0]):
         return f"the sheet paints its basic value {measured.text} without its box"
-    leader = measured.operation in {"diameter", "radius"} and not measured.detail
+    leader = measured.operation in {"diameter", "radius"} and not measured.detail and not across
     if leader and not _shouldered(sheet, request_id, values[0]):
         return f"the sheet paints no shoulder under its value {measured.text}"
-    if not _on_its_features(sheet, request_id, features, measured):
+    if across and not _across_reaches(sheet, request_id, sheet.features[features[0]]):
+        return f"its painted extension lines don't leave {features[0]}'s own wall in a section"
+    if not across and not _on_its_features(sheet, request_id, features, measured):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
 
@@ -578,21 +654,32 @@ def _triangles(sheet: Sheet, owner: str) -> list[Polygon]:
     ]
 
 
+def _base_on_edge(view: View, feature: PlaneFeature, triangle: Polygon) -> bool:
+    """Whether the triangle's base stands on the plane's own edge in ``view``: in a section both corners of the base
+    on one continuous run of the plane's own trace, so no part of it overhangs a gap; in a view of the whole part the
+    middle of the base on the line of the plane's projected corners."""
+    trace = view.trace(feature.id)
+    if trace is None:
+        base = (triangle.points[0] + triangle.points[1]).scaled(0.5)
+        return any(distance_to_segment(base, s) <= ON_GEOMETRY_MM for s in _plane_segments(view, feature))
+    corners = triangle.points[:2]
+    return any(
+        all(distance_to_segment(corner, run) <= ON_GEOMETRY_MM for corner in corners)
+        for run in runs(trace, ON_GEOMETRY_MM)
+    )
+
+
 def _on_plane(sheet: Sheet, owner: str, feature: Feature) -> list[Polygon]:
     """The owner's filled triangles that stand with their base on the plane's edge in a view that shows it
-    edge-on."""
+    edge-on (``_base_on_edge``)."""
     if not isinstance(feature, PlaneFeature):
         return []
     return [
         t
         for t in _triangles(sheet, owner)
         if any(
-            edge_on(view, feature)
-            and any(
-                distance_to_segment((t.points[0] + t.points[1]).scaled(0.5), s) <= ON_GEOMETRY_MM
-                for s in _plane_segments(view, feature)
-            )
-            for view in sheet.views.values()
+            edge_on(view, feature) and _base_on_edge(view, feature, t)
+            for view in sheet.drawn_views  # a section draws a plane's edge on its own trace
         )
     ]
 
@@ -654,7 +741,8 @@ def _datum_findings(sheet: Sheet) -> list[Finding]:
 def _centre_findings(sheet: Sheet) -> list[Finding]:
     """The centre lines of each feature of size, an axis with a diameter or a frame, and of each arc whose centre a
     radius locates, in every view that holds it (a detail view holds the features inside its circle), stroke for
-    stroke."""
+    stroke; and in a section, only where its kept side proves the feature's own wall (``keeps_axis``), there in the
+    section that holds the feature's diameter across the outline."""
     sized = centred(sheet.model)
     painted = {repr(item(p)) for p in sheet.annotations if p.role == "centre"}
     findings = []
@@ -666,7 +754,44 @@ def _centre_findings(sheet: Sheet) -> list[Finding]:
             if holds(view, feature) and not {repr(item(p)) for p in centre_lines(view, feature)} <= painted:
                 message = f"feature {name}: the sheet paints no centre line of it in view {view_id}"
                 findings.append(Finding(CHARACTERISTIC_MISSING, message))
+        findings += _section_centre_findings(sheet, feature, painted)
     return findings
+
+
+def _section_centre_findings(sheet: Sheet, feature: AxisFeature, painted: set[str]) -> list[Finding]:
+    """A section's centre lines of the feature: none where its kept side doesn't prove the feature's own wall, and
+    all of them in a section that holds the feature's diameter across the outline."""
+    across = {
+        d.view for d in sheet.dimensions if d.features == (feature.id,) and d.dimension_line is not None
+    }
+    findings = []
+    for section in sheet.sections:
+        strokes = {repr(item(p)) for p in centre_lines(section.view, feature)}
+        if not keeps_axis(section.view, feature) and _stray_centre(sheet, section.view, feature):
+            message = (
+                f"feature {feature.id}: the sheet paints a centre line of it in section {section.id}, whose kept "
+                "side doesn't hold its own wall"
+            )
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
+        elif section.id in across and not strokes <= painted:
+            message = f"feature {feature.id}: the sheet paints no centre line of it in section {section.id}"
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    return findings
+
+
+def _stray_centre(sheet: Sheet, view: View, feature: AxisFeature) -> bool:
+    """Whether the sheet paints, in ``view``, any stroke of the feature's centre line, whole or in part: a painted
+    centre line owned by the feature that lies on the line of one the placer would draw there (within
+    ``ON_GEOMETRY_MM``) and reaches into the view's box, grown by the overshoot. Its length doesn't matter."""
+    reach = view.box.grown(CENTRE_OVERSHOOT_MM + ON_GEOMETRY_MM)
+    would_be = [p.segment for p in centre_lines(view, feature) if isinstance(p, Line)]
+    return any(
+        distance_to_line(stroke.a, expected) <= ON_GEOMETRY_MM
+        and distance_to_line(stroke.b, expected) <= ON_GEOMETRY_MM
+        and segment_hits_box(stroke, reach)
+        for stroke in (p.segment for p in _owned(sheet.annotations, centre_owner(feature.id), Line, "centre"))
+        for expected in would_be
+    )
 
 
 def _texts(sheet: Sheet, owner: str, role: str) -> list[str]:

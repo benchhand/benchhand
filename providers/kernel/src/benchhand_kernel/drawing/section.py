@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 import build123d as bd
@@ -48,7 +49,6 @@ from benchhand_kernel.drawing.findings import (
 from benchhand_kernel.drawing.geometry import Point, Segment
 from benchhand_kernel.drawing.hatch import Face, Loop
 from benchhand_kernel.drawing.plan import View, ViewPlan
-from benchhand_kernel.drawing.resolve import WITNESS_MM
 from benchhand_kernel.drawing.resolved import (
     MODEL_FRAME,
     AxisFeature,
@@ -175,6 +175,9 @@ class Cut:
     frame: Frame = MODEL_FRAME
     planes: tuple[PlaneFeature, ...] = ()
     """The sheet's plane features, each of whose own drawn edge the section records (``View.traces``)."""
+    axes: tuple[AxisFeature, ...] = ()
+    """The sheet's axis features, each of whose own wall the section records when its plane holds the axis
+    (``View.walls``)."""
 
 
 def _plane(view: Any, references: Sequence[Feature], frame: Frame) -> tuple[Vector, Vector]:
@@ -201,7 +204,8 @@ def cutting_plane(
     origin, normal = _plane(view, _references(view, features, datums), frame)
     normal = _sensed(normal, plans[0])
     planes = tuple(f for f in features.values() if isinstance(f, PlaneFeature) and f.faces)
-    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0], frame, planes)
+    axes = tuple(f for f in features.values() if isinstance(f, AxisFeature) and f.faces)
+    return Cut(origin, normal, parent_of(view.id, normal, plans), plans[0], frame, planes, axes)
 
 
 def parent_of(view: str, normal: Vector, plans: Sequence[ViewPlan]) -> ViewPlan:
@@ -325,14 +329,60 @@ def _too_many(view: str, what: str) -> DrawingRefused:
     return refused(OVER_BUDGET, message)
 
 
-def split(shape: bd.Shape, plane: bd.Plane, view: str, normal: Vector) -> tuple[bd.Shape, list[bd.Face]]:
-    """The part's side behind the plane and its cut faces, at most ``MAX_FACES`` of them; ``section.no_material``
-    when the plane cuts none of its material."""
+@dataclass(frozen=True)
+class Lineage:
+    """The kept side's faces and the splitter's record of what each solid's split made of its faces, so a face of
+    the part is traced to the kept faces that descend from it, and to no other face that only borders it. ``parents``
+    are the part's faces: a kept face the record gives to two of them is no one's evidence."""
+
+    faces: tuple[bd.Face, ...]
+    histories: tuple[bd.ShapeHistory, ...]
+    parents: tuple[bd.Face, ...] = ()
+
+    def _descendants(self, face: bd.Face) -> list[bd.Face]:
+        made = [
+            shape
+            for history in self.histories
+            for shape in (*history.modified(face.wrapped), *history.generated(face.wrapped))
+        ]
+        descendants = made or [face.wrapped]
+        return [kept for kept in self.faces if any(kept.wrapped.IsSame(d) for d in descendants)]
+
+    def kept_from(self, face: bd.Face) -> list[bd.Face]:
+        """The kept faces that descend from the part's ``face`` through the split: the faces it was modified into or
+        generated, or the face itself where the split left it whole. An imprinted face that shares its whole boundary
+        with ``face`` descends from itself, never from ``face``. A kept face the record gives to another of the
+        part's faces too, a face that two merged into, can't tell which of them it is: it descends from neither."""
+        claimed = self._claimed
+        return [
+            kept
+            for kept in self._descendants(face)
+            if not any(kept.wrapped.IsSame(c.wrapped) for c in claimed)
+        ]
+
+    @cached_property
+    def _claimed(self) -> list[bd.Face]:
+        """The kept faces the record gives to more than one of the part's faces."""
+        counts = [0] * len(self.faces)
+        for parent in self.parents:
+            found = self._descendants(parent)
+            for number, kept in enumerate(self.faces):
+                counts[number] += any(kept.wrapped.IsSame(f.wrapped) for f in found)
+        return [kept for kept, count in zip(self.faces, counts, strict=True) if count > 1]
+
+
+def _split(
+    shape: bd.Shape, plane: bd.Plane, view: str, normal: Vector
+) -> tuple[bd.Shape, list[bd.Face], Lineage]:
     pieces: list[bd.Shape] = []
     faces: list[bd.Face] = []
+    histories: list[bd.ShapeHistory] = []
     search = _Search(view)
     for solid in shape.solids():
         removed, kept = (_pieces(side) for side in solid.split(plane, keep=bd.Keep.BOTH))
+        history = next((h for h in map(bd.ShapeHistory.of, (*kept, *removed)) if h is not None), None)
+        if history is not None:
+            histories.append(history)
         pieces += kept
         for face in _shared(search, kept, removed, plane, normal):
             faces.append(face)
@@ -340,7 +390,17 @@ def split(shape: bd.Shape, plane: bd.Plane, view: str, normal: Vector) -> tuple[
                 raise _too_many(view, f"{MAX_FACES} faces")
     if not faces:
         raise refused(NO_MATERIAL, f"section {view}: the cutting plane cuts no material")
-    return (pieces[0] if len(pieces) == 1 else bd.Compound(children=pieces)), faces
+    lineage = Lineage(
+        tuple(f for piece in pieces for f in piece.faces()), tuple(histories), tuple(shape.faces())
+    )
+    return (pieces[0] if len(pieces) == 1 else bd.Compound(children=pieces)), faces, lineage
+
+
+def split(shape: bd.Shape, plane: bd.Plane, view: str, normal: Vector) -> tuple[bd.Shape, list[bd.Face]]:
+    """The part's side behind the plane and its cut faces, at most ``MAX_FACES`` of them; ``section.no_material``
+    when the plane cuts none of its material."""
+    kept, faces, _ = _split(shape, plane, view, normal)
+    return kept, faces
 
 
 def _wires(face: bd.Face) -> list[bd.Wire]:
@@ -398,31 +458,21 @@ def _face(face: bd.Face, view: View) -> Face:
     return tuple(_loop(wire, view) for wire in _wires(face))
 
 
-def _portion_of(piece: bd.Face, face: bd.Face, normal: bd.Vector) -> bool:
-    """Whether a face of the kept side is a portion of the part's ``face``: a plane with its outward normal, every
-    probe of whose edges lies on ``face``. A coplanar face elsewhere, as a twin's, lies off it."""
-    if piece.geom_type != bd.GeomType.PLANE or piece.normal_at().dot(normal) < 1 - 1e-9:
-        return False
-    probes = (edge.position_at(t) for edge in piece.edges() for t in (0.0, 0.5, 1.0))
-    return all(face.distance_to(p) <= WITNESS_MM for p in probes)
-
-
 def _trace(
-    kept: Sequence[bd.Face],
+    lineage: Lineage,
     shape_faces: Sequence[bd.Face],
     feature: PlaneFeature,
     plane: bd.Plane,
     view: View,
 ) -> tuple[Segment, ...]:
-    """The plane feature's surviving faces cut by ``plane``, as sheet segments: where the cut meets the kept side's
-    portions of the feature's own faces, the faces the section draws. Empty when no portion of them survives the cut,
-    or none meets it, so that neither another face's stroke on the same line of the sheet nor the edge of a face the
-    cut discards, which touches the plane from the removed side, stands for the plane's edge."""
+    """The plane feature's surviving faces cut by ``plane``, as sheet segments: where the cut meets the kept faces
+    that descend, by the split's own record, from the feature's own faces (``Lineage.kept_from``). Empty when none of
+    them survives the cut, or none meets it, so that neither another face's stroke on the same line of the sheet, nor
+    an imprinted face bordered by the feature's, nor the edge of a face the cut discards, which touches the plane from
+    the removed side, stands for the plane's edge."""
     segments: list[Segment] = []
     for number in feature.faces:
-        face = shape_faces[number]
-        normal = face.normal_at()
-        for piece in (p for p in kept if _portion_of(p, face, normal)):
+        for piece in lineage.kept_from(shape_faces[number]):
             segments += _cut_segments(piece, plane, view)
     return tuple(segments)
 
@@ -439,14 +489,71 @@ def _cut_segments(piece: bd.Face, plane: bd.Plane, view: View) -> list[Segment]:
 
 
 def _traces(
-    kept: bd.Shape, shape: bd.Shape, planes: Sequence[PlaneFeature], plane: bd.Plane, view: View
+    lineage: Lineage, shape: bd.Shape, planes: Sequence[PlaneFeature], plane: bd.Plane, view: View
 ) -> tuple[tuple[str, tuple[Segment, ...]], ...]:
     """Each plane feature's own drawn edge in the section (``View.traces``), so the layout and the checks place and
     hold a dimension against the plane's own edge on the side the section keeps."""
     if not planes:
         return ()
-    faces, pieces = list(shape.faces()), list(kept.faces())
-    return tuple((f.id, _trace(pieces, faces, f, plane, view)) for f in planes)
+    faces = list(shape.faces())
+    return tuple((f.id, _trace(lineage, faces, f, plane, view)) for f in planes)
+
+
+def _holds_axis(feature: AxisFeature, cut: Cut) -> bool:
+    """Whether the cutting plane holds the feature's axis: square to its normal and through its point."""
+    offset = _sub(feature.point, cut.origin)
+    return abs(dot(feature.direction, cut.normal)) <= PARALLEL and abs(dot(offset, cut.normal)) <= PLANE_MM
+
+
+def _on_wall(edge: bd.Edge, feature: AxisFeature, cut: Cut) -> bool:
+    """Whether ``edge`` is a line of the feature's wall in the cutting plane: along the axis, every probe of it in
+    the plane and at the feature's radius from the axis."""
+    if edge.geom_type != bd.GeomType.LINE:
+        return False
+    a, b = _vec(edge.start_point()), _vec(edge.end_point())
+    run = _sub(b, a)
+    if _length(run) <= PLANE_MM or _length(cross(_unit(run), feature.direction)) > PARALLEL:
+        return False
+    for p in (a, _vec(edge.position_at(0.5)), b):
+        offset = _sub(p, feature.point)
+        radial = _sub(offset, _scaled(feature.direction, dot(offset, feature.direction)))
+        if abs(dot(offset, cut.normal)) > PLANE_MM or abs(_length(radial) - feature.radius) > PLANE_MM:
+            return False
+    return True
+
+
+def _wall(
+    lineage: Lineage, shape_faces: Sequence[bd.Face], feature: AxisFeature, cut: Cut, view: View
+) -> tuple[Segment, ...]:
+    """The feature's own wall in the section, as sheet segments: the edges in the cutting plane of the kept faces
+    that descend, by the split's own record, from the feature's own cylinder faces (``Lineage.kept_from``). Empty
+    unless the plane holds the axis. A coaxial bore's face, or a face imprinted on the feature's wall, descends from
+    no face of the feature."""
+    if not _holds_axis(feature, cut):
+        return ()
+    segments: list[Segment] = []
+    for number in feature.faces:
+        for piece in lineage.kept_from(shape_faces[number]):
+            for edge in piece.edges():
+                if _on_wall(edge, feature, cut):
+                    segments.append(
+                        Segment(
+                            view.to_sheet(_vec(edge.start_point())), view.to_sheet(_vec(edge.end_point()))
+                        )
+                    )
+    return tuple(segments)
+
+
+def _walls(
+    lineage: Lineage, shape: bd.Shape, cut: Cut, view: View
+) -> tuple[tuple[str, tuple[Segment, ...]], ...]:
+    """Each axis feature's own wall in the section (``View.walls``) that the cut proves, so a diameter drawn across
+    the outline stands on the feature's own wall and on no coaxial bore's."""
+    if not cut.axes:
+        return ()
+    faces = list(shape.faces())
+    found = ((f.id, _wall(lineage, faces, f, cut, view)) for f in cut.axes)
+    return tuple((name, segments) for name, segments in found if segments)
 
 
 def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: float) -> SectionView:
@@ -454,11 +561,13 @@ def build_section(shape: bd.Shape, record: Any, letter: str, cut: Cut, scale: fl
     its kept side. ``DrawingRefused`` with ``section.no_material`` when the plane cuts no material, and
     ``drawing.over_budget`` for cut faces past the bounds, before the view is drawn."""
     plane = bd.Plane(origin=cut.origin, z_dir=cut.normal)
-    kept, cut_faces = split(shape, plane, record.id, cut.normal)
+    kept, cut_faces, lineage = _split(shape, plane, record.id, cut.normal)
     refuse_over_bounds(record.id, point_counts(record.id, cut_faces, scale))
     view = draw_view(
         kept, section_plan(record.id, cut.normal, cut.principal, cut.frame.z), scale, hidden_edges=False
     )
-    view = replace(view, traces=_traces(kept, shape, cut.planes, plane, view))
+    view = replace(
+        view, traces=_traces(lineage, shape, cut.planes, plane, view), walls=_walls(lineage, shape, cut, view)
+    )
     faces = tuple(_face(f, view) for f in cut_faces)
     return SectionView(record.id, letter, cut.parent.id, cut.origin, cut.normal, view, faces)
