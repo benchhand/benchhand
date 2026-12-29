@@ -419,7 +419,8 @@ def _finding_facts(finding: Finding, places: Places) -> list[DoctorFact]:
 
 class ProviderEnvironmentCheck(_Provider):
     """``provider.environment.<name>``: one provider's environment state, read and never changed. A failure here
-    names the provider's environment and a setup that rebuilds it, a different action from uv's (FR-036)."""
+    names the provider's environment, the fix benchhand gave its build's failure, and ``benchhand doctor --warm``,
+    which rebuilds it, a different action from uv's (FR-036)."""
 
     def __init__(self, name: str, segment: str, host: ProviderView) -> None:
         super().__init__(name, segment, host)
@@ -472,7 +473,7 @@ class ProviderEnvironmentCheck(_Provider):
             return self._check(
                 CheckStatus.fail,
                 reason="The last build of the environment failed.",
-                fix=_failed_fix(self._name),
+                fix=_failed_doctor_fix(self._name, state.failure),
                 facts=facts,
                 warm=warm,
             )
@@ -509,7 +510,21 @@ def _needs_of(entry: ProviderInspection) -> str:
 
 
 def _build_fix(name: str) -> str:
-    return f"Run benchhand setup to build the environment of {name}, then run benchhand doctor again."
+    """The doctor's fix of an environment that isn't built: ``benchhand doctor --warm`` builds it and reports it
+    again. ``benchhand setup`` plans no provider environment, so naming it would send the user to a command that
+    says there is nothing to set up (bhn-ph5oq, F1)."""
+    return f"Run benchhand doctor --warm, which builds the environment of {name} and reports its state."
+
+
+def _failed_doctor_fix(name: str, failure: ProviderFailure) -> str:
+    """The doctor's fix of a failed build: the fix benchhand gave the failure when it has one, such as the missing
+    wheelhouse of a release's kernel lock (bhn-ph5oq, F3), then the doctor's warm-up. The failure's message isn't
+    shown: a check's reason holds fixed text, never a host path or a build tool's output."""
+    rebuild = f"then run benchhand doctor --warm to build the environment of {name} again."
+    own = failure.fix
+    if own:
+        return f"{own.rstrip('.')}, {rebuild}"
+    return f"Read the finding of the failed build of {name}, correct what it names, {rebuild}"
 
 
 def _failed_fix(name: str) -> str:

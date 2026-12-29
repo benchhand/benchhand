@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
+import benchhand_contracts
 import benchhand_core.flow as flow_package
 import pytest
 from benchhand_contracts import UnknownSchemaError, schema_at, violations
@@ -1447,3 +1448,55 @@ def test_a_part_unit_edits_its_own_parts_builds_and_hands_back_only_after_the_bu
             ),
         )
         assert {"work.init", "work.deliver"} & set(listed_tools(fragments[name])) == set()
+
+
+REGISTRY_FILE = Path(benchhand_contracts.__file__).parent / "tools" / "registry.json"
+
+
+def served_tools() -> set[str]:
+    """The tools a v8 project's MCP server can list: each registry tool that isn't admin and works on the v8 layout."""
+    registry = json.loads(REGISTRY_FILE.read_text(encoding="utf-8"))
+    return {
+        entry["descriptor"]["name"]
+        for entry in registry["tools"]
+        if entry["descriptor"]["access"] != "admin" and entry["descriptor"].get("v8_layout") is True
+    }
+
+
+def test_the_ground_steps_start_from_what_the_server_offers(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """bhn-ph5oq F6, F7: the ground guide told the agent to start a warm-up no MCP tool starts, and to read the record
+    with a tool that reads one named file. Its warm-up step now says the open starts it and names the tool that
+    reports it, its reading step says how to find the files, and each tool its steps name is one the server offers."""
+    text = lead_prose(shipped_guides, "ground")
+    steps = text.partition("Do not assume")[0]
+    named = {
+        name for name in re.findall(r"`([a-z]+\.[a-z_]+)`", steps) if not name.endswith((".toml", ".md"))
+    }
+    assert named and named <= served_tools(), sorted(named - served_tools())
+    assert "Start the warm-up" not in text
+    assert_in_order(text, ("starts by itself when `project.open` opens the project", "call `env.doctor`"))
+    assert_in_order(
+        text, ("List the project folder with your own tools", "`record.read`", "`benchhand.toml` first")
+    )
+
+
+def test_the_ground_guide_keeps_the_record_to_the_product_and_its_interfaces(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """bhn-ph5oq F8: in GROUND an agent asked the owner to design-detail the shelf a wall bracket carries. The guide
+    says the record covers the product and its interfaces, and gives the use-case questions as a short list."""
+    fragment = rendered_fragments(SHIPPED, shipped_guides, ("ground",))["ground/lead"]
+    questions = fragment.partition("## Use-case questions")[2].partition("\n## ")[0]
+    asked = [line for line in questions.splitlines() if line.startswith("- ")]
+    assert 0 < len(asked) <= 8, asked
+    assert "The record covers the product being designed and its interfaces" in questions
+    assert "never ask the user to design or detail a part they don't want designed." in questions
+
+
+def test_the_record_read_note_says_how_to_read_the_whole_record() -> None:
+    """bhn-ph5oq F7: `record.read` takes one path, and no tool reads the whole record, so its note says how."""
+    note = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["record.read"]
+    assert "It reads one file at a time" in note
+    assert "so list the folder with your own tools first" in note

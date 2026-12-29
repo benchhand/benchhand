@@ -340,6 +340,14 @@ def uv_lock_with_workspace_wheels(  # noqa: PLR0913 - the lock and its digest, t
     return pins + _UNPUBLISHED_LINE.sub("", lock)
 
 
+WHEELHOUSE_FIX = (
+    "Download the release's wheels and its SHA256SUMS into one folder, and set BENCHHAND_WHEELHOUSE to that folder "
+    "in the environment benchhand runs in"
+)
+"""The fix of a build whose lock pins the release's own wheels when no wheelhouse is set, which the doctor's
+environment check names (bhn-ph5oq, F3)."""
+
+
 def uv_lock_with_wheelhouse_wheels(
     builder: EnvironmentBuilder,
     lock: str,
@@ -365,6 +373,7 @@ def uv_lock_with_wheelhouse_wheels(
             "placeholder, which only the release's own wheels replace, and no wheelhouse is set: set "
             "BENCHHAND_WHEELHOUSE to the folder of the release's downloaded wheels and its SHA256SUMS",
             state="finished",
+            fix=WHEELHOUSE_FIX,
         )
     listed = _listed_sums(wheelhouse)
 

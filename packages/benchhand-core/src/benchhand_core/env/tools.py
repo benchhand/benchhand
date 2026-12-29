@@ -24,10 +24,10 @@ validated: a change to a manifest changes the stamp. Once a settings or manifest
 discovery read, a later call of the same session, whose provider checks fail with ``infra.provider.manifest_changed``,
 carries no stamp. This opens no provider input for a lease and starts nothing.
 
-The provider checks are those of the run's provider host, which the edge gives (``providers``), with the names of the
-CLI's core commands (``reserved``), which no provider is mounted under: a provider named like one shows
-``cli.provider_name_reserved`` in its manifest check (FR-053). A run with no host, such as one outside a project, has
-no provider checks.
+The provider checks are those of the run's provider host, which the edge gives (``providers``), or, for a server
+bound after start, of the host its ``hosts`` gives for the call's project, with the names of the CLI's core commands
+(``reserved``), which no provider is mounted under: a provider named like one shows ``cli.provider_name_reserved`` in
+its manifest check (FR-053). A run with no host, such as one outside a project, has no provider checks.
 
 It installs, downloads and starts nothing (FR-023), and reads no environment variable of its own: the edge gives the
 environment its probes, ``uv --version`` and the FreeCAD lookup's ``--version``, run in. ``--allow-unsupported``
@@ -36,7 +36,7 @@ reaches the FreeCAD check (FR-029)."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
@@ -174,18 +174,39 @@ def _providers(
     return provider_checks(host, reserved, places), provider_names(host.inspect())
 
 
+def _host_of(
+    call: CallState, providers: DoctorProviders | None, hosts: Callable[[Path], DoctorProviders | None] | None
+) -> DoctorProviders | None:
+    """The provider host the call's checks read: the run's start host, or, for a server whose session
+    ``project.open`` bound after start, the host ``hosts`` gives for the call's project, which the bind already made
+    (bhn-ph5oq, F2). A call with no project, or whose project has no host, has none."""
+    if providers is not None:
+        return providers
+    root = call.context.project_root
+    if hosts is None or root is None:
+        return None
+    return hosts(root.resolve())
+
+
 def env_doctor_body(
-    inputs: RunInputs, *, providers: DoctorProviders | None = None, reserved: Collection[str] = ()
+    inputs: RunInputs,
+    *,
+    providers: DoctorProviders | None = None,
+    reserved: Collection[str] = (),
+    hosts: Callable[[Path], DoctorProviders | None] | None = None,
 ) -> ToolBody:
     """The body of ``env.doctor``. It builds its sources on each call, from the call's project root and the
-    providers ``providers`` reports then, with ``reserved`` the core commands' names (FR-053)."""
+    providers its host reports then, with ``reserved`` the core commands' names (FR-053). The host is ``providers``,
+    the run's start host, or else the one ``hosts`` gives for the call's project: a server that started outside a
+    project and was bound by ``project.open`` has no start host, and its doctor still checks the providers."""
 
     def body(call: CallState) -> Envelope:
         arguments = _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
         places = Places(call.context.project_root, inputs.home)
-        watched = None if providers is None else _Watched(providers)
+        host = _host_of(call, providers, hosts)
+        watched = None if host is None else _Watched(host)
         provider_sources, names = _providers(watched, reserved, places)
         # a project bound after start: its binding's own load, the findings and the files its limits came from
         config = ConfigCheck(in_force.findings(inputs.config_findings), in_force.resolved(inputs.limits))
@@ -211,7 +232,7 @@ def env_doctor_body(
             report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
-        _report_manifests(call, providers, watched, in_force.reads(inputs.config_files))
+        _report_manifests(call, host, watched, in_force.reads(inputs.config_files))
         lead = config.lead
         return _envelope(report, {config.id: lead} if lead is not None else {})
 

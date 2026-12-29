@@ -67,7 +67,7 @@ from benchhand_core.config.limits import REGISTRY
 from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.env import tools as doctor_tools
 from benchhand_core.env.checks import _NO_FIX as CONFIG_FIX_FALLBACK
-from benchhand_core.env.checks import CheckSource, ConfigCheck, OwnerMissingCheck, provider_id_segments
+from benchhand_core.env.checks import VIEWER_FIX, CheckSource, ConfigCheck, ViewerCheck, provider_id_segments
 from benchhand_core.env.providers import (
     ProviderEnvironmentCheck,
     ProviderManifestCheck,
@@ -1333,8 +1333,8 @@ def _fix_problem(
     """What is wrong with the fix of ``check``, a check of ``source``, as the subject of its fix: see
     ``_subject_problems``."""
     each, fix = check["id"], check.get("fix") or ""
-    if isinstance(source, OwnerMissingCheck):
-        return None if fix == source.fix else f"{each} says {fix!r}, and its source declares {source.fix!r}"
+    if isinstance(source, ViewerCheck):
+        return None if fix == VIEWER_FIX else f"{each} says {fix!r}, and its source declares {VIEWER_FIX!r}"
     if isinstance(source, ConfigCheck):
         lead = source.lead
         if lead is not None and fix == (lead.action if lead.action is not None else CONFIG_FIX_FALLBACK):
@@ -1354,7 +1354,7 @@ def _fix_problem(
 
 def _subject_problems(run: Run) -> list[str]:
     """A fix names its subject, whatever the check's status:
-    - an owner-missing check's is the one its source declares (``OwnerMissingCheck.fix``);
+    - the viewer check's is the reinstall it declares (``VIEWER_FIX``);
     - the configuration check's is the action of the finding it takes its status from (``ConfigCheck.lead``), or the
       fallback it declares for a finding with none;
     - a program's names the program or the check's title;

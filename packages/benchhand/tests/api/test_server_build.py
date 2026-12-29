@@ -582,3 +582,27 @@ def test_a_topopt_job_after_the_open_that_binds_the_session_is_stamped_with_both
     assert (handle["status"], kept["status"]) == ("succeeded", "ok"), kept.get("findings")
     assert [each["name"] for each in kept["provenance"]["providers"]] == ["solver-calculix", "topopt-scikit"]
     assert "chain.provenance.field_invalid" not in {each["code"] for each in kept.get("findings", [])}
+
+
+def test_env_doctor_of_a_server_that_project_open_bound_checks_the_projects_providers(
+    world: World, served: list[Served]
+) -> None:
+    """bhn-ph5oq F2: ``benchhand mcp`` started outside a project has no start host, so its ``env.doctor`` was bound
+    with no provider checks and kept giving none after ``project.open`` bound the session, while ``benchhand doctor``
+    in the folder listed them. It now reads the bound project's host, as the ``model.*`` tools do."""
+    _initialised(world, served)
+    work = world.tmp_path / "work"
+    work.mkdir()
+    server = _serve(world, work, served)
+    before = {check["id"] for check in _ok(server.call("env.doctor", {}))["checks"]}
+    _ok(server.call("project.open", {"folder": str(world.lamp)}))
+
+    report = _ok(server.call("env.doctor", {}))
+
+    ids = {check["id"] for check in report["checks"]}
+    assert not any(each.startswith("provider.") for each in before)
+    assert {
+        "provider.manifests",
+        "provider.manifest.kernel_cadquery",
+        "provider.manifest.kernel_build123d",
+    } <= ids

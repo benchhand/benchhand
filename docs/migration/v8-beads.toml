@@ -457,3 +457,8 @@ ledger = "bhn-ni4ib.27"
 id = "bhn-bn3w.9.18"
 title = "M6.6a: print-bed layouts in the release, print/plates/<machine>-<n>.3mf and .step, each read back"
 ledger = "bhn-bn3w.9.18"
+
+[[bead]]
+id = "bhn-ph5oq"
+title = "Fresh-install findings from the owner's rc.9 test: the kernel, the doctor's fixes and the ground guide"
+ledger = "bhn-ph5oq"

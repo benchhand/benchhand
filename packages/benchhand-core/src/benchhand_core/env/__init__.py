@@ -8,17 +8,15 @@ their checks into a ``DoctorReport``. The setup planner lives in ``benchhand_cor
 from __future__ import annotations
 
 from .checks import (
-    CHROMIUM_PLACEHOLDER,
     GIT_PROBE,
     UV_PROBE,
-    VIEWER_PLACEHOLDER,
     CheckSource,
     ConfigCheck,
     FeaSolverCheck,
     GitCheck,
-    OwnerMissingCheck,
     ProviderNameError,
     UvCheck,
+    ViewerCheck,
     check_from_finding,
     check_from_findings,
     phase3_sources,
@@ -39,20 +37,18 @@ from .probe import (
 )
 
 __all__ = [
-    "CHROMIUM_PLACEHOLDER",
     "DEFAULT_PROBE_LIMITS",
     "GIT_PROBE",
     "PROBE_MAX_OUTPUT_BYTES",
     "PROBE_TIMEOUT_S",
     "PROVIDER_NAMES_CHECK_ID",
     "UV_PROBE",
-    "VIEWER_PLACEHOLDER",
+    "ViewerCheck",
     "CheckSource",
     "ConfigCheck",
     "DoctorService",
     "FeaSolverCheck",
     "GitCheck",
-    "OwnerMissingCheck",
     "Probe",
     "ProbeLimits",
     "ProbeOutcome",
