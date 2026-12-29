@@ -16,6 +16,7 @@ from pathlib import Path
 
 import benchhand_core
 import pytest
+from api.wheel_support import dist_wheel
 from benchhand_core.freecad import workspace
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS, read_lock
 from benchhand_core.freecad.workspace import (
@@ -31,7 +32,7 @@ from benchhand_core.freecad.workspace import (
     checkout_wheels,
     source_checkout,
     unpublished_pins,
-    uv_lock_with_wheelhouse_wheels,
+    uv_lock_with_release_wheels,
     uv_lock_with_workspace_wheels,
 )
 from benchhand_core.providers.discovery import DiscoveredProvider, Source
@@ -378,9 +379,7 @@ def wheelhouse(root: Path, *, sums: bool = True) -> dict[str, str]:
 
 def from_wheelhouse(lock: str, house: Path | None, tmp_path: Path) -> str:
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
-    return uv_lock_with_wheelhouse_wheels(
-        builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=house
-    )
+    return uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=house)
 
 
 def test_each_installed_providers_entry_is_a_kernel_manifest_the_benchhand_kernel_wheel_ships() -> None:
@@ -424,15 +423,116 @@ def test_an_installed_kernel_lock_takes_each_placeholders_sha256_from_the_wheelh
     assert not (tmp_path / "cache").exists()  # nothing is built
 
 
-def test_an_installed_kernel_lock_with_no_wheelhouse_is_refused_with_a_fix_that_names_the_variable(
+def test_an_unstamped_kernel_lock_with_no_wheelhouse_is_refused_before_uv_runs_with_a_fix_that_names_the_variable(
     tmp_path: Path,
 ) -> None:
-    """The fix is what the doctor's environment check names, whose reason holds no build text (bhn-ph5oq, F3)."""
-    with pytest.raises(
-        EnvironmentBuildFailure, match="no wheelhouse is set: set BENCHHAND_WHEELHOUSE"
-    ) as refused:
-        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), None, tmp_path)
-    assert refused.value.fix is not None and "set BENCHHAND_WHEELHOUSE to that folder" in refused.value.fix
+    """A lock still at ``0.0.0``, as this checkout ships it, has no release on any index, so no index is asked; the
+    fix is what the doctor's environment check names, whose reason holds no build text (bhn-ph5oq, F3)."""
+    lock = (KERNEL_MANIFESTS / "locks" / "kernel-cadquery.txt").read_text(encoding="utf-8")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        from_wheelhouse(lock, None, tmp_path)
+    assert refused.value.message == (
+        "the lock pins benchhand-contracts, benchhand-kernel, benchhand-provider, benchhand-sdk at the unpublished "
+        "version 0.0.0, which no index holds, and no wheelhouse is set: set BENCHHAND_WHEELHOUSE to the folder of "
+        "the release's downloaded wheels and its SHA256SUMS"
+    )
+    assert refused.value.fix == workspace.WHEELHOUSE_FIX
+    assert not (tmp_path / "cache").exists()  # uv never ran
+
+
+def index_of(root: Path) -> dict[str, str]:
+    """A simple index (PEP 503) at ``root`` with a real wheel of each of ``KERNEL_PINS`` at ``RC``, each linked with
+    its sha256 as an index lists it; each wheel's sha256."""
+    files = root / "files"
+    files.mkdir(parents=True)
+    digests = {
+        name: dist_wheel(files, name.replace("-", "_"), RC, {f"{name.replace('-', '_')}/__init__.py": ""})
+        for name in sorted(KERNEL_PINS)
+    }
+    for name, digest in digests.items():
+        wheel = files / f"{name.replace('-', '_')}-{RC}-py3-none-any.whl"
+        (root / "simple" / name).mkdir(parents=True)
+        (root / "simple" / name / "index.html").write_text(
+            f'<html><body><a href="{wheel.as_uri()}#sha256={digest}">{wheel.name}</a></body></html>\n'
+        )
+    return digests
+
+
+@pytest.fixture
+def configured_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """uv's configured index, as a user's uv settings give it, and no other."""
+    if UV is None:
+        pytest.skip("needs uv")
+    index = tmp_path / "index"
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_INDEX_URL", (index / "simple").as_uri())
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    return index
+
+
+@pytest.mark.parametrize("name", sorted(INSTALLED_PROVIDERS))
+def test_an_installed_kernel_lock_with_no_wheelhouse_takes_each_placeholders_sha256_from_uvs_configured_index(
+    name: str, tmp_path: Path, configured_index: Path
+) -> None:
+    """A stable install from an index has no wheelhouse: each placeholder pin takes the sha256 the index lists for
+    its exact version, and every other line stays (bhn-l1veq, option b)."""
+    assert UV is not None
+    digests = index_of(configured_index)
+    lock = stamped_kernel_lock(name)
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+
+    filled = uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+
+    expected = lock
+    for pin, digest in digests.items():
+        expected = expected.replace(
+            f"{pin}=={RC} --hash=sha256:{EMPTY}\n", f"{pin}=={RC} --hash=sha256:{digest}\n"
+        )
+    assert filled == expected
+    assert not (tmp_path / "cache" / "envs").exists()  # nothing is built
+
+
+def test_a_placeholder_uvs_configured_index_has_no_wheel_of_is_refused_with_the_index_fix(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    assert UV is not None
+    index_of(configured_index)
+    shutil.rmtree(configured_index / "simple" / "benchhand-sdk")
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.message.startswith(
+        f"the lock pins benchhand-contracts {RC}, benchhand-kernel {RC}, benchhand-provider {RC}, benchhand-sdk "
+        f"{RC} at the unpublished placeholder, and uv's configured index didn't give their hashes (uv pip compile "
+        "exited 1); nothing was installed\n"
+    )
+    assert "benchhand-sdk" in refused.value.message.split("\n", 1)[1]  # uv's own reason follows
+    assert refused.value.fix == workspace.INDEX_FIX
+    assert refused.value.state == "finished"
+
+
+def test_a_configured_index_that_lists_no_sha256_is_refused_not_trusted_unhashed(
+    tmp_path: Path, configured_index: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flat folder of wheels, as ``find-links`` names one, lists no sha256, so uv's answer pins the four with no
+    hash: the pins are refused before anything is built, never left for an unchecked install."""
+    assert UV is not None
+    index_of(configured_index)
+    monkeypatch.delenv("UV_INDEX_URL")
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    monkeypatch.setenv("UV_FIND_LINKS", str(configured_index / "files"))
+    lock = stamped_kernel_lock("kernel-cadquery")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.message == (
+        f"the lock pins benchhand-contracts {RC}, benchhand-kernel {RC}, benchhand-provider {RC}, benchhand-sdk "
+        f"{RC} at the unpublished placeholder, and uv's configured index can't stand in for them: its answer can't "
+        "be read (the lock pins benchhand-contracts without a sha256 hash); nothing was installed"
+    )
+    assert refused.value.fix == workspace.INDEX_FIX
+    assert not (tmp_path / "cache" / "envs").exists()
 
 
 def test_a_wheelhouse_without_its_sha256sums_is_refused(tmp_path: Path) -> None:
@@ -472,7 +572,7 @@ def test_a_placeholder_pin_of_a_distribution_the_kernel_entry_doesnt_list_is_ref
     with pytest.raises(
         EnvironmentBuildFailure,
         match="pins benchhand-core at the unpublished placeholder, and only benchhand-contracts, benchhand-kernel, "
-        "benchhand-provider, benchhand-sdk are taken from the release's wheelhouse",
+        "benchhand-provider, benchhand-sdk are taken from the release's own wheels",
     ):
         from_wheelhouse(lock, tmp_path / "house", tmp_path)
 
@@ -481,7 +581,7 @@ def test_an_installed_kernel_lock_that_differs_from_its_manifests_sha256_is_refu
     wheelhouse(tmp_path / "house")
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     with pytest.raises(EnvironmentBuildFailure, match="but its manifest pins " + "0" * 64):
-        uv_lock_with_wheelhouse_wheels(
+        uv_lock_with_release_wheels(
             builder,
             stamped_kernel_lock("kernel-cadquery"),
             "0" * 64,

@@ -411,8 +411,9 @@ class ProviderHost:
     def _filled_request(self, provider: DiscoveredProvider, request: BuildRequest) -> BuildRequest:
         """``request`` with the lock an installed release launches ``provider`` from, for the preflight: a provider
         ``INSTALLED_PROVIDERS`` names, at the manifest its installed distribution ships, has its placeholder pins
-        given the sha256 of the release's own wheels in the wheelhouse (``_installed_locked``). That reads and hashes
-        the wheelhouse's files and builds nothing, so the preflight resolves the key of the environment the launch
+        given the sha256 of the release's own wheels, from the wheelhouse or uv's configured index
+        (``_installed_locked``). That builds and installs nothing, so the preflight resolves the key of the
+        environment the launch
         builds and runs, and a kernel of an installed release is keyed and its parts reused (M3.R, bead
         bhn-ni4ib.27). A checkout's workspace wheels are built only by a warm-up or a launch, so its answer keeps
         the placeholder, which keys nothing (``kernel.keys.runtime_of``). A failure to fill the pins raises, so the
@@ -426,7 +427,7 @@ class ProviderHost:
         except OSError as error:
             raise host_failure(
                 PROVIDER_ENVIRONMENT_FAILED,
-                f"the wheelhouse of {provider.name} can't be read, so it has no environment key: "
+                f"the release wheels of {provider.name} can't be read, so it has no environment key: "
                 f"{error.strerror or error}",
             ) from error
         return request if installed is None else replace(request, lock=installed)
@@ -1006,7 +1007,8 @@ def _workspace_locked(
     (``freecad/workspace.py``, ``uv_lock_with_workspace_wheels``), after its lock is checked against the manifest's
     sha256. On an installed host, a provider that ``INSTALLED_PROVIDERS`` names, at the manifest its installed
     distribution ships, has its placeholder pins of the entry's distributions given the sha256 of the release's own
-    wheels in the wheelhouse, checked against its ``SHA256SUMS`` (``uv_lock_with_wheelhouse_wheels``). Every other
+    wheels: those in the wheelhouse, checked against its ``SHA256SUMS``, or with no wheelhouse those uv's configured
+    index lists for each pin's exact version (``uv_lock_with_release_wheels``). Every other
     lock reaches the builder as it is: a listed or installed provider's pins are its own, whatever they name, and no
     checkout wheel takes their place. The provider's close cancels the build, and the warm-up's job's ``cancel`` cancels its own."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
@@ -1019,7 +1021,7 @@ def _workspace_locked(
     pinned = getattr(provider.manifest.environment, "lock", None)
     if lock is None or pinned is None:
         return lock
-    if (installed := _installed_locked(provider, builder, lock, pinned.sha256)) is not None:
+    if (installed := _installed_locked(provider, builder, lock, pinned.sha256, cancel)) is not None:
         return installed
     if entry is None or provider.source is not Source.BUILTIN:
         return lock
@@ -1037,21 +1039,26 @@ def _workspace_locked(
 
 
 def _installed_locked(
-    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str, lock_sha256: str
+    provider: DiscoveredProvider,
+    builder: EnvironmentBuilder,
+    lock: str,
+    lock_sha256: str,
+    cancel: threading.Event | None = None,
 ) -> str | None:
     """The lock text of a provider ``INSTALLED_PROVIDERS`` names, found at the manifest its installed distribution
-    ships, with its placeholder pins filled from the wheelhouse, or None for any other provider."""
+    ships, with its placeholder pins filled from the release's own wheels: the wheelhouse's, or without one the
+    hashes uv's configured index lists (``uv_lock_with_release_wheels``), or None for any other provider."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
         INSTALLED_PROVIDERS,
         installed_manifest,
-        uv_lock_with_wheelhouse_wheels,
+        uv_lock_with_release_wheels,
     )
 
     entry = INSTALLED_PROVIDERS.get(provider.name)
     if entry is None or provider.path != installed_manifest(entry):
         return None
-    return uv_lock_with_wheelhouse_wheels(
-        builder, lock, lock_sha256, pins=entry.pins, wheelhouse=builder.wheelhouse
+    return uv_lock_with_release_wheels(
+        builder, lock, lock_sha256, pins=entry.pins, wheelhouse=builder.wheelhouse, cancel=cancel
     )
 
 
