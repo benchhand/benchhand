@@ -18,6 +18,7 @@ CODES: Mapping[str, str] = {
     "serve.not_found": "a request to the read API names a route, a version, a part or a file that doesn't exist or isn't served",
     "serve.other_site": "a request to serve gives a Host or Origin header that names another site than this loopback host and port, or gives one twice, so nothing is read",
     "serve.read_failed": "a record of a saved version, or a build file, can't be read or doesn't fit the contract of the route, so the route gives no body of its own",
+    "serve.start_cancelled": "the server closed while a serve was starting, so the host that start made was stopped and no serve runs for the project",
     "serve.too_many_clients": "the event stream of serve already holds its most clients open, so another is refused until one closes",
 }
 

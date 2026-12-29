@@ -14,7 +14,11 @@ answers; :func:`stop_all` stops each, as a server's close does.
 A host is made outside the registry's lock: making one reads the project's Git and its jobs journal, so a slow read
 holds only the start, stop and status of that one project, never another project's (bead bhn-bwoeb).
 :func:`start_behind` makes it on a thread of its own, for ``benchhand mcp --serve``: its caller goes on at once, and a
-status asked while it runs waits for it, so it reads the host that start makes."""
+status asked while it runs waits for it, so it reads the host that start makes.
+
+:func:`stop_all` is the server's close: a start that is making its host when it runs doesn't publish it. The host it
+made is stopped by that start, which gives ``serve.start_cancelled``, so no host outlives the close it missed
+(bead bhn-asfud)."""
 
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from benchhand_core.config.limits import ResolvedLimits
 from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.host import PreviewHost, start
 from benchhand_core.project.open import Refused
+from benchhand_core.record.finding import error
 
 __all__ = ["Started", "running", "start_behind", "start_for", "stop", "stop_all"]
 
@@ -53,6 +58,9 @@ class _Running:
 
 _LOCK = threading.Lock()
 _RUNNING: dict[Path, _Running] = {}
+_CLOSES = [0]
+"""How many times :func:`stop_all` ran, under :data:`_LOCK`: a start that began before one ended must not publish its host."""
+CANCELLED: Final = "serve.start_cancelled"
 _STARTING: dict[Path, threading.Lock] = {}
 """One lock for each project ever started: its start and its stop each hold it, so a project has one host at most and
 a stop never misses a host made while it ran. :data:`_LOCK` is held only to read and change the two maps."""
@@ -121,13 +129,21 @@ def _held_start(
     found = _alive(key)
     if found is not None:
         return Started(found.host.url, started=False)
+    with _LOCK:
+        closes = _CLOSES[0]
     host = start(key, kernel=kernel, limits=limits)
     if not isinstance(host, PreviewHost):
         return host
     thread = threading.Thread(target=host.serve, name=f"benchhand-serve-{host.port}", daemon=True)
     thread.start()
     with _LOCK:
-        _RUNNING[key] = _Running(host, thread)
+        closed = _CLOSES[0] != closes
+        if not closed:
+            _RUNNING[key] = _Running(host, thread)
+    if closed:  # stop_all ran while this host was made, and never saw it
+        _ended(_Running(host, thread))
+        message = "the server closed while this serve was starting, so its host was stopped and none runs"
+        return error(CANCELLED, ".", message)
     return Started(host.url, started=True)
 
 
@@ -154,6 +170,7 @@ def stop(folder: Path) -> bool:
 def stop_all() -> None:
     """Stop every host this process runs."""
     with _LOCK:
+        _CLOSES[0] += 1
         found = list(_RUNNING.values())
         _RUNNING.clear()
     for each in found:
