@@ -223,6 +223,23 @@ def test_each_negotiated_protocol_version_gets_the_bootstrap_instructions_byte_f
     assert client.end_input() == 0
 
 
+def test_the_server_with_the_shipped_flags_lists_the_eight_model_tools(unbound: Client) -> None:
+    """bhn-ir1q2: the shipped flags.yaml turns kernel-tools on, so an installed ``benchhand mcp`` lets an agent build a
+    saved version."""
+    tools = unbound.request("tools/list", {})["result"]["tools"]
+
+    assert sorted(tool["name"] for tool in tools if tool["name"].startswith("model.")) == [
+        "model.build",
+        "model.diff",
+        "model.export",
+        "model.inspect",
+        "model.interference",
+        "model.mass_props",
+        "model.measure",
+        "model.section",
+    ]
+
+
 def test_the_tool_list_is_the_mcp_view_with_the_bundled_schemas_and_descriptor_hints(unbound: Client) -> None:
     tools = unbound.request("tools/list", {})["result"]["tools"]
 
