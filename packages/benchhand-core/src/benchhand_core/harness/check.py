@@ -12,7 +12,8 @@ project, Claude Code's ``.mcp.json`` and Pi's ``.pi/mcp.json``. For each such en
 whether the registration still starts this benchhand: it is a stdio entry (no remote key, ``hosts.REMOTE_KEYS``),
 its ``command`` is the installed program's absolute path, and its ``args`` are ``mcp`` alone or ``mcp --project
 DIR`` with ``DIR`` an absolute folder that holds a ``benchhand.toml``, as ``benchhand mcp --project`` needs; in a
-project's ``.mcp.json``, ``DIR`` is that project. A host whose file is missing, or holds no ``benchhand`` entry,
+project's ``.mcp.json``, ``DIR`` is that project. A Pi entry that Pi doesn't connect, because it or the project's own ``benchhand`` entry says ``enabled: false``,
+is a ``fail`` whose fix is Pi's ``/mcp``: install keeps the flag and never turns it on. A host whose file is missing, or holds no ``benchhand`` entry,
 isn't one ``install`` registered, so it has no check of its own. A file that is there and can't be read as the one
 JSON object ``install`` reads is ``unknown``, with the reason: it may hold a registration, so it never reads as
 none. With no registered host the source gives one ``skip`` check that says so.
@@ -123,7 +124,28 @@ class HostsCheck:
         if entry is _NONE:
             return None
         project = self._places.project_root if row.scope is Scope.project else None
+        if row.harness is Harness.pi and (why := self._why_disabled(row, entry)) is not None:
+            return _disabled_check(row, label, why)
         return _judged(row, label, entry, program, project)
+
+    def _why_disabled(self, row: _Row, entry: object) -> str | None:
+        """Why Pi doesn't connect this ``benchhand`` entry, or None when it does: the entry says ``enabled: false``,
+        or, for the user's entry, the project's own ``benchhand`` entry does (it replaces or overrides the user's)."""
+        if _says_disabled(entry):
+            return "The registration says enabled: false, so Pi keeps it and doesn't connect it."
+        if row.scope is Scope.user and _says_disabled(self._project_entry()):
+            return "The project's .pi/mcp.json says enabled: false for benchhand, so Pi doesn't connect it there."
+        return None
+
+    def _project_entry(self) -> object:
+        """The project's Pi ``benchhand`` entry, or ``_NONE`` when the project has none or its file can't be read."""
+        file = config_file(Harness.pi, Scope.project, self._places)
+        if file is None:
+            return _NONE
+        try:
+            return _registered(file, file_label(file, self._places.home))[1]
+        except Refused:
+            return _NONE
 
 
 _NONE: object = object()
@@ -155,6 +177,18 @@ def _checked(
         fix=fix,
         facts=facts,
     )
+
+
+def _says_disabled(entry: object) -> bool:
+    """Whether ``entry`` is an object with ``enabled`` set to ``false``, the one value Pi reads as off."""
+    return isinstance(entry, dict) and entry.get("enabled") is False
+
+
+def _disabled_check(row: _Row, label: str, reason: str) -> DoctorCheck:
+    """The check of a Pi registration that Pi doesn't connect. Install keeps the flag and never turns it on, so the
+    fix is Pi's own ``/mcp``, not another install."""
+    fix = "Enable benchhand in Pi's /mcp, then run /reload. benchhand install keeps enabled: false and doesn't clear it."
+    return _checked(row, CheckStatus.fail, [DoctorFact(name="file", value=label)], reason, fix)
 
 
 def _fix(row: _Row) -> str:

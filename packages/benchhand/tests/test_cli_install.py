@@ -354,6 +354,40 @@ def test_a_linked_pi_configuration_is_refused_and_the_link_stays(
     assert other.read_text(encoding="utf-8") == "{}"
 
 
+def test_a_linked_pi_folder_that_leaves_the_project_is_refused_and_the_outside_file_stays(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    """``.pi`` itself linked to a shared Pi folder: the leaf-link check misses it, so the install would replace
+    the remote ``benchhand`` entry of a file outside the project."""
+    shared = tmp_path / "shared-pi"
+    shared.mkdir()
+    remote = {"mcpServers": {"benchhand": {"url": "https://example.com/mcp", "headers": {"X-Key": "k"}}}}
+    (shared / "mcp.json").write_text(json.dumps(remote), encoding="utf-8")
+    before = (shared / "mcp.json").read_bytes()
+    (project / ".pi").symlink_to(shared, target_is_directory=True)
+
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_outside_project"]
+    assert (shared / "mcp.json").read_bytes() == before
+    assert sorted(path.name for path in shared.iterdir()) == ["mcp.json"]
+
+
+def test_a_linked_pi_folder_that_stays_in_the_project_is_still_installed_into(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    (project / "pi-config").mkdir()
+    (project / ".pi").symlink_to(project / "pi-config", target_is_directory=True)
+
+    result, _ = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert json.loads((project / "pi-config" / "mcp.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"benchhand": entry(project)}
+    }
+
+
 def test_a_folder_that_is_no_project_is_refused_and_nothing_is_written(
     project: Path, tmp_path: Path, make_edge: MakeEdge
 ) -> None:
@@ -649,6 +683,56 @@ def test_doctor_checks_the_pi_project_registration_and_stamps_the_file_it_read(
         "fail",
         "Run benchhand install --harness pi --project DIR, then restart the host.",
     )
+
+
+def test_doctor_does_not_pass_a_pi_entry_that_is_disabled_and_install_keeps_the_flag(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--project", str(project))
+    path = project / ".pi" / "mcp.json"
+    disabled = json.loads(path.read_text(encoding="utf-8"))
+    disabled["mcpServers"]["benchhand"]["enabled"] = False
+    path.write_text(json.dumps(disabled), encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert (result.exit_code, envelope["payload"]["change"]) == (0, "unchanged")
+    assert json.loads(path.read_text(encoding="utf-8")) == disabled
+    check = doctor_checks(make_edge)["host.pi_project"]
+    assert (check["status"], "/mcp" in check["fix"]) == ("fail", True)
+
+
+def test_doctor_does_not_pass_a_disabled_pi_user_entry(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--user")
+    assert doctor_checks(make_edge)["host.pi"]["status"] == "pass"
+    path = tmp_path / ".pi" / "agent" / "mcp.json"
+    disabled = json.loads(path.read_text(encoding="utf-8"))
+    disabled["mcpServers"]["benchhand"]["enabled"] = False
+    path.write_text(json.dumps(disabled), encoding="utf-8")
+
+    run(make_edge, "--harness", "pi", "--user")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == disabled
+    check = doctor_checks(make_edge)["host.pi"]
+    assert (check["status"], "/mcp" in check["fix"]) == ("fail", True)
+
+
+def test_doctor_does_not_pass_an_enabled_pi_user_entry_that_the_project_disables(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--user")
+    (project / ".pi").mkdir()
+    (project / ".pi" / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"benchhand": {"enabled": False}}}), encoding="utf-8"
+    )
+
+    checks = doctor_checks(make_edge)
+
+    assert checks["host.pi"]["status"] == "fail"
+    assert "/mcp" in checks["host.pi"]["fix"]
+    assert checks["host.pi_project"]["status"] == "fail"
 
 
 def test_a_project_install_writes_the_bootstrap_skill_with_the_bootstrap_message(

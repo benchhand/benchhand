@@ -74,8 +74,7 @@ When step 10 is reached, tell me that benchhand is installed and which stage the
 
 ## The fallback block
 
-PyPI carries release candidates from 0.3.0-rc.10.
-For an earlier version, or if PyPI is behind, uv can read the packages from the GitHub release instead.
+PyPI may not carry this version. In that case uv can read the packages from the GitHub release instead.
 Two variables do that:
 
 ```sh

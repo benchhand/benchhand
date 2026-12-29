@@ -11,13 +11,14 @@ validated before the file is written, so nothing can fail once it is: an entry i
 ``args`` the result can't hold, such as an empty command, is left out of ``previous``. A run that changes the file,
 or reports the change under ``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with
 ``unchanged``. A refusal is a ``refused`` envelope with its finding, and writes nothing: a project registration with
-no project, no program to register, a host file with no folder, or a file that is a link or can't be read, parsed,
+no project, no program to register, a host file with no folder, a Pi project file whose folder is a link out of the project, or a file that is a link or can't be read, parsed,
 kept exactly or written. For Claude Code the bootstrap skill (``harness.skill``) is planned with the registration
 and written after it; a skill that refuses once the registration is written says that the registration stays, and
 the skill write's warnings, such as a slot that kept an editor's save, go on the ``ok`` envelope."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -55,6 +56,7 @@ _TOOL = "harness.install"
 _NO_PROJECT = "harness.no_project"
 _NO_PROGRAM = "harness.executable_missing"
 _NO_FOLDER = "harness.no_config_folder"
+_OUTSIDE = "harness.config_outside_project"
 
 _NO_FOLDER_MESSAGE = (
     "The host's configuration file has no folder to lie in: the home folder is unknown, or "
@@ -115,6 +117,8 @@ def _install(
             _NO_FOLDER_FIX,
         )
     label = file_label(file, inputs.home)
+    if arguments.harness is Harness.pi and project is not None:
+        _keep_inside(file, label, project)
     plan = plan_install(file, label, desired_entry(program, project, serve=arguments.serve))
     skill = _skill_plan(arguments, places)
     result = _result(arguments, label, plan.merge, skill)
@@ -122,6 +126,20 @@ def _install(
         return result, ()
     publish(plan)
     return result, () if skill is None else _publish_skill(skill, label if plan.data is not None else None)
+
+
+def _keep_inside(file: Path, label: str, project: Path) -> None:
+    """Refuse a Pi project file whose folder, with its links followed, leaves the project: ``plan_install`` follows
+    a link at the folder, so a linked ``.pi`` would otherwise write a shared or user Pi file."""
+    folder = Path(os.path.realpath(file.parent))
+    if folder.is_relative_to(Path(os.path.realpath(project))):
+        return
+    raise refusal(
+        _OUTSIDE,
+        label,
+        f"{label} lies in a folder that is a link to {folder}, outside the project, so install wrote nothing.",
+        f"Replace the link {file.parent} with a folder inside the project, or register by hand, then run benchhand install again.",
+    )
 
 
 def _publish_skill(skill: SkillPlan, registered: str | None) -> tuple[Finding, ...]:
