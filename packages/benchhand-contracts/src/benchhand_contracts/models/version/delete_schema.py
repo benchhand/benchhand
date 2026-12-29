@@ -3,15 +3,30 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field, RootModel
+from typing import Annotated
 from ..store import tombstone_schema
+
+
+class VersionDeleteStopped(ContractModel):
+    """
+    A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    published: bool
+    """
+    Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it
+    """
 
 
 class VersionDeleteArguments(ContractModel):
     """
-    Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeletePayload
+    Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult
     """
 
     model_config = ConfigDict(
@@ -31,7 +46,7 @@ class VersionDeleteArguments(ContractModel):
 
 class VersionDeletePayload(ContractModel):
     """
-    What version.delete returns: the deleted version, its tombstone's ref and the tombstone record that ref names
+    What version.delete returns on ok: the deleted version, its tombstone's ref and the tombstone record that ref names
     """
 
     model_config = ConfigDict(
@@ -52,3 +67,10 @@ class VersionDeletePayload(ContractModel):
     refs/benchhand/<project-id>/deleted/<tag-object-oid>
     """
     record: tombstone_schema.TombstoneRecord
+
+
+class VersionDeleteResult(RootModel[VersionDeletePayload | VersionDeleteStopped]):
+    root: VersionDeletePayload | VersionDeleteStopped
+    """
+    What version.delete returns: VersionDeletePayload on ok, the deleted version, and VersionDeleteStopped on the error of a write that stopped, which says whether its tombstone is in place
+    """

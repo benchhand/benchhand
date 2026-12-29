@@ -41,6 +41,7 @@ from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.refs import (
     RELEASE_TAG_MESSAGE_CAP,
     create_ref,
+    native_write,
     sync_ref,
     write_release_tag,
 )
@@ -207,7 +208,8 @@ def _prepared(
     if found is None:
         return None
     kind, data = repo.odb.read(found)
-    copied = store.repo.odb.write(kind, data)
+    with native_write(f"the signed tag object {name}"):
+        copied = store.repo.odb.write(kind, data)
     return copied if copied == found else None
 
 

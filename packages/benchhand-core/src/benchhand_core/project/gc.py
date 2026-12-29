@@ -62,6 +62,7 @@ from benchhand_core.project.retention import SYMBOLIC_DEPTH, WorktreeRef, live_w
 from benchhand_core.project.store import Store, project_store_dir
 from benchhand_core.project.sweep import ROOT_UNREADABLE, Swept, sweep_gone_worktrees
 from benchhand_core.project.versions import object_header
+from benchhand_core.project.write_stop import WriteStopped, write_stopped
 from benchhand_core.storage.atomic import sync_fd
 from benchhand_core.storage.inside import open_folder_below
 from benchhand_core.storage.lock import hold_store_lock
@@ -103,18 +104,19 @@ def _unreadable(what: str) -> Finding:
     )
 
 
-def collect(store: Store, project_id: str, *, now: float | None = None) -> Collected | Finding:
+def collect(store: Store, project_id: str, *, now: float | None = None) -> Collected | Finding | WriteStopped:
     """Collect the project's local store by the module's steps; ``gc.root_unreadable`` with nothing deleted when a
-    root can't be read. ``now`` is the time files are aged against, the clock's by default. ``StorageBusyError``
-    when the store lock isn't free in time."""
+    root can't be read, and a :class:`WriteStopped` with ``published: false`` when an ENOSPC, EIO or failed sync
+    stops the sweep, with no large file or pin removed. ``now`` is the time files are aged against, the clock's by
+    default. ``StorageBusyError`` when the store lock isn't free in time."""
     with hold_store_lock(store.common_dir, project_id):
         found = _collect_locked(store, project_id, time.time() if now is None else now)
-    if isinstance(found, Finding):
+    if not isinstance(found, Collected):
         return found
     return replace(found, evicted=evict(PartCache.of(store, project_id)))
 
 
-def _collect_locked(store: Store, project_id: str, now: float) -> Collected | Finding:
+def _collect_locked(store: Store, project_id: str, now: float) -> Collected | Finding | WriteStopped:
     roots = large_roots(store)
     if isinstance(roots, Finding):
         return roots
@@ -132,14 +134,26 @@ def _collect_locked(store: Store, project_id: str, now: float) -> Collected | Fi
     try:
         if names is None:
             return _unreadable(f"the folder {LARGE_DIR}/ of the project's local store")
-        swept = sweep_gone_worktrees(store, project_id)
-        if isinstance(swept, Finding):
+        swept = _swept(store, project_id)
+        if not isinstance(swept, Swept):
             return swept
         removed = () if large is None else _remove(large, names)
     finally:
         if large is not None:
             os.close(large)
     return Collected(swept, removed, remove_stale_pins(store, project_id, pins.stale))
+
+
+def _swept(store: Store, project_id: str) -> Swept | Finding | WriteStopped:
+    """The sweep of gone worktrees, or the write failure that stopped it: the sweep publishes nothing, so that is
+    ``published: false``, and the gone state it left counts as live until the next sweep clears it."""
+    try:
+        return sweep_gone_worktrees(store, project_id)
+    except OSError as failed:  # RefSyncError and GitWriteError included
+        outcome = (
+            "gc stopped and removed no large file; the next gc clears the gone worktree state that is left"
+        )
+        return write_stopped(failed, "repository", False, outcome)
 
 
 def _open_large(store: Store, project_id: str) -> int | Finding | None:

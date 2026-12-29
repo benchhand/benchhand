@@ -2,7 +2,12 @@
 // Source: contracts/version/delete.tsp
 
 /**
- * Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeletePayload
+ * What version.delete returns: VersionDeletePayload on ok, the deleted version, and VersionDeleteStopped on the error of a write that stopped, which says whether its tombstone is in place
+ */
+export type VersionDeleteResult = VersionDeletePayload | VersionDeleteStopped;
+
+/**
+ * Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult
  */
 export interface VersionDeleteArguments {
   /**
@@ -15,7 +20,7 @@ export interface VersionDeleteArguments {
   tag_object: string;
 }
 /**
- * What version.delete returns: the deleted version, its tombstone's ref and the tombstone record that ref names
+ * What version.delete returns on ok: the deleted version, its tombstone's ref and the tombstone record that ref names
  */
 export interface VersionDeletePayload {
   /**
@@ -69,4 +74,13 @@ export interface LineEdge {
    * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
    */
   version_commit: string;
+}
+/**
+ * A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+ */
+export interface VersionDeleteStopped {
+  /**
+   * Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it
+   */
+  published: boolean;
 }

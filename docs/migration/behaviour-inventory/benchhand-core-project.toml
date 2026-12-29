@@ -47,3 +47,9 @@ path = "packages/benchhand-core/tests/project/test_gc.py"
 disposition = "port"
 bead = "M5.2"
 reason = "new v8 test module, which reaches the record bundle manifest through kernel/test_attach.py and release/test_release_compose.py: benchhand gc's collection of <C>/large/ and <C>/pins/ (bhn-dvcjf.2, C-07): a live-job pin from another worktree keeps an old file, a gone owner's pin is removed, a young or second-linked file is kept, an unreadable root deletes nothing, a second open keeps a live job's directory, recovered slots and a pending release survive every sweep, and the ported KT/storage/test_collect.py:181,215,435 cases"
+
+[[module]]
+path = "packages/benchhand-core/tests/project/test_gc_faults.py"
+disposition = "port"
+bead = "M5.5"
+reason = "new v8 test module, which reaches the record bundle manifest through project/test_gc.py: an ENOSPC or EIO that stops the sweep of gone worktrees is published false, removes no large file, and the next gc clears the rest (bhn-dvcjf.5)"

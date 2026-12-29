@@ -33,6 +33,51 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/release/compose.schema.json#/$defs/ReleaseComposeStopped",
+      "valid": [
+        {
+          "published": false
+        },
+        {
+          "published": true
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/published",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "published": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/published",
+          "instance": {
+            "published": "not-a-boolean"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "published": true,
+            "x-conformance-unknown": true
+          }
+        }
+      ]
     }
   ]
 }

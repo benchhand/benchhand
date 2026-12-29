@@ -10,7 +10,8 @@ now, such as another project's folder moved to its path, is ``project.stale_open
 written, as ``release.withdraw`` gives it. A deleted version is ``ok`` with its tombstone, and a rerun with the same
 ``tag_object`` after a lost reply or a crash gives the same reply. Any refusal, such as a version that is released,
 pending, unknown or whose tag holds another tag object now, is an ``error`` with the core's finding, as
-``version.restore`` gives its own, and changes nothing."""
+``version.restore`` gives its own, and changes nothing. A delete that an ENOSPC, an EIO or a failed sync stopped is an
+``error`` with the payload ``VersionDeleteStopped``, whose ``published`` says whether its tombstone is in place."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.delete import Deleted, delete_version
 from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.record.finding import error
 from benchhand_core.tools.write_replay import bound_project, stale_binding
 
@@ -63,6 +65,11 @@ def version_delete_body(session: ProjectSession | None = None) -> ToolBody:
         if stale is not None:
             return _failed(stale)
         deleted = delete_version(opened, arguments.version, arguments.tag_object)
+        if isinstance(deleted, WriteStopped):  # VersionDeleteStopped: whether its tombstone is in place
+            payload = {"published": deleted.published}
+            return build(
+                ResultParts(status=EnvelopeStatus.error, payload=payload, findings=[deleted.finding])
+            )
         if isinstance(deleted, Finding):
             return _failed(deleted)
         payload = _deleted(deleted)

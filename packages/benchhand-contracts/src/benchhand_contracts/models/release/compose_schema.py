@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 from typing import Annotated
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
 
 
 class ReleaseComposeArguments(ContractModel):
     """
-    Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposePayload
+    Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult
     """
 
     model_config = ConfigDict(
@@ -24,9 +24,24 @@ class ReleaseComposeArguments(ContractModel):
     """
 
 
+class ReleaseComposeStopped(ContractModel):
+    """
+    A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    published: bool
+    """
+    Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it
+    """
+
+
 class ReleaseComposePayload(ContractModel):
     """
-    What release.compose returns: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag
+    What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag
     """
 
     model_config = ConfigDict(
@@ -61,4 +76,11 @@ class ReleaseComposePayload(ContractModel):
     signed: bool
     """
     Whether git signed the release tag
+    """
+
+
+class ReleaseComposeResult(RootModel[ReleaseComposePayload | ReleaseComposeStopped]):
+    root: ReleaseComposePayload | ReleaseComposeStopped
+    """
+    What release.compose returns: ReleaseComposePayload on ok, the issued release, and ReleaseComposeStopped on the error of a write that stopped, which says whether the release tag is in place
     """

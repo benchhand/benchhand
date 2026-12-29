@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `release/compose.schema.json` moves from 0.1.0 to 0.2.0, additive (design-v8.7 §3, What `published` means; §14 M5.5; bead `bhn-dvcjf.5`). The payload is now `ReleaseComposeResult`, one of two shapes. `ReleaseComposePayload`, on `ok`, is 0.1.0's payload, unchanged. `ReleaseComposeStopped`, on the `error` of a write that an ENOSPC, an EIO or a failed sync stopped (`store.write_failed`, `store.sync_failed` or `release.exports_unusable`), holds only `published`: true when the release tag that holds this approval is in place, so the release is issued and the next open or a rerun deletes its pending approval, and false when it isn't, so the approval stays pending and a rerun composes it. A refusal carries no payload, as before. Migration note: a consumer reads `published` on such an `error`, where the finding codes alone don't say whether the release is issued.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `release/compose.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Release, steps 3 and 4; bead `bhn-hdcaj.6`, M4.6). Its root, `ReleaseComposeArguments`, is the arguments of `release.compose`, only `version`, and carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`). The payload, `ReleaseComposePayload`, names the issued release: `version`, `release_tag`, the ref `refs/tags/release/<pfx><semver>`, `tag_object`, its object id, `zip`, the archive's path `exports/<name>` in the project folder, `zip_sha256`, and `signed`, whether git signed the tag. Migration note: none, because the contract is new.
@@ -45,13 +51,13 @@ const releaseComposeTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposePayload */
+/** Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult */
 @summary("benchhand release.compose arguments, provisional")
 @id("https://benchhand.dev/contracts/release/compose.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseComposeTool)
-@extension("x-tool-payload", ReleaseComposePayload)
+@extension("x-tool-payload", ReleaseComposeResult)
 model ReleaseComposeArguments {
   /** The saved version, by its name or its tag's */
   @minLength(1)
@@ -59,7 +65,19 @@ model ReleaseComposeArguments {
   version: string;
 }
 
-/** What release.compose returns: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag */
+/** What release.compose returns: ReleaseComposePayload on ok, the issued release, and ReleaseComposeStopped on the error of a write that stopped, which says whether the release tag is in place */
+union ReleaseComposeResult {
+  ReleaseComposePayload,
+  ReleaseComposeStopped,
+}
+
+/** A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope */
+model ReleaseComposeStopped {
+  /** Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it */
+  published: boolean;
+}
+
+/** What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag */
 model ReleaseComposePayload {
   version: Store.Manifest.ManifestSemver;
 
@@ -83,3 +101,5 @@ model ReleaseComposePayload {
 }
 
 @@example(ReleaseComposeArguments, #{ version: "0.1.0" });
+@@example(ReleaseComposeStopped, #{ published: false });
+@@example(ReleaseComposeStopped, #{ published: true });

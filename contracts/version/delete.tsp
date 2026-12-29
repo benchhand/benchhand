@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `version/delete.schema.json` moves from 0.1.0 to 0.2.0, additive (design-v8.7 §3, What `published` means; §14 M5.5; bead `bhn-dvcjf.5`). The payload is now `VersionDeleteResult`, one of two shapes. `VersionDeletePayload`, on `ok`, is 0.1.0's payload, unchanged. `VersionDeleteStopped`, on the `error` of a write that an ENOSPC, an EIO or a failed sync stopped (`store.write_failed` or `store.sync_failed`), holds only `published`: true when the tombstone of this version, under the key `tag_object` names, is in place, so every reader hides the version and the next open or a rerun finishes the delete, and false when it isn't, so the version stays and a rerun deletes it. A refusal carries no payload, as before. Migration note: a consumer reads `published` on such an `error`, where the finding codes alone don't say whether the version is deleted.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `version/delete.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Delete; bead `bhn-dvcjf.3`, M5.3). Its root, `VersionDeleteArguments`, is the arguments of `version.delete`: `version`, and `tag_object`, the tag object the caller read for it from `version.list` or `version.save`, which binds the call to that one object, and it carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`, destructive, idempotent since a rerun with the same `tag_object` gives the first reply and never deletes another object). The payload, `VersionDeletePayload`, names the deleted `version`, its `tombstone` ref `<P>/deleted/<tag-object-oid>` and the tombstone `record` that ref names. Migration note: none, because the contract is new.
@@ -43,13 +49,13 @@ const versionDeleteTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeletePayload */
+/** Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult */
 @summary("benchhand version.delete arguments, provisional")
 @id("https://benchhand.dev/contracts/version/delete.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionDeleteTool)
-@extension("x-tool-payload", VersionDeletePayload)
+@extension("x-tool-payload", VersionDeleteResult)
 model VersionDeleteArguments {
   /** The saved version, by its name or its tag's */
   @minLength(1)
@@ -60,7 +66,19 @@ model VersionDeleteArguments {
   tag_object: Store.Intent.ObjectId;
 }
 
-/** What version.delete returns: the deleted version, its tombstone's ref and the tombstone record that ref names */
+/** What version.delete returns: VersionDeletePayload on ok, the deleted version, and VersionDeleteStopped on the error of a write that stopped, which says whether its tombstone is in place */
+union VersionDeleteResult {
+  VersionDeletePayload,
+  VersionDeleteStopped,
+}
+
+/** A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope */
+model VersionDeleteStopped {
+  /** Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it */
+  published: boolean;
+}
+
+/** What version.delete returns on ok: the deleted version, its tombstone's ref and the tombstone record that ref names */
 model VersionDeletePayload {
   version: Store.Manifest.ManifestSemver;
 
@@ -76,6 +94,8 @@ model VersionDeletePayload {
   VersionDeleteArguments,
   #{ version: "0.2.0", tag_object: "1111111111111111111111111111111111111111" }
 );
+@@example(VersionDeleteStopped, #{ published: false });
+@@example(VersionDeleteStopped, #{ published: true });
 @@example(
   VersionDeletePayload,
   #{

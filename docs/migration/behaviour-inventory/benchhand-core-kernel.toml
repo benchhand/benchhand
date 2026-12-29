@@ -174,3 +174,9 @@ path = "packages/benchhand-core/tests/release/test_release_delete.py"
 disposition = "port"
 bead = "M5.3"
 reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a delete racing a release approval ends with exactly one of them done, a pending release is delete.pending until release.withdraw or release.compose, and a released version is delete.released (M5.3, bhn-dvcjf.3)"
+
+[[module]]
+path = "packages/benchhand-core/tests/release/test_release_faults.py"
+disposition = "port"
+bead = "M5.5"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: an ENOSPC or EIO before the release tag is published false and a rerun tags the release, and one after it is published true and the open leaves nothing pending; ports KT/storage/test_atomic.py:90-134 and KT/storage/test_publication.py:358-389 (bhn-dvcjf.5)"

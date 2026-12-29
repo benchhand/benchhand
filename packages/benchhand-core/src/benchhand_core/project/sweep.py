@@ -30,6 +30,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.refs import WorktreeRef, WorktreeState, delete_ref
 from benchhand_core.project.store import Store, read_worktree_id_in
 
@@ -79,6 +80,7 @@ def sweep_gone_worktrees(store: Store, project_id: str) -> Swept | Finding:
     for worktree_id in sorted(gone):
         refs = sorted(gone[worktree_id])
         for name, target in refs:
+            fault_point("sweep.clearing")  # the refs before this one are deleted and synced
             delete_ref(store, name, target)
         cleared.append(ClearedWorktree(worktree_id, tuple(name for name, _ in refs)))
     return Swept(tuple(cleared))
