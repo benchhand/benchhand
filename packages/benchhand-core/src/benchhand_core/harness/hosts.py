@@ -42,7 +42,7 @@ are in ``LAYOUTS`` below, each read from the host's documentation:
 - OpenCode, https://opencode.ai/docs/config, /docs/skills and /docs/agents. ``opencode.json`` at the project's root
   and ``~/.config/opencode/opencode.json`` for the user, which is ``$XDG_CONFIG_HOME/opencode`` when that variable is
   set (OpenCode's own lookup; a relative value names no folder). A ``.jsonc`` sibling is also read, so a project or
-  user with one is left to hand-registration; skills and Markdown agents are in ``.opencode/skills|agents`` of the
+  user with one is left to hand-registration, and the doctor reads it as strict JSON only; skills and Markdown agents are in ``.opencode/skills|agents`` of the
   project and ``skills|agents`` of that user folder. The doctor reads the whole documented chain (``harness.check``).
 - Kiro, https://kiro.dev/docs/mcp/configuration/, /docs/skills/ and /docs/custom-agents/configuration-reference/.
   ``.kiro/settings/mcp.json`` of a workspace and ``~/.kiro/settings/mcp.json`` for the user; skills are

@@ -32,7 +32,7 @@ from benchhand_contracts.models.harness.install_schema import Change, Harness
 from benchhand_core.harness.agents import PROFILES, profile_file, render
 from benchhand_core.harness.hosts import file_label
 from benchhand_core.harness.install import Refused, publish, read_file, refusal
-from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill
+from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill_noting
 from benchhand_core.project.onepath import sha256_of
 
 __all__ = ["EDITED", "REPLACED", "ProfilePlans", "plan_profiles", "publish_profiles"]
@@ -92,13 +92,18 @@ def plan_profiles(  # noqa: PLR0913 (where, for whom, what the entry is, and whe
 
 def publish_profiles(planned: ProfilePlans, after: Callable[[Callable[[], Any]], Any]) -> tuple[Finding, ...]:
     """Write the profiles, then the record, each through ``after``, which words a refusal once the registration is
-    in place; the warnings of the writes, and ``harness.profile_replaced`` for each file that ``force`` replaced."""
+    in place; the warnings of the writes, and ``harness.profile_replaced`` for each file that ``force`` replaced and
+    that the write confirms it displaced: a file that an editor put back to the new text before the write
+    classified it was replaced by nothing, and nothing was kept."""
     warnings: list[Finding] = []
+    replaced: list[Finding] = []
     for plan in planned.plans:
-        warnings.extend(after(lambda plan=plan: publish_skill(plan)))
+        found, displaced = after(lambda plan=plan: publish_skill_noting(plan))
+        warnings.extend(found)
+        if displaced and plan in planned.forced:
+            replaced.append(_replaced(plan, planned.folder_label))
     after(lambda: publish(planned.record))
-    warnings.extend(_replaced(plan, planned.folder_label) for plan in planned.forced)
-    return tuple(warnings)
+    return (*warnings, *replaced)
 
 
 def _ours(plan: SkillPlan, recorded: str | None) -> bool:

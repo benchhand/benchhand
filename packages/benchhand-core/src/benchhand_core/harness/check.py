@@ -21,7 +21,10 @@ Codex's 10 s and 60 s), and OpenCode a startup timeout of at least its 30 s defa
 entry, else ``mcp.timeout.startup``, else the default): a shorter one is a ``fail`` that names the setting. A host whose file is missing, or holds no ``benchhand`` entry,
 isn't one ``install`` registered, so it has no check of its own. A file that is there and can't be read as the one
 JSON object ``install`` reads is ``unknown``, with the reason: it may hold a registration, so it never reads as
-none. With no registered host the source gives one ``skip`` check that says so.
+none. The files are read with the standard JSON parser only, a ``.jsonc`` file's comments and trailing commas
+included: doctor can't verify JSONC, so such a file is ``unknown``. Two files of one OpenCode folder that decide the
+verdict differently, by the entry or by ``mcp.timeout.startup``, make it ``unknown`` too, as does a Codex project
+whose trust the user's ``config.toml`` doesn't record as ``trusted``. With no registered host the source gives one ``skip`` check that says so.
 
 The check is optional and passive: it reads the files, through a link as the host does, and starts nothing.
 Claude Code, Claude Desktop, Pi and Kiro have no startup-timeout setting to check (``harness.hosts``, ``harness.shapes``). The text of a check holds the file as
@@ -53,6 +56,7 @@ from benchhand_core.harness.hosts import (
 )
 from benchhand_core.harness.install import CONFIG_UNREADABLE, Refused, read_document, refusal
 from benchhand_core.harness.opencode_chain import (
+    AMBIGUOUS,
     MISSING,
     NONE,
     Layer,
@@ -224,25 +228,30 @@ class HostsCheck:
         return checked
 
     def _trusted(self, row: _Row, label: str, checked: DoctorCheck) -> DoctorCheck:
-        """``checked``, a Codex project registration that passes, unless the user's Codex configuration marks the
-        project untrusted, which Codex reads no ``.codex/config.toml`` of, or can't be read to tell."""
+        """``checked``, a Codex project registration that passes, only when the user's Codex configuration marks the
+        project ``trusted``: ``untrusted`` fails it (Codex reads no ``.codex/config.toml`` of it), and a trust
+        record that is missing, unrecognised or unreadable leaves it ``unknown``."""
         user = config_file(Harness.codex, Scope.user, self._places)
         root = self._places.project_root
-        if user is None or root is None:
+        if root is None:
             return checked
+        facts = [DoctorFact(name="file", value=label)]
+        if user is None:
+            reason = "Codex's user config.toml can't be located, so whether Codex trusts this project can't be told."
+            return _checked(row, CheckStatus.unknown, facts, reason, _FIX_TRUST)
         where = file_label(user, self._places.home)
         if self._codex_user.unreadable:
             reason = f"{where} can't be read, so whether Codex trusts this project, and reads {label}, can't be told."
-            return _checked(
-                row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, _FIX_TRUST
-            )
-        projects = self._codex_user.document.get("projects")
-        level = _trust_level(projects, root)
-        if level != "untrusted":
+            return _checked(row, CheckStatus.unknown, facts, reason, _FIX_TRUST)
+        level = _trust_level(self._codex_user.document.get("projects"), root)
+        if level == "trusted":
             return checked
-        reason = f'{where} sets trust_level = "untrusted" for this project, so Codex reads no {label}.'
         fix = f'Set trust_level = "trusted" under [projects."{root}"] in {where}, or answer Codex\'s trust prompt, then restart Codex.'
-        return _checked(row, CheckStatus.fail, [DoctorFact(name="file", value=label)], reason, fix)
+        if level == "untrusted":
+            reason = f'{where} sets trust_level = "untrusted" for this project, so Codex reads no {label}.'
+            return _checked(row, CheckStatus.fail, facts, reason, fix)
+        reason = f"{where} holds no recognised trust_level for this project, so whether Codex reads {label} can't be told."
+        return _checked(row, CheckStatus.unknown, facts, reason, fix)
 
     def _read_chain(self) -> list[Layer]:
         """Every file OpenCode may read, read once from the lowest precedence to the highest. A file in the project is
@@ -251,7 +260,7 @@ class HostsCheck:
         layers = []
         for file, group in layer_files(self._places):
             label = file_label(file, self._places.home)
-            read = _read_file(file, label, shape_of(Harness.opencode), jsonc=True)
+            read = _read_file(file, label, shape_of(Harness.opencode))
             if root is not None and file.is_relative_to(root):
                 self._stamp(file.relative_to(root).as_posix(), read)
             layers.append(Layer(file, label, group, read.data, read.entry, read.document, read.unreadable))
@@ -267,7 +276,7 @@ class HostsCheck:
             return None
         label = held[0].label
         if (bad := next((layer for layer in self._chain if layer.unreadable), None)) is not None:
-            return _unreadable(row, label) if bad in own else _override_unknown(row, label, bad.label)
+            return _unreadable(row, bad.label) if bad in own else _override_unknown(row, label, bad.label)
         winner, ambiguous = effective_entry(self._chain)
         if winner is None or ambiguous:
             reason = (
@@ -331,9 +340,9 @@ class HostsCheck:
         return None
 
 
-def _read_file(file: Path, label: str, shape: Shape, *, jsonc: bool = False) -> _Read:
+def _read_file(file: Path, label: str, shape: Shape) -> _Read:
     try:
-        data, document = read_document(file, label, links=True, toml=shape.toml, jsonc=jsonc)
+        data, document = read_document(file, label, links=True, toml=shape.toml)
         entry = _registered(document, label, shape)
     except Refused:
         return _Read(None, _NONE, True)
@@ -384,9 +393,20 @@ def _fix(row: _Row) -> str:
     return f"Run benchhand install --harness {row.harness.value} {where}, then restart the host."
 
 
+def _is_jsonc(name: str) -> bool:
+    return name.endswith(".jsonc")
+
+
+_JSONC_REASON = "benchhand doctor reads strict JSON only, so it can't verify a JSONC file, one with comments or trailing commas"
+
+
 def _unreadable(row: _Row, label: str) -> DoctorCheck:
-    reason = f"{label} is there, but can't be read as the one JSON object (the one TOML table for Codex) install reads, so its registration can't be checked."
-    fix = f"Fix {label} so it is one JSON object or TOML table, then run benchhand doctor again."
+    if _is_jsonc(label):
+        reason = f"{label} isn't strict JSON: {_JSONC_REASON}, and its registration can't be checked."
+        fix = f"Remove the comments and trailing commas from {label}, or remove the file, then run benchhand doctor again."
+    else:
+        reason = f"{label} is there, but can't be read as the one JSON object (the one TOML table for Codex) install reads, so its registration can't be checked."
+        fix = f"Fix {label} so it is one JSON object or TOML table, then run benchhand doctor again."
     facts = [DoctorFact(name="file", value=label)]
     return _checked(row, CheckStatus.unknown, facts, reason, fix)
 
@@ -395,8 +415,12 @@ def _override_unknown(row: _Row, label: str, name: str | None = None) -> DoctorC
     """The check of a registration that would pass, but whose project file (``name``, or the host's own) can't be
     read, so an entry there that turns it off or replaces it can't be ruled out."""
     name = name or _project_file(row.harness)
-    reason = f"{name} can't be read as the one object install reads, so an entry there that disables or replaces {label} can't be ruled out."
-    fix = f"Fix {name} so it is one JSON object or TOML table, then run benchhand doctor again."
+    if _is_jsonc(name):
+        reason = f"{name} isn't strict JSON ({_JSONC_REASON}), so an entry there that disables or replaces {label} can't be ruled out."
+        fix = f"Remove the comments and trailing commas from {name}, or remove the file, then run benchhand doctor again."
+    else:
+        reason = f"{name} can't be read as the one object install reads, so an entry there that disables or replaces {label} can't be ruled out."
+        fix = f"Fix {name} so it is one JSON object or TOML table, then run benchhand doctor again."
     return _checked(row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, fix)
 
 
@@ -459,6 +483,8 @@ def _opencode_limits(entry: Mapping[str, object], shared: object) -> tuple[list[
     "Timeouts"), and one under its 30 s default can't give a first start the time the default does. A setting that
     is there and isn't a number, or isn't an object that can hold one, is invalid, not absent."""
     startup = startup_of(entry, shared)
+    if startup is AMBIGUOUS:
+        return [DoctorFact(name="startup_timeout_ms", value="unknown")], None
     whole = startup if isinstance(startup, int) and not isinstance(startup, bool) and startup > 0 else None
     facts = [DoctorFact(name="startup_timeout_ms", value="invalid" if whole is None else str(whole))]
     if whole is not None and whole >= OPENCODE_STARTUP_DEFAULT_MS:
@@ -520,6 +546,12 @@ def _judged(row: _Row, label: str, read: _Read, program: Path | None, project: P
         )
     elif short is not None:
         reason = short
+    elif row.harness is Harness.opencode and startup_of(entry, read.shared) is AMBIGUOUS:
+        why = (
+            "The startup timeout that applies is mcp.timeout.startup, which a folder's opencode.json and "
+            "opencode.jsonc set differently, and OpenCode documents no order between them, so it can't be told."
+        )
+        return _checked(row, CheckStatus.unknown, facts, why, fix)
     else:
         return _checked(row, CheckStatus.pass_, facts)
     return _checked(row, CheckStatus.fail, facts, reason, fix)

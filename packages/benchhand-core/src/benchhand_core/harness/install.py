@@ -54,7 +54,6 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.harness.install_schema import Change
 
 from benchhand_core.harness.hosts import SERVER_KEY
-from benchhand_core.harness.jsonc import strip
 from benchhand_core.harness.shapes import DEFAULT_SHAPE, Shape
 from benchhand_core.storage.atomic import PublishedSyncError, make_dirs, write_atomic, write_new
 from benchhand_core.storage.inside import (
@@ -175,11 +174,10 @@ def _unreadable(label: str, message: str) -> Refused:
 
 
 def read_document(
-    path: Path, label: str, *, links: bool = False, toml: bool = False, jsonc: bool = False
+    path: Path, label: str, *, links: bool = False, toml: bool = False
 ) -> tuple[bytes | None, dict[str, Any]]:
     """The bytes of ``path`` and the JSON object they hold (the TOML table with ``toml``, a ``tomlkit`` document that
-    writes itself back byte for byte; JSON with comments and trailing commas with ``jsonc``, which the doctor reads
-    and the install never writes), or ``(None, {})`` for a file that isn't there. A link, unless ``links``, a file
+    writes itself back byte for byte), or ``(None, {})`` for a file that isn't there. A link, unless ``links``, a file
     that isn't regular text, is over ``MAX_BYTES``, isn't strict JSON this round trip keeps exactly
     (``parse_strict``) or valid TOML, or isn't an object is refused, naming ``label``."""
     data = read_file(path, label, links=links)
@@ -187,7 +185,7 @@ def read_document(
         return None, {}
     try:
         text = data.decode("utf-8")
-        document = tomlkit.parse(text) if toml else parse_strict(strip(text) if jsonc else text)
+        document = tomlkit.parse(text) if toml else parse_strict(text)
     except _Inexact as error:
         raise _unreadable(
             label, f"{label} can't be kept exactly: {error}, so nothing was written."
@@ -272,15 +270,36 @@ def _edit(
     """Bring the ``benchhand`` table ``found`` (``held`` as plain data) to ``wanted`` by touching only what differs: a
     key whose value is already right is not set again, so a TOML file keeps the comments on it and inside an array it
     holds; a key that differs is set in place, which keeps the comment after it. A removed key that is the alias of
-    one that ``wanted`` sets hands its trailing comment to that key."""
+    one that ``wanted`` sets keeps its trailing comment (``_remove``)."""
     for key in removed:
-        carried = _comment(found.get(key)) if shape.alias_of in wanted and key in shape.aliases else None
-        del found[key]
-        if carried and shape.alias_of is not None and shape.alias_of not in found:
-            found[shape.alias_of] = _with_comment(wanted[shape.alias_of], carried)
+        _remove(found, key, wanted, shape)
     for key, value in wanted.items():
         if key not in held or held[key] != value:
             found[key] = value
+
+
+def _remove(found: dict[str, Any], key: str, wanted: dict[str, object], shape: Shape) -> None:
+    """Remove ``key`` from ``found`` without losing its trailing comment: an alias of a key that ``wanted`` sets and
+    ``found`` doesn't hold hands the comment to that key; one beside a key that is already there leaves it as a
+    comment line where the alias was, named for the alias, so the comment on that key stays inline."""
+    carried = _comment(found.get(key)) if key in shape.aliases else None
+    target = shape.alias_of
+    if carried is None or target is None:
+        del found[key]
+    elif target not in found and target in wanted:
+        del found[key]
+        found[target] = _with_comment(wanted[target], carried)
+    else:
+        _leave_comment(found, key, f"{key}: {carried}")
+
+
+def _leave_comment(found: dict[str, Any], key: str, text: str) -> None:
+    """Replace ``key`` of the ``tomlkit`` table ``found`` by the comment line ``text``, in the same place. Removing a
+    key leaves a blank item in the table's body, which the comment takes."""
+    body = found.value.body  # type: ignore[attr-defined]
+    position = next(index for index, (name, _) in enumerate(body) if name is not None and name.key == key)
+    del found[key]
+    body[position] = (None, tomlkit.comment(text))
 
 
 def _comment(item: object) -> str | None:

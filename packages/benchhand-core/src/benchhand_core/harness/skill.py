@@ -50,7 +50,7 @@ from benchhand_core.project.slots import PROJECT
 from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.lock import StorageBusyError, hold_folder_lock
 
-__all__ = ["SkillPlan", "plan_skill", "publish_skill"]
+__all__ = ["SkillPlan", "plan_skill", "publish_skill", "publish_skill_noting"]
 
 _CONFLICT = "write.conflict"
 
@@ -90,14 +90,21 @@ def plan_skill(path: Path, label: str, text: str, root: Path) -> SkillPlan:
 
 
 def publish_skill(plan: SkillPlan) -> tuple[Finding, ...]:
+    """The warnings of :func:`publish_skill_noting`."""
+    return publish_skill_noting(plan)[0]
+
+
+def publish_skill_noting(plan: SkillPlan) -> tuple[tuple[Finding, ...], bool]:
     """Write ``plan``'s bytes by the one-path write, from the bytes planning read; the warnings of the write, such
     as a slot that kept a save made while it ran. A file that changed since planning is ``harness.config_changed``,
     and its bytes stay; any other failure is a refusal naming the file. A plan with nothing to write writes
     nothing, but a write a kill left in the folder is still settled, so a retry after a kill that came just after the
-    file was published finishes it. The settling puts nothing over a newer edit, by the checks the write makes."""
+    file was published finishes it. The settling puts nothing over a newer edit, by the checks the write makes.
+    The flag says the write moved a file aside and kept its bytes in a slot: false when the file already held the
+    new text by the time the write classified it, though the plan found other bytes."""
     folder = plan.path.parent
     if plan.data is None and not pending_paths(folder):
-        return ()
+        return (), False
     write = None if plan.data is None else _one_path_write(plan, plan.data)
     try:
         if write is not None:
@@ -112,7 +119,8 @@ def publish_skill(plan: SkillPlan) -> tuple[Finding, ...]:
     except OSError as error:
         raise _unwritable(plan.label, f"{type(error).__name__}") from error
     written = () if result is None else _outcome(result, plan.label)
-    return (*(_relabelled(finding, plan.label) for finding in settled), *written)
+    displaced = result is not None and result.displaced
+    return (*(_relabelled(finding, plan.label) for finding in settled), *written), displaced
 
 
 def _one_path_write(plan: SkillPlan, data: bytes) -> OnePathWrite:

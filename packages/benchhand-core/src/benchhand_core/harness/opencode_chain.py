@@ -24,6 +24,8 @@ Windows registry key and the ``OPENCODE_CONFIG*`` variables, which the documenta
 
 from __future__ import annotations
 
+import functools
+import itertools
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -36,6 +38,7 @@ from benchhand_core.harness.hosts import HostPlaces, config_file
 from benchhand_core.harness.shapes import OPENCODE_STARTUP_DEFAULT_MS
 
 __all__ = [
+    "AMBIGUOUS",
     "BAD",
     "MISSING",
     "NONE",
@@ -52,6 +55,8 @@ MISSING: object = object()
 """A timeout that no file sets."""
 BAD: object = object()
 """A timeout setting that is there and isn't an object that can hold one."""
+AMBIGUOUS: object = object()
+"""A timeout whose value depends on which of one folder's ``opencode.json`` and ``opencode.jsonc`` wins."""
 _NAMES = ("opencode.json", "opencode.jsonc")
 _DOT = ".opencode"
 
@@ -122,27 +127,41 @@ def effective_entry(layers: list[Layer]) -> tuple[Layer | None, bool]:
     return winner, ambiguous
 
 
+def _applied(state: object, layer: Layer) -> object:
+    """``state`` of ``mcp.timeout.startup`` once ``layer`` is merged over it."""
+    mcp = layer.document.get("mcp")
+    if not isinstance(mcp, dict) or "timeout" not in mcp:
+        return state
+    timeout = mcp["timeout"]
+    if not isinstance(timeout, dict):
+        return BAD
+    if "startup" in timeout:
+        return timeout["startup"]
+    return MISSING if state is BAD else state
+
+
+def _same(first: object, second: object) -> bool:
+    return first is second or (type(first) is type(second) and first == second)
+
+
 def shared_startup(layers: list[Layer]) -> object:
-    """``mcp.timeout.startup`` after the merge: the last file's that sets it, ``MISSING`` when none does, and ``BAD``
-    when the last file that sets ``mcp.timeout`` makes it something that isn't an object."""
+    """``mcp.timeout.startup`` after the merge: the last file's that sets it, ``MISSING`` when none does, ``BAD``
+    when the last file that sets ``mcp.timeout`` makes it something that isn't an object, and ``AMBIGUOUS`` when a
+    folder's ``opencode.json`` and ``opencode.jsonc`` leave a different result in one order than in the other (the
+    documentation names no order between them) and no later file settles it."""
     state: object = MISSING
-    for layer in layers:
-        mcp = layer.document.get("mcp")
-        if not isinstance(mcp, dict) or "timeout" not in mcp:
-            continue
-        timeout = mcp["timeout"]
-        if not isinstance(timeout, dict):
-            state = BAD
-            continue
-        state = MISSING if state is BAD else state
-        if "startup" in timeout:
-            state = timeout["startup"]
+    for _, group in itertools.groupby(layers, key=lambda layer: layer.place):
+        files = list(group)
+        forward = functools.reduce(_applied, files, state)
+        backward = functools.reduce(_applied, reversed(files), state)
+        state = forward if _same(forward, backward) else AMBIGUOUS
     return state
 
 
 def startup_of(entry: Mapping[str, object], shared: object) -> object:
     """The startup timeout OpenCode applies to ``entry``: its own ``timeout.startup``, else ``shared``, else the
-    30 s default, in milliseconds; ``BAD`` for a ``timeout`` of the entry that isn't an object."""
+    30 s default, in milliseconds; ``BAD`` for a ``timeout`` of the entry that isn't an object, ``AMBIGUOUS`` when
+    the shared one it falls back to can't be told."""
     own = entry.get("timeout", MISSING)
     if own is not MISSING:
         if not isinstance(own, dict):
