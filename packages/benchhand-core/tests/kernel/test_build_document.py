@@ -551,7 +551,9 @@ def test_the_same_version_in_a_checkout_of_another_folder_name_plans_the_same_do
     assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
 
 
-def test_a_fresh_init_at_its_repositorys_root_names_its_document_after_its_project_id(tmp_path: Path) -> None:
+def test_a_fresh_init_at_the_root_of_its_repository_names_its_document_after_its_project_id(
+    tmp_path: Path,
+) -> None:
     """Lead ruling D12 (bead bhn-mwgjv): an init in a folder with no repository makes the repository there, so the
     project is at its root and its manifest records ``.``. Its document takes the ``[project] id`` that init wrote,
     as its role ``cad/<id>.FCStd`` and its Label, and never the folder's name."""
