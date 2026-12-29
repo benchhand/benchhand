@@ -128,6 +128,12 @@ bead = "M4.4"
 reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: model.diff from builds/<V>, with part coverage held to the pinned manifest, staged selectors refused and only exact unchanged pairs credited (M4.4, bhn-hdcaj.4)"
 
 [[module]]
+path = "packages/benchhand-core/tests/release/test_backup.py"
+disposition = "port"
+bead = "M5.6"
+reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a backup by design-v8.7 §1's rule holding a released large output and a recovered file, restored into a clean folder, passes benchhand verify; one without <C>/large/ fails it; one taken after a restore killed at installed(spec.md) finishes there either way and keeps the edit (M5.6, bhn-dvcjf.6, C-35)"
+
+[[module]]
 path = "packages/benchhand-core/tests/release/test_release_compose.py"
 disposition = "port"
 bead = "M4.6"
