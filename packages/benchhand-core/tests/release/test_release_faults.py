@@ -23,6 +23,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
+import pygit2
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.release.compose_schema import (
@@ -35,6 +36,7 @@ from benchhand_core.project import refs
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.release import archive
+from benchhand_core.release import compose as compose_module
 from benchhand_core.release.compose import Composed, compose
 from benchhand_core.tools.release_tools import release_compose_body
 from git_support import git
@@ -223,6 +225,48 @@ def test_the_tool_gives_published_on_the_error_whose_finding_alone_doesnt_say(
         ["store.write_failed"],
     )
     assert ReleaseComposeResult.model_validate(found.payload).root == ReleaseComposeStopped(
-        published=published
+        published=published, published_known=True
     )
     assert _release_tags(project) == ([f"refs/tags/release/v{version}"] if published else [])
+
+
+@pytest.mark.parametrize(
+    ("point", "tagged"),
+    [("release.tagging", False), ("ref.created", True)],
+    ids=["before-the-tag", "after-the-tag"],
+)
+def test_a_failed_read_of_the_release_tag_is_published_unknown_never_true_and_a_rerun_settles_it(
+    lamp: tuple[World, str], point: str, tagged: bool
+) -> None:
+    project, version = lamp
+    stored = approved(project, version)
+    call = CallState(descriptor=None, context=context(project.folder))
+    call.input = ReleaseComposeArguments(version=version)
+    issued = compose_module.issued_release
+    failing: list[bool] = []
+
+    def tag_unreadable(*args: object) -> object:
+        if failing:
+            raise pygit2.GitError("the release tag can't be read")
+        return issued(*args)  # type: ignore[arg-type]
+
+    def full_disk(name: str) -> None:
+        if name == point and not failing:
+            failing.append(True)  # the disk fills, and from then on libgit2 can't read the tag
+            raise _ENOSPC
+
+    with pytest.MonkeyPatch.context() as monkeypatch, fault_hook(full_disk):
+        monkeypatch.setattr(compose_module, "issued_release", tag_unreadable)
+        found = release_compose_body()(call)
+
+    assert (found.status, [each.code for each in found.findings]) == (
+        EnvelopeStatus.error,
+        ["store.write_failed"],
+    )
+    assert found.payload == {"published": False, "published_known": False}
+    assert "couldn't be read" in found.findings[0].message
+    assert _release_tags(project) == ([f"refs/tags/release/v{version}"] if tagged else [])
+    settled = compose(project.open(), version)
+    assert isinstance(settled, Composed) is (not tagged), settled
+    assert _release_tags(project) == [f"refs/tags/release/v{version}"]
+    assert repo_of(project).references.get(stored.ref) is None

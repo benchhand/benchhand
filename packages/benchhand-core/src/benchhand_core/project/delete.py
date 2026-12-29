@@ -295,11 +295,21 @@ def _stopped(store: Store, project_id: str, version: str, tag_object: str, faile
     """``failed`` with ``published`` read from the tombstone of ``tag_object``: true only for one there now that can
     be read and names ``version``, by its exact semver or tag name. A failure before the retry's check, such as the
     sweep's, may come with a ``tag_object`` whose tombstone is another version's, and that version is no reply."""
-    found = tombstone_of(store.repo, project_id, tag_object)
-    published = isinstance(found, TombstoneRecord) and names_deleted(version, found)
-    outcome = (
-        f"{version} is deleted, and the next open or a rerun finishes it"
-        if published
-        else f"{version} isn't deleted, and a rerun deletes it"
-    )
+    published = _tombstoned(store, project_id, version, tag_object)
+    if published is None:
+        outcome = f"whether {version} is deleted couldn't be read; a rerun finishes the delete if it is, else deletes it"
+    elif published:
+        outcome = f"{version} is deleted, and the next open or a rerun finishes it"
+    else:
+        outcome = f"{version} isn't deleted, and a rerun deletes it"
     return write_stopped(failed, version, published, outcome)
+
+
+def _tombstoned(store: Store, project_id: str, version: str, tag_object: str) -> bool | None:
+    """Whether the tombstone of ``tag_object`` is there, readable and names ``version``, or ``None`` when libgit2
+    can't read it, which proves nothing either way."""
+    try:
+        found = tombstone_of(store.repo, project_id, tag_object)
+    except pygit2.GitError:
+        return None
+    return isinstance(found, TombstoneRecord) and names_deleted(version, found)

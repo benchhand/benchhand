@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/release.compose.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/release/compose.schema.json#/$defs/ReleaseComposeResult",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1202,20 +1202,31 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "published"
+        "published",
+        "published_known"
       ],
       "properties": {
         "published": {
           "description": "Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it",
           "type": "boolean"
+        },
+        "published_known": {
+          "description": "Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose",
+          "type": "boolean"
         }
       },
       "examples": [
         {
-          "published": false
+          "published": false,
+          "published_known": true
         },
         {
-          "published": true
+          "published": true,
+          "published_known": true
+        },
+        {
+          "published": false,
+          "published_known": false
         }
       ]
     },

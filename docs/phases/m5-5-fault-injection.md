@@ -21,6 +21,8 @@ Bead bhn-dvcjf.5. Design-v8.7 §3 (What `published` means, VI-RI5), §5 Release 
 - **Fault points** `release.tagging` (the zip is synced and no tag object is written yet), `delete.recording` (before the tombstone blob) and `sweep.clearing` (before each delete of a gone worktree's ref). `ref.created` was there already.
 - **The tools.** `version.delete` and `release.compose` give `error` with the finding and a typed payload, `VersionDeleteStopped` or `ReleaseComposeStopped`, that holds only `published`. `version/delete` and `release/compose` move to 0.2.0: each payload is now a union of the success payload, unchanged, and the stopped one. A refusal carries no payload, as before.
 
+- **A failed read of the recheck is `published_known: false`** (bead bhn-yotcr). A libgit2 error from the read of the release tag or the tombstone gives `published: false` with `published_known: false`: the write stopped and whether its commit point is in place isn't known, so `true` is never given without the proof. A rerun of the same call settles either state. `release/compose` and `version/delete` move to 0.3.0, additive.
+
 ## Acceptance
 
 Each test injects an `OSError` at a named fault point, fails the `fsync` of the folder that a ref's B1 or B2 syncs, or makes libgit2's own write fail: a read-only folder, or a `packed-refs` it can't parse. No test sleeps or checks a time.

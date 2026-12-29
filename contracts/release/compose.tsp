@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `release/compose.schema.json` moves from 0.2.0 to 0.3.0, additive (bead `bhn-yotcr`). `ReleaseComposeStopped` gains `published_known`, required: true when the read of the release tag that decides `published` succeeded, false when libgit2 couldn't read it. When it is false, `published` is false too, and means "not proven", not "nothing is issued": rerun `release.compose`, which finishes the release if its tag is in place and issues it if not. Migration note: a consumer that trusts `published: false` as "nothing is issued" reads `published_known` first.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `release/compose.schema.json` moves from 0.1.0 to 0.2.0, additive (design-v8.7 §3, What `published` means; §14 M5.5; bead `bhn-dvcjf.5`). The payload is now `ReleaseComposeResult`, one of two shapes. `ReleaseComposePayload`, on `ok`, is 0.1.0's payload, unchanged. `ReleaseComposeStopped`, on the `error` of a write that an ENOSPC, an EIO or a failed sync stopped (`store.write_failed`, `store.sync_failed` or `release.exports_unusable`), holds only `published`: true when the release tag that holds this approval is in place, so the release is issued and the next open or a rerun deletes its pending approval, and false when it isn't, so the approval stays pending and a rerun composes it. A refusal carries no payload, as before. Migration note: a consumer reads `published` on such an `error`, where the finding codes alone don't say whether the release is issued.
@@ -54,7 +60,7 @@ const releaseComposeTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult */
 @summary("benchhand release.compose arguments, provisional")
 @id("https://benchhand.dev/contracts/release/compose.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseComposeTool)
 @extension("x-tool-payload", ReleaseComposeResult)
@@ -75,6 +81,9 @@ union ReleaseComposeResult {
 model ReleaseComposeStopped {
   /** Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it */
   published: boolean;
+
+  /** Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose */
+  published_known: boolean;
 }
 
 /** What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag */
@@ -101,5 +110,6 @@ model ReleaseComposePayload {
 }
 
 @@example(ReleaseComposeArguments, #{ version: "0.1.0" });
-@@example(ReleaseComposeStopped, #{ published: false });
-@@example(ReleaseComposeStopped, #{ published: true });
+@@example(ReleaseComposeStopped, #{ published: false, published_known: true });
+@@example(ReleaseComposeStopped, #{ published: true, published_known: true });
+@@example(ReleaseComposeStopped, #{ published: false, published_known: false });

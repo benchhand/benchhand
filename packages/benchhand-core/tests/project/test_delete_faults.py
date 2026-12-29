@@ -34,6 +34,7 @@ from benchhand_contracts.models.version.delete_schema import (
     VersionDeleteStopped,
 )
 from benchhand_core.middleware import CallContext, CallState, Surface
+from benchhand_core.project import delete as delete_module
 from benchhand_core.project import refs
 from benchhand_core.project.delete import Deleted, delete_version
 from benchhand_core.project.faults import fault_hook
@@ -301,5 +302,55 @@ def test_the_tool_gives_published_on_the_error_whose_finding_alone_doesnt_say(
         EnvelopeStatus.error,
         ["store.write_failed"],
     )
-    assert VersionDeleteResult.model_validate(found.payload).root == VersionDeleteStopped(published=published)
+    assert VersionDeleteResult.model_validate(found.payload).root == VersionDeleteStopped(
+        published=published, published_known=True
+    )
     assert _state(project, opened, build)[2:] == ((1, ["0.2.0"]) if published else (0, ["0.1.0", "0.2.0"]))
+
+
+@pytest.mark.parametrize(
+    ("point", "deleted"),
+    [("delete.recording", False), ("ref.created", True)],
+    ids=["before-the-tombstone", "after-the-tombstone"],
+)
+def test_a_failed_read_of_the_tombstone_is_published_unknown_never_true_and_a_rerun_settles_it(
+    bracket: tuple[World, str], point: str, deleted: bool
+) -> None:
+    project, build = bracket
+    opened = project.open()
+    where = CallContext(
+        project_root=project.folder,
+        session_id="s",
+        call_id=f"c-{new_ulid()}",
+        benchhand_version="0.3.0",
+        surface=Surface.mcp,
+    )
+    call = CallState(descriptor=None, context=where)
+    tag_object = _object(project, "0.1.0")
+    call.input = VersionDeleteArguments(version="0.1.0", tag_object=tag_object)
+    found_tombstone = delete_module.tombstone_of
+    failing: list[bool] = []
+
+    def tombstone_unreadable(*args: object) -> object:
+        if failing:
+            raise pygit2.GitError("the tombstone can't be read")
+        return found_tombstone(*args)  # type: ignore[arg-type]
+
+    def full_disk(name: str) -> None:
+        if name == point and not failing:
+            failing.append(True)  # the disk fills, and from then on libgit2 can't read the tombstone
+            raise _ENOSPC
+
+    with pytest.MonkeyPatch.context() as monkeypatch, fault_hook(full_disk):
+        monkeypatch.setattr(delete_module, "tombstone_of", tombstone_unreadable)
+        found = version_delete_body()(call)
+
+    assert (found.status, [each.code for each in found.findings]) == (
+        EnvelopeStatus.error,
+        ["store.write_failed"],
+    )
+    assert found.payload == {"published": False, "published_known": False}
+    assert "couldn't be read" in found.findings[0].message
+    assert _state(project, opened, build)[2:] == ((1, ["0.2.0"]) if deleted else (0, ["0.1.0", "0.2.0"]))
+    assert isinstance(delete_version(project.open(), "0.1.0", tag_object), Deleted)
+    assert _state(project, opened, build)[2:] == (1, ["0.2.0"])

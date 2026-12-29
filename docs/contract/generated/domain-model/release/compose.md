@@ -51,3 +51,4 @@ A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's findi
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `published` | `boolean` | yes | Whether the release tag that holds this approval is in place: true, the release is issued and the next open or a rerun finishes it; false, the approval stays pending and a rerun composes it |
+| `published_known` | `boolean` | yes | Whether the read of the release tag that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun release.compose |

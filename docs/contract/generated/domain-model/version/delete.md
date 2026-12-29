@@ -52,3 +52,4 @@ A delete that an ENOSPC, an EIO or a failed sync stopped, with the core's findin
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `published` | `boolean` | yes | Whether the tombstone of this version is in place: true, every reader hides it and the next open or a rerun finishes the delete; false, the version stays and a rerun deletes it |
+| `published_known` | `boolean` | yes | Whether the read of the tombstone that decides `published` succeeded: false when libgit2 couldn't read it, and then `published` is false and proves nothing; rerun version.delete with the same tag_object |
