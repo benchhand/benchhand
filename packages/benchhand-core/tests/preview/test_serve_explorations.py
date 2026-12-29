@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
+import pygit2
 import pytest
 from benchhand_contracts import violations
 from benchhand_core.preview import api_explorations
@@ -370,3 +371,37 @@ def test_more_versions_than_the_cap_leave_an_origin_the_walk_did_not_reach_unkno
     monkeypatch.setattr(api_explorations, "MOST_VERSIONS_WALKED", count)
     first = api_explorations._first_versions(_Kept(tags), saved, ["EX-001"])  # type: ignore[arg-type]
     assert first == {"EX-001": tags[0].version}
+
+
+def _tree(tmp_path: Any, *, exploration_mode: int = pygit2.GIT_FILEMODE_BLOB) -> Any:
+    """A tree whose exploration folder holds a regular ``round-01.toml`` and a ``round-02.toml`` that is a link,
+    which a save refuses but a hand edit of Git puts in a tree; ``exploration.toml`` is of ``exploration_mode``."""
+    repo = pygit2.init_repository(str(tmp_path / "repo"))
+    folder = repo.TreeBuilder()
+    folder.insert("exploration.toml", repo.create_blob(EXPLORATION_TEXT.encode()), exploration_mode)
+    folder.insert("round-01.toml", repo.create_blob(ROUND_1_TEXT.encode()), pygit2.GIT_FILEMODE_BLOB)
+    folder.insert("round-02.toml", repo.create_blob(b"round-01.toml"), pygit2.GIT_FILEMODE_LINK)
+    explorations = repo.TreeBuilder()
+    explorations.insert("EX-001-harness-anchor", folder.write(), pygit2.GIT_FILEMODE_TREE)
+    root = repo.TreeBuilder()
+    root.insert("explorations", explorations.write(), pygit2.GIT_FILEMODE_TREE)
+    return repo[root.write()]
+
+
+def test_a_round_file_that_is_a_link_is_no_round_in_the_listing_or_the_history(tmp_path: Any) -> None:
+    """A Git link's blob is a ``pygit2.Blob`` too: the list counted it as a round the detail then refused, and the
+    history took it as the round's first version (bead bhn-asfud). Only a regular file is a round, told by its
+    mode, with no blob read."""
+    tree = _tree(tmp_path)
+
+    (listed,) = api_explorations._listed(tree)  # noqa: SLF001 - the listing both routes share
+    held = api_explorations._identities(tree)  # noqa: SLF001 - what the history reads of each version
+
+    assert [path.rsplit("/", 1)[1] for path, _ in listed.rounds] == ["round-01.toml"]
+    assert held == {"EX-001", "EX-001/01"}
+
+
+def test_an_exploration_file_that_is_a_link_holds_no_exploration_for_the_history(tmp_path: Any) -> None:
+    held = api_explorations._identities(_tree(tmp_path, exploration_mode=pygit2.GIT_FILEMODE_LINK))  # noqa: SLF001
+
+    assert held == {"EX-001/01"}

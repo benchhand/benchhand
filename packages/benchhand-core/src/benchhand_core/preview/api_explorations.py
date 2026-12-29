@@ -51,7 +51,7 @@ from benchhand_core.preview.api_record import failed
 from benchhand_core.preview.api_reply import NOT_FOUND, READ_FAILED, ApiError, Reply, json_reply
 from benchhand_core.preview.api_saved import Saved, saved_at
 from benchhand_core.preview.kept import KeptBuilds
-from benchhand_core.project.committed import load_committed, read_blob
+from benchhand_core.project.committed import FILE_MODES, load_committed, read_blob
 from benchhand_core.project.decisions import read_status
 from benchhand_core.project.explorations import (
     DEFAULT_SCALE,
@@ -203,8 +203,15 @@ def _names(tree: pygit2.Tree, path: str, *, folders: bool, most: int) -> list[st
         return []
     if len(entry) > most:
         return None
-    kind = pygit2.Tree if folders else pygit2.Blob
-    return sorted(child.name for child in entry if child.name is not None and isinstance(child, kind))
+    return sorted(child.name for child in entry if child.name is not None and _is_wanted(child, folders=folders))
+
+
+def _is_wanted(child: pygit2.Object, *, folders: bool) -> bool:
+    """Whether the tree entry ``child`` is a folder, or a regular file: told by its mode, so a Git link, whose blob is a
+    ``pygit2.Blob`` too, is no file here, as it is none for the route that reads it (bead bhn-asfud)."""
+    if folders:
+        return isinstance(child, pygit2.Tree)
+    return isinstance(child, pygit2.Blob) and child.filemode in FILE_MODES
 
 
 def _entry(listed: _Listed, file: ExplorationFile, first: Mapping[str, str | None]) -> dict[str, Any]:
@@ -342,6 +349,7 @@ def _identities(tree: pygit2.Tree) -> set[str]:
 
 def _holds(tree: pygit2.Tree, path: str) -> bool:
     try:
-        return isinstance(tree[path], pygit2.Blob)
+        entry = tree[path]
     except (KeyError, ValueError):
         return False
+    return isinstance(entry, pygit2.Blob) and entry.filemode in FILE_MODES
