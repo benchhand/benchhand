@@ -24,12 +24,15 @@ class Registration(ContractModel):
 
 class Harness(Enum):
     """
-    The agent hosts that benchhand install registers with in 0.4.0
+    The agent hosts that benchhand install registers with in 0.5.0
     """
 
     claude_code = "claude-code"
     claude_desktop = "claude-desktop"
     pi = "pi"
+    codex = "codex"
+    opencode = "opencode"
+    kiro = "kiro"
 
 
 class Scope(StrEnum):
@@ -78,7 +81,20 @@ class InstallInput(ContractModel):
 
 class InstalledSkill(ContractModel):
     """
-    The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+    The bootstrap skill of an install for a host that gets one (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    file: Annotated[str, Field(min_length=1)]
+    change: Change
+
+
+class InstalledAgent(ContractModel):
+    """
+    One agent profile of a codex, opencode or kiro install: the file, with ~ for the home folder (FR-065), and what the write does or would do. The profile holds the role's name and description and points the agent at flow.guide for that role. A run replaces only the profiles it names, and leaves every other agent alone
     """
 
     model_config = ConfigDict(
@@ -118,9 +134,13 @@ class InstallResult(ContractModel):
     """
     removed_keys: Annotated[list[str] | None, Field(min_length=1)] = None
     """
-    The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed
+    The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed
     """
     skill: InstalledSkill | None = None
     """
-    The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill
+    The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill
+    """
+    agents: Annotated[list[InstalledAgent] | None, Field(min_length=1)] = None
+    """
+    The agent profiles written beside the registration, one for each role the flow names. Absent for the hosts that get none: claude-code, claude-desktop and pi
     """

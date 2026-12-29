@@ -130,7 +130,7 @@ def test_doctor_has_one_skip_when_no_host_is_registered(tmp_path: Path) -> None:
     assert run_check(tmp_path, None, Path("/venv/bin/benchhand")) == {
         "host": (
             CheckStatus.skip,
-            "Run benchhand install --harness HOST, with --user or --project DIR for claude-code and pi.",
+            "Run benchhand install --harness HOST, with --user or --project DIR for every host but claude-desktop.",
         )
     }
 
@@ -189,7 +189,7 @@ def test_doctor_cannot_check_a_host_file_it_cannot_read(tmp_path: Path) -> None:
     assert run_check(tmp_path, None, Path("/venv/bin/benchhand")) == {
         "host.claude_code": (
             CheckStatus.unknown,
-            "Fix ~/.claude.json so it is one JSON object, then run benchhand doctor again.",
+            "Fix ~/.claude.json so it is one JSON object or TOML table, then run benchhand doctor again.",
         )
     }
 

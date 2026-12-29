@@ -2,9 +2,9 @@
 // Source: contracts/harness/install.tsp
 
 /**
- * The agent hosts that benchhand install registers with in 0.4.0
+ * The agent hosts that benchhand install registers with in 0.5.0
  */
-export type Harness = "claude-code" | "claude-desktop" | "pi";
+export type Harness = "claude-code" | "claude-desktop" | "pi" | "codex" | "opencode" | "kiro";
 /**
  * created: the file or the entry was absent and is added. updated: the entry was there and is replaced. unchanged: the entry already holds what the install writes, so nothing is written
  */
@@ -49,12 +49,18 @@ export interface InstallResult {
   registration: Registration;
   previous?: Registration1;
   /**
-   * The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed
+   * The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed
    *
    * @minItems 1
    */
   removed_keys?: [string, ...string[]];
   skill?: InstalledSkill;
+  /**
+   * The agent profiles written beside the registration, one for each role the flow names. Absent for the hosts that get none: claude-code, claude-desktop and pi
+   *
+   * @minItems 1
+   */
+  agents?: [InstalledAgent, ...InstalledAgent[]];
 }
 /**
  * The benchhand entry the file holds after the write, or would hold after it
@@ -71,14 +77,21 @@ export interface Registration1 {
   args: string[];
 }
 /**
- * The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill
+ * The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill
  */
 export interface InstalledSkill {
   file: string;
   change: Change;
 }
 /**
- * The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+ * One agent profile of a codex, opencode or kiro install: the file, with ~ for the home folder (FR-065), and what the write does or would do. The profile holds the role's name and description and points the agent at flow.guide for that role. A run replaces only the profiles it names, and leaves every other agent alone
+ */
+export interface InstalledAgent {
+  file: string;
+  change: Change;
+}
+/**
+ * The bootstrap skill of an install for a host that gets one (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
  */
 export interface InstalledSkill1 {
   file: string;

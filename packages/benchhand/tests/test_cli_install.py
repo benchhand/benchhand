@@ -385,9 +385,9 @@ def test_a_linked_pi_folder_is_planned_and_written_at_the_path_that_was_checked(
     planned: list[Path] = []
     real = install_tool.plan_install
 
-    def spy(path: Path, label: str, entry: dict[str, object]) -> Any:
+    def spy(path: Path, label: str, entry: dict[str, object], *rest: Any) -> Any:
         planned.append(path)
-        return real(path, label, entry)
+        return real(path, label, entry, *rest)
 
     monkeypatch.setattr(install_tool, "plan_install", spy)
 
