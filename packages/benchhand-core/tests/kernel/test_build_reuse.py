@@ -1148,6 +1148,27 @@ def test_a_part_with_no_key_whose_listed_file_is_over_the_read_bound_gets_no_cre
     assert _code(_credit(project, done)) == "build.reuse_unbound"
 
 
+def test_a_part_with_no_key_gets_no_credit_for_an_unlisted_read_file_over_the_read_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1547 review r1, P0: a version saved without ``materials.toml`` lists none, and the staged job's holding
+    one the reader refuses to read is not absence, so it earns no credit."""
+    project = _lamp(tmp_path)
+    (project.folder / "materials.toml").unlink()
+    done, _ = _build(project, _save(project, "0.1.0"), Accessor(keys={}))
+    source = done.job.folder / "source"
+    assert not (source / "materials.toml").exists()
+    largest = max(path.stat().st_size for path in source.rglob("*") if path.is_file())
+    monkeypatch.setattr(evidence, "STAGED_MAX_BYTES", largest, raising=False)
+    assert _credit(project, done) is None, (
+        "every staged file is within the bound, so the build keeps its credit"
+    )
+
+    (source / "materials.toml").write_bytes(b"#" * (largest + 1))
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+
+
 def _edit_model(part: KernelPartRequest) -> None:
     model = Path(part.model)
     model.write_text(model.read_text() + "\nCHANGED = True\n")

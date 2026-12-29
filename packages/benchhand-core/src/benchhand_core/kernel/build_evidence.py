@@ -67,6 +67,7 @@ commits: ``benchhand serve`` shows a build of a job directory so (spec 009, FR-0
 from __future__ import annotations
 
 import contextlib
+import enum
 import errno
 import hashlib
 import json
@@ -937,7 +938,7 @@ def _read_held(source: Path, pn: str, version: _Version, digests: dict[Path, str
     if own not in version.manifest.source:
         return False
     return all(
-        _staged_sha256(source / path, digests) == version.manifest.source.get(path)
+        _matches(_staged_sha256(source / path, digests), version.manifest.source.get(path))
         for path in (own, *READ_FILES)
     )
 
@@ -951,9 +952,9 @@ def _unkeyed_held(source: Path, pn: str, version: _Version, digests: dict[Path, 
     staged = staged_paths_or_none(source, pn)
     if staged is None or staged.keys() != listed.keys():
         return False
-    return all(_staged_sha256(path, digests) == listed[name] for name, path in staged.items()) and _read_held(
-        source, pn, version, digests
-    )
+    return all(
+        _matches(_staged_sha256(path, digests), listed[name]) for name, path in staged.items()
+    ) and _read_held(source, pn, version, digests)
 
 
 def _committed(source: Path, document: PartKeyDocument, version: _Version, digests: dict[Path, str]) -> bool:
@@ -967,28 +968,46 @@ def _committed(source: Path, document: PartKeyDocument, version: _Version, diges
     if not isinstance(process, str):
         return True
     snapshot = f"{SNAPSHOT_DIR}/{process}.json"
-    return _staged_sha256(source / snapshot, digests) == _blob_sha256(version.tree, snapshot)
+    return _matches(_staged_sha256(source / snapshot, digests), _blob_sha256(version.tree, snapshot))
 
 
-def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | None:
+class Staged(enum.Enum):
+    """What a staged path holds when it isn't a regular file read whole: nothing at all, or something not read."""
+
+    ABSENT = "nothing exists at the path"
+    UNREADABLE = "a link, a directory, a file over the bound, or a file that can't be read"
+
+
+def _matches(staged: str | Staged, expected: str | None) -> bool:
+    """Whether a staged path is the manifest's: its sha256 is the one listed, or, where the manifest lists none,
+    nothing exists there. A path that holds something not read is never the manifest's, listed or not."""
+    if isinstance(staged, Staged):
+        return staged is Staged.ABSENT and expected is None
+    return staged == expected
+
+
+def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | Staged:
     """The sha256 of the staged regular file ``path``, kept in ``digests``, read within :data:`STAGED_MAX_BYTES`
-    with no link followed; None when there is none, or it is over the bound or can't be read."""
+    with no link followed; :attr:`Staged.ABSENT` when nothing exists there, and :attr:`Staged.UNREADABLE` when
+    something does that is a link, not a regular file, over the bound or can't be read."""
     if path in digests:
         return digests[path]
     try:
         fd = os.open(path, _FILE)
+    except (FileNotFoundError, NotADirectoryError):
+        return Staged.ABSENT
     except OSError:
-        return None
+        return Staged.UNREADABLE
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
+            return Staged.UNREADABLE
         digest, size = _hash_into(fd, STAGED_MAX_BYTES)
     except OSError:
-        return None
+        return Staged.UNREADABLE
     finally:
         os.close(fd)
     if size > STAGED_MAX_BYTES:
-        return None
+        return Staged.UNREADABLE
     digests[path] = digest
     return digest
 
