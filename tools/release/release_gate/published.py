@@ -126,7 +126,7 @@ def check_project(source: pypi.Source, root: Path, fetch: pypi.Fetch, build: Bui
         return f"{head}: {'; '.join(open_inputs)}; pin the backend in {source.folder / 'pyproject.toml'}"
     with tempfile.TemporaryDirectory(prefix="release-gate-") as scratch:
         dist = Path(scratch)
-        build(root / source.folder, dist)
+        build((root / source.folder).resolve(), dist)  # absolute: the builder runs with its own cwd
         if bad_build := _built_problems(dist, source):
             return f"{head}: the build is not the project at its version: {'; '.join(bad_build)}"
         conflicts = pypi.plan(dist, fetch).problems

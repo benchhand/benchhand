@@ -199,6 +199,23 @@ def test_only_the_projects_built_from_a_folder_of_their_own_are_built(tree: Path
     assert sorted(builds.folders) == OWN_FOLDERS  # no workspace member, and not the build-only celcheck
 
 
+def test_a_relative_root_builds_the_folder_of_that_root_whatever_cwd_the_builder_uses(
+    tree: Path, index: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real builder runs uv with cwd=gate.REPO_ROOT, so a folder handed over relative to --root . would resolve
+    # in the checkout holding the tool, not the one checked (GPT delta review of #1540 fix1).
+    seen: list[Path] = []
+
+    def build(folder: Path, out: Path) -> None:
+        seen.append(folder)
+        write_build(folder, out, EPOCH)
+
+    monkeypatch.chdir(tree)
+    published.check(Path("."), pypi.json_api(index.url), build)
+    assert seen
+    assert all(folder.is_absolute() and folder.is_relative_to(tree.resolve()) for folder in seen)
+
+
 def test_a_build_without_its_wheel_is_a_problem_of_the_build_not_of_pypi(tree: Path, index: Server) -> None:
     def only_the_sdist(folder: Path, out: Path) -> None:
         Builds()(folder, out)

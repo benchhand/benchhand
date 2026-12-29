@@ -214,7 +214,8 @@ def _check_published(args: argparse.Namespace) -> int:
         return 1
     return _report(
         problems,
-        f"published: the {checked} project(s) of their own build no other bytes than PyPI holds for their version",
+        f"published: the {checked} project(s) of their own build here no other bytes than PyPI holds for their version; "
+        "an early warning, not proof: the release build's pypi-plan stays the check of record",
     )
 
 
