@@ -23,7 +23,8 @@ the assembly is invalid: which part's side its fit states isn't known, so it hol
 whose table sizes a feature of its name.
 
 ``drawing.limit_source`` is expected per stated limit a sheet draws: on ``<PN>/<IF-nnn>`` for each end of the part
-with limits, no class, on a feature a size dimension of its table names."""
+with limits, no class, on a feature a size dimension of its table names, or whose diameter the drawing provider adds
+to carry the fit because no size dimension gives the feature's size (:func:`added_diameters`)."""
 
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_contracts.models.project.interfaces_schema import (
     ProjectFitSide,
     ProjectInterface,
@@ -45,13 +47,17 @@ __all__ = [
     "LIMIT_CHECK",
     "SIZE_OPERATIONS",
     "SideFit",
+    "added_diameters",
     "deviations",
     "limit_subject",
+    "fitted_sizes",
     "paints",
     "part_fits",
     "side_class",
     "side_designation",
     "sized_features",
+    "table_sized",
+    "unsized_features",
 ]
 
 LIMIT_CHECK = "drawing.limit_source"
@@ -186,13 +192,45 @@ def part_fits(
 
 def sized_features(part: PartFile) -> set[str]:
     """Each feature a size dimension of the part's ``[drawing]`` table names."""
-    dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
+    return table_sized(part.drawing)
+
+
+def table_sized(drawing: ProjectPartDrawing | None) -> set[str]:
+    """Each feature a size dimension of the ``[drawing]`` table names."""
+    dimensions = (drawing.dimensions if drawing is not None else None) or []
     return {
         feature
         for dimension in dimensions
         if str(getattr(dimension.operation, "value", dimension.operation)) in SIZE_OPERATIONS
         for feature in dimension.features
     }
+
+
+def unsized_features(drawing: ProjectPartDrawing | None) -> list[str]:
+    """Each feature of the table with a ``size``, ``general`` or ``interface``, that no size dimension of it gives,
+    in id order."""
+    intents = (drawing.features if drawing is not None else None) or {}
+    sized = table_sized(drawing)
+    return [name for name in sorted(intents) if intents[name].size is not None and name not in sized]
+
+
+def added_diameters(drawing: ProjectPartDrawing | None, fitted: Collection[str]) -> dict[str, str]:
+    """The diameter the drawing provider adds to carry a fit, by feature: ``<feature>_diameter`` for each feature of
+    :func:`unsized_features` that a fit of ``fitted`` names, when no dimension of the table takes that id (bead
+    bhn-hdcaj.36, D2). The provider adds it only on a whole bore or shaft and refuses the sheet otherwise, so a sheet
+    it returns paints each, followed by the fit as a size dimension of the table would be."""
+    taken = {dimension.id for dimension in (drawing.dimensions if drawing is not None else None) or ()}
+    return {
+        name: f"{name}_diameter"
+        for name in unsized_features(drawing)
+        if name in fitted and f"{name}_diameter" not in taken
+    }
+
+
+def fitted_sizes(part: PartFile, fits: Collection[SideFit]) -> set[str]:
+    """Each feature whose size the part's sheet draws a fit of ``fits`` after: one a size dimension of the table
+    names, or one whose diameter the drawing provider adds (:func:`added_diameters`)."""
+    return sized_features(part) | set(added_diameters(part.drawing, {fit.feature for fit in fits}))
 
 
 def limit_subject(pn: str, interface: str) -> str:

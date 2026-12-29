@@ -368,6 +368,98 @@ def test_two_fitted_sizes_of_one_dimension_id_never_share_one_painted_callout(tm
     assert all(each["status"] != "pass" for each in _checks(done, "drawing.limit_source").values())
 
 
+_HOLE_DIAMETER = '  { id = "hole_diameter", operation = "diameter", features = ["hole"] },\n'
+
+
+def _unsized_hole(project: World, size: str) -> None:
+    """BRK-0001's table without its ``hole_diameter`` row, the hole's intent ``size = <size>``: no size dimension of
+    the table gives the hole's size, so the kernel adds ``hole_diameter`` itself (bead bhn-hdcaj.36, D2)."""
+    part = "parts/BRK-0001/part.toml"
+    _edit(project, part, _HOLE_DIAMETER, "")
+    _edit(project, part, 'hole = { size = "general" }', f'hole = {{ size = "{size}" }}')
+
+
+@pytest.mark.parametrize("size", ["general", "interface"])
+@pytest.mark.parametrize("case", sorted(_LIMIT_SOURCES))
+def test_a_fit_on_a_size_no_dimension_gives_is_checked_and_credited_on_the_diameter_the_kernel_adds(
+    tmp_path: Path, size: str, case: str
+) -> None:
+    """The hole's fit is sent with a table that has no size dimension of the hole, and the sheet's
+    ``hole_diameter``, which the kernel adds, paints it: the sheet passes and the limits get their
+    ``drawing.limit_source``, ``unknown`` and waivable when their source isn't known (M4.15)."""
+    source, sent, expected, painted = _LIMIT_SOURCES[case]
+    project = _project(tmp_path, FIT)
+    _unsized_hole(project, size)
+    _fit(project, _limits(source))
+
+    done, kernel = _built(project, _painting(painted))
+
+    (request,) = [each for _, each in kernel.drawings if each.pn == "BRK-0001"]
+    assert "hole_diameter" not in {each.id for each in request.drawing.dimensions or ()}
+    stated = {"feature": "hole", "interface": "IF-001", "size_mm": 6.0, "lower_mm": 0.0, "upper_mm": 0.012}
+    assert _fits(kernel)["BRK-0001"] == [stated | {k: v for k, v in sent.items() if v is not None}]
+    assert _sheets(done)["BRK-0001"] == ("pass", None)
+    result = _checks(done, "drawing.limit_source")["BRK-0001/IF-001"]
+    status, reason, key, value = expected
+    assert (result["status"], result.get("reason"), result["report"][key]) == (status, reason, value)
+    assert result["report"]["painted"] == f"\u23006 {painted}"
+
+
+def _no_hole_diameter(request: KernelDrawSheetInput) -> KernelSheet:
+    """The fixture's sheet with nothing painted for ``hole_diameter``, as a provider that added no diameter."""
+    sheet = drawn(request)
+    sheet["items"] = [each for each in sheet["items"] if each.get("owner") != "hole_diameter"]
+    return KernelSheet("kernel-build123d", sheet=sheet)
+
+
+_ADDED_UNPAINTED = {
+    "no-fit-text": (_painting(None), "after its size hole_diameter: '\u23006'"),
+    "no-unconfirmed": (_painting("+0.012/0"), "after its size hole_diameter: '\u23006 +0.012/0'"),
+    "no-diameter": (Drawing(answer=_no_hole_diameter), "after its size hole_diameter: 0 values"),
+}
+
+
+@pytest.mark.parametrize("size", ["general", "interface"])
+@pytest.mark.parametrize(("kernel", "why"), _ADDED_UNPAINTED.values(), ids=_ADDED_UNPAINTED.keys())
+def test_a_sheet_that_doesn_t_paint_the_fit_on_the_diameter_the_kernel_adds_is_never_credited(
+    tmp_path: Path, size: str, kernel: Drawing, why: str
+) -> None:
+    """A sheet whose added ``hole_diameter`` paints no fit, limits without "unconfirmed" when their source isn't
+    known, or isn't painted at all, is no reply: the fit the request sent is never credited."""
+    project = _project(tmp_path, FIT)
+    _unsized_hole(project, size)
+    _fit(project, _limits(None))
+
+    done, _ = _built(project, kernel)
+
+    sheet = _checks(done, "drawing.sheet")["BRK-0001"]
+    assert (sheet["status"], sheet["reason"]) == ("fail", "kernel.reply_invalid")
+    assert f"paints no fit IF-001 {why}" in sheet["message"]
+    assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
+    result = _checks(done, "drawing.limit_source")["BRK-0001/IF-001"]
+    assert (result["status"], result["reason"]) == ("unknown", "check.not_run")
+
+
+def test_a_fit_on_a_size_no_dimension_gives_whose_added_id_the_table_takes_plans_no_sheet(
+    tmp_path: Path,
+) -> None:
+    """The table's ``hole_diameter`` is the base's thickness, so the diameter that would carry the hole's fit has no
+    id of its own: BRK-0001 plans no sheet and is ``drawing.unsupported``."""
+    project = _project(tmp_path, FIT)
+    taken = '  { id = "hole_diameter", operation = "thickness", features = ["base_bottom_face", "base_top_face"] },\n'
+    _edit(project, "parts/BRK-0001/part.toml", _HOLE_DIAMETER, taken)
+    _fit(project, _limits(_KNOWN))
+
+    done, kernel = _built(project)
+
+    assert kernel.drawn_parts == ["BRK-0002"]
+    assert _sheets(done)["BRK-0001"] == ("unknown", "drawing.unsupported")
+    sheet = _checks(done, "drawing.sheet")["BRK-0001"]
+    assert sheet["report"] == {"interface": "IF-001", "feature": "hole"}
+    assert "takes the id of the diameter that would carry the fit" in sheet["message"]
+    assert "drawings/BRK-0001.pdf" not in done.planned
+
+
 def test_a_refused_sheet_leaves_its_limits_not_run(tmp_path: Path) -> None:
     project = _project(tmp_path, FIT)
     _fit(project, _limits('"ISO 286-2, table 2"'))

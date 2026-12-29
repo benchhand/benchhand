@@ -27,7 +27,11 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   ``kernel.reply_invalid``. So it is when a size dimension on a feature the request sent a fit for doesn't paint
   exactly one value, its size followed by that fit and nothing else: the class after any size, or after the
   nominal size its designation names, or the stated size and limit deviations, with "unconfirmed" when, and only
-  when, their source isn't known; or when it is a sheet at all for a fit on a radius, which the kernel refuses. The painter (:func:`benchhand_core.drawing.paint_sheet`) sets it as PDF/A-3a with
+  when, their source isn't known; or when it is a sheet at all for a fit on a radius, which the kernel refuses. A
+  feature with a ``size`` that no size dimension of the table gives and that a fit names gets its diameter from the
+  kernel, ``<feature>_diameter``, which must paint its fit as a table dimension does (bead bhn-hdcaj.36, D2): the
+  kernel adds it only on a whole bore or shaft and refuses the sheet otherwise. The plan refuses such a feature,
+  ``drawing.unsupported``, when its fit states nothing for the part's side or the table takes the added id. The painter (:func:`benchhand_core.drawing.paint_sheet`) sets it as PDF/A-3a with
   PDF/UA-1 and the painted list attached as ``sheet.json``. The PDF is published at its role, create-only.
 - **The result.** ``pass`` only for a sheet painted and published by this build. A refusal by the kernel or the
   painter, a call that gave no sheet, a request past its contract, or a role already taken is ``fail``, with the
@@ -67,6 +71,7 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultMilestone,
     CheckResultStatus,
 )
+from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_contracts.models.project.interfaces_schema import InterfacesFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import (
@@ -75,6 +80,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelDrawSheetValues1,
     KernelName,
 )
+from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 from pydantic import ValidationError
 
 from benchhand_core.checks import fits
@@ -235,7 +241,7 @@ def plan_sheets(
             "title_block": _title(part, materials, version),
             **({"fits": [each.request() for each in stated]} if stated else {}),
         }
-        run.limits[pn] = list(fits.drawn_limits(stated, fits.sized_features(part)))
+        run.limits[pn] = list(fits.drawn_limits(stated, fits.fitted_sizes(part, stated)))
     return run
 
 
@@ -309,27 +315,16 @@ def _named_parts(document: Mapping[str, Any] | None, record: Record) -> set[str]
 
 
 def _sized(part: PartFile) -> bool:
-    """Whether the sheet may draw a size: a size dimension of the table, or a ``size = "general"`` feature none
-    gives, whose diameter the drawing provider may add."""
-    return bool(fits.sized_features(part)) or bool(_general_unsized(part))
-
-
-def _general_unsized(part: PartFile) -> list[str]:
-    """Each ``size = "general"`` feature of the part's table that no size dimension gives, in id order."""
-    intents = (part.drawing.features if part.drawing is not None else None) or {}
-    sized = fits.sized_features(part)
-    return [
-        feature
-        for feature in sorted(intents)
-        if str(getattr(intents[feature].size, "value", intents[feature].size)) == "general"
-        and feature not in sized
-    ]
+    """Whether the sheet may draw a size: a size dimension of the table, or a feature with a ``size`` none gives,
+    whose diameter the drawing provider may add."""
+    return bool(fits.sized_features(part)) or bool(fits.unsized_features(part.drawing))
 
 
 def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
     """``drawing.unsupported`` when a size dimension of the part's table falls on a feature that a ``fit`` interface
     names with nothing stated for this part's side, or on an end whose occurrence resolves to no part, or when a fit
-    names a ``size = "general"`` feature no size dimension of the table gives (``_general_on_fit``), else None."""
+    names a feature with a ``size`` that no size dimension gives and the sheet can't carry it on the diameter the
+    drawing provider adds (``_fit_on_unsized``), else None."""
     stated, held = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
     dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
     for dimension in dimensions:
@@ -344,25 +339,36 @@ def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
                 )
                 report = {"interface": interface, "dimension": dimension.id, "feature": feature}
                 return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
-    named = {feature: interface for feature, (interface, _) in held.items()}
+    named: dict[str, str] = {}
     for each in stated:
         named.setdefault(each.feature, each.interface)
-    return _general_on_fit(pn, part, named)
+    return _fit_on_unsized(pn, part, named, {feature: interface for feature, (interface, _) in held.items()})
 
 
-def _general_on_fit(pn: str, part: PartFile, named: Mapping[str, str]) -> CheckResult | None:
-    """``drawing.unsupported`` for the first ``size = "general"`` feature, in id order, that a fit interface names
-    (``named``, the first such interface of each feature) and no size dimension of the table gives. The drawing
-    provider may add that size's diameter itself, but the build checks a fit and reconciles its painted limits on the
-    table's own dimensions only, so it stays on the table's explicit dimension (PR #1490 review r1, P0)."""
-    for feature in _general_unsized(part):
-        if feature not in named:
+def _fit_on_unsized(
+    pn: str, part: PartFile, stated: Mapping[str, str], held: Mapping[str, str]
+) -> CheckResult | None:
+    """``drawing.unsupported`` for the first feature with a ``size``, in id order, that no size dimension of the
+    table gives and that a fit interface names, when the sheet can't carry that fit on the diameter the drawing
+    provider adds: the fit states nothing for this part's side (``held``), or the table takes the added id
+    ``<feature>_diameter`` (``stated``, each by the first interface that names it). Else the build checks the fit and
+    reconciles its painted limits on the added id as on a table dimension (bead bhn-hdcaj.36, D2)."""
+    taken = {
+        dimension.id for dimension in (part.drawing.dimensions if part.drawing is not None else None) or ()
+    }
+    for feature in fits.unsized_features(part.drawing):
+        if feature in held:
+            interface = held[feature]
+            why = f"the fit interface {interface} names it and states nothing for this part's side"
+        elif feature in stated and f"{feature}_diameter" in taken:
+            interface = stated[feature]
+            why = (
+                f"the fit interface {interface} names it, and the table's dimension {feature}_diameter takes the id "
+                "of the diameter that would carry the fit"
+            )
+        else:
             continue
-        interface = named[feature]
-        message = (
-            f"{pn}: the sheet isn't drawn: {feature} is size general with no size dimension of the table, and the "
-            f"fit interface {interface} names it; a fit is drawn after a size the table gives, so give {feature} one"
-        )
+        message = f"{pn}: the sheet isn't drawn: {feature} has no size dimension of the table, and {why}"
         report = {"interface": interface, "feature": feature}
         return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
     return None
@@ -545,7 +551,7 @@ def _painted_fits(
     named = _requested_fits(asked)
     values = _painted_values(sheet)
     painted: dict[tuple[str, str], str] = {}
-    dimensions = asked.drawing.dimensions or ()
+    dimensions = [*(asked.drawing.dimensions or ()), *_added_requests(asked.drawing, named)]
     ids = Counter(each.id for each in dimensions)
     for dimension in dimensions:
         found = [fit for feature in dimension.features for fit in named.get(feature, ())]
@@ -562,6 +568,14 @@ def _painted_fits(
             return why, {}
         painted |= {(fit.interface, fit.feature): values[dimension.id][0] for fit in found}
     return None, painted
+
+
+def _added_requests(drawing: ProjectPartDrawing, named: Collection[str]) -> list[DimensionRequest]:
+    """The diameters the drawing provider adds that carry a fit of ``named``, as the dimensions it adds them as."""
+    return [
+        DimensionRequest.model_validate({"id": added, "operation": "diameter", "features": [feature]})
+        for feature, added in fits.added_diameters(drawing, named).items()
+    ]
 
 
 def _requested_fits(asked: KernelDrawSheetInput) -> dict[str, list[Any]]:

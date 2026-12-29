@@ -665,28 +665,21 @@ def test_a_size_on_a_fit_that_states_only_its_clearance_plans_no_sheet_and_needs
 
 
 _HOLE_DIAMETER = '  { id = "hole_diameter", operation = "diameter", features = ["hole"] },\n'
-_GENERAL_ON_FIT = {
-    "clearance_only": None,
-    "stated_limits": 'fit = { hole = "a", limits = { a = { size_mm = 6.0, lower_mm = 0.0, upper_mm = 0.012 } } }',
-}
-"""IF-001 as ``bracket-sheet-fit`` states it, or with ``clearance_mm`` replaced by limits of the hole's side."""
 
 
-@pytest.mark.parametrize("case", sorted(_GENERAL_ON_FIT))
-def test_a_general_size_a_fit_names_and_no_dimension_gives_plans_no_sheet(tmp_path: Path, case: str) -> None:
-    """``bracket-sheet-fit`` without BRK-0001's ``hole_diameter`` row: the hole is ``size = "general"``, and the
-    kernel could add its diameter, but the build checks IF-001 and reconciles its painted fit on the table's own
-    dimensions only. So BRK-0001 plans no sheet and is ``drawing.unsupported``, whether IF-001 states only its
-    clearance or limits of the hole's side, which would otherwise be painted with no ``drawing.limit_source`` (PR #1490
-    review r1, P0)."""
+@pytest.mark.parametrize("size", ["general", "interface"])
+def test_a_size_no_dimension_gives_whose_fit_states_nothing_for_its_side_plans_no_sheet(
+    tmp_path: Path, size: str
+) -> None:
+    """``bracket-sheet-fit`` without BRK-0001's ``hole_diameter`` row, the hole ``size = <size>``: the kernel would
+    add the hole's diameter to carry IF-001, but IF-001 states only its clearance, so no fit can follow it. BRK-0001
+    plans no sheet and is ``drawing.unsupported``, as a table dimension on the hole would be, never a diameter drawn
+    with no fit (PR #1490 review r1, P0; bead bhn-hdcaj.36, D2)."""
     project = _project(tmp_path, FIT)
     part = project.folder / "parts" / "BRK-0001" / "part.toml"
     assert _HOLE_DIAMETER in part.read_text()
-    part.write_text(part.read_text().replace(_HOLE_DIAMETER, ""))
-    fit = _GENERAL_ON_FIT[case]
-    if fit is not None:
-        interfaces = project.folder / "interfaces.toml"
-        interfaces.write_text(interfaces.read_text().replace("clearance_mm = 1.0", fit))
+    text = part.read_text().replace(_HOLE_DIAMETER, "")
+    part.write_text(text.replace('hole = { size = "general" }', f'hole = {{ size = "{size}" }}'))
     version, _ = _version(project)
 
     done, kernel = _build(project, version)
@@ -700,11 +693,7 @@ def test_a_general_size_a_fit_names_and_no_dimension_gives_plans_no_sheet(tmp_pa
         each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", "BRK-0001")
     ]
     assert unsupported["report"] == {"interface": "IF-001", "feature": "hole"}
-    assert not [
-        each
-        for each in checks
-        if each["check"] == "drawing.limit_source" and each["subject"].startswith("BRK-0001")
-    ]
+    assert "states nothing for this part's side" in unsupported["message"]
     assert "drawings/BRK-0001.pdf" not in done.planned
     assert "drawings/BRK-0001.pdf" not in _tree(project, outcome)
 
@@ -754,15 +743,19 @@ _SIZE_ROWS = re.compile(
 )
 
 
-def test_an_invalid_pinned_interfaces_file_holds_back_a_sheet_of_general_sizes_only(tmp_path: Path) -> None:
-    """BRK-0001's table without its size dimensions, so each size is ``size = "general"`` and the kernel could add
-    the hole's diameter: with ``interfaces.toml`` broken, whether a fit names the hole isn't known, so its sheet is
-    ``unknown`` with ``record.schema``, not drawn as if no fit named it (PR #1490 review r1, P0)."""
+@pytest.mark.parametrize("size", ["general", "interface"])
+def test_an_invalid_pinned_interfaces_file_holds_back_a_sheet_of_unsized_features_only(
+    tmp_path: Path, size: str
+) -> None:
+    """BRK-0001's table without its size dimensions, the hole ``size = <size>``, so the kernel could add the hole's
+    diameter, to carry a fit when one names it: with ``interfaces.toml`` broken, whether a fit names the hole isn't
+    known, so its sheet is ``unknown`` with ``record.schema``, not drawn as if no fit named it (PR #1490 review r1,
+    P0; bead bhn-hdcaj.36, D2)."""
     project = _project(tmp_path, FIT)
     part = project.folder / "parts" / "BRK-0001" / "part.toml"
     text, removed = _SIZE_ROWS.subn("", part.read_text())
     assert removed == 8
-    part.write_text(text)
+    part.write_text(text.replace('hole = { size = "general" }', f'hole = {{ size = "{size}" }}'))
     interfaces = project.folder / "interfaces.toml"
     broken = '\n[IF-002]\nkind = "contact"\na = { occ = "bracket", feature = "base_bottom_face" }\n'
     broken += 'b = { occ = "pin", feature = "shank" }\nclearance_mm = true\n'
