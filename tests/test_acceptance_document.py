@@ -232,11 +232,9 @@ class Client(Served):
     them, such as a job's progress, is read past."""
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        stdout = self._process.stdout
-        assert stdout is not None
         self.send(method, params)
         while True:
-            line = stdout.readline()
+            line = self.line()
             assert line, f"the server ended before it answered {method}"
             reply = json.loads(line)
             if reply.get("id") == self._next:

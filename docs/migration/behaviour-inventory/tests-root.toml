@@ -808,3 +808,8 @@ reason = "M2.14 ported it to <name>.cel.toml: each finding of a bad rule list na
 path = "tests/test_acceptance_serve_mcp.py"
 disposition = "keep"
 reason = "new v8 test module: M6.1d's acceptance from installed wheels, serve.start giving a loopback URL that answers, a second start giving the same URL, serve.status and serve.stop, and benchhand mcp --serve ending its serve with the server"
+
+[[module]]
+path = "tests/test_rc_mcp.py"
+disposition = "keep"
+reason = "new v8 test module: the wheel tests' stdio client fails within its reply wait on a server that never answers, and kills it"

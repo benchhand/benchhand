@@ -97,6 +97,8 @@ _EVENT_STREAM: Final = "text/event-stream"
 _TOO_MANY = "serve.too_many_clients"
 _START_WAIT_S: Final = 10.0
 """The longest :meth:`PreviewHost.stop` waits for :meth:`PreviewHost.serve` to begin."""
+_STOP_WAIT_S: Final = 10.0
+"""The longest :meth:`PreviewHost.stop` waits for the serving loop to end before it closes the socket under it."""
 _SHUTDOWN_POLL_S: Final = 0.1
 """How often the serving loop looks whether :meth:`PreviewHost.stop` asked it to end."""
 _GONE_CHECK_S: Final = 0.25
@@ -142,12 +144,20 @@ class PreviewHost:
             self._server.server_close()
 
     def stop(self) -> None:
-        """Stop :meth:`serve` from another thread; it returns once its serving loop ends. A host whose :meth:`serve`
-        never began within :data:`_START_WAIT_S` has no loop to end, and is closed as it is."""
+        """Stop :meth:`serve` from another thread, waiting at most :data:`_STOP_WAIT_S` for its serving loop to end,
+        which then ends every event stream and closes the socket. A loop that hasn't ended by then, or a :meth:`serve`
+        that never began within :data:`_START_WAIT_S`, has its event streams ended and its socket closed here, so its
+        URL no longer answers either way. ``socketserver``'s ``shutdown`` alone waits for the loop with no limit."""
         if self._serving.wait(_START_WAIT_S):
-            self._server.shutdown()
-        else:
-            self._server.server_close()
+            ending = threading.Thread(
+                target=self._server.shutdown, name=f"benchhand-serve-stop-{self.port}", daemon=True
+            )
+            ending.start()
+            ending.join(_STOP_WAIT_S)
+            if not ending.is_alive():
+                return
+        self.events.stop()
+        self._server.server_close()
 
 
 def start(
