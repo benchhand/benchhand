@@ -383,15 +383,20 @@ def diameter_with_frames(
 
 
 def _surface_target(view: View, feature: PlaneFeature, place: SurfacePlace) -> tuple[Point, Point]:
+    """Where on the plane's own edge a mark stands: ``place.at`` of the way along the spans it may stand on
+    (``edge_spans``), taken end to end."""
     outward = OUTWARD[place.side]
     spans = edge_spans(view, feature, outward)
-    total = sum(s.length() for s in spans)
-    reach = total * place.at
-    for span in spans:
-        if reach <= span.length() or span is spans[-1]:
-            return span.a + (span.b - span.a).scaled(reach / span.length() if span.length() else 0.0), outward
+    if len(spans) == 1:  # a view of the whole part, or a trace with no gap
+        first, last = spans[0].a, spans[0].b
+        return first + (last - first).scaled(place.at), outward
+    reach = sum(s.length() for s in spans) * place.at
+    for span in spans[:-1]:
+        if reach <= span.length():
+            return span.a + (span.b - span.a).scaled(reach / span.length()), outward
         reach -= span.length()
-    raise AssertionError("a plane seen edge-on has an edge")  # pragma: no cover
+    last = spans[-1]
+    return last.a + (last.b - last.a).scaled(min(reach / last.length(), 1.0)), outward
 
 
 def edge_spans(view: View, feature: PlaneFeature, outward: Point) -> list[Segment]:
