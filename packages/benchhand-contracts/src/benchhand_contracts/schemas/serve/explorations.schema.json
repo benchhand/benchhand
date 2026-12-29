@@ -82,7 +82,7 @@
       }
     },
     "ServeRound": {
-      "description": "One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it",
+      "description": "One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -129,6 +129,28 @@
           "description": "The oldest saved version, up to this one, whose tree holds the round file",
           "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
         }
+      },
+      "if": {
+        "properties": {
+          "decision_status": {
+            "const": "accepted"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "concepts": {
+            "items": {
+              "properties": {
+                "fate": {
+                  "not": {
+                    "const": "chosen"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "ServeConcept": {
@@ -147,7 +169,7 @@
           "$ref": "../project/shared.schema.json#/$defs/ProjectEntityId"
         },
         "fate": {
-          "description": "The concept's status in the round file when the round's fate_shown, else null",
+          "description": "The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice",
           "anyOf": [
             {
               "$ref": "../project/exploration-round.schema.json#/$defs/ProjectConceptStatus"
@@ -165,7 +187,7 @@
           "type": "boolean"
         },
         "sketch": {
-          "description": "The concept's sketch, or null when it names none or the tree holds no file at its path",
+          "description": "The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link",
           "anyOf": [
             {
               "$ref": "#/$defs/ServeSketch"

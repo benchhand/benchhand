@@ -61,7 +61,7 @@ In diagram 1.
 
 In diagram 2.
 
-One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it
+One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -81,10 +81,10 @@ One concept as serve shows it
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `ProjectEntityId` | yes |  |
-| `fate` | `ProjectConceptStatus = open\|carried\|dropped\|merged\|chosen or null` | yes | The concept's status in the round file when the round's fate_shown, else null |
+| `fate` | `ProjectConceptStatus = open\|carried\|dropped\|merged\|chosen or null` | yes | The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice |
 | `total` | `ServeConceptTotal` | yes |  |
 | `incomplete` | `boolean` | yes | True when the round has criteria and one of them has no score of the concept, so total.percent is null |
-| `sketch` | `ServeSketch or null` | yes | The concept's sketch, or null when it names none or the tree holds no file at its path |
+| `sketch` | `ServeSketch or null` | yes | The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link |
 
 ### `ServeConceptTotal`
 

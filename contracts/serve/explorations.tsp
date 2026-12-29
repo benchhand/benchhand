@@ -25,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `serve/explorations.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-bn3w.9.29`, M6.10c). Its root, `ServeExplorations`, is the body of `GET /api/explorations`: each exploration of a saved version's tree, by id, with its round count and `first_version`, the oldest saved version whose tree holds its `exploration.toml`. It also holds what `serve/exploration`, the body of `GET /api/explorations/<EX>`, shows of each round. A round gives `decision_status`, the status its decision reads as, `proposed` unless the user's approval counts, and `fate_shown`, true exactly when that status is `accepted` or `rejected`: a concept's `fate` is its status in the round file when `fate_shown`, else null, so a fate the user hasn't approved is never shown. Each concept gives its `total`, derived from its scores, never stored, and `incomplete`, true when a criterion has no score, so the total is null and never counts the gap as 0. A sketch is its path in the tree and its URL on the bounded file route, `/api/files/<V>/<path>`, or null when the tree holds no such file. Migration note: none, the contract is new.
+        `serve/explorations.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-bn3w.9.29`, M6.10c). Its root, `ServeExplorations`, is the body of `GET /api/explorations`: each exploration of a saved version's tree, by id, with its round count and `first_version`, the oldest saved version whose tree holds its `exploration.toml`. It also holds what `serve/exploration`, the body of `GET /api/explorations/<EX>`, shows of each round. A round gives `decision_status`, the status its decision reads as, `proposed` unless the user's approval counts, and `fate_shown`, true exactly when that status is `accepted` or `rejected`: a concept's `fate` is its status in the round file when `fate_shown`, else null, so a fate the user hasn't approved is never shown, and `chosen` only when `decision_status` is `accepted`: under a rejected decision a chosen concept's `fate` is null, a recommendation the user turned down, while `round` keeps the round file's status. Each concept gives its `total`, derived from its scores, never stored, and `incomplete`, true when a criterion has no score, so the total is null and never counts the gap as 0. A sketch is its path in the tree and its URL on the bounded file route, `/api/files/<V>/<path>`, or null when the file route serves no such file, a link or a hidden name among them. Migration note: none, the contract is new.
         """,
     }
   ]
@@ -67,7 +67,21 @@ model ServeExplorationEntry {
   first_version: Store.Manifest.ManifestSemver;
 }
 
-/** One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it */
+/** One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted */
+@extension(
+  "if",
+  #{ properties: #{ decision_status: #{ `const`: "accepted" } } }
+)
+@extension(
+  "else",
+  #{
+    properties: #{
+      concepts: #{
+        items: #{ properties: #{ fate: #{ not: #{ `const`: "chosen" } } } },
+      },
+    },
+  }
+)
 model ServeRound {
   /** The round file's path in the version's tree */
   @maxLength(320)
@@ -93,7 +107,7 @@ model ServeRound {
 model ServeConcept {
   id: global.Project.Shared.ProjectEntityId;
 
-  /** The concept's status in the round file when the round's fate_shown, else null */
+  /** The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice */
   fate: global.Project.ExplorationRound.ProjectConceptStatus | null;
 
   total: ServeConceptTotal;
@@ -101,7 +115,7 @@ model ServeConcept {
   /** True when the round has criteria and one of them has no score of the concept, so total.percent is null */
   incomplete: boolean;
 
-  /** The concept's sketch, or null when it names none or the tree holds no file at its path */
+  /** The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link */
   sketch: ServeSketch | null;
 }
 

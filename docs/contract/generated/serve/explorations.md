@@ -60,7 +60,7 @@ No other properties are allowed.
 
 ### `ServeRound`
 
-One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it
+One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted
 
 Type: object
 
@@ -75,6 +75,35 @@ Type: object
 
 No other properties are allowed.
 
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "decision_status": {
+        "const": "accepted"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "concepts": {
+        "items": {
+          "properties": {
+            "fate": {
+              "not": {
+                "const": "chosen"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
 ### `ServeConcept`
 
 One concept as serve shows it
@@ -84,10 +113,10 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `id` | [`ProjectEntityId`](../project/shared.md#projectentityid) | yes |  |
-| `fate` | [`ProjectConceptStatus`](../project/exploration-round.md#projectconceptstatus) or null | yes | The concept's status in the round file when the round's fate_shown, else null |
+| `fate` | [`ProjectConceptStatus`](../project/exploration-round.md#projectconceptstatus) or null | yes | The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice |
 | `total` | [`ServeConceptTotal`](#serveconcepttotal) | yes |  |
 | `incomplete` | boolean | yes | True when the round has criteria and one of them has no score of the concept, so total.percent is null |
-| `sketch` | [`ServeSketch`](#servesketch) or null | yes | The concept's sketch, or null when it names none or the tree holds no file at its path |
+| `sketch` | [`ServeSketch`](#servesketch) or null | yes | The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link |
 
 No other properties are allowed.
 

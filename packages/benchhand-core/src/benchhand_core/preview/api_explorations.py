@@ -14,10 +14,12 @@ Each reads the saved version's tree, never the live folder: every ``explorations
   exploration's scale; a concept that lacks a criterion's score is ``incomplete`` and has no total.
 - **Fates.** A round's ``decision_status`` is the status its decision reads as in this version
   (:func:`~benchhand_core.project.decisions.read_status`): ``proposed`` unless the user's approval counts. Only an
-  ``accepted`` or ``rejected`` decision shows the round's fates; otherwise each concept's ``fate`` is null.
+  ``accepted`` or ``rejected`` decision shows the round's fates; otherwise each concept's ``fate`` is null. A
+  concept the round file names ``chosen`` reads as chosen only under an ``accepted`` decision: under any other it is
+  a recommendation, its ``fate`` null, and the round file's own status stays in ``round``.
 - **First versions.** The oldest saved version, up to this one, whose tree holds each file at its path.
-- **Sketches.** A sketch the tree holds as a file is its path and its URL on the bounded file route,
-  ``/api/files/<V>/<path>``; any other is null.
+- **Sketches.** A sketch the bounded file route gives, ``/api/files/<V>/<path>``, is its path and its URL there;
+  any other, a link or a hidden name among them, is null.
 
 Nothing is written and no lock is taken."""
 
@@ -35,6 +37,7 @@ from benchhand_contracts.models.project.exploration_schema import ExplorationFil
 from benchhand_contracts.models.serve.exploration_schema import ServeExploration
 from benchhand_contracts.models.serve.explorations_schema import ServeExplorations
 
+from benchhand_core.preview.api_files import served_file
 from benchhand_core.preview.api_record import failed
 from benchhand_core.preview.api_reply import NOT_FOUND, READ_FAILED, ApiError, Reply, json_reply
 from benchhand_core.preview.api_saved import Saved, saved_at
@@ -145,6 +148,7 @@ def _entry(folder: _Folder, first: dict[str, str]) -> dict[str, Any]:
 def _round(saved: Saved, path: str, model: RoundFile, scale: int, first: str) -> dict[str, Any]:
     status = _decision_status(saved, model.decision)
     shown = status in _SHOWN
+    accepted = status == "accepted"
     criteria = [(each.id, each.weight) for each in model.criteria or ()]
     folder = path.rsplit("/", 1)[0]
     return {
@@ -152,13 +156,30 @@ def _round(saved: Saved, path: str, model: RoundFile, scale: int, first: str) ->
         "round": model.model_dump(mode="json", by_alias=True, exclude_unset=True),
         "decision_status": status,
         "fate_shown": shown,
-        "concepts": [_concept(saved, folder, each, (criteria, scale), shown) for each in model.concepts],
+        "concepts": [
+            _concept(
+                saved,
+                folder,
+                each,
+                (criteria, scale),
+                _fate(each.status.value, shown=shown, accepted=accepted),
+            )
+            for each in model.concepts
+        ],
         "first_version": first,
     }
 
 
+def _fate(status: str, *, shown: bool, accepted: bool) -> str | None:
+    """The fate a concept of round file status ``status`` is shown with: none while the round's fates aren't shown,
+    and none for ``chosen`` unless the decision reads as accepted, since a rejected choice is no choice."""
+    if not shown or (status == "chosen" and not accepted):
+        return None
+    return status
+
+
 def _concept(
-    saved: Saved, folder: str, concept: Any, scoring: tuple[Sequence[tuple[str, int]], int], shown: bool
+    saved: Saved, folder: str, concept: Any, scoring: tuple[Sequence[tuple[str, int]], int], fate: str | None
 ) -> dict[str, Any]:
     criteria, scale = scoring
     scores = concept.model_dump(mode="json").get("scores") or {}
@@ -166,7 +187,7 @@ def _concept(
     sketch = None if concept.sketch is None else _sketch(saved, f"{folder}/{concept.sketch}")
     return {
         "id": concept.id,
-        "fate": concept.status.value if shown else None,
+        "fate": fate,
         "total": {"percent": total.percent, "scored": total.scored, "of": total.of},
         "incomplete": total.of > 0 and total.percent is None,
         "sketch": sketch,
@@ -174,12 +195,9 @@ def _concept(
 
 
 def _sketch(saved: Saved, path: str) -> dict[str, str] | None:
-    """The sketch at ``path`` and its URL, when the tree holds it as a file."""
-    try:
-        entry = saved.tree[path]
-    except (KeyError, ValueError):
-        return None
-    if not isinstance(entry, pygit2.Blob):
+    """The sketch at ``path`` and its URL, when the file route gives its bytes (:func:`served_file`): a link, a
+    hidden name or a file past the route's cap is no sketch its URL can show."""
+    if not served_file(saved, path):
         return None
     url = "/api/files/" + "/".join(quote(each, safe="") for each in (saved.version, *path.split("/")))
     return {"path": path, "url": url}

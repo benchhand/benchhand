@@ -90,7 +90,7 @@ class ServeConcept(ContractModel):
     """
     fate: exploration_round_schema.ProjectConceptStatus | None
     """
-    The concept's status in the round file when the round's fate_shown, else null
+    The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice
     """
     total: ServeConceptTotal
     incomplete: bool
@@ -99,7 +99,7 @@ class ServeConcept(ContractModel):
     """
     sketch: ServeSketch | None
     """
-    The concept's sketch, or null when it names none or the tree holds no file at its path
+    The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link
     """
 
 
@@ -130,7 +130,7 @@ class ServeExplorations(ContractModel):
 
 class ServeRound(ContractModel):
     """
-    One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it
+    One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted
     """
 
     model_config = ConfigDict(

@@ -136,7 +136,7 @@ export interface ExplorationFile {
   scale?: number;
 }
 /**
- * One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it
+ * One round: its round file, the status its decision reads as, whether its fates are shown, and each concept with what serve derives from it. No concept's fate is chosen unless decision_status is accepted
  */
 export interface ServeRound {
   /**
@@ -468,7 +468,7 @@ export interface ServeConcept {
    */
   id: string;
   /**
-   * The concept's status in the round file when the round's fate_shown, else null
+   * The concept's status in the round file when the round's fate_shown, else null; chosen only when the round's decision_status is accepted, and null for a chosen concept under any other, since a rejected choice is a recommendation, never a choice
    */
   fate: ("open" | "carried" | "dropped" | "merged" | "chosen") | null;
   total: ServeConceptTotal;
@@ -477,7 +477,7 @@ export interface ServeConcept {
    */
   incomplete: boolean;
   /**
-   * The concept's sketch, or null when it names none or the tree holds no file at its path
+   * The concept's sketch, or null when it names none or the file route serves no file at its path, such as a link
    */
   sketch: ServeSketch | null;
 }

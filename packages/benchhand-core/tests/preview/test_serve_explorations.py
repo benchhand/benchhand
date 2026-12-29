@@ -7,7 +7,8 @@
 lamp-fdm is saved as 0.1.0 with exploration EX-001, its first round and DR-001, which says ``accepted`` with no
 approval of the user's, and as 0.2.0 with the user's approval of DR-001 and a second round that feeds it. The files are
 ``project/test_explorations.py``'s. 0.3.0 holds DR-001 edited by hand after that approval, so it reads as
-proposed again. Each test reads the real host on a free loopback port over HTTP; the default run
+proposed again, and 0.4.0 holds DR-001 rejected, with the user's approval of that, and gives the collar of the first
+round a sketch that is a link to the shaft-root's. Each test reads the real host on a free loopback port over HTTP; the default run
 blocks sockets, so the module opts in."""
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from benchhand_core.project.decisions import decision_digest
 from project.save_support import World, saved, world
 from project.test_explorations import (
     DECISION,
     DECISION_BODY,
+    DECISION_FRONT,
     EXPLORATION,
     EXPLORATION_TEXT,
     PNG,
@@ -46,6 +49,15 @@ UNAPPROVED = (
     f"{DECISION_BODY}"
 )
 """DR-001 as a hand edit types it: accepted, with no approval of the user's, so it reads as proposed."""
+REJECTED = (
+    '+++\nid = "DR-001"\ntitle = "Anchor at the shaft root"\nstatus = "rejected"\ndate = "2026-12-21"\n\n'
+    '[approval]\nby = "Sjors"\nchannel = "chat"\nquote = "No, not the shaft root"\nat = "2026-12-22T10:00:00Z"\n'
+    'status = "rejected"\n'
+    f'decision_sha256 = "{decision_digest(DECISION_FRONT | {"status": "rejected"}, DECISION_BODY)}"\n+++\n'
+    f"{DECISION_BODY}"
+)
+"""DR-001 rejected, with the user's approval of that rejection, whose digest is the file's: it reads as rejected."""
+LINKED = SKETCH.replace("shaft-root.png", "collar.png")
 
 
 @dataclass
@@ -87,6 +99,14 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
     decision = project.folder / DECISION
     decision.write_text(decision.read_text() + "A hand edit after the approval.\n")
     assert saved(project.save("a hand edit", version="0.3.0")).version == "0.3.0"
+    _write(project.folder, DECISION, REJECTED)
+    (project.folder / LINKED).symlink_to("shaft-root.png")
+    _write(
+        project.folder,
+        ROUND_1,
+        ROUND_1_TEXT.replace('id = "collar"\n', 'id = "collar"\nsketch = "sketches/collar.png"\n'),
+    )
+    assert saved(project.save("the rejection", version="0.4.0")).version == "0.4.0"
     host = start(project.folder)
     assert isinstance(host, PreviewHost), host
     thread = threading.Thread(target=host.serve, daemon=True)
@@ -184,3 +204,29 @@ def test_an_exploration_the_version_doesn_t_hold_is_404(lamp: Lamp) -> None:
     assert status == 404
     (finding,) = json.loads(body)["findings"]
     assert (finding["code"], finding["subject"]) == ("serve.not_found", "EX-002")
+
+
+def test_a_rejected_decision_shows_the_round_s_fates_but_never_its_choice_as_chosen(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.4.0", "exploration")
+
+    round_2 = body["rounds"][1]
+    assert (round_2["decision_status"], round_2["fate_shown"]) == ("rejected", True)
+    assert {each["id"]: each["status"] for each in round_2["round"]["concepts"]} == {
+        "shaft-root": "chosen",
+        "shaft-root-b": "dropped",
+    }
+    assert {pn: concept["fate"] for pn, concept in _concepts(round_2).items()} == {
+        "shaft-root": None,
+        "shaft-root-b": "dropped",
+    }
+    round_2["concepts"][0]["fate"] = "chosen"  # the contract refuses it too, as no producer's slip
+    assert violations(f"{SERVE}exploration.schema.json", body) != []
+
+
+def test_a_sketch_the_tree_holds_as_a_link_has_no_url_the_file_route_would_refuse(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.4.0", "exploration")
+    concepts = _concepts(body["rounds"][0])
+
+    assert concepts["collar"]["sketch"] is None
+    assert lamp.get(f"/api/files/0.4.0/{LINKED}")[0] == 404
+    assert concepts["shaft-root"]["sketch"] is not None
