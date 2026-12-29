@@ -401,6 +401,20 @@ def test_the_plan_lists_every_provider_that_has_a_uv_project_of_its_own() -> Non
     assert plan_step()["env"]["PROVIDERS"].split() == OWN_PROJECT_PROVIDERS
 
 
+def test_the_provider_unit_tests_job_runs_the_providers_the_plan_lists_and_no_host_tests() -> None:
+    job = JOBS["provider-unit-tests"]
+    (test_step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
+    (egl_step,) = [step for step in job["steps"] if "libegl" in step.get("run", "")]
+
+    assert "strategy" not in job
+    assert JOBS["changes"]["outputs"]["providers"] == "${{ steps.plan.outputs.providers }}"
+    # The step runs the list in its own env, so a hard-coded list there would pass every test of the plan.
+    assert test_step["env"] == {"PROVIDERS": "${{ join(fromJSON(needs.changes.outputs.providers), ' ') }}"}
+    assert "$PROVIDERS" in test_step["run"]
+    assert egl_step["if"] == "${{ contains(fromJSON(needs.changes.outputs.providers), 'solver-calculix') }}"
+    assert "host_tests" not in "\n".join(run_scripts(job))
+
+
 def test_the_provider_unit_tests_job_runs_every_provider_and_fails_at_the_end_if_one_failed(
     tmp_path: Path,
 ) -> None:
@@ -482,6 +496,24 @@ def test_every_other_event_plans_the_browser_tests_whatever_the_diff(tmp_path: P
     assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["test-ui"] is True
 
 
+def test_the_browser_tests_run_in_a_job_of_their_own_and_chromium_installs_on_every_run() -> None:
+    job = JOBS["test-ui"]
+
+    assert "fromJSON(needs.changes.outputs.plan)['test-ui']" in job["if"]
+    assert "task test-ui" in run_scripts(job)
+    installs = [step for step in job["steps"] if "playwright install" in step.get("run", "")]
+    assert installs, "the job installs no browser"
+    assert not [step for step in installs if "if" in step]
+
+
+def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job() -> None:
+    runs = run_scripts(JOBS["lint"])
+
+    assert "task lint-ui" in runs
+    assert "task test-ui" not in runs
+    assert not [run for run in runs if "playwright" in run]
+
+
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
 def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
     tmp_path: Path, event: str
@@ -547,6 +579,19 @@ def test_every_other_event_plans_the_celcheck_wheel_on_linux_and_adds_macos_outs
 
     assert json.loads(outputs["plan"])["celcheck-wheel"] is True
     assert json.loads(outputs["celcheck-os"]) == runners
+
+
+def test_the_celcheck_wheel_job_runs_its_task_on_the_plans_runners_and_publishes_nothing() -> None:
+    job = JOBS["celcheck-wheel"]
+
+    assert JOBS["changes"]["outputs"]["celcheck-os"] == "${{ steps.plan.outputs.celcheck-os }}"
+    assert job["strategy"]["matrix"]["os"] == "${{ fromJSON(needs.changes.outputs.celcheck-os) }}"
+    assert job["strategy"]["fail-fast"] is False
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert run_scripts(job) == ["task celcheck-wheel"]
+    # Nothing is uploaded, released or published from it, and the job needs no write permission.
+    assert not [step for step in job["steps"] if "upload" in step.get("uses", "") or "publish" in str(step)]
+    assert "permissions" not in job
 
 
 @pytest.mark.parametrize("heavy", ["false", ""])
@@ -633,6 +678,29 @@ def test_the_shard_count_has_one_source_and_fits_the_jobs_an_org_runs_at_once(tm
 
     assert json.loads(outputs["matrix"]) == {"splits": [count], "group": list(range(1, count + 1))}
     assert count == MAX_SHARDS_PER_RUN
+
+
+def run_scripts(job: dict[str, Any]) -> list[str]:
+    return [step["run"] for step in job["steps"] if "run" in step]
+
+
+def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
+    # The planner test above checks what the plan emits; this checks what the jobs consume of it. A matrix that is not
+    # the plan's runs fewer shards than `shards` and `check` expect, and the gate cannot tell which entries ran.
+    plan = "${{ steps.plan.outputs.%s }}"
+    assert JOBS["changes"]["outputs"]["matrix"] == plan % "matrix"
+    assert JOBS["changes"]["outputs"]["splits"] == plan % "splits"
+    assert JOBS["test-shard"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
+    assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
+    # The jobs that count the shards read the count from the plan, and pass it on as a variable, not a literal.
+    for job, marker in (
+        ("shards", "test-shards-complete"),
+        ("check", "coverage combine"),
+        ("test-retry-plan", "SPLITS"),
+    ):
+        (step,) = [s for s in JOBS[job]["steps"] if marker in s.get("run", "") and "env" in s]
+        assert step["env"]["SPLITS"] == "${{ needs.changes.outputs.splits }}", job
+        assert '"$SPLITS"' in step["run"], job
 
 
 def test_the_gate_judges_every_job() -> None:

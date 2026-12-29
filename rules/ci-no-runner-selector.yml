@@ -19,4 +19,4 @@ rule:
     - kind: double_quote_scalar
     - kind: single_quote_scalar
     - kind: block_scalar
-  regex: select-runner|POOL_|RUNNER_SELECT_APP_KEY|pool-x86|runs-on-light|runs-on-heavy|^select-light$|^select-tests-[0-9]+$
+  regex: select-runner|POOL_|RUNNER_SELECT_APP_KEY|pool-x86|runs-on-light|runs-on-heavy|^["']?select-light["']?$|^["']?select-tests-[0-9]+["']?$

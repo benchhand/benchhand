@@ -34,6 +34,47 @@ SHARED = re.compile(
 )
 
 
+def test_the_local_audit_runs_in_ci_over_all_three_product_lockfiles() -> None:
+    # The shared audit passes an advisory scored CVSS 0.0; `task audit` fails on every unwaived finding.
+    steps = call("ci.yml", "lint")["steps"]
+    assert [step.get("run") for step in steps].count("task audit") == 1
+    setup = next(step for step in steps if step.get("uses") == "./.github/actions/setup-ci")
+    assert "osv-scanner" in setup["with"]["mise-tools"].split()
+    [command] = taskfile_support.commands("audit")
+    assert set(re.findall(r"--lockfile\s+(\S+)", command)) == {
+        "uv.lock",
+        "ui/pnpm-lock.yaml",
+        "contracts/pnpm-lock.yaml",
+    }
+
+
+def test_the_shared_dependency_audit_fails_on_any_severity_and_still_reads_the_product_lockfiles() -> None:
+    with_ = call("security.yml", "static-checks")["with"]
+    excluded = with_["supply-chain-exclude-paths"].split()
+
+    # It also covers the inputs the local audit does not, such as the Go dependencies of tools/celcheck.
+    assert with_["supply-chain-severity"] == "low"
+    for lockfile in ("uv.lock", "ui/pnpm-lock.yaml", "contracts/pnpm-lock.yaml"):
+        # The shared workflow matches with fnmatch, where `*` crosses `/`.
+        assert not any(fnmatch.fnmatch(lockfile, glob) for glob in excluded), lockfile
+
+
+def test_the_package_check_blocks_in_ci_yml_alone() -> None:
+    # In ci.yml, so the required `check` judges it on a pull request and in the merge queue (security.yml has no
+    # `merge_group` trigger); security.yml leaves the part off.
+    job = call("ci.yml", "package-contents")
+    with_ = job["with"]
+    used = SHARED.match(job["uses"])
+    assert used is not None
+    assert used["name"] == "static-checks.yml"
+    assert "package-contents" in call("ci.yml", "check")["needs"]
+    assert with_["package-contents"] == "block"
+    assert {name: with_[name] for name in ("supply-chain", "security", "secrets-scan")} == dict.fromkeys(
+        ("supply-chain", "security", "secrets-scan"), False
+    )
+    assert "package-contents" not in call("security.yml", "static-checks")["with"]
+
+
 def test_the_package_check_lists_the_inventorys_own_projects_and_the_taskfile_the_same() -> None:
     paths = call("ci.yml", "package-contents")["with"]["package-contents-paths"].split()
     # The root is the uv workspace, whose members the check finds itself; the own projects are listed.
@@ -92,6 +133,23 @@ def test_the_flake_report_globs_the_junit_artifact_name_ci_uploads() -> None:
 
 
 SHARD_TASKS = ("test-shard", "test-shard-no-cov", "test-shard-pr")
+
+
+def test_only_the_junit_upload_is_best_effort_and_it_reads_the_file_the_shard_writes() -> None:
+    steps = call("ci.yml", "test-shard")["steps"]
+    upload = next(s for s in steps if s.get("name") == "JUnit results of this shard")
+    (shard,) = [s for s in steps if "JUNIT_XML" in s.get("env", {})]
+
+    # The upload never fails a shard whose tests passed; every other step, the tests above all, keeps its exit status.
+    assert upload["continue-on-error"] is True
+    assert [s for s in steps if s.get("continue-on-error") and s is not upload] == []
+    # Outside pull requests only, and under the name the upload reads: a path the shard never writes would leave the
+    # flake report without evidence, as a missing file is ignored.
+    expression = shard["env"]["JUNIT_XML"]
+    assert "github.event_name != 'pull_request'" in expression
+    assert "github.event_name != 'pull_request'" in upload["if"]
+    name = upload["with"]["path"].replace("${{ matrix.group }}", "{0}")
+    assert f"format('{name}', matrix.group)" in expression
 
 
 @pytest.mark.parametrize("task", SHARD_TASKS)
