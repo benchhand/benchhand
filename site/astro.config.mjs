@@ -130,6 +130,7 @@ export default defineConfig({
             "guides/installing-providers",
             "guides/writing-a-provider",
             "guides/troubleshooting",
+            "guides/backup-and-large-files",
           ],
         },
         {
