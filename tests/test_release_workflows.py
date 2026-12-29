@@ -34,12 +34,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
 from _pypi_tree import WORKSPACE, project_files, put, release_files, write_tree
+from release_gate.published import SOURCE_DATE_EPOCH
 from release_gate.pypi import BUILD_ONLY_KEY, PROJECTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,13 +74,15 @@ def lines(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines()]
 
 
-def run_step(run: str, env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    """Run a step's script with bash, as the runner does, from the repository root."""
+def run_step(
+    run: str, env: dict[str, str], tmp_path: Path, cwd: Path = ROOT
+) -> subprocess.CompletedProcess[str]:
+    """Run a step's script with bash, as the runner does, from the repository root (or `cwd`)."""
     output = tmp_path / "github-output"
     output.touch()
     return subprocess.run(
         ["bash", "-c", run],
-        cwd=ROOT,
+        cwd=cwd,
         env={**os.environ, **env, "GITHUB_OUTPUT": str(output)},
         capture_output=True,
         text=True,
@@ -1115,10 +1119,15 @@ def test_nothing_is_published_unless_a_passed_candidate_has_the_stable_tags_tree
 # project (tests/_pypi_tree.py). A stand-in `uv` writes the wheel and the sdist each `uv build` would.
 
 FAKE_UV = """\
-import io, json, pathlib, sys, tarfile, tomllib, zipfile
+import io, json, os, pathlib, sys, tarfile, tomllib, zipfile
 here = pathlib.Path(__file__).parent
+if sys.argv[1:3] == ["python", "find"]:
+    print("/fake/python-of-" + (pathlib.Path.cwd().name or "root"))
+    sys.exit(0)
 with (here / "uv-calls").open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
+with (here / "uv-epochs").open("a") as log:
+    log.write(json.dumps(os.environ.get("SOURCE_DATE_EPOCH")) + "\\n")
 args = sys.argv[1:]
 out = pathlib.Path(args[args.index("--out-dir") + 1])
 out.mkdir(exist_ok=True)
@@ -1161,6 +1170,7 @@ def run_build(
     (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV}", encoding="utf-8")
     (bin_dir / "uv").chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "VERSION": version}
+    env.pop("SOURCE_DATE_EPOCH", None)
     env["PYTHONPATH"] = build["env"]["PYTHONPATH"]
     done = subprocess.run(
         ["bash", "-c", build["run"]], cwd=tree, env=env, capture_output=True, text=True, check=False
@@ -1194,6 +1204,117 @@ def test_a_build_without_a_package_of_a_project_passes_and_never_builds_it(tmp_p
     done, calls = run_build(tree, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "providers/topopt-scikit" not in [call[1] for call in calls]
+
+
+# The uv the build uses is the one mise.toml pins, the uv the preflight (`mise exec -- uv build`) runs.
+
+
+def pin_uv(mise_toml: str | None, tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Runs the build job's uv-pin step in a directory whose mise.toml has the given text (None: no file); returns
+    the result and what the step wrote to GITHUB_OUTPUT."""
+    work = tmp_path / "pin"
+    work.mkdir()
+    if mise_toml is not None:
+        (work / "mise.toml").write_text(mise_toml, encoding="utf-8")
+    done = run_step(step(JOBS["build"], "uv-pin")["run"], {}, tmp_path, cwd=work)
+    return done, (tmp_path / "github-output").read_text(encoding="utf-8")
+
+
+def test_the_uv_pin_step_outputs_the_version_mise_toml_pins(tmp_path: Path) -> None:
+    done, output = pin_uv('[tools]\nuv = "0.14.0"\n', tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert output.split() == ["version=0.14.0"]
+
+
+def test_the_uv_pin_step_outputs_the_version_of_the_repo_mise_toml(tmp_path: Path) -> None:
+    expected = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))["tools"]["uv"]
+    done = run_step(step(JOBS["build"], "uv-pin")["run"], {}, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "github-output").read_text(encoding="utf-8").split() == [f"version={expected}"]
+
+
+@pytest.mark.parametrize(
+    "mise_toml",
+    [
+        None,
+        '[tools]\npython = "3.13"\n',
+        "[settings]\nexperimental = true\n",
+        '[tools]\nuv = "latest"\n',
+        '[tools]\nuv = ">=0.14"\n',
+        '[tools]\nuv = "0.14"\n',
+        '[tools]\nuv = "0.14.0-rc.1"\n',
+        '[tools]\nuv = ["0.14.0"]\n',
+        '[tools]\nuv = { version = "0.14.0" }\n',
+        "[tools\n",
+    ],
+    ids=[
+        "no-file",
+        "no-key",
+        "no-tools",
+        "latest",
+        "range",
+        "short",
+        "prerelease",
+        "list",
+        "table",
+        "bad-toml",
+    ],
+)
+def test_the_uv_pin_step_fails_unless_mise_tomls_uv_is_an_exact_version(
+    mise_toml: str | None, tmp_path: Path
+) -> None:
+    done, output = pin_uv(mise_toml, tmp_path)
+    assert done.returncode != 0, done.stdout
+    assert output == ""
+
+
+def test_the_build_sets_up_the_uv_the_pin_step_read_and_reads_it_first() -> None:
+    build = steps(JOBS["build"])
+    setup = next(
+        i for i, item in enumerate(build) if str(item.get("uses", "")).startswith("astral-sh/setup-uv@")
+    )
+    assert build[setup]["with"]["version"] == "${{ steps.uv-pin.outputs.version }}"
+    assert [item.get("id") for item in build].index("uv-pin") < setup
+
+
+def uv_epochs(tmp_path: Path) -> list[str | None]:
+    """The SOURCE_DATE_EPOCH each `uv build` of run_build saw, in call order."""
+    log = tmp_path / "uv-bin" / "uv-epochs"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def test_every_uv_build_sees_the_epoch_check_published_builds_with(tmp_path: Path) -> None:
+    # Unchanged own projects then build the bytes the preflight (release_gate check-published) compared with PyPI.
+    tree = built_tree(tmp_path)
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(calls) > 1  # the workspace and each own project
+    assert uv_epochs(tmp_path) == [SOURCE_DATE_EPOCH] * len(calls)
+
+
+@pytest.mark.parametrize("epoch", ["", "now", "1580601600.5", "-1", "15806 01600"])
+def test_a_build_whose_epoch_is_not_all_digits_fails_before_any_uv_build(epoch: str, tmp_path: Path) -> None:
+    tree = built_tree(tmp_path)
+    published = tree / "tools" / "release" / "release_gate" / "published.py"
+    text = published.read_text(encoding="utf-8")
+    assert f'SOURCE_DATE_EPOCH = "{SOURCE_DATE_EPOCH}"' in text
+    published.write_text(
+        text.replace(f'SOURCE_DATE_EPOCH = "{SOURCE_DATE_EPOCH}"', f'SOURCE_DATE_EPOCH = "{epoch}"'),
+        encoding="utf-8",
+    )
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode != 0, done.stdout
+    assert calls == []
+
+
+def test_the_build_logs_the_interpreter_uv_finds_at_the_root_and_in_each_own_folder(tmp_path: Path) -> None:
+    # No UV_PYTHON: each project's .python-version decides, as in the preflight, so a difference must show in the log.
+    tree = built_tree(tmp_path)
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    own = [call[1] for call in calls if call[1] != "--all-packages"]
+    found = re.findall(r"/fake/python-of-\S+", done.stdout)
+    assert found == ["/fake/python-of-" + tree.name, *("/fake/python-of-" + Path(f).name for f in own)]
 
 
 @pytest.mark.parametrize("version", [RC_VERSION, STABLE_VERSION], ids=["rc", "stable"])
