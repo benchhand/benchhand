@@ -512,7 +512,9 @@ next action for a placeholder only when that id is the reply's own pending job h
 job stays compared. No output schema types an action's arguments, and a ``flow.guide`` reply that holds no
 handle names existing jobs, which stay compared too."""
 _JOBS_STATUS = "jobs.status"
-_OWN_JOB = "<own job>"
+_OWN_JOB = object()
+"""A private placeholder for a reply's own job id: no decoded JSON value equals it, so a poll that names the
+placeholder's text is still compared."""
 
 
 _OUTPUT_SCHEMA_SUFFIX = ".output.schema.json"

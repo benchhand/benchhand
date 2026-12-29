@@ -352,6 +352,14 @@ def test_o6_fails_a_start_whose_poll_names_another_job() -> None:
     assert deterministic(first, second, names).outcome is Outcome.failed
 
 
+def test_o6_fails_a_start_whose_poll_names_the_placeholder_text() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "<own job>")
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+
+
 def test_o6_fails_a_reply_with_no_job_handle_that_polls_another_existing_job() -> None:
     names = volatile_fields()["flow.guide"]
     guide = an_envelope()
