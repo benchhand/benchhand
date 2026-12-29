@@ -36,7 +36,7 @@ def test_a_child_that_reaches_its_point_after_the_host_clock_ran_on_is_waited_fo
     child.wait_for(FIRST)
     looked_again = threading.Event()
     releasing = threading.Thread(
-        target=lambda: (looked_again.wait(), child.release(FIRST), child.release(SECOND))
+        target=lambda: (looked_again.wait(), child.release(FIRST), child.release(SECOND)), daemon=True
     )
     releasing.start()
     hours = itertools.count(1)
@@ -46,9 +46,12 @@ def test_a_child_that_reaches_its_point_after_the_host_clock_ran_on_is_waited_fo
         looked_again.set()
         real_sleep(seconds)
 
-    with monkeypatch.context() as patched:
-        patched.setattr(time, "monotonic", lambda: next(hours) * 3600.0)
-        patched.setattr(time, "sleep", sleep_then_release)
-        child.wait_for(SECOND)
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(time, "monotonic", lambda: next(hours) * 3600.0)
+            patched.setattr(time, "sleep", sleep_then_release)
+            child.wait_for(SECOND)
+    finally:
+        looked_again.set()  # a wait that gave up leaves nothing blocked
     releasing.join()
     assert child.finish()["finished"] is True
