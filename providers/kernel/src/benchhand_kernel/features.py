@@ -11,7 +11,8 @@ without the hook gets a document whose part has no feature. The hook's result, a
 generated ``DrawingFeaturesResult`` schema, so a bool is no number and an optional member set to null is refused,
 not dropped, and then for what the schema can't say: each normal and direction is a unit vector, and each relation
 names another feature of the same result. Once the part's STEP reads back, each patch's witness point must lie on
-exactly one face of that shape, within ``WITNESS_TOLERANCE_MM``, so a consumer resolves every patch to one face. A
+exactly one face of that shape, within ``WITNESS_TOLERANCE_MM``, with the patch's normal that face's outward normal
+there, so a consumer resolves every patch to one face. A
 result that fails any check fails the part with ``kernel.features_invalid``, naming the hook, the place and the
 reason, and no features file is written: nothing is dropped. A hook that raises fails the part as its model does,
 with ``kernel.model_failed`` and the model's line."""
@@ -41,6 +42,9 @@ UNIT_TOLERANCE = 1e-6
 """How far a normal's or a direction's length may be from 1, the prototype's bound."""
 WITNESS_TOLERANCE_MM = 1e-6
 """How far a witness point may be from the face it names, in the part's read-back STEP."""
+NORMAL_COSINE = 1 - 1e-6
+"""How near a patch's normal must be to its face's outward normal at the witness: the cosine of the angle between
+them, within about 0.08 degrees, as the drawing layer resolves a patch (``drawing.resolve.NORMAL_COSINE``)."""
 RESULT_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json#/$defs/DrawingFeaturesResult"
 MAX_REASON = 200
 """The most characters of a schema violation's message kept in the error, which can quote a whole feature."""
@@ -123,22 +127,38 @@ def checked(result: Any) -> dict[str, Any]:
     return {name: _stored(feature) for name, feature in parsed.features.items()}
 
 
+def _facing(patch: Mapping[str, Any], face: Any) -> bool:
+    """Whether ``patch``'s normal, a checked unit vector, is ``face``'s outward normal at its witness."""
+    outward = measure.normal_at(face, patch["point_mm"], WITNESS_TOLERANCE_MM)
+    return outward is not None and math.fsum(
+        a * b for a, b in zip(outward, patch["normal"], strict=True)
+    ) >= (NORMAL_COSINE)
+
+
 def located(found: Mapping[str, Any], shape: Any) -> None:
     """Check that each patch's witness point in ``found``, the part's checked features, lies on exactly one face of
-    ``shape``, the shape the part's STEP reads back as. ``FeaturesInvalid`` names the first that lies on none, or on
-    more than one, which a consumer couldn't resolve to its face."""
+    ``shape``, the shape the part's STEP reads back as, and that the patch's normal is that face's outward normal
+    there. ``FeaturesInvalid`` names the first that lies on none, or on more than one, which a consumer couldn't
+    resolve to its face, or whose normal points another way, which a consumer would match to no face."""
     where = [
-        (name, index, patch["point_mm"])
+        (name, index, patch)
         for name, feature in found.items()
         for index, patch in enumerate(feature["locator"]["patches"])
     ]
-    on = measure.faces_at(shape, [point for _, _, point in where], WITNESS_TOLERANCE_MM)
-    for (name, index, point), faces in zip(where, on, strict=True):
-        if len(faces) != 1:
-            held = "no face" if not faces else f"{len(faces)} faces, {', '.join(map(str, faces))},"
+    on = measure.faces_at(shape, [patch["point_mm"] for _, _, patch in where], WITNESS_TOLERANCE_MM)
+    faces = measure.faces_of(shape) if where else []
+    for (name, index, patch), held in zip(where, on, strict=True):
+        point = patch["point_mm"]
+        if len(held) != 1:
+            listed = "no face" if not held else f"{len(held)} faces, {', '.join(map(str, held))},"
             raise FeaturesInvalid(
-                f"{HOOK} result at {name}.patches.{index}: the witness {point} lies on {held} of the part's STEP "
+                f"{HOOK} result at {name}.patches.{index}: the witness {point} lies on {listed} of the part's STEP "
                 f"within {WITNESS_TOLERANCE_MM:g} mm, not on one"
+            )
+        if not _facing(patch, faces[held[0]]):
+            raise FeaturesInvalid(
+                f"{HOOK} result at {name}.patches.{index}: the normal {patch['normal']} isn't the outward normal of "
+                f"face {held[0]} of the part's STEP at the witness {point}"
             )
 
 

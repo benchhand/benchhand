@@ -57,6 +57,7 @@ from benchhand_kernel.drawing.extension import (
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
+from benchhand_kernel.drawing.general import MODEL_NOTE
 from benchhand_kernel.drawing.geometry import (
     Box,
     Point,
@@ -798,6 +799,19 @@ def _texts(sheet: Sheet, owner: str, role: str) -> list[str]:
     return [t.text for t in _owned(sheet.annotations, owner, Text, role)]
 
 
+def _model_note_holds(sheet: Sheet) -> bool:
+    """Whether the sheet paints the model note as its features need: when the model defines any, its text exactly once
+    among every note it paints, whoever owns it, as a record note of that text may stand for it; and otherwise no
+    generated copy. Counting the generated notes alone would pass a sheet that shows the text twice."""
+    generated = [text.partition(". ")[2] for text in _texts(sheet, "model", "note")]
+    if not sheet.model.model_defined:
+        return not generated
+    visible = [
+        p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"
+    ]
+    return visible.count(MODEL_NOTE) == 1 and set(generated) <= {MODEL_NOTE}
+
+
 def _note_findings(sheet: Sheet) -> list[Finding]:
     """The general texture, the notes and the edges' indication, as the annotation model words them."""
     model, findings = sheet.model, []
@@ -818,6 +832,9 @@ def _note_findings(sheet: Sheet) -> list[Finding]:
     edges = [text.partition(". ")[2] for text in _texts(sheet, "edges", "note")]
     if model.edges is not None and edges != [model.edges.text]:
         message = f"edges: the sheet doesn't paint {model.edges.text!r}"
+        findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    if not _model_note_holds(sheet):
+        message = f"general sizes: the sheet doesn't paint the model note {MODEL_NOTE!r} exactly once, and only then"
         findings.append(Finding(CHARACTERISTIC_MISSING, message))
     texture = [text.partition(". ")[2] for text in _texts(sheet, "texture", "note")]
     if model.texture_open is not None and texture != [TEXTURE_OPEN_NOTE]:

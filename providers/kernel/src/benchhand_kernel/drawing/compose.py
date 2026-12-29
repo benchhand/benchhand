@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import build123d as bd
@@ -57,7 +57,7 @@ from benchhand_kernel.drawing.findings import (
 )
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit
 from benchhand_kernel.drawing.frame import frame_names, resolve_frame
-from benchhand_kernel.drawing.general import with_general_sizes
+from benchhand_kernel.drawing.general import MODEL_NOTE, model_defined, with_general_sizes
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.intent import refuse_unhonoured
 from benchhand_kernel.drawing.layout import (
@@ -81,7 +81,7 @@ from benchhand_kernel.drawing.primitives import (
     line,
     text_at,
 )
-from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features
+from benchhand_kernel.drawing.resolve import refuse_unlocated, resolve_centres, resolve_features
 from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
@@ -425,6 +425,10 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
 
 def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
     lines = [("notes", "Dimensions in mm."), *(("notes", note) for note in annotations.notes)]
+    if (
+        annotations.model_defined and MODEL_NOTE not in annotations.notes
+    ):  # a record note of its text covers them
+        lines.append(("model", MODEL_NOTE))
     if annotations.texture_open is not None:
         lines.append(("texture", TEXTURE_OPEN_NOTE))
     if annotations.edges is not None:
@@ -692,14 +696,20 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         shape, features_entry, drawing, {fit.feature for fit in fits}, asked.fit_diameters
     )
     _budget(drawing)
-    refuse_unhonoured(drawing, defaults, frozenset(fit.feature for fit in fits), asked.fit_diameters)
+    fitted = frozenset(fit.feature for fit in fits)
+    model = model_defined(shape, features_entry, drawing, defaults, fitted)
+    refuse_unhonoured(drawing, defaults, fitted, asked.fit_diameters, model)
+    refuse_unlocated(shape, features_entry, set(model))  # covered by the note only once its witnesses hold
     scale_text, sizes = _sheet_intent(drawing, defaults)
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
     framed, centred = frame_names(drawing)
-    features = resolve_features(shape, features_entry, named_features(drawing) | framed)
+    named = named_features(drawing, model) | framed
+    features = resolve_features(shape, features_entry, named)
     centres = resolve_centres(shape, features_entry, centred)
     frame = resolve_frame(drawing, features, centres)
-    annotations = annotations_from_record(drawing, features, fits)
+    annotations = replace(
+        annotations_from_record(drawing, features, fits), model_defined=tuple(sorted(model))
+    )
     prove_axis_datums(shape, features_entry, annotations.datums, features)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]

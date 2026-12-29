@@ -39,7 +39,7 @@ from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
-from benchhand_kernel.drawing.general import with_general_sizes  # noqa: E402
+from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
@@ -1012,56 +1012,17 @@ def test_the_base_plate_s_section_holds_its_thicknesses_datum_a_and_the_seat_s_d
 
 
 def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(shapes: dict[str, Any]) -> None:
-    """Verbatim, neither block is refused for its frame or its views any longer, nor for a general size on a whole
-    bore or shaft, whose diameter the sheet adds. What is left: the other sizes no dimension gives, interface sizes no
-    fit states, axis and clocking datums, profiles and a note's reference (Known gaps of
-    docs/phases/m4-15b-lamp-sheets.md)."""
+    """Verbatim, neither block is refused for its frame or its views any longer, nor for a general size: a whole bore
+    or shaft gets its diameter, and every other one is defined by the 3D model under the sheet's one general note
+    (batch H(a)). What is left: interface sizes no fit states, axis and clocking datums, profiles and a note's
+    reference (Known gaps of docs/phases/m4-15b2-lamp-sheets.md)."""
     left: dict[str, list[str]] = {}
-    sizes: dict[str, list[str]] = {}
     for pn in ("LMP-0001", "LMP-0004"):
         with pytest.raises(DrawingRefused) as refusal:
             _compose(shapes, pn, REFERENCE_BLOCKS[pn])
         assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
-        general = [f.message for f in refusal.value.findings if "size general" in f.message]
-        sizes[pn] = sorted(message.split(":")[0].removeprefix("feature ") for message in general)
-        left[pn] = [f.message for f in refusal.value.findings if "size general" not in f.message]
-    assert sizes == {
-        "LMP-0001": [
-            "bed_chamfer",
-            "boss_chamfer",
-            "boss_root_round",
-            "boss_top",
-            "cavity_flanks",
-            "engraving",
-            "foot_recesses",
-            "mount_counterbores",
-            "mount_slots",
-            "seat_chamfer",
-            "top_round",
-        ],
-        "LMP-0004": [
-            "bore_entry_chamfers",
-            "boss_face",
-            "cable_entry_floor",
-            "cable_run",
-            "cap",
-            "cap_ceiling",
-            "cap_roll",
-            "counterbore_floor",
-            "flute_lower_ends",
-            "flute_upper_ends",
-            "grip_flutes",
-            "knuckle_far_face",
-            "knuckle_lower_flat",
-            "knuckle_round",
-            "knuckle_rounds",
-            "knuckle_seating_face",
-            "knuckle_upper_flat",
-            "neck",
-            "neck_end",
-            "rim_round",
-        ],
-    }, "the general sizes Known gaps lists"
+        left[pn] = [f.message for f in refusal.value.findings]
+        assert not [m for m in left[pn] if "size general" in m], "no general size is refused"
     assert left == {
         "LMP-0001": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
@@ -1078,6 +1039,73 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
             "feature shade_profile: profile: the sheet draws no feature profile yet",
         ],
     }
+
+
+MODEL_DEFINED = {
+    "LMP-0001": [
+        "bed_chamfer",
+        "boss_chamfer",
+        "boss_root_round",
+        "boss_top",
+        "cavity_flanks",
+        "engraving",
+        "foot_recesses",
+        "mount_counterbores",
+        "mount_slots",
+        "seat_chamfer",
+        "top_round",
+    ],
+    "LMP-0004": [
+        "bore_entry_chamfers",
+        "boss_face",
+        "cable_entry_floor",
+        "cable_run",
+        "cap_ceiling",
+        "cap_roll",
+        "counterbore_floor",
+        "flute_lower_ends",
+        "flute_upper_ends",
+        "grip_flutes",
+        "knuckle_lower_flat",
+        "knuckle_round",
+        "knuckle_rounds",
+        "knuckle_upper_flat",
+        "neck_end",
+        "rim_round",
+    ],
+}
+"""The general sizes of the reference blocks that are no whole bore or shaft and no dimension of the trimmed tables
+sizes (lead's inventory of bhn-hdcaj.36, D1). LMP-0004's seating and far faces are sized by the trimmed table's
+width, and its cap and neck are the E batch's axes, so none is among them."""
+
+
+def _with_model_defined(table: dict[str, Any], pn: str) -> dict[str, Any]:
+    """``table`` with the block's general sizes no dimension of it gives, as the reference block has them."""
+    general = {name: {"size": "general"} for name in MODEL_DEFINED[pn]}
+    return table | {"features": table["features"] | general}
+
+
+@pytest.mark.parametrize(
+    ("pn", "table"), [("LMP-0001", BASE_PLATE), ("LMP-0004", HEAD)], ids=["LMP-0001", "LMP-0004"]
+)
+def test_the_lamp_s_general_sizes_on_no_whole_axis_are_covered_by_one_model_note(
+    shapes: dict[str, Any], pn: str, table: dict[str, Any]
+) -> None:
+    """The trimmed tables with the block's remaining general sizes put back on the real parts: each is defined by the
+    model, none is drawn as a dimension or reconciled, the whole bores and shafts keep their diameters, and the sheet
+    paints the one general note once, in its notes, and passes every check."""
+    sheet = _compose(shapes, pn, _with_model_defined(table, pn))
+    plain = _compose(shapes, pn, table)
+    assert check_sheet(sheet) == []
+    assert sheet.model.model_defined == tuple(MODEL_DEFINED[pn])
+    assert [d.id for d in sheet.model.dimensions] == [d.id for d in plain.model.dimensions]
+    notes = [
+        p.text.partition(". ")[2]
+        for p in sheet.annotations
+        if isinstance(p, Text) and p.role == "note" and p.owner == "model"
+    ]
+    assert notes == [MODEL_NOTE]
+    assert not [p for p in plain.annotations if p.owner == "model"]
 
 
 LAMP_FITS = {

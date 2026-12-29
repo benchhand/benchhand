@@ -182,10 +182,16 @@ BAD = [
         END_FACES.replace("[face(high, 1)]", "[face(high, 1), dict(face(high, 1), point_mm=(high, 5, 0))]"),
         "drawing_features result at load_end.patches.1: the witness [100.0, 5.0, 0.0] lies on 2 faces",
     ),
+    (
+        END_FACES.replace("[face(high, 1)]", "[face(high, -1)]"),
+        "drawing_features result at load_end.patches.0: the normal [-1.0, 0.0, 0.0] isn't the outward normal of "
+        "face",
+    ),
 ]
-"""Each bad result, with a part of its message. The last three are each one valid witness and one bad one in the same
+"""Each bad result, with a part of its message. Three are each one valid witness and one bad one in the same
 feature: an explicit null, which the schema refuses and nothing drops; a witness inside the beam, on no face; and one
-on the edge between the end face and a side, on two."""
+on the edge between the end face and a side, on two. The last is a witness on its one face with the normal reversed,
+a unit vector that points into the beam, which a consumer would match to no face (bhn-hdcaj.36, PR #1534 r1)."""
 
 
 @pytest.mark.parametrize(("hook", "message"), BAD)

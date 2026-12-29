@@ -727,20 +727,22 @@ def test_edge_limits_are_painted_exactly_as_the_table_states_them(brk_0001: Buil
     }
 
 
-def test_a_general_size_that_no_dimension_gives_is_refused_by_its_size(
+def test_a_general_size_that_no_dimension_gives_is_covered_by_the_model_note(
     brk_0001: Built, tmp_path: Path
 ) -> None:
-    """bend_outer keeps size = "general" with its radius dimension gone: the sheet would show no size to hold to it."""
+    """bend_outer keeps size = "general" with its radius dimension gone: the 3D model defines it, and the sheet draws
+    the one general note, as a sheet of no dimension for it (batch H(a))."""
     table = _table("BRK-0001")
     table["dimensions"] = [d for d in table["dimensions"] if d["id"] != "bend_outer_radius"]
     assert table["features"]["bend_outer"] == {"size": "general"}
-    assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
-        (
-            "drawing.unsupported",
-            "feature bend_outer: size general: no [drawing] dimension gives its size, and it is no whole bore or "
-            "shaft whose diameter the sheet adds, so the sheet can't paint it",
-        )
+    result = draw(tmp_path, "BRK-0001", brk_0001, table)
+    assert result["coverage"]["status"] == "pass"
+    items = result["output"]["values"]["sheet"]["items"]
+    texts = [i["text"] for i in items if i["owner"] == "model"]
+    assert [t.partition(". ")[2] for t in texts] == [
+        "Undimensioned features: per the 3D model, general tolerance applies"
     ]
+    assert "bend_outer_radius" not in {i["owner"] for i in items}
 
 
 def test_edge_limits_whose_lower_is_above_their_upper_are_invalid(brk_0001: Built, tmp_path: Path) -> None:
