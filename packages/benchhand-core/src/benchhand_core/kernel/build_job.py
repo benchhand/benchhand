@@ -100,7 +100,8 @@ bhn-ni4ib.8).
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
    role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
    version's manifest recorded at save, so a version built in a checkout of another folder name plans the same role.
-   A project saved at its repository's root records no name, so it plans no document and says so
+   A project saved at its repository's root takes its ``[project] id``, else a slug of its title (lead ruling D12,
+   bead bhn-mwgjv); with neither it plans no document and says so
    (``build.document_refused``). Once its assembly is built, the build derives the version's scene and the tree its
    document must read back as from the record it read before any part ran, its titles, materials and placements
    included, and from each part's verified build record that names this build's STEP, never from a later read of
@@ -239,8 +240,8 @@ from benchhand_core.checks.outputs import (
 from benchhand_core.freecad.document_input import (
     DOCUMENT_REFUSED,
     document_input,
+    document_name,
     document_role,
-    project_name,
 )
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
@@ -2296,15 +2297,16 @@ def _features_of(built: _Rows, pn: str) -> bytes | None:
 def _plan_document(call: BuildCall, built: _Rows) -> None:
     """Plan the project's FreeCAD document, before any stage is sent, for a build of every part of a version with
     an assembly, as the build read its files: its role is named after the project path the version's manifest
-    recorded (C-45). A project at its repository's root records no name, so it has none, and a warning says why;
-    so does a host where no supported FreeCAD serves the hook (``fcstd.freecad_missing``)."""
+    recorded (C-45), or at its repository's root its id or title (D12, bead bhn-mwgjv). One with neither has none,
+    and a warning says why; so does a host where no supported FreeCAD serves the hook (``fcstd.freecad_missing``)."""
     if call.parts is not None or not isinstance(built.assembly_source, dict) or not built.assembly_source:
         return
     assert call.document is not None  # the caller plans only with an exporter
-    project = project_name(built.job.project_path)
+    project = document_name(built.job.project_path, built.pinned.settings.model)
     if project is None:
         why = (
-            "the project was saved at its repository's root, so its manifest records no name for its document"
+            "the project was saved at its repository's root, and its benchhand.toml has no [project] id or title "
+            "to name its document"
         )
         message = f"the build has no FreeCAD document: {why}"
         built.document_gap = warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT)
@@ -2352,7 +2354,7 @@ def _exported_document(document: DocumentExport, built: _Rows, role: str) -> Ver
     STEP, the request in a new ``document/`` folder, and the credited document of its reply, or the finding that
     says why there is none."""
     job = built.job
-    project = project_name(job.project_path)
+    project = document_name(job.project_path, built.pinned.settings.model)
     assert project is not None  # the role is planned only for a project with a name
     steps = {pn: job.folder / step_role for pn, (step_role, _) in built.steps.items()}
     scene = document_input(built.pinned, project, (job.version, str(job.version_commit)), steps)

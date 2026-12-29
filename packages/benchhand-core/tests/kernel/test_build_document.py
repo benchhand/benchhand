@@ -50,7 +50,8 @@ from benchhand_core.record.finding import Finding, error
 from benchhand_core.report import INDEX_PATH, JSON_PATH, PDF_PATH, render_report
 from benchhand_core.viewer import INDEX_PATH as VIEWER_PATH
 from freecad.test_freecad_document_joints import moved_parent, turned
-from project.save_support import World, saved, world
+from git_support import LAMP_FDM
+from project.save_support import H2D_TOML, World, saved, world
 
 from kernel.test_build_job import LAMP_PARTS, FakeKernel, step_of
 
@@ -550,17 +551,30 @@ def test_the_same_version_in_a_checkout_of_another_folder_name_plans_the_same_do
     assert (done.job.folder / ROLE).read_bytes() == DOCUMENT
 
 
-def test_a_project_saved_at_the_root_of_its_repository_plans_no_document_and_says_so(tmp_path: Path) -> None:
-    project = world(tmp_path, lamp=True)
+def test_a_fresh_init_at_its_repositorys_root_names_its_document_after_its_project_id(tmp_path: Path) -> None:
+    """Lead ruling D12 (bead bhn-mwgjv): an init in a folder with no repository makes the repository there, so the
+    project is at its root and its manifest records ``.``. Its document takes the ``[project] id`` that init wrote,
+    as its role ``cad/<id>.FCStd`` and its Label, and never the folder's name."""
+    folder = tmp_path / "fresh"
+    shutil.copytree(LAMP_FDM, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    opened = open_project(folder, init=True)
+    assert isinstance(opened, Opened), opened
+    assert opened.project_path == "."
+    library = tmp_path / "config" / "benchhand"
+    library.mkdir(parents=True)
+    (library / "machines.toml").write_bytes(H2D_TOML)
+    project = World(folder, folder, library)
     version = saved(project.save("the lamp")).version
     freecad = FakeFreeCAD()
 
     done = built(project, version, freecad)
 
-    assert freecad.asked == []
-    assert codes(done) == ["build.document_refused", "output.missing"]
-    assert not done.failed
-    assert not any(role.startswith("cad/") for role in missing(done))
+    assert [scene.project for _, scene in freecad.asked] == [opened.project_id]
+    role = f"cad/{opened.project_id}.FCStd"
+    assert (done.job.folder / role).read_bytes() == DOCUMENT
+    assert "build.document_refused" not in codes(done)
+    assert not any(each.startswith("cad/") for each in missing(done))
+    assert document_check(done)["status"] == "pass"
 
 
 def test_a_part_whose_material_isnt_in_materials_toml_sends_no_request_and_keeps_the_receipt(

@@ -33,6 +33,7 @@ from test_server_build import (  # noqa: F401 - `_locked`, `served` and `world` 
     World,
     _initialised,
     _locked,
+    _no_freecad,
     _ok,
     _save,
     _serve,
