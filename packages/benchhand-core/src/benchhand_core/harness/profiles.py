@@ -14,7 +14,14 @@ new text, or holds exactly the bytes the record names (an earlier install's, une
 that, one an editor changed or one the user made, is ``harness.profile_edited``, a refusal that names the file and
 writes nothing, the registration included, unless ``force`` is set: then it is replaced, its old bytes are kept in
 the recovery folder, and ``harness.profile_replaced`` says where. A record that can't be read names no bytes, so a
-file that differs from the new text is then refused too."""
+file that differs from the new text is then refused too.
+
+The record is written before the profiles as well as after them. Before, it names the new text of each profile and
+the text it named already (a list of two or more sha256 in place of one), so a kill in the middle of the profiles
+leaves every file holding bytes that the record names, whichever of the old or the new text it holds. After, it
+names the new text alone, which drops the old. A kill between the profiles and that last write leaves the longer
+record, and the next install judges the files by it: the user's unedited profiles are replaced and a profile that
+the user edited is still refused."""
 
 from __future__ import annotations
 
@@ -33,6 +40,7 @@ from benchhand_core.harness.agents import PROFILES, profile_file, render
 from benchhand_core.harness.hosts import file_label
 from benchhand_core.harness.install import Refused, publish, read_file, refusal
 from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill_noting
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import sha256_of
 
 __all__ = ["EDITED", "REPLACED", "ProfilePlans", "plan_profiles", "publish_profiles"]
@@ -55,6 +63,10 @@ class ProfilePlans:
     record: SkillPlan
     forced: tuple[SkillPlan, ...]
     folder_label: str
+    settled: str
+    """The text of the record once the profiles are written: the new text of each profile alone."""
+    root: Path
+    """The folder the record may be written in."""
 
 
 def plan_profiles(  # noqa: PLR0913 (where, for whom, what the entry is, and whether to force)
@@ -80,40 +92,51 @@ def plan_profiles(  # noqa: PLR0913 (where, for whom, what the entry is, and whe
         file = folder / name
         plan = plan_skill(file, file_label(file, home), text, root)
         written[name] = sha256_of(text.encode("utf-8"))
-        if plan.change is Change.updated and not _ours(plan, recorded.get(name)):
+        if plan.change is Change.updated and not _ours(plan, recorded.get(name, frozenset())):
             if not force:
                 raise _edited(plan.label)
             forced.append(plan)
         plans.append(plan)
     record_file = folder / RECORD_FOLDER / RECORD_NAME
-    record = plan_skill(record_file, file_label(record_file, home), _record_text(written), root)
-    return ProfilePlans(tuple(plans), record, tuple(forced), file_label(folder, home))
+    record = plan_skill(record_file, file_label(record_file, home), _record_text(written, recorded), root)
+    return ProfilePlans(
+        tuple(plans), record, tuple(forced), file_label(folder, home), _record_text(written), root
+    )
 
 
 def publish_profiles(planned: ProfilePlans, after: Callable[[Callable[[], Any]], Any]) -> tuple[Finding, ...]:
-    """Write the profiles, then the record, each through ``after``, which words a refusal once the registration is
-    in place; the warnings of the writes, and ``harness.profile_replaced`` for each file that ``force`` replaced and
+    """Write the record that names the old and the new text, the profiles, then the record of the new text alone, each
+    through ``after``, which words a refusal once the registration is in place; the warnings of the writes, and ``harness.profile_replaced`` for each file that ``force`` replaced and
     that the write confirms it displaced: a file that an editor put back to the new text before the write
     classified it was replaced by nothing, and nothing was kept."""
     warnings: list[Finding] = []
     replaced: list[Finding] = []
+    after(lambda: publish(planned.record))
     for plan in planned.plans:
         found, displaced = after(lambda plan=plan: publish_skill_noting(plan))
         warnings.extend(found)
         if displaced and plan in planned.forced:
             replaced.append(_replaced(plan, planned.folder_label))
-    after(lambda: publish(planned.record))
+    fault_point("profiles.written")
+    after(lambda: _settle(planned))
     return (*warnings, *replaced)
 
 
-def _ours(plan: SkillPlan, recorded: str | None) -> bool:
-    """Whether the file the plan found holds the bytes the install recorded for it."""
-    return plan.snapshot is not None and recorded is not None and sha256_of(plan.snapshot) == recorded
+def _settle(planned: ProfilePlans) -> None:
+    """Write the record of the new text alone, planned again over the record the first write left."""
+    path = planned.record.path
+    publish(plan_skill(path, planned.record.label, planned.settled, planned.root))
 
 
-def _recorded(folder: Path, home: Path | None) -> dict[str, str]:
-    """The file names and sha256 of the profiles an earlier install wrote, or none for a record that is absent,
-    can't be read or isn't what the install writes: an unreadable record names no bytes."""
+def _ours(plan: SkillPlan, recorded: frozenset[str]) -> bool:
+    """Whether the file the plan found holds bytes the install recorded for it."""
+    return plan.snapshot is not None and sha256_of(plan.snapshot) in recorded
+
+
+def _recorded(folder: Path, home: Path | None) -> dict[str, frozenset[str]]:
+    """The file names and the sha256 of the profiles an earlier install wrote (one text, or the two a kill left), or
+    none for a record that is absent, can't be read or isn't what the install writes: an unreadable record names no
+    bytes."""
     path = folder / RECORD_FOLDER / RECORD_NAME
     try:
         data = read_file(Path(os.path.realpath(path.parent)) / path.name, file_label(path, home), links=False)
@@ -123,11 +146,29 @@ def _recorded(folder: Path, home: Path | None) -> dict[str, str]:
     profiles = found.get("profiles") if isinstance(found, dict) and found.get("format") == _FORMAT else None
     if not isinstance(profiles, dict):
         return {}
-    return {name: sha for name, sha in profiles.items() if isinstance(name, str) and isinstance(sha, str)}
+    return {
+        name: shas for name, value in profiles.items() if isinstance(name, str) and (shas := _shas(value))
+    }
 
 
-def _record_text(written: Mapping[str, str]) -> str:
-    return json.dumps({"format": _FORMAT, "profiles": dict(sorted(written.items()))}, indent=2) + "\n"
+def _shas(value: object) -> frozenset[str]:
+    """The sha256 a record entry names: one text, or a list of them; none for anything else."""
+    if isinstance(value, str):
+        return frozenset((value,))
+    if isinstance(value, list) and all(isinstance(each, str) for each in value):
+        return frozenset(value)
+    return frozenset()
+
+
+def _record_text(written: Mapping[str, str], before: Mapping[str, frozenset[str]] | None = None) -> str:
+    """The record of ``written`` (name to the sha256 of the new text); with ``before``, each name also keeps the
+    sha256 the record held for it, as a list led by the new text."""
+    before = before or {}
+    profiles: dict[str, str | list[str]] = {}
+    for name, sha in sorted(written.items()):
+        older = sorted(before.get(name, frozenset()) - {sha})
+        profiles[name] = [sha, *older] if older else sha
+    return json.dumps({"format": _FORMAT, "profiles": profiles}, indent=2) + "\n"
 
 
 def _edited(label: str) -> Refused:

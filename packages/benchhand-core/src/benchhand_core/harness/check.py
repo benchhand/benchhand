@@ -24,7 +24,11 @@ JSON object ``install`` reads is ``unknown``, with the reason: it may hold a reg
 none. The files are read with the standard JSON parser only, a ``.jsonc`` file's comments and trailing commas
 included: doctor can't verify JSONC, so such a file is ``unknown``. Two files of one OpenCode folder that decide the
 verdict differently, by the entry or by ``mcp.timeout.startup``, make it ``unknown`` too, as does a Codex project
-whose trust the user's ``config.toml`` doesn't record as ``trusted``. With no registered host the source gives one ``skip`` check that says so.
+whose trust the user's ``config.toml`` doesn't record as ``trusted``, and so is an OpenCode registration while
+``OPENCODE_CONFIG``, ``OPENCODE_CONFIG_DIR``, ``OPENCODE_CONFIG_CONTENT`` or a switch that turns the project's files
+off is set, or a macOS managed-preferences plist or Windows policy value exists (``opencode_chain.unseen_source``).
+Codex's ``CODEX_HOME`` is followed (``hosts.config_file``); Kiro's documentation names no variable that moves
+its MCP files (``KIRO_AGENT_CONFIG_DIR`` moves only the agents it upgrades). With no registered host the source gives one ``skip`` check that says so.
 
 The check is optional and passive: it reads the files, through a link as the host does, and starts nothing.
 Claude Code, Claude Desktop, Pi and Kiro have no startup-timeout setting to check (``harness.hosts``, ``harness.shapes``). The text of a check holds the file as
@@ -64,6 +68,7 @@ from benchhand_core.harness.opencode_chain import (
     layer_files,
     shared_startup,
     startup_of,
+    unseen_source,
 )
 from benchhand_core.harness.shapes import (
     CODEX_FLOOR_SECONDS,
@@ -275,6 +280,8 @@ class HostsCheck:
         if not held:
             return None
         label = held[0].label
+        if (unseen := unseen_source(self._places)) is not None:
+            return _unseen_config(row, label, *unseen)
         if (bad := next((layer for layer in self._chain if layer.unreadable), None)) is not None:
             return _unreadable(row, bad.label) if bad in own else _override_unknown(row, label, bad.label)
         winner, ambiguous = effective_entry(self._chain)
@@ -409,6 +416,13 @@ def _unreadable(row: _Row, label: str) -> DoctorCheck:
         fix = f"Fix {label} so it is one JSON object or TOML table, then run benchhand doctor again."
     facts = [DoctorFact(name="file", value=label)]
     return _checked(row, CheckStatus.unknown, facts, reason, fix)
+
+
+def _unseen_config(row: _Row, label: str, source: str, fix: str) -> DoctorCheck:
+    """The check of an OpenCode registration that something doctor can't read may change: ``source`` is a variable
+    or a managed file that adds to or overrides the files doctor reads, so the entry that OpenCode uses is unknown."""
+    reason = f"{source} can change the configuration OpenCode merges, and benchhand doctor can't read it, so whether OpenCode uses the registration in {label} can't be told."
+    return _checked(row, CheckStatus.unknown, [DoctorFact(name="file", value=label)], reason, fix)
 
 
 def _override_unknown(row: _Row, label: str, name: str | None = None) -> DoctorCheck:

@@ -1170,6 +1170,59 @@ def test_a_profile_that_differs_from_what_install_wrote_is_refused_until_force_a
     assert {agent["change"] for agent in second["payload"]["agents"]} == {"unchanged"}
 
 
+class Killed(Exception):  # noqa: N818 (a stand-in for a kill, not an error)
+    """Stops the install where a kill would."""
+
+
+@pytest.mark.parametrize(
+    ("point", "nth", "later"),
+    [("profiles.written", 1, []), ("plan.synced", 4, []), ("plan.synced", 4, ["--serve"])],
+)
+def test_a_kill_after_the_profiles_and_before_their_record_leaves_unedited_profiles_to_replace_and_edited_ones_refused(
+    project: Path, make_edge: MakeEdge, point: str, nth: int, later: list[str]
+) -> None:
+    """Kiro's profile carries the registration, so ``--serve`` rewrites every profile. The kill comes after they are
+    written and before ``profiles.json`` is, or, for the second case, after three of the seven (the skill is
+    unchanged, so the first four ``plan.synced`` are profile writes): the record then names the text of the install
+    before it as well, and no profile of the user's is refused as edited, whether the next install asks for the
+    plain registration again or for ``--serve`` once more."""
+    folder, name = AGENT_FILES["kiro"]
+    run(make_edge, "--harness", "kiro", "--project", str(project))
+    profile = project / folder / name
+    plain = profile.read_bytes()
+
+    seen: list[str] = []
+
+    def kill(reached: str) -> None:
+        seen.append(reached)
+        if reached == point and seen.count(point) == nth:
+            raise Killed
+
+    argv = ["install", "--harness", "kiro", "--project", str(project), "--serve", "--json"]
+    with fault_hook(kill):
+        killed = CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+    assert killed.exit_code == 1
+    assert seen.count(point) == nth  # the kill came at the point asked for
+    served = profile.read_bytes()
+    assert served != plain  # cad-clerk, the first profile, was written already
+
+    again, envelope = run(make_edge, "--harness", "kiro", "--project", str(project), *later)  # unedited files
+
+    assert again.exit_code == 0
+    assert [each["code"] for each in envelope.get("findings", [])] == []
+    assert profile.read_bytes() == (served if later else plain)
+    assert (served in recovered_bytes(profile.parent)) is not bool(later)
+
+    edited = profile.read_bytes() + b"\nmy own rule\n"
+    profile.write_bytes(edited)
+    before = project_files(project)
+    refused, refusal = run(make_edge, "--harness", "kiro", "--project", str(project), "--serve")
+
+    assert [each["code"] for each in refusal["findings"]] == ["harness.profile_edited"]
+    assert refused.exit_code == 1
+    assert project_files(project) == before
+
+
 @pytest.mark.parametrize("host", ["codex", "opencode", "kiro"])
 def test_force_claims_no_replacement_when_an_editor_restores_the_generated_bytes_before_the_write(
     project: Path, make_edge: MakeEdge, host: str

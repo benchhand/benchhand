@@ -20,11 +20,22 @@ The docs say a higher-precedence file replaces the whole server object of the sa
 that counts is the last one, whole, and not a merge of the files' entries. The settings that don't conflict merge, so
 ``mcp.timeout.startup`` is the last file's that sets it. The docs name no order between the ``.json`` and the
 ``.jsonc`` of one folder: two different entries there can't be ranked. Not read: the macOS managed preferences, the
-Windows registry key and the ``OPENCODE_CONFIG*`` variables, which the documentation of this layout doesn't list."""
+Windows registry key and the ``OPENCODE_CONFIG*`` variables are not merged here: the doctor can't see what they
+add, so it says ``unknown`` when one is there (``unseen_source``).
+
+The sources that ``unseen_source`` names are from the ``/docs/config`` page ("Locations": the macOS managed
+preferences ``/Library/Managed Preferences/<user>/ai.opencode.managed.plist`` and the machine-wide one, and the
+``Config`` value of ``HKLM\\SOFTWARE\\Policies\\opencode``, both above the system folder) and, for the variables, from
+OpenCode's source, ``packages/cli/src/server-process.ts`` (read through Context7, ``/anomalyco/opencode``), which maps
+``OPENCODE_CONFIG`` (an extra config file), ``OPENCODE_CONFIG_DIR`` (an extra config folder),
+``OPENCODE_CONFIG_CONTENT`` (inline config) and ``OPENCODE_CONFIG_PROJECT_DISABLE`` or
+``OPENCODE_DISABLE_PROJECT_CONFIG`` (no project config) into the config the server loads. The documentation pages
+list none of them."""
 
 from __future__ import annotations
 
 import functools
+import importlib
 import itertools
 import os
 from collections.abc import Mapping
@@ -45,6 +56,7 @@ __all__ = [
     "Layer",
     "effective_entry",
     "layer_files",
+    "unseen_source",
     "shared_startup",
     "startup_of",
 ]
@@ -59,6 +71,13 @@ AMBIGUOUS: object = object()
 """A timeout whose value depends on which of one folder's ``opencode.json`` and ``opencode.jsonc`` wins."""
 _NAMES = ("opencode.json", "opencode.jsonc")
 _DOT = ".opencode"
+CONFIG_VARIABLES = ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT")
+"""The variables that add a config file, folder or text to the chain."""
+SWITCH_VARIABLES = ("OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG")
+"""The variables that turn the project's files off; one is on unless it is empty, ``0`` or ``false``."""
+_MACOS_MANAGED = Path("/Library/Managed Preferences")
+_MACOS_PLIST = "ai.opencode.managed.plist"
+_WINDOWS_KEY = "SOFTWARE\\Policies\\opencode"
 
 
 class Layer(NamedTuple):
@@ -85,6 +104,59 @@ def _system_folder(places: HostPlaces) -> Path | None:
     if places.platform == "darwin":
         return Path("/Library/Application Support/opencode")
     return Path("/etc/opencode")
+
+
+def _registry_config() -> bool:
+    """Whether the ``Config`` value of ``HKLM\\SOFTWARE\\Policies\\opencode`` exists. False when it can't be asked."""
+    try:
+        winreg: Any = importlib.import_module("winreg")
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _WINDOWS_KEY) as key:
+            winreg.QueryValueEx(key, "Config")
+    except (ImportError, OSError):
+        return False
+    return True
+
+
+def _managed_file(places: HostPlaces) -> str | None:
+    """The managed-preferences plist (macOS) or the registry value (Windows) that OpenCode reads above the system
+    folder, which the doctor doesn't parse, when one is there."""
+    if places.platform == "darwin":
+        user = places.environ.get("USER") or (places.home.name if places.home else "")
+        names = [_MACOS_MANAGED / user / _MACOS_PLIST] if user else []
+        found = next((path for path in [*names, _MACOS_MANAGED / _MACOS_PLIST] if path.exists()), None)
+        return None if found is None else str(found)
+    if places.platform == "win32" and _registry_config():
+        return f"HKLM\\{_WINDOWS_KEY}"
+    return None
+
+
+def _switched(value: str | None) -> bool:
+    return value is not None and value.strip().lower() not in {"", "0", "false"}
+
+
+def unseen_source(places: HostPlaces) -> tuple[str, str] | None:
+    """What may change OpenCode's configuration and that the doctor can't see: the name of the variable that is set
+    or the managed source that exists (``OPENCODE_CONFIG``, ``OPENCODE_CONFIG_DIR``, ``OPENCODE_CONFIG_CONTENT``, a
+    project switch, the macOS managed plist or the Windows registry value), with the fix for it; None for none."""
+    for name in CONFIG_VARIABLES:
+        if places.environ.get(name):
+            return (
+                name,
+                f"Unset {name}, or check by hand that it doesn't change the benchhand server, then run benchhand doctor again.",
+            )
+    for name in SWITCH_VARIABLES:
+        if _switched(places.environ.get(name)):
+            return (
+                name,
+                f"Unset {name}, which turns the project's opencode files off, then run benchhand doctor again.",
+            )
+    managed = _managed_file(places)
+    if managed is not None:
+        return (
+            managed,
+            f"Check by hand that {managed}, which OpenCode reads above every file and benchhand doctor doesn't, doesn't change the benchhand server.",
+        )
+    return None
 
 
 def layer_files(places: HostPlaces) -> list[tuple[Path, Scope | None]]:
