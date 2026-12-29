@@ -34,6 +34,7 @@ from benchhand_core.project import refs
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.release import approve as approving
 from benchhand_core.release import compose as composing
 from benchhand_core.release import pending as pending_release
@@ -431,7 +432,8 @@ def test_a_signing_git_that_outlives_its_killed_compose_never_tags_the_older_app
 def test_a_release_tag_whose_sync_fails_keeps_the_pending_ref_until_its_sync_succeeds(
     lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch, recovery: str
 ) -> None:
-    """PR #1426 review r1, P0: B2 fails only for the release tag. Compose gives ``store.sync_failed`` with the tag and
+    """PR #1426 review r1, P0: B2 fails only for the release tag. Compose gives ``store.sync_failed`` with
+    ``published: true`` (M5.5), the tag and
     the pending ref both in place; while the fault stays, neither an open nor a direct compose deletes the pending
     ref. Once the sync succeeds, each recovery syncs the release tag before it deletes the pending ref."""
     project, version = lamp
@@ -466,12 +468,16 @@ def test_a_release_tag_whose_sync_fails_keeps_the_pending_ref_until_its_sync_suc
     monkeypatch.setattr(pending_release, "delete_ref", recorded(pending_release.delete_ref))
     tag = f"{_RELEASES}v{version}"
 
-    assert _code(compose(project.open(), version)) == "store.sync_failed"
+    first = compose(project.open(), version)
+    assert isinstance(first, WriteStopped), first
+    assert (first.finding.code, first.published) == ("store.sync_failed", True)
     assert _release_tags(project) == [tag]
     assert repo_of(project).references.get(stored.ref) is not None
     opened = project.open()
     assert "store.sync_failed" in [each.code for each in opened.findings]
-    assert _code(compose(opened, version)) == "store.sync_failed"
+    again = compose(opened, version)
+    assert isinstance(again, WriteStopped), again
+    assert (again.finding.code, again.published) == ("store.sync_failed", True)
     assert repo_of(project).references.get(stored.ref) is not None
     assert ("delete", stored.ref) not in events
 

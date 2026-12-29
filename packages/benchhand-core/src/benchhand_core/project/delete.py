@@ -34,7 +34,13 @@ Each call names the version and ``tag_object``, the tag object the caller read f
    commit of a tombstone whose D1 the settling couldn't sync.
 
 A ref that moved since the delete read it counts as done and is left as it is, as the open's settling counts it. The
-pause points ``delete.tombstoned`` (after D1's B2) and ``delete.untagged`` (after D2's) serve the kill tests."""
+pause points ``delete.tombstoned`` (after D1's B2) and ``delete.untagged`` (after D2's) serve the kill tests, and the
+fault point ``delete.recording`` (before the tombstone blob) the fault tests.
+
+An ENOSPC, EIO or failed sync is a :class:`~benchhand_core.project.write_stop.WriteStopped` (``store.sync_failed`` for
+a ref's B2, ``store.write_failed`` for any other write) whose ``published`` is true exactly when the tombstone is in
+place once the failure is caught, D1 being the commit point: a failed B2 of D2 or D3 is ``published: true``, and the
+next open settles the rest (design-v8.7 §3, What ``published`` means; M5.5)."""
 
 from __future__ import annotations
 
@@ -46,9 +52,10 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.store.tombstone_schema import TombstoneRecord
 
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.open import Opened, handle_site, recheck_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.refs import RefSyncError, WorktreeState, create_ref, sync_ref, tombstone_ref
+from benchhand_core.project.refs import WorktreeState, create_ref, sync_ref, tombstone_ref
 from benchhand_core.project.store import Store
 from benchhand_core.project.sweep import sweep_gone_worktrees
 from benchhand_core.project.tombstones import (
@@ -62,6 +69,7 @@ from benchhand_core.project.tombstones import (
     tombstone_of,
 )
 from benchhand_core.project.versions import VersionTag, read_manifest, saved_versions
+from benchhand_core.project.write_stop import WriteStopped, write_stopped
 from benchhand_core.record.finding import error
 from benchhand_core.release.pending import pending_ref, release_tag
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
@@ -83,7 +91,6 @@ RELEASED = "delete.released"
 PENDING = "delete.pending"
 WORKTREE_UNREADABLE = "delete.worktree_unreadable"
 RECORD_UNREADABLE = "delete.record_unreadable"
-SYNC_FAILED = "store.sync_failed"
 _NAMING_KINDS = ("head", "intent", "pending-save")
 
 
@@ -226,6 +233,7 @@ def _tombstone(store: Store, project_id: str, record: TombstoneRecord) -> str:
     """D1: the tombstone blob and its ref, create-only, B1 and B2. A ref already under that key is one this call
     didn't read as a tombstone of its version, so it stops the call and is left as it is."""
     name = tombstone_ref(project_id, record.tag_object)
+    fault_point("delete.recording")  # nothing written yet: the tombstone blob comes next
     blob = store.repo.create_blob(canonical_json(record.model_dump(mode="json", by_alias=True)))
     try:
         create_ref(store, name, blob, publishes=True)
@@ -260,24 +268,34 @@ def _delete_locked(store: Store, opened: Opened, version: str, tag_object: str) 
     return Deleted(tag.version, name, record, findings)
 
 
-def delete_version(opened: Opened, version: str, tag_object: str) -> Deleted | Finding:
+def delete_version(opened: Opened, version: str, tag_object: str) -> Deleted | Finding | WriteStopped:
     """Delete ``opened``'s saved version ``version``, whose tag holds ``tag_object`` (the module's rules), or the
-    finding that stops it."""
+    finding that stops it: a refusal, or a :class:`WriteStopped` for an ENOSPC, EIO or failed sync, whose
+    ``published`` says whether the tombstone is in place."""
     site = handle_site(opened)
     if isinstance(site, Finding):
         return site
+    store = site.store
     try:
-        with hold_store_lock(site.store.common_dir, opened.project_id):
-            changed = recheck_site(site.store, opened)
-            return changed if changed is not None else _delete_locked(site.store, opened, version, tag_object)
+        with hold_store_lock(store.common_dir, opened.project_id):
+            try:
+                changed = recheck_site(store, opened)
+                return changed if changed is not None else _delete_locked(store, opened, version, tag_object)
+            except OSError as failed:  # RefSyncError included; ENOSPC or EIO on an object or a ref
+                return _stopped(store, opened.project_id, version, tag_object, failed)
     except _Stop as stopped:
         return stopped.finding
     except StorageBusyError as busy:
         return busy.finding()
-    except RefSyncError as failed:
-        done = "is deleted" if failed.published else "isn't deleted yet"
-        message = (
-            f"{failed.ref} was written and couldn't be synced to disk ({failed.strerror}); {version} {done}, "
-            "and the next open or a rerun finishes it"
-        )
-        return error(SYNC_FAILED, ".", message, subject=version)
+
+
+def _stopped(store: Store, project_id: str, version: str, tag_object: str, failed: OSError) -> WriteStopped:
+    """``failed`` with ``published`` read from the tombstone of ``tag_object``: under the lock, one there now is this
+    version's, since a tombstone under that key of another version, or one that can't be read, stops the call."""
+    published = store.repo.references.get(tombstone_ref(project_id, tag_object)) is not None
+    outcome = (
+        f"{version} is deleted, and the next open or a rerun finishes it"
+        if published
+        else f"{version} isn't deleted, and a rerun deletes it"
+    )
+    return write_stopped(failed, version, published, outcome)

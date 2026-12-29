@@ -25,6 +25,7 @@ from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.delete import Deleted, delete_version
 from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.record.finding import error
 from benchhand_core.tools.write_replay import bound_project, stale_binding
 
@@ -63,6 +64,8 @@ def version_delete_body(session: ProjectSession | None = None) -> ToolBody:
         if stale is not None:
             return _failed(stale)
         deleted = delete_version(opened, arguments.version, arguments.tag_object)
+        if isinstance(deleted, WriteStopped):
+            return _failed(deleted.finding)
         if isinstance(deleted, Finding):
             return _failed(deleted)
         payload = _deleted(deleted)

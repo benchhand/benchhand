@@ -30,6 +30,7 @@ from benchhand_contracts.models.release.withdraw_schema import ReleaseWithdrawAr
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.write_stop import SYNC_FAILED, WRITE_FAILED, WriteStopped
 from benchhand_core.record.finding import error
 from benchhand_core.release.approve import Approval, Approved, approve
 from benchhand_core.release.compose import EXPORTS_UNUSABLE, SIGN_FAILED, Composed, compose
@@ -56,7 +57,8 @@ _ERRORS = frozenset(
         NO_PROJECT,
         RECORD_UNREADABLE,
         "storage.busy",
-        "store.sync_failed",
+        SYNC_FAILED,
+        WRITE_FAILED,
         "project.stale_open",
         EXPORTS_UNUSABLE,
     }
@@ -181,6 +183,8 @@ def release_compose_body(session: ProjectSession | None = None) -> ToolBody:
         if isinstance(opened, Finding):
             return _failed([opened], "release.compose")
         composed = compose(opened, arguments.version)
+        if isinstance(composed, WriteStopped):
+            return _failed([composed.finding], "release.compose")
         if isinstance(composed, Finding):
             return _failed([composed], "release.compose")
         return _ok(_composed(composed), composed.findings)

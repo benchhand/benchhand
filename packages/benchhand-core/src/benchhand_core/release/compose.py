@@ -32,7 +32,13 @@ Under the project lock, also run on its own after a crash:
 6. **The end.** A matching delete of the pending ref, then B2.
 
 The pause points ``release.zip_linked`` (the zip in place) and ``release.tagged`` (after the tag's B2) serve the
-kill tests."""
+kill tests, and the fault point ``release.tagging`` (the zip synced, no tag object yet) the fault tests.
+
+An ENOSPC, EIO or failed sync from the recheck on is a :class:`~benchhand_core.project.write_stop.WriteStopped`:
+``release.exports_unusable`` for the zip, ``store.sync_failed`` for a ref's B2 and ``store.write_failed`` for any
+other write, with ``published`` true exactly when the release tag is in place once the failure is caught
+(design-v8.7 §3, What ``published`` means; M5.5). Before the tag the approval stays pending for a rerun; after it,
+the open or a rerun deletes the pending ref, as the kill table's last row says."""
 
 from __future__ import annotations
 
@@ -52,11 +58,13 @@ from pydantic import ValidationError
 from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
 from benchhand_core.freecad.document_input import project_name
 from benchhand_core.kernel.attach import AttachedBuild, attached_output, attached_receipt
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.refs import RefMovedError, RefSyncError, delete_ref, sync_ref
+from benchhand_core.project.refs import RefMovedError, delete_ref, sync_ref
 from benchhand_core.project.store import Store
 from benchhand_core.project.versions import VersionTag
+from benchhand_core.project.write_stop import WriteStopped, write_stopped
 from benchhand_core.record.finding import error, warning
 from benchhand_core.release.archive import EXPORTS, Entry, ZipConflict, publish_zip
 from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
@@ -70,6 +78,7 @@ from benchhand_core.release.pending import (
 )
 from benchhand_core.release.tag import SignFailed, Tagged, tag_message, tag_release
 from benchhand_core.release.view import RECORD_UNREADABLE, version_tree
+from benchhand_core.storage.inside import LinkedFolderError
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -92,7 +101,6 @@ UNSIGNED = "release.unsigned"
 EXPORTS_UNUSABLE = "release.exports_unusable"
 RELEASED = "release.released"
 STALE = "release.stale"
-SYNC_FAILED = "store.sync_failed"
 MANIFEST_FILE = "manifest.json"
 _RECORD_CAP = 64 * 1024 * 1024
 _SOURCE_MODES = (pygit2.enums.FileMode.BLOB, pygit2.enums.FileMode.BLOB_EXECUTABLE)
@@ -128,6 +136,15 @@ class _Stop(Exception):
     def __init__(self, finding: Finding) -> None:
         super().__init__(finding.message)
         self.finding = finding
+
+
+class _Unwritten(Exception):
+    """A write failure: its finding, and whether the release tag was in place once it was caught."""
+
+    def __init__(self, finding: Finding, published: bool = False) -> None:
+        super().__init__(finding.message)
+        self.finding = finding
+        self.published = published
 
 
 def _stop(code: str, message: str, subject: str) -> _Stop:
@@ -307,9 +324,12 @@ def _publish(opened: Opened, pending: _Pending, tag: VersionTag, entries: list[E
         raise _stop(
             ZIP_CONFLICT, f"{version}: {conflict}; move it aside and compose again", version
         ) from None
-    except OSError as failed:  # LinkedFolderError included: exports/ is a link
-        message = f"{version}: the zip can't be written to {EXPORTS}/ ({failed.strerror or failed})"
+    except LinkedFolderError as linked:
+        message = f"{version}: the zip can't be written to {EXPORTS}/ ({linked.strerror or linked})"
         raise _stop(EXPORTS_UNUSABLE, message, version) from None
+    except OSError as failed:  # ENOSPC or EIO: a write failure, before the release tag
+        message = f"{version}: the zip can't be written to {EXPORTS}/ ({failed.strerror or failed})"
+        raise _Unwritten(error(EXPORTS_UNUSABLE, ".", message, subject=version)) from None
 
 
 def _tagged(store: Store, ref: str, build: AttachedBuild, message: bytes, version: str) -> Tagged:
@@ -335,6 +355,26 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
     pending = _read_pending(store, opened.project_id, tag)
     _okh_held(pending, tree)
     ref = release_tag(tag.name)
+    try:
+        return _issue(store, opened, (tag, tree), pending, ref)
+    except _Unwritten as failed:
+        raise _Unwritten(failed.finding, store.repo.references.get(ref) is not None) from None
+    except OSError as failed:  # RefSyncError included; ENOSPC or EIO on an object or a ref
+        published = store.repo.references.get(ref) is not None
+        outcome = (
+            f"the release of {tag.version} is issued, and the next open or release.compose finishes it"
+            if published
+            else f"the release of {tag.version} isn't issued yet and its approval stays pending, so compose it again"
+        )
+        raise _Unwritten(write_stopped(failed, tag.version, published, outcome).finding, published) from None
+
+
+def _issue(
+    store: Store, opened: Opened, pinned: tuple[VersionTag, pygit2.Tree], pending: _Pending, ref: str
+) -> Composed:
+    """Steps 2 to 6 from the recheck of an issued release on. The release tag ``ref`` is the commit point: it was
+    absent at the recheck, or holds this approval, so under the lock any tag there at a failure is this release's."""
+    tag, tree = pinned
     issued = _issued(store, ref, pending, tag.version)
     if issued is not None:
         return issued
@@ -342,6 +382,7 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
     entries = _entries(store, opened, build, tree, pending)
     published = _publish(opened, pending, tag, entries)
     message = tag_message(pending.raw, published.name, published.sha256)
+    fault_point("release.tagging")  # the zip is linked and synced, and the tag object isn't written yet
     tagged = _tagged(store, ref, build, message, tag.version)
     pause("release.tagged")
     delete_ref(store, pending.ref, pending.commit)
@@ -353,9 +394,10 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
     return Composed(tag.version, ref, tagged.tag_object, zip_path, published.sha256, tagged.signed, findings)
 
 
-def compose(opened: Opened, version: str) -> Composed | Finding:
+def compose(opened: Opened, version: str) -> Composed | Finding | WriteStopped:
     """Compose and tag the approved release of ``opened``'s version ``version`` (the module's rules), or the
-    finding that stops it."""
+    finding that stops it: a refusal, or a :class:`WriteStopped` for an ENOSPC, EIO or failed sync, whose
+    ``published`` says whether the release tag is in place."""
     site = handle_site(opened)
     if isinstance(site, Finding):
         return site
@@ -364,15 +406,10 @@ def compose(opened: Opened, version: str) -> Composed | Finding:
             return _compose_locked(site.store, opened, version)
     except _Stop as stopped:
         return stopped.finding
+    except _Unwritten as failed:
+        return WriteStopped(failed.finding, failed.published)
     except StorageBusyError as busy:
         return busy.finding()
     except RefMovedError:
         message = "the pending release moved while it was being composed; compose it again"
         return error(STALE, ".", message, subject=version)
-    except RefSyncError as failed:
-        published = "is issued" if failed.published else "isn't issued yet"
-        message = (
-            f"{failed.ref} was written and couldn't be synced to disk ({failed.strerror}); the release {published}, "
-            "so compose it again"
-        )
-        return error(SYNC_FAILED, ".", message, subject=version)
