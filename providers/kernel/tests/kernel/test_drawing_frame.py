@@ -689,8 +689,7 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
         "LMP-0001": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
             "has no fit to draw",
-            "datum B: role axis: the sheet draws plane datums only",
-            "datum C: role clocking_feature: the sheet draws plane datums only",
+            "datum C: role clocking_feature: the sheet draws plane and axis datums only",
             "note 3: reference: the sheet paints a note's text only",
         ],
         "LMP-0004": [
@@ -700,7 +699,5 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
             "feature insert_hole: size interface: no fit interface states an ISO 286 class or limits for it, so the "
             "sheet has no fit to draw",
             "feature shade_profile: profile: the sheet draws no feature profile yet",
-            "datum B: role axis: the sheet draws plane datums only",
-            "datum C: role axis: the sheet draws plane datums only",
         ],
     }

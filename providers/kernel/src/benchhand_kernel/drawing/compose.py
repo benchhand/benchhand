@@ -92,6 +92,7 @@ from benchhand_kernel.drawing.sectionview import (
 from benchhand_kernel.drawing.sectionview import extent as section_extent
 from benchhand_kernel.drawing.sheet import Cell, Sheet
 from benchhand_kernel.drawing.titleblock import Field, Title, title_block_fields
+from benchhand_kernel.drawing.turning import prove_axis_datums
 from benchhand_kernel.drawing.views import draw_view
 
 SHEETS = {
@@ -645,6 +646,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     centres = resolve_centres(shape, features_entry, centred)
     frame = resolve_frame(drawing, features, centres)
     annotations = annotations_from_record(drawing, features, fits)
+    prove_axis_datums(shape, features_entry, annotations.datums, features)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}

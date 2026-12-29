@@ -22,7 +22,7 @@ is ever dropped and drawn as a plain dimension.
   presentation ``detail`` draws it in the detail view of its feature;
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation; a ``count``
   on anything but a radius of two or more features, and a ``centre`` on anything but a radius of one;
-- a datum on anything but a plane, a note's reference, a multi-sheet drawing, and standards other than ISO ones.
+- a datum other than a plane or an axis (M6.4b), a note's reference, a multi-sheet drawing, and standards other than ISO ones.
 
 A view's own scale is checked against the sheet's in ``compose``, which knows the sheet's scale."""
 
@@ -62,6 +62,8 @@ DIRECTION_SELECTORS = ("normal_to", "along_axis", "opposite")
 """What gives an orthographic view its direction; it names one (``plan``), and ``toward`` goes with ``along_axis``."""
 """What a section view names beside its id: the references its plane holds and the axis it may be normal to."""
 STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
+DATUM_ROLES = {"plane", "axis"}
+"""The datum roles the sheet draws: a plane's indicator on its edge, an axis's on its feature's diameter (M6.4b)."""
 MAX_ID = 64  # drawing/sheet's SheetSlug: the longest id the painted list holds
 
 
@@ -184,8 +186,8 @@ def _dimensions(drawing: ProjectPartDrawing) -> Iterator[str]:
 
 def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Iterator[str]:
     for label, datum in (drawing.datum_features or {}).items():
-        if _value(datum.role) != "plane":
-            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane datums only"
+        if _value(datum.role) not in DATUM_ROLES:
+            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane and axis datums only"
     for index, note in enumerate(drawing.notes or ()):
         if note.reference is not None:
             yield f"note {index + 1}: reference: the sheet paints a note's text only"

@@ -1,0 +1,52 @@
+title = "Spindle, hollow, domed ends"
+supply = "make"
+material = "aluminium"
+process = "cnc"
+finish = "As turned"
+model = "model.py"
+
+[parameters]
+body_radius = 10.0
+body_length = 60.0
+small_bore_radius = 3.0
+large_bore_radius = 5.0
+bore_step_x = 30.0
+bore_flare = 2.0
+
+[drawing]
+type = "detail"
+tolerance_policy = "cnc_general"
+views = [
+  { id = "large_end", kind = "orthographic", along_axis = "A", toward = "large_bore" },
+]
+dimensions = [
+  { id = "small_bore_diameter", operation = "diameter", features = ["small_bore"] },
+  { id = "large_bore_diameter", operation = "diameter", features = ["large_bore"] },
+]
+geometric_tolerances = [
+  { id = "large_bore_runout", characteristic = "circular_runout", features = ["large_bore"], zone_mm = 0.05, datum_frame = ["A"] },
+]
+notes = [
+  { kind = "finish", text = "Break sharp edges." },
+]
+
+[drawing.datum_features]
+A = { feature = "small_bore", role = "axis" }
+
+[drawing.features]
+small_bore = { size = "general" }
+large_bore = { size = "general" }
+
+[drawing.edges]
+external = [-0.3, 0.0]
+internal = [0.0, 0.3]
+
+[drawing.surface_texture]
+parameter = "Ra"
+limit_um = 1.6
+process = "removal_required"
+
+[drawing.sheet]
+sizes = ["A4", "A3"]
+orientation = "landscape"
+scale = "2:1"

@@ -22,6 +22,7 @@ class Operation(Enum):
 class Characteristic(Enum):
     position = "position"
     flatness = "flatness"
+    circular_runout = "circular_runout"
 
 
 class Parameter(Enum):

@@ -41,7 +41,7 @@ from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
-from benchhand_kernel.drawing.layout import LeaderPlace, diameter_with_frames  # noqa: E402
+from benchhand_kernel.drawing.layout import LeaderPlace, OnSize, diameter_with_frames  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, Line, Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -708,7 +708,7 @@ def _leader_at(sheet: Sheet, owner: str, place: LeaderPlace) -> Sheet:
     [dimension] = [d for d in sheet.model.dimensions if d.id == owner]
     feature = sheet.features[dimension.features[0]]
     assert isinstance(feature, AxisFeature)
-    drawn = diameter_with_frames(dimension, place, sheet.views[place.view], feature, []).primitives
+    drawn = diameter_with_frames(dimension, place, sheet.views[place.view], feature, OnSize()).primitives
     return _tampered(sheet, annotations=[p for p in sheet.annotations if p.owner != owner] + drawn)
 
 

@@ -4085,7 +4085,7 @@ export interface AnnotationFrame {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  characteristic: "position" | "flatness";
+  characteristic: "position" | "flatness" | "circular_runout";
   /**
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    *

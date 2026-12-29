@@ -12,7 +12,8 @@ features are, and the painted list decides whether it is there and attached.
   line across a view or a detail's circle; anything outside the frame or on the title block; views closer than 5 mm.
 - **The extension lines**: a 1 mm gap, a 2 mm overshoot, square, across the painted dimension line, off the outline.
 - **The frame attachment**: a frame on a feature of size beneath that feature's size dimension and on its shoulder,
-  or, beneath a detail's diameter, under its dimension line where its extension lines end, with no leader of its own; a frame on a surface on its own leader to the surface's edge.
+  or, beneath a detail's diameter, under its dimension line where its extension lines end, with no leader of its own; a frame on a surface on its own leader to the surface's edge, and a runout frame on its
+  own one leader whose arrow ends on its feature's own rim.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **The section checks** (``sectioncheck``): ``section.no_material``, ``section.hatch`` and ``section.plane_marked``
   on each section view's cut faces and painted marks; the four checks above read the section's primitives too.
@@ -23,7 +24,9 @@ features are, and the painted list decides whether it is there and attached.
   reads its number of features, as 2x R3, and a radius with ``centre`` has each coordinate of its arc's centre from
   its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
-  stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
+  stroke, on its feature (a runout frame's own leader ending, under its arrow, on the feature's own rim); each datum
+  indicator on its plane, or for an axis datum hanging from its feature's
+  diameter's shoulder, with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
   block's values as the request and the record give them. One left out, dropped or moved is
   ``drawing.characteristic_missing``. The marks whose strokes the sheet derives (a frame's compartments, a centre
@@ -35,7 +38,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
-from benchhand_kernel.drawing.annotations import Dimension, ToleranceFrame, centre_id, centred
+from benchhand_kernel.drawing.annotations import RUNOUT, Datum, Dimension, ToleranceFrame, centre_id, centred
 from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
@@ -153,6 +156,20 @@ def _shoulder_beneath(painted: Sequence[Primitive], size_id: str, frame: Box) ->
     )
 
 
+def _own_leader_findings(sheet: Sheet, frame: PlacedFrame) -> list[Finding]:
+    """A frame with its own leader: on a plane, to the surface's edge; on an axis feature, as a runout frame is, one
+    leader whose arrow ends on the feature's own rim in a view along its axis."""
+    feature = sheet.features[frame.feature]
+    if not isinstance(feature, AxisFeature):
+        return leader_findings(frame, sheet.views[frame.view], sheet.annotations)
+    name = f"tolerance {frame.id}"
+    if frame.attached_to is not None or len(leaders(sheet.annotations, frame.id)) != 1:
+        return [Finding("frame.leader", f"{name}: a frame on a surface needs its own leader to the surface")]
+    if not _leader_reaches(sheet, frame.id, feature):
+        return [Finding("frame.leader_target", f"{name}: the leader does not end on {feature.id}'s rim")]
+    return []
+
+
 def _size_frame_findings(
     frame: PlacedFrame,
     size: PlacedDimension | None,
@@ -199,7 +216,7 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
     stacks: dict[str, float] = {}
     for frame in sorted(sheet.frames, key=lambda f: (f.attached_to or "", (boxes[f.id] or f.box).y0)):
         if not frame.of_size:
-            findings += leader_findings(frame, sheet.views[frame.view], painted)
+            findings += _own_leader_findings(sheet, frame)
             continue
         key = frame.attached_to or ""
         size = dimensions.get(key)
@@ -491,7 +508,9 @@ def _tolerance_findings(sheet: Sheet) -> list[Finding]:
             findings.append(Finding(CHARACTERISTIC_MISSING, message))
             continue
         feature = sheet.features[frame.feature]
-        if isinstance(feature, AxisFeature):
+        if frame.characteristic in RUNOUT:
+            placed = _leader_reaches(sheet, tolerance.id, feature)
+        elif isinstance(feature, AxisFeature):
             placed = _frame_on_size(sheet, box, frame.feature)
         else:
             placed = _frame_on_surface(sheet, tolerance.id, feature)
@@ -519,6 +538,24 @@ def _datum_on_plane(sheet: Sheet, owner: str, feature: Feature) -> bool:
     )
 
 
+def _datum_on_size(sheet: Sheet, owner: str, feature: str) -> bool:
+    """Whether an axis datum's filled triangle hangs below the shoulder of its feature's diameter, both corners of
+    its base on that painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
+    sizes = [d.id for d in sheet.model.dimensions if d.operation == "diameter" and d.features == (feature,)]
+    shoulders = [
+        s for size in sizes for s in leaders(sheet.annotations, size) if abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM
+    ]
+    triangles = [
+        p for p in _owned(sheet.annotations, owner, Polygon, "datum") if p.filled and len(p.points) == 3
+    ]
+    return any(
+        all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in t.points[:2])
+        and t.points[2].y > s.a.y + ON_GEOMETRY_MM
+        for t in triangles
+        for s in shoulders
+    )
+
+
 def _on_outline(point: Point, box: Box) -> bool:
     return box.grown(ON_GEOMETRY_MM).contains(Box(point.x, point.y, point.x, point.y)) and not box.shrunk(
         ON_GEOMETRY_MM
@@ -535,11 +572,16 @@ def _stemmed(sheet: Sheet, owner: str, box: Box) -> bool:
     )
 
 
-def _datum_message(sheet: Sheet, label: str, feature: str) -> str | None:
+def _datum_message(sheet: Sheet, datum: Datum) -> str | None:
+    label, feature = datum.label, datum.feature
     owner = f"datum_{label}"
     box = _painted_frame(sheet.annotations, owner)
     texts = [t.text for t in _owned(sheet.annotations, owner, Text, "value") if box and box.contains(t.box)]
-    if box is None or texts != [label] or not _datum_on_plane(sheet, owner, sheet.features[feature]):
+    if datum.role == "axis":
+        attached = _datum_on_size(sheet, owner, feature)
+    else:
+        attached = _datum_on_plane(sheet, owner, sheet.features[feature])
+    if box is None or texts != [label] or not attached:
         return f"datum {label}: the sheet paints no indicator {label} on {feature}"
     if not _stemmed(sheet, owner, box):
         return f"datum {label}: its indicator has no stem from its triangle to its frame"
@@ -547,7 +589,7 @@ def _datum_message(sheet: Sheet, label: str, feature: str) -> str | None:
 
 
 def _datum_findings(sheet: Sheet) -> list[Finding]:
-    messages = (_datum_message(sheet, datum.label, datum.feature) for datum in sheet.model.datums)
+    messages = (_datum_message(sheet, datum) for datum in sheet.model.datums)
     return [Finding(CHARACTERISTIC_MISSING, message) for message in messages if message is not None]
 
 

@@ -1,0 +1,4 @@
+# turned-spindle (M6.4b, bead bhn-bn3w.9.12): one hollow turned spindle with domed ends.
+[occurrence.spindle]
+pn = "SPN-0001"
+role = "product"
