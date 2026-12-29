@@ -31,6 +31,7 @@ import json  # noqa: E402
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing import checks  # noqa: E402
+from benchhand_kernel.drawing.annotations import Datum  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Segment  # noqa: E402
@@ -39,6 +40,7 @@ from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive  # noqa
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
+from benchhand_kernel.drawing.turning import _datum_message, turning_axis  # noqa: E402
 
 PROJECT = CHECKOUT / "tests" / "fixtures" / "turned-spindle"
 PN = "SPN-0001"
@@ -383,3 +385,88 @@ def test_the_runout_frames_leader_left_out_or_redirected_is_characteristic_missi
         "frame.leader_target",
         "tolerance large_bore_runout: the leader does not end on large_bore's rim",
     ) in [(f.code, f.message) for f in checks.check_frame_attachment(redirected)]
+
+
+# PR #1497 review r2: a joined runout leader, a turning axis that holds across each face, a datum triangle that
+# paints something.
+
+
+def test_a_runout_leader_that_leaves_the_frame_for_its_midpoint_is_characteristic_missing(
+    sheet: Sheet,
+) -> None:
+    """The arrow stays on the large bore's rim and the leader still ends there, but its other end floats off the
+    frame: nothing joins the frame to the rim."""
+    leader = _runout_leader(sheet)
+    middle = (leader.segment.a + leader.segment.b).scaled(0.5)
+    floating = [
+        dataclasses.replace(p, segment=Segment(middle, leader.segment.b)) if p is leader else p
+        for p in sheet.annotations
+    ]
+    cut = dataclasses.replace(sheet, annotations=floating)
+    assert [(f.code, f.message) for f in checks.reconcile(cut)] == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance large_bore_runout: its painted frame isn't on large_bore",
+        )
+    ]
+    assert (
+        "frame.leader_target",
+        "tolerance large_bore_runout: the leader does not join the frame to large_bore's rim",
+    ) in [(f.code, f.message) for f in checks.check_frame_attachment(cut)]
+
+
+def test_a_runout_leader_drawn_end_for_end_is_still_joined(sheet: Sheet) -> None:
+    """The predicate doesn't read the leader's direction: the control for the floating leader above."""
+    leader = _runout_leader(sheet)
+    turned = [
+        dataclasses.replace(p, segment=Segment(leader.segment.b, leader.segment.a)) if p is leader else p
+        for p in sheet.annotations
+    ]
+    cut = dataclasses.replace(sheet, annotations=turned)
+    assert checks.reconcile(cut) == []
+    assert checks.check_frame_attachment(cut) == []
+
+
+def test_a_datum_axis_tilted_across_its_length_is_not_the_turning_axis() -> None:
+    """From a point on the turning axis, tilted 5e-7 rad: within ``AXIS_MM`` in direction and at its point, but
+    0.0005 mm off after 1000 mm, 500 times the tolerance."""
+    tilt = 5e-7
+    datum = Datum(label="A", feature="bore", role="axis")
+    straight = AxisFeature("bore", (0, 0, 0), (0, 0, 1), 1.0, ((0, 0, 0), (0, 0, 1000)))
+    tilted = AxisFeature("bore", (0, 0, 0), (tilt, 0, 1), 1.0, ((0, 0, 0), (tilt * 1000, 0, 1000)))
+    turning = ((bd.Vector(0, 0, 0), bd.Vector(0, 0, 1)), "")
+    assert _datum_message(datum, straight, True, turning) is None
+    assert _datum_message(datum, tilted, True, turning) == (
+        "datum A: role axis: bore: its axis is not the part's turning axis"
+    )
+
+
+def test_a_face_of_revolution_whose_axis_drifts_across_its_length_has_no_turning_axis() -> None:
+    """Two cylinders 1000 mm long, the second's axis from the same point tilted 5e-7 rad off the first's: each passes
+    the direction and point test against the other, and the far end of the second is 0.0005 mm off."""
+    straight = bd.Solid.make_cylinder(5.0, 1000.0)
+    tilted = bd.Solid.make_cylinder(3.0, 1000.0, bd.Plane((0, 0, 0), z_dir=(5e-7, 0, 1)))
+    line, why = turning_axis(bd.Compound([straight, tilted]))
+    assert line is None
+    assert why.endswith("faces are not of revolution about the axis of its first face of revolution"), why
+    line, _ = turning_axis(bd.Compound([straight]))
+    assert line is not None
+
+
+def _collapsed(sheet: Sheet) -> Sheet:
+    """Datum A's triangle with its second base corner moved onto its first."""
+    changed = []
+    for p in sheet.annotations:
+        if isinstance(p, Polygon) and p.owner == "datum_A" and p.role == "datum":
+            first, _, apex = p.points
+            p = dataclasses.replace(p, points=(first, first, apex))
+        changed.append(p)
+    return dataclasses.replace(sheet, annotations=changed)
+
+
+def test_a_collapsed_datum_triangle_is_characteristic_missing(sheet: Sheet) -> None:
+    """Two coincident corners on the shoulder and an unchanged apex still stand on the shoulder and still take the
+    stem, but paint no filled triangle."""
+    assert [(f.code, f.message) for f in checks.reconcile(_collapsed(sheet))] == [
+        ("drawing.characteristic_missing", "datum A: the sheet paints no indicator A on small_bore")
+    ]

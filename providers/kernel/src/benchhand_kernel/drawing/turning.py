@@ -9,8 +9,9 @@ An axis datum's feature must hold the derived axis of a whole bore or shaft: its
 once round the axis (``resolve_whole_axes``, the proof a general size uses), so a part cut lengthwise through a bore
 leaves no datum on its half wall. A partial cylinder stays a feature a radius can measure; it is only no datum.
 
-The datum's line, its point and its direction, must also be the part's turning axis, proven from the STEP alone
-(``turning_axis``): every face is a plane square to one line, or a surface of revolution about it (a cylinder, a
+The datum's line, its point and its direction, and where it stands at both of its ends, must also be the part's
+turning axis, proven from the STEP alone (``turning_axis``; each face of revolution is held to it at both ends of
+its own axial extent, as the datum is, so no axis drifts off it across a long face): every face is a plane square to one line, or a surface of revolution about it (a cylinder, a
 cone, a torus, a surface of revolution, or a sphere centred on it). A part with a face of any other kind, or with
 faces of revolution about two lines, as an off-centre bore makes it, has no proven turning axis, and no datum
 axis is accepted on it. A view's ``along_axis`` is never read: it names the axis the view looks along, which may
@@ -63,9 +64,23 @@ def _same_line(other: Line, line: Line) -> bool:
     return _parallel(other[1], line) and _off(other[0], line) <= AXIS_MM
 
 
-def _fits(surface: BRepAdaptor_Surface, line: Line) -> bool:
+def _within(ends: Sequence[bd.Vector], line: Line) -> bool:
+    """Whether every one of ``ends`` lies within ``AXIS_MM`` of ``line``, square to it."""
+    return all(_off(end, line) <= AXIS_MM for end in ends)
+
+
+def _span(face: bd.Face, own: Line) -> list[bd.Vector]:
+    """The two points of a face's own axis line at the ends of the face's axial extent: its vertices, projected on
+    the line. A face with no vertex has its extent at the line's own point."""
+    origin, direction = own
+    along = [(vertex.center() - origin).dot(direction) for vertex in face.vertices()]
+    return [origin + direction * t for t in (min(along), max(along))] if along else [origin]
+
+
+def _fits(face: bd.Face, surface: BRepAdaptor_Surface, line: Line) -> bool:
     """Whether a face's surface turns about ``line``: a plane square to it, a sphere centred on it, or a surface of
-    revolution whose axis is it."""
+    revolution whose axis is it, by direction and point, and by where the axis stands from ``line`` at both ends of
+    the face's axial extent (a direction within ``AXIS_MM`` alone lets an axis drift across a long face)."""
     kind = surface.GetType()
     if kind == GeomAbs_SurfaceType.GeomAbs_Plane:
         return _parallel(_line(surface.Plane().Axis())[1], line)
@@ -73,18 +88,22 @@ def _fits(surface: BRepAdaptor_Surface, line: Line) -> bool:
         centre = surface.Sphere().Location()
         return _off(bd.Vector(centre.X(), centre.Y(), centre.Z()), line) <= AXIS_MM
     axial = _AXIAL.get(kind)
-    return axial is not None and _same_line(_line(axial(surface)), line)
+    if axial is None:
+        return False
+    own = _line(axial(surface))
+    return _same_line(own, line) and _within(_span(face, own), line)
 
 
 def turning_axis(shape: bd.Shape) -> tuple[Line | None, str]:
     """The one line every face of ``shape`` turns about, or None with why no such line is proven. The first face
     with an axis, in STEP order, names the candidate; every face must then fit it (``_fits``)."""
-    surfaces = [BRepAdaptor_Surface(face.wrapped) for face in shape.faces()]
+    faces = list(shape.faces())
+    surfaces = [BRepAdaptor_Surface(face.wrapped) for face in faces]
     first = next((s for s in surfaces if s.GetType() in _AXIAL), None)
     if first is None:
         return None, "no face of the part is a cylinder, a cone, a torus or a surface of revolution"
     line = _line(_AXIAL[first.GetType()](first))
-    misfits = sum(1 for surface in surfaces if not _fits(surface, line))
+    misfits = sum(1 for face, surface in zip(faces, surfaces, strict=True) if not _fits(face, surface, line))
     if misfits:
         return (
             None,
@@ -104,7 +123,8 @@ def _datum_message(
     own = (bd.Vector(*feature.point), bd.Vector(*feature.direction).normalized())
     if line is None:
         return f"{named}: the part has no proven turning axis to match its axis against: {why}"
-    if not _same_line(own, line):
+    ends = [bd.Vector(*end) for end in feature.ends]
+    if not (_same_line(own, line) and _within(ends, line)):
         return f"{named}: its axis is not the part's turning axis"
     return None
 

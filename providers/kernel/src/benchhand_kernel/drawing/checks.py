@@ -49,6 +49,7 @@ from benchhand_kernel.drawing.extension import (
     leader_findings,
     leader_tip,
     leaders,
+    on_drawn_circle,
     on_view,
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
@@ -167,6 +168,9 @@ def _own_leader_findings(sheet: Sheet, frame: PlacedFrame) -> list[Finding]:
         return [Finding("frame.leader", f"{name}: a frame on a surface needs its own leader to the surface")]
     if not _leader_reaches(sheet, frame.id, feature):
         return [Finding("frame.leader_target", f"{name}: the leader does not end on {feature.id}'s rim")]
+    if not _joined_runout_leader(sheet, frame.id, feature):
+        message = f"{name}: the leader does not join the frame to {feature.id}'s rim"
+        return [Finding("frame.leader_target", message)]
     return []
 
 
@@ -311,6 +315,32 @@ def _leader_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
             continue
         if any((arrow.points[0] - tip).length() <= ON_GEOMETRY_MM for arrow in arrows):
             return True
+    return False
+
+
+def _joined_runout_leader(sheet: Sheet, owner: str, feature: Feature) -> bool:
+    """Whether the owner's one painted leader joins its painted frame, at one end, to the feature's own rim, at the
+    other, where its arrow stands: the frame, the leader and the arrow on the proven rim are one connected mark. A
+    leader that ends on the rim but starts off the frame, or starts on the frame and ends off the rim, joins nothing.
+    The attachment check and the reconciliation both ask it."""
+    box = _painted_frame(sheet.annotations, owner)
+    if box is None or not isinstance(feature, AxisFeature):
+        return False
+    arrows = _owned(sheet.annotations, owner, Polygon, "arrow")
+    for view in sheet.views.values():
+        if not sees_rim(view, feature):
+            continue
+        centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+        for segment in leaders(sheet.annotations, owner):
+            for tip, tail in ((segment.a, segment.b), (segment.b, segment.a)):
+                if (
+                    abs((tip - centre).length() - radius) <= ON_GEOMETRY_MM
+                    and on_drawn_circle(tip, centre, radius, view)
+                    and on_own_rim(view, feature, tip)
+                    and _on_outline(tail, box)
+                    and any((arrow.points[0] - tip).length() <= ON_GEOMETRY_MM for arrow in arrows)
+                ):
+                    return True
     return False
 
 
@@ -509,7 +539,7 @@ def _tolerance_findings(sheet: Sheet) -> list[Finding]:
             continue
         feature = sheet.features[frame.feature]
         if frame.characteristic in RUNOUT:
-            placed = _leader_reaches(sheet, tolerance.id, feature)
+            placed = _joined_runout_leader(sheet, tolerance.id, feature)
         elif isinstance(feature, AxisFeature):
             placed = _frame_on_size(sheet, box, frame.feature)
         else:
@@ -520,40 +550,66 @@ def _tolerance_findings(sheet: Sheet) -> list[Finding]:
     return findings
 
 
-def _datum_on_plane(sheet: Sheet, owner: str, feature: Feature) -> bool:
-    """Whether a datum's filled triangle stands with its base on the plane's edge in a view that shows it edge-on."""
-    if not isinstance(feature, PlaneFeature):
+DATUM_ALTITUDE_MM = ON_GEOMETRY_MM
+"""The least a datum triangle's smallest altitude may be: below it the three corners are one point or one line, and
+nothing filled is painted."""
+
+
+def _spans_area(corners: tuple[Point, ...]) -> bool:
+    """Whether three corners are distinct and span a triangle whose smallest altitude exceeds
+    ``DATUM_ALTITUDE_MM``."""
+    a, b, c = corners
+    sides = [(b - a).length(), (c - b).length(), (a - c).length()]
+    if min(sides) <= DATUM_ALTITUDE_MM:
         return False
-    triangles = [
-        p for p in _owned(sheet.annotations, owner, Polygon, "datum") if p.filled and len(p.points) == 3
+    twice_area = abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y))
+    return twice_area / max(sides) > DATUM_ALTITUDE_MM
+
+
+def _triangles(sheet: Sheet, owner: str) -> list[Polygon]:
+    """The owner's painted datum polygons that are a filled triangle with three distinct corners of non-zero area."""
+    return [
+        p
+        for p in _owned(sheet.annotations, owner, Polygon, "datum")
+        if p.filled and len(p.points) == 3 and _spans_area(tuple(p.points))
     ]
-    return any(
-        edge_on(view, feature)
-        and any(
-            distance_to_segment((t.points[0] + t.points[1]).scaled(0.5), s) <= ON_GEOMETRY_MM
-            for t in triangles
-            for s in _plane_segments(view, feature)
+
+
+def _on_plane(sheet: Sheet, owner: str, feature: Feature) -> list[Polygon]:
+    """The owner's filled triangles that stand with their base on the plane's edge in a view that shows it
+    edge-on."""
+    if not isinstance(feature, PlaneFeature):
+        return []
+    return [
+        t
+        for t in _triangles(sheet, owner)
+        if any(
+            edge_on(view, feature)
+            and any(
+                distance_to_segment((t.points[0] + t.points[1]).scaled(0.5), s) <= ON_GEOMETRY_MM
+                for s in _plane_segments(view, feature)
+            )
+            for view in sheet.views.values()
         )
-        for view in sheet.views.values()
-    )
+    ]
 
 
-def _datum_on_size(sheet: Sheet, owner: str, feature: str) -> bool:
-    """Whether an axis datum's filled triangle hangs below the shoulder of its feature's diameter, both corners of
-    its base on that painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
+def _on_size(sheet: Sheet, owner: str, feature: str) -> list[Polygon]:
+    """The owner's filled triangles that hang below the shoulder of the feature's diameter, both corners of the base
+    on that painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
     sizes = [d.id for d in sheet.model.dimensions if d.operation == "diameter" and d.features == (feature,)]
     shoulders = [
         s for size in sizes for s in leaders(sheet.annotations, size) if abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM
     ]
-    triangles = [
-        p for p in _owned(sheet.annotations, owner, Polygon, "datum") if p.filled and len(p.points) == 3
+    return [
+        t
+        for t in _triangles(sheet, owner)
+        if any(
+            all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in t.points[:2])
+            and t.points[2].y > s.a.y + ON_GEOMETRY_MM
+            for s in shoulders
+        )
     ]
-    return any(
-        all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in t.points[:2])
-        and t.points[2].y > s.a.y + ON_GEOMETRY_MM
-        for t in triangles
-        for s in shoulders
-    )
 
 
 def _on_outline(point: Point, box: Box) -> bool:
@@ -562,13 +618,12 @@ def _on_outline(point: Point, box: Box) -> bool:
     ).contains(Box(point.x, point.y, point.x, point.y))
 
 
-def _stemmed(sheet: Sheet, owner: str, box: Box) -> bool:
-    """Whether a datum's stem runs from its triangle's apex to its frame."""
-    apexes = [p.points[2] for p in _owned(sheet.annotations, owner, Polygon, "datum") if len(p.points) == 3]
+def _stemmed(sheet: Sheet, owner: str, box: Box, triangles: Sequence[Polygon]) -> bool:
+    """Whether a datum's stem runs from the apex of one of its attached triangles to its frame."""
     return any(
-        (stem.a - apex).length() <= ON_GEOMETRY_MM and _on_outline(stem.b, box)
+        (stem.a - triangle.points[2]).length() <= ON_GEOMETRY_MM and _on_outline(stem.b, box)
         for stem in leaders(sheet.annotations, owner)
-        for apex in apexes
+        for triangle in triangles
     )
 
 
@@ -578,12 +633,12 @@ def _datum_message(sheet: Sheet, datum: Datum) -> str | None:
     box = _painted_frame(sheet.annotations, owner)
     texts = [t.text for t in _owned(sheet.annotations, owner, Text, "value") if box and box.contains(t.box)]
     if datum.role == "axis":
-        attached = _datum_on_size(sheet, owner, feature)
+        attached = _on_size(sheet, owner, feature)
     else:
-        attached = _datum_on_plane(sheet, owner, sheet.features[feature])
+        attached = _on_plane(sheet, owner, sheet.features[feature])
     if box is None or texts != [label] or not attached:
         return f"datum {label}: the sheet paints no indicator {label} on {feature}"
-    if not _stemmed(sheet, owner, box):
+    if not _stemmed(sheet, owner, box, attached):
         return f"datum {label}: its indicator has no stem from its triangle to its frame"
     return None
 
