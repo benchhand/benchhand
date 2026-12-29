@@ -867,6 +867,27 @@ def test_inline_bends_output_does_not_overwrite_through_a_symlink(tmp_path: Path
         sentinel
     ] * 2
     assert "cut/BRK-0001.bends.json" not in [output.role for output in done.outputs]
+
+
+def test_inline_bends_output_is_not_written_through_a_job_root_that_is_a_symlink(tmp_path: Path) -> None:
+    """Bead bhn-vtrqj: the root a writer publishes below is opened with no link followed, as every folder below it
+    is, so a root swapped for a link to another folder gets none of the cut files and the plugin's results are
+    refused."""
+    real = tmp_path / "real"
+    (real / "cut").mkdir(parents=True)
+    root = tmp_path / "job"
+    root.symlink_to(real, target_is_directory=True)
+    found = CASES["bracket-coupon"]
+    part = part_of(found.fixture)
+    parts = {part.pn: part.file}
+    registry = ProcessRegistry.of(SheetPlugin())
+    plan = DispatchPlan(expect("bracket-coupon", SheetPlugin()), planned_outputs(registry, parts))
+
+    done = run_processes(registry, parts, context("bracket-coupon"), root, plan)
+
+    assert sorted(path.relative_to(real).as_posix() for path in real.rglob("*")) == ["cut"]
+    assert done.outputs == ()
+    assert {each.code for each in done.findings} == {"build.path_refused"}
     assert {each.code for each in done.findings} == {"build.path_refused"}
     sheet = tuple(output for output in plan.outputs if output.process == "sheet")
     checked = outputs_present(sheet, root)

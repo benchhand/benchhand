@@ -107,6 +107,7 @@ __all__ = [
     "part_key",
     "selected_key_document",
     "staged_files",
+    "staged_files_or_none",
     "typed",
 ]
 
@@ -425,6 +426,17 @@ def staged_files(source: Path, pn: str, digests: dict[Path, str] | None = None) 
             else:
                 found[relative] = digests.get(path) or digests.setdefault(path, file_sha256(path))
     return dict(sorted(found.items()))
+
+
+def staged_files_or_none(
+    source: Path, pn: str, digests: dict[Path, str] | None = None
+) -> dict[str, str] | None:
+    """:func:`staged_files`, or None for an entry the key can't read, such as a link, or a file that can't be read:
+    the staged files of an unkeyed part, which a build credits all the same."""
+    try:
+        return staged_files(source, pn, digests)
+    except (_NoKey, OSError):
+        return None
 
 
 def _walk(source: Path, top: str) -> list[tuple[str, Path]]:

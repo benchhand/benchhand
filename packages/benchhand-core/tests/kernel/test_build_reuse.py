@@ -1065,6 +1065,46 @@ def test_a_source_folder_replaced_by_a_link_to_a_copy_binds_nothing(tmp_path: Pa
     assert _code(_credit(project, done)) == "build.evidence_missing"
 
 
+def _unkeyed(tmp_path: Path) -> tuple[World, BuildDone]:
+    """A build of the lamp through a provider whose environment has no key, so no part has one."""
+    project = _lamp(tmp_path)
+    done, _ = _build(project, _save(project, "0.1.0"), Accessor(keys={}))
+    assert {("key" in row, row["source"]) for row in _rows(done).values()} == {(False, "built")}
+    return project, done
+
+
+def _edit_part_toml(source: Path) -> None:
+    _edit(source / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+
+
+def _edit_model_py(source: Path) -> None:
+    model = source / "parts/LMP-0004/model.py"
+    model.write_text(model.read_text() + "\nCHANGED = True\n")
+
+
+def _add_file(source: Path) -> None:
+    (source / "parts/LMP-0004/extra.py").write_text("EXTRA = True\n")
+
+
+def test_a_build_whose_parts_have_no_key_is_credited_from_its_unedited_source(tmp_path: Path) -> None:
+    project, done = _unkeyed(tmp_path)
+
+    assert _credit(project, done) is None
+
+
+@pytest.mark.parametrize("edit", [_edit_model_py, _edit_part_toml, _add_file])
+def test_a_part_with_no_key_whose_staged_source_was_edited_gets_no_credit(
+    tmp_path: Path, edit: Callable[[Path], None]
+) -> None:
+    """Bead bhn-vtrqj: the evidence reader binds every part row to the version's manifest, keyed or not, so an edit
+    of the staged model, its record or a file beside it, left in place after the build, is the version's no more."""
+    project, done = _unkeyed(tmp_path)
+
+    edit(done.job.folder / "source")
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+
+
 def _edit_model(part: KernelPartRequest) -> None:
     model = Path(part.model)
     model.write_text(model.read_text() + "\nCHANGED = True\n")

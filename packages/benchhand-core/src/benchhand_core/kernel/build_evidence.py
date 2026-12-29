@@ -23,14 +23,16 @@ project folder, with no link followed and every read bounded:
   ``measurements_sha256``; no output of another part, and no output of a built part, names an entry. A reused part
   the version commit's ``part.toml`` makes has its published STEP ``step/<pn>.step`` listed too, with its entry as
   its producer and the sha256 and size of the kernel STEP that entry gave;
-- each part row with a key bound to the version: its key is its key document's, and
-  :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the job's staged source, a ``source`` folder
-  that is no link, the ``[build.inputs]`` the version commit's manifest lists with the sha256 it and the receipt
-  both record, and the environment keys the row holds. Each staged file that document reads, the part's files and
-  ``lib/``, its ``part.toml``, ``benchhand.toml``, ``materials.toml`` and its process's machine snapshot, must be
+- each part row, keyed or not, bound to the version, through a ``source`` folder that is no link and the
+  ``[build.inputs]`` the version commit's manifest lists with the sha256 it and the receipt both record. A row with a
+  key has its key be its key document's, and :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the
+  job's staged source and the environment keys the row holds. Each staged file that document reads, the part's files
+  and ``lib/``, its ``part.toml``, ``benchhand.toml``, ``materials.toml`` and its process's machine snapshot, must be
   the version commit's, by the commit's manifest or its tree, so a job directory holding another version's source
-  binds nothing. No part-cache entry and no provider is read, so an evicted entry or a host with no provider
-  installed changes nothing; one pass hashes each staged file once.
+  binds nothing. A row with no key, a part whose provider's code no key covers, holds the same files to the same
+  manifest, its part's files and ``lib/`` exactly the manifest's there, so a model edited in the staged copy is the
+  version's no more because the part has no key (bead bhn-vtrqj). No part-cache entry and no provider is read, so an
+  evicted entry or a host with no provider installed changes nothing; one pass hashes each staged file once.
 - for a build with an assembly, as its kept payload or its receipt's ``viewer/product.glb`` says, a row for every
   document the core renders: the viewer's page and each file of the report (``checks.outputs.DOCUMENT_ROLES``), so
   a receipt written before the build made them is no document build. A reused part's outputs and the documents
@@ -97,6 +99,7 @@ from benchhand_core.checks.outputs import (
 )
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
+from benchhand_core.kernel.part_key import staged_files_or_none
 from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
@@ -576,11 +579,10 @@ def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping
         if payload is not None:
             _check_states(receipt["parts"], payload)
         _check_rows(receipt)
-        keyed = [row for row in receipt["parts"] if "key" in row]
-        if keyed:
+        if receipt["parts"]:
             _source_folder(folder)
             source = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}" / SOURCE_DIR
-            _check_parts(root, (source, project_id), receipt, keyed)
+            _check_parts(root, (source, project_id), receipt, receipt["parts"])
     except BaseException:
         os.close(folder)
         raise
@@ -791,32 +793,36 @@ def unbound_rows(receipt: Mapping[str, Any]) -> str | None:
 
 
 def unbound_part(root: Path, source: Path, receipt: Mapping[str, Any]) -> str | None:
-    """Why a part row of ``receipt`` that has a key isn't bound to its version commit through ``source``, a folder
+    """Why a part row of ``receipt``, keyed or not, isn't bound to its version commit through ``source``, a folder
     holding the version's source as a job stages it, or None when every one is (the module's rules). A release
     reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone. The
     rows are held to the receipt's outputs first (:func:`unbound_rows`)."""
     rows = unbound_rows(receipt)
     if rows is not None:
         return rows
-    keyed = [row for row in receipt["parts"] if "key" in row]
-    if not keyed:
+    if not receipt["parts"]:
         return None
     try:
-        _check_parts(root, (source, receipt["project_id"]), receipt, keyed)
+        _check_parts(root, (source, receipt["project_id"]), receipt, receipt["parts"])
     except _Missing as missing:
         return missing.why
     return None
 
 
 def _check_parts(
-    root: Path, staged: tuple[Path, str], receipt: Mapping[str, Any], keyed: Sequence[Mapping[str, Any]]
+    root: Path, staged: tuple[Path, str], receipt: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]
 ) -> None:
-    """Each part row with a key bound to the version commit through the staged ``source`` (the module's rules)."""
+    """Each part row, keyed or not, bound to the version commit through the staged ``source`` (the module's rules)."""
     source, project_id = staged
     version = _version(root, source, receipt["recipe"]["version_commit"], project_id)
     inputs = _staged_inputs(source, receipt["recipe"]["inputs"], version.manifest)
     digests: dict[Path, str] = {}
-    for row in keyed:
+    for row in rows:
+        if "key" not in row:
+            if not _unkeyed_held(source, row["pn"], version, digests):
+                why = f"its part row {row['pn']}'s staged files aren't the version commit's"
+                raise _Missing(why, REUSE_UNBOUND)
+            continue
         document = bound_key(source, row, inputs, digests)
         if document is None or not _committed(source, document, version, digests):
             why = f"its part row {row['pn']} names a key the version commit's source and the row don't give"
@@ -913,22 +919,44 @@ def _staged_inputs(
     return {name: StagedFile(source / entry.path, entry.sha256) for name, entry in manifest.inputs.items()}
 
 
+def _listed(version: _Version, pn: str) -> dict[str, str]:
+    """The version manifest's files under ``parts/<pn>/`` and ``lib/``, except ``parts/<pn>/part.toml``, by path."""
+    own = f"parts/{pn}/part.toml"
+    return {
+        path: sha256
+        for path, sha256 in version.manifest.source.items()
+        if path.startswith((f"parts/{pn}/", "lib/")) and path != own
+    }
+
+
+def _read_held(source: Path, pn: str, version: _Version, digests: dict[Path, str]) -> bool:
+    """Whether the staged ``parts/<pn>/part.toml``, which the manifest must list, and :data:`READ_FILES` are the
+    manifest's, by sha256."""
+    own = f"parts/{pn}/part.toml"
+    if own not in version.manifest.source:
+        return False
+    return all(
+        _staged_sha256(source / path, digests) == version.manifest.source.get(path)
+        for path in (own, *READ_FILES)
+    )
+
+
+def _unkeyed_held(source: Path, pn: str, version: _Version, digests: dict[Path, str]) -> bool:
+    """Whether every staged file a part with no key is built from, its ``part.toml``, its files and ``lib/``, is
+    the version commit's: exactly the manifest's files there, by sha256. A part the build credits has no key when
+    its provider's code isn't keyed, and its model is no less the version's for that."""
+    return staged_files_or_none(source, pn, digests) == _listed(version, pn) and _read_held(
+        source, pn, version, digests
+    )
+
+
 def _committed(source: Path, document: PartKeyDocument, version: _Version, digests: dict[Path, str]) -> bool:
     """Whether each staged file the binding of ``document``'s part read is the version commit's: its files under
     ``parts/<pn>/`` and ``lib/``, exactly the manifest's there, its ``part.toml`` and :data:`READ_FILES`, by the
     manifest's sha256, and its process's machine snapshot by the commit's blob."""
     pn = document.pn
-    own = f"parts/{pn}/part.toml"
-    listed = {
-        path: sha256
-        for path, sha256 in version.manifest.source.items()
-        if (path.startswith((f"parts/{pn}/", "lib/"))) and path != own
-    }
-    if document.files != listed:
+    if document.files != _listed(version, pn) or not _read_held(source, pn, version, digests):
         return False
-    for path in (own, *READ_FILES):
-        if _staged_sha256(source / path, digests) != version.manifest.source.get(path):
-            return False
     process = document.part.get("process")
     if not isinstance(process, str):
         return True
