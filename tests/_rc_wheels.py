@@ -114,7 +114,7 @@ def copy_sources(target: Path) -> None:
 
 def stamp_and_build(root: Path, dist: Path, version: str) -> None:
     """The candidate's stamp of ``root`` at ``version`` and its ``uv build --all-packages``, as
-    release-candidate.yml runs them, into ``dist``."""
+    release.yml's build job runs them, into ``dist``."""
     assert UV is not None
     stamp(root, version)
     ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, timeout=1800)
@@ -122,7 +122,7 @@ def stamp_and_build(root: Path, dist: Path, version: str) -> None:
 
 
 def build_own_providers(root: Path, dist: Path) -> None:
-    """``uv build`` of each provider folder of ``OWN_PROVIDERS`` under `root`, as release-candidate.yml runs it, into
+    """``uv build`` of each provider folder of ``OWN_PROVIDERS`` under `root`, as release.yml's build job runs it, into
     ``dist``."""
     assert UV is not None
     for provider in OWN_PROVIDERS:

@@ -596,7 +596,8 @@ def test_the_celcheck_wheel_job_runs_its_task_on_the_plans_runners_and_publishes
 
 @pytest.mark.parametrize("heavy", ["false", ""])
 def test_a_release_candidates_run_fails_without_the_heavy_tier(tmp_path: Path, heavy: str) -> None:
-    # release-candidate.yml is the only caller that runs ci.yml on a push (a tag push, through workflow_call).
+    # Only a workflow_call caller runs ci.yml on a push, and none does since #1458; the plan still refuses one
+    # without the heavy tier.
     completed, output = run_plan_step(tmp_path, "push", heavy)
 
     assert completed.returncode == 1

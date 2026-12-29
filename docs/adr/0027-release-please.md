@@ -29,3 +29,7 @@ slopvac runs release-please in candidate mode. That is one root package with `ve
 - Stable mode isn't set up. Stable publication (`bhn-bn3w.1`) has to choose the promotion steps, and how the final candidate relates to the stable PR's head.
 - The owner sets three repository settings, because the title check alone governs nothing: require the status check `pr-title / conventional-commit`, allow squash merges only, and set the squash commit title to `PR_TITLE`. A `Release-As` footer must be in the message of the commit that lands on `main`.
 - After `0.3.0`, candidate mode needs a `Release-As: 0.4.0-rc.1` footer. Without one, release-please proposes a version with no candidate number.
+
+## Amendment, 2026-12-29
+
+Owner decision of 2026-12-29: candidates and stable tags share one workflow, `release.yml`, and `release-candidate.yml` is deleted. PyPI's trusted publishing binds a project to one workflow file, so one file gives each project one publisher, and candidates reach PyPI from rc.10 on through the same `pypi` job as stable tags. Decision 7 now holds for `release.yml`'s `release-rc` job, which is `release-candidate.yml`'s `release` job unchanged: it adopts release-please's draft as before, and never creates a release. Its push runs of rc.1 to rc.9 still prove those candidates for the stable tag's provenance rule ([candidates](../release/candidates.md#cut-a-stable-release)).

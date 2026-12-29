@@ -925,7 +925,7 @@ def test_a_missing_gh_is_incomplete() -> None:
 def test_the_workflows_ruleset_check_exits_0_only_for_the_known_safe_shape(
     answers: dict, code: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # release-candidate.yml runs this right before it publishes a candidate.
+    # release.yml's release jobs run this right before they publish a release, a candidate's or a stable one.
     monkeypatch.setattr(gate, "run_process", Runner(answers))
     assert main(["check-rulesets", "--repo", REPO]) == code
 

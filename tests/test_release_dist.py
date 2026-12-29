@@ -482,7 +482,7 @@ def test_the_stamped_artifacts_carry_one_freecad_version_and_the_lock_pins_the_b
 def test_the_stamped_release_builds_each_own_provider_and_its_lock_pins_the_built_wheels(
     tmp_path: Path,
 ) -> None:
-    """The release's own steps on a copy of the checkout, as release-candidate.yml runs them: stamp, ``uv build`` of
+    """The release's own steps on a copy of the checkout, as release.yml's build job runs them: stamp, ``uv build`` of
     benchhand-core and the two packages the providers need, and of each folder of ``OWN_PROVIDERS`` by path. The dist
     check takes each provider's distribution at its own version, and the built benchhand-core wheel's lock of each
     pins each built wheel by its sha256."""

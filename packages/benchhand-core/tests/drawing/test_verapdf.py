@@ -8,8 +8,8 @@ A failed rule fails the test with the rule's id in its message.
 
 The default run leaves these out: veraPDF needs a Java runtime, which ``tools/ci/install_verapdf.py`` downloads
 (pinned by version and sha256, ``tools/ci/verapdf-pins.toml``) into a temporary folder that ``VERAPDF_HOME`` names.
-Without it the tests fail as "not run" and never skip, so the gate can't pass without veraPDF. They run on a
-release-candidate tag only (``release-candidate.yml``, the ``verapdf`` job)."""
+Without it the tests fail as "not run" and never skip, so the gate can't pass without veraPDF. They run in
+ci.yml's ``verapdf`` job, on a pull request that changes their inputs and on every merge group."""
 
 from __future__ import annotations
 
