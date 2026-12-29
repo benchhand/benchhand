@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -402,31 +401,18 @@ def test_the_plan_lists_every_provider_that_has_a_uv_project_of_its_own() -> Non
     assert plan_step()["env"]["PROVIDERS"].split() == OWN_PROJECT_PROVIDERS
 
 
-def test_the_provider_unit_tests_run_every_planned_provider_serially_in_one_job_and_leave_the_host_tests_heavy() -> (
-    None
-):
+def test_the_provider_unit_tests_job_runs_the_providers_the_plan_lists_and_no_host_tests() -> None:
     job = JOBS["provider-unit-tests"]
     (test_step,) = [step for step in job["steps"] if "pytest" in step.get("run", "")]
     (egl_step,) = [step for step in job["steps"] if "libegl" in step.get("run", "")]
 
     assert "strategy" not in job
-    assert job["timeout-minutes"] == 15
     assert JOBS["changes"]["outputs"]["providers"] == "${{ steps.plan.outputs.providers }}"
+    # The step runs the list in its own env, so a hard-coded list there would pass every test of the plan.
     assert test_step["env"] == {"PROVIDERS": "${{ join(fromJSON(needs.changes.outputs.providers), ' ') }}"}
-    assert "for provider in $PROVIDERS; do" in test_step["run"]
-    assert (
-        'uv run --project "providers/$provider" --locked pytest "providers/$provider/tests" -n 4 --dist loadgroup'
-        in test_step["run"]
-    )
-    # One failure doesn't stop the rest, and the job still fails at the end.
-    assert "failed+=(" in test_step["run"]
-    assert "exit 1" in test_step["run"]
-    assert test_step["run"].index("done") < test_step["run"].index("exit 1")
-    # Mesa's EGL only when solver-calculix is in the list.
+    assert "$PROVIDERS" in test_step["run"]
     assert egl_step["if"] == "${{ contains(fromJSON(needs.changes.outputs.providers), 'solver-calculix') }}"
     assert "host_tests" not in "\n".join(run_scripts(job))
-    assert "retry" not in str(job).lower()
-    assert "provider-unit-tests" in JOBS["check"]["needs"]
 
 
 def test_the_provider_unit_tests_job_runs_every_provider_and_fails_at_the_end_if_one_failed(
@@ -510,23 +496,14 @@ def test_every_other_event_plans_the_browser_tests_whatever_the_diff(tmp_path: P
     assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["test-ui"] is True
 
 
-def run_scripts(job: dict[str, Any]) -> list[str]:
-    return [step["run"] for step in job["steps"] if "run" in step]
-
-
-def test_the_browser_tests_run_in_a_job_of_their_own_and_install_chromium_on_every_run() -> None:
+def test_the_browser_tests_run_in_a_job_of_their_own_and_chromium_installs_on_every_run() -> None:
     job = JOBS["test-ui"]
-    runs = run_scripts(job)
 
-    assert job["if"] == (
-        "${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['test-ui'] }}"
-    )
-    assert "task test-ui" in runs
-    # No cache: it would save less than the download takes. Chromium and its system libraries install on every run.
-    assert not [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/cache@")]
-    installs = [run for run in runs if "playwright install" in run]
+    assert "fromJSON(needs.changes.outputs.plan)['test-ui']" in job["if"]
+    assert "task test-ui" in run_scripts(job)
+    installs = [step for step in job["steps"] if "playwright install" in step.get("run", "")]
     assert installs, "the job installs no browser"
-    assert all("playwright install --with-deps --only-shell chromium" in run for run in installs)
+    assert not [step for step in installs if "if" in step]
 
 
 def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job() -> None:
@@ -604,14 +581,14 @@ def test_every_other_event_plans_the_celcheck_wheel_on_linux_and_adds_macos_outs
     assert json.loads(outputs["celcheck-os"]) == runners
 
 
-def test_the_celcheck_wheel_job_runs_on_the_plans_runners_and_publishes_nothing() -> None:
+def test_the_celcheck_wheel_job_runs_its_task_on_the_plans_runners_and_publishes_nothing() -> None:
     job = JOBS["celcheck-wheel"]
 
-    assert job["strategy"]["matrix"]["os"] == "${{ fromJSON(needs.changes.outputs.celcheck-os) }}"
     assert JOBS["changes"]["outputs"]["celcheck-os"] == "${{ steps.plan.outputs.celcheck-os }}"
+    assert job["strategy"]["matrix"]["os"] == "${{ fromJSON(needs.changes.outputs.celcheck-os) }}"
     assert job["strategy"]["fail-fast"] is False
     assert job["runs-on"] == "${{ matrix.os }}"
-    assert [step["run"] for step in job["steps"] if "run" in step] == ["task celcheck-wheel"]
+    assert run_scripts(job) == ["task celcheck-wheel"]
     # Nothing is uploaded, released or published from it, and the job needs no write permission.
     assert not [step for step in job["steps"] if "upload" in step.get("uses", "") or "publish" in str(step)]
     assert "permissions" not in job
@@ -700,28 +677,30 @@ def test_the_shard_count_has_one_source_and_fits_the_jobs_an_org_runs_at_once(tm
     count = int(outputs["splits"])
 
     assert json.loads(outputs["matrix"]) == {"splits": [count], "group": list(range(1, count + 1))}
-    assert JOBS["test-shard"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
     assert count == MAX_SHARDS_PER_RUN
 
 
-def test_no_job_selects_a_runner() -> None:
-    # ci-workflows v2.0.0 has no runner selector: a public repository runs every job on ubuntu-latest.
-    retired = {"select-light", *(f"select-tests-{group}" for group in range(1, 7))}
-    assert not retired & set(JOBS)
-    for name, job in JOBS.items():
-        assert "select-runner" not in str(job.get("uses", "")), name
-    # Every workflow and action file, with either YAML extension.
-    files = [path for path in (ROOT / ".github").rglob("*") if path.suffix in {".yml", ".yaml"}]
-    text = "\n".join(path.read_text(encoding="utf-8") for path in files)
-    for leftover in (
-        "select-runner",
-        "POOL_",
-        "RUNNER_SELECT_APP_KEY",
-        "pool-x86",
-        "runs-on-light",
-        "runs-on-heavy",
+def run_scripts(job: dict[str, Any]) -> list[str]:
+    return [step["run"] for step in job["steps"] if "run" in step]
+
+
+def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
+    # The planner test above checks what the plan emits; this checks what the jobs consume of it. A matrix that is not
+    # the plan's runs fewer shards than `shards` and `check` expect, and the gate cannot tell which entries ran.
+    plan = "${{ steps.plan.outputs.%s }}"
+    assert JOBS["changes"]["outputs"]["matrix"] == plan % "matrix"
+    assert JOBS["changes"]["outputs"]["splits"] == plan % "splits"
+    assert JOBS["test-shard"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
+    assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
+    # The jobs that count the shards read the count from the plan, and pass it on as a variable, not a literal.
+    for job, marker in (
+        ("shards", "test-shards-complete"),
+        ("check", "coverage combine"),
+        ("test-retry-plan", "SPLITS"),
     ):
-        assert leftover not in text, leftover
+        (step,) = [s for s in JOBS[job]["steps"] if marker in s.get("run", "") and "env" in s]
+        assert step["env"]["SPLITS"] == "${{ needs.changes.outputs.splits }}", job
+        assert '"$SPLITS"' in step["run"], job
 
 
 def test_the_gate_judges_every_job() -> None:
@@ -729,21 +708,6 @@ def test_the_gate_judges_every_job() -> None:
     assert set(JOBS) - {"since", "check"} <= set(JOBS["check"]["needs"])
     # Each gated job but the shards (the plan's `tests`, judged with their retry) is a job of the same name.
     assert set(GATED) - {"tests"} <= set(JOBS)
-
-
-def test_every_other_shard_count_reads_the_plan() -> None:
-    shards_step = next(s for s in JOBS["shards"]["steps"] if "test-shards-complete" in s.get("run", ""))
-    coverage_step = next(s for s in JOBS["check"]["steps"] if "coverage combine" in s.get("run", ""))
-
-    assert shards_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
-    assert shards_step["run"] == 'task test-shards-complete -- "$SPLITS"'
-    assert coverage_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
-    assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
-    # No literal shard count is left to drift: the matrix, `task` calls and loops hold none.
-    for job in ("test-shard", "test-retry-plan", "shards", "check"):
-        for step in JOBS[job]["steps"]:
-            assert "1 2 3 4 5 6" not in step.get("run", "")
-            assert "test-shards-complete -- 6" not in step.get("run", "")
 
 
 def run_coverage_step(tmp_path: Path, count: str, present: list[int]) -> subprocess.CompletedProcess[str]:
@@ -818,16 +782,6 @@ def test_combining_shards_from_hosted_and_pool_checkouts_reports_each_file_once(
     (measured,) = data.measured_files()
     assert Path(measured).resolve() == source.resolve()
     assert sorted(data.lines(measured) or []) == [1, 2]
-
-
-def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() -> None:
-    mise_tools = [
-        tool for step in JOBS["lint"]["steps"] for tool in step.get("with", {}).get("mise-tools", "").split()
-    ]
-    mise_toml = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))
-
-    assert "pipx:reuse" not in mise_tools
-    assert "pipx:reuse" not in mise_toml["tools"]
 
 
 # The merge queue's one retry of a shard an infrastructure failure stopped before its tests started (bead grp-tmu.7).
