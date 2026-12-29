@@ -24,7 +24,7 @@ using Flow.Flow;
     #{
       version: "0.3.0",
       note: """
-        `flow/migration.schema.json` 0.3.0 removes the `flowMigrateTool` descriptor from its root, so the tool registry no longer holds `flow.migrate`, behind the `flow-migration` flag or otherwise (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay until M5.7h removes the contract. Migration note: a call to `flow.migrate` is refused as an unknown tool (`chain.dispatch.unknown_tool`); a v8 project's flow is its `flow.toml`.
+        `flow/migration.schema.json` 0.3.0 removes the `flowMigrateTool` descriptor from its root, so the tool registry no longer holds `flow.migrate`, behind the `flow-migration` flag or otherwise (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay, historical, until M5.7h removes the contract. Its descriptions and examples of the removed tools are historical. Migration note: a call to `flow.migrate` is refused as an unknown tool (`chain.dispatch.unknown_tool`); a v8 project's flow is its `flow.toml`.
         """,
     },
     #{
@@ -49,7 +49,7 @@ using Flow.Flow;
 )
 namespace Flow.Migration;
 
-/** Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section */
+/** Historical: the arguments of the flow.migrate tool, which no surface serves since M5.7b; a v8 project's flow is its flow.toml (spec 001, FR-075). Without apply the call returned the preview and changed nothing. An apply carried back the preview_sha256 of the preview the user saw; the body previewed again and refused a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refused an apply whose preview didn't show every section */
 @summary("flow.migrate arguments, provisional")
 @id("https://benchhand.dev/contracts/flow/migration.schema.json")
 @extension("x-version", "0.3.0")

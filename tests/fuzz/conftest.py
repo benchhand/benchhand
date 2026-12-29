@@ -50,6 +50,7 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
 RECORD_SUPPORT = CORE_TESTS / "record_support.py"
+V8_FIXTURE = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 
 
@@ -358,6 +359,39 @@ def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         recheck_support.TEMPLATE_HW, tmp_path_factory.mktemp("f08-template")
     )
     return recheck_support.make_sealed_project(tmp_path_factory.mktemp("f08-seed"), template)
+
+
+@pytest.fixture(scope="session")
+def v8_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
+    """The debug-entry worker on ``benchhand mcp``'s edge over a v8 project, with a user configuration folder of its
+    own, whose machine library is empty: F6, F7 and F8's v8 cells."""
+    user_config = scratch_root / "v8-user-config"
+    user_config.mkdir(exist_ok=True)
+    worker = DebugWorker(
+        lane, Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES), user_config, v8=True
+    )
+    yield worker
+    worker.close()
+
+
+@pytest.fixture(scope="session")
+def v8_seed_project(tmp_path_factory: pytest.TempPathFactory, v8_worker: DebugWorker) -> Path:
+    """The v8 seed of F6, F7 and F8: ``tests/fixtures/lamp-fdm`` in a repository of its own, opened with ``init``
+    (its ``benchhand.toml`` names no project id before) and committed, ``.benchhand/`` left out, so a write tool
+    reaches its write, a reader its files and a git reader the repository. The open runs on a folder no cell uses,
+    so no cell's edge was built before it."""
+    if not V8_FIXTURE.is_dir() or shutil.which("git") is None:
+        pytest.fail(f"the v8 seed needs the checkout's {V8_FIXTURE} and git")
+    root = tmp_path_factory.mktemp("v8-seed") / "lamp-fdm"
+    shutil.copytree(V8_FIXTURE, root)
+    git(root, "init", "-q")
+    (root / ".git" / "info" / "exclude").write_text(".benchhand/\n", encoding="utf-8")
+    _, envelope = v8_worker.call_envelope(root, "project.open", '{"init": true}', 60.0)
+    if envelope is None or envelope.get("status") != "ok" or envelope.get("findings"):
+        pytest.fail(f"the init of the v8 seed gave {envelope}")
+    for argv in (["add", "-A"], ["commit", "-q", "-m", "seed"]):
+        git(root, *argv)
+    return root
 
 
 @pytest.fixture(scope="session")

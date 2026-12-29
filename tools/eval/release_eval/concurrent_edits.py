@@ -36,7 +36,9 @@ from release_eval.oracles import (
     OracleResult,
     Outcome,
     TreeChange,
+    changed_paths,
     contract,
+    in_state,
     no_crash,
     refusal_leaves_no_trace,
     tree_snapshot,
@@ -267,11 +269,25 @@ class EnvelopeCaller(Protocol):
     ) -> tuple[ContainedRun, dict[str, Any] | None]: ...
 
 
+def wrote(
+    envelopes: Collection[Mapping[str, Any] | None],
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+    save_path: str,
+) -> bool:
+    """Whether a session's call is ``ok`` and the tree changed at a path other than the editor's save, outside
+    ``.benchhand/``, where a refusal writes its own logs."""
+    ok = any(envelope is not None and envelope.get("status") == "ok" for envelope in envelopes)
+    changed = {path for path in changed_paths(before, after) if path != save_path and not in_state(path)}
+    return ok and bool(changed)
+
+
 @dataclass(frozen=True)
 class TwoSessionCell:
     """F8's two-session cell, written against spec 014's stdio server: two sessions on one project call the write
     tool at once while the editor saves at the example's delay. The harness can't see what a session wrote, so only
-    the save itself or a conflict finding keeps it."""
+    the save itself or a conflict finding keeps it. An example in which neither session's call is ``ok`` and wrote
+    something besides the editor's save raced no write, so its O4 is unobserved and it spends no budget."""
 
     case_id: str
     seed: WriteToolSeed
@@ -297,6 +313,10 @@ class TwoSessionCell:
         problem = save_problem(save, read_final(self.copies, save), conflict)
         tree = TreeChange(before, after, {save.path: _digest(save.saved)})
         results = self._results(runs, envelopes, problem, tree)
+        if problem is None and not wrote(envelopes, before, after, save.path):
+            results[OracleId.O4] = OracleResult(
+                OracleId.O4, Outcome.incomplete, "neither session's call wrote, so no write raced the save"
+            )
         return first_failure(results, CaseSite(self.case_id, "F8", self.seed.tool), runs[0] if runs else None)
 
     def _race(self, save: EditorSave, value: Any) -> list[tuple[ContainedRun, dict[str, Any] | None]] | None:

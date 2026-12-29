@@ -76,9 +76,13 @@ class WorkerReply:
 
 
 class DebugWorker:
-    """The debug-entry worker on ``lane``, started on first use and again after a crash or a breach (R2)."""
+    """The debug-entry worker on ``lane``, started on first use and again after a crash or a breach (R2). With
+    ``v8``, every project request runs on ``benchhand mcp``'s edge over a v8 project (``debug_worker.py``)."""
 
-    def __init__(self, lane: Lane, placement: Placement, limits: ChildLimits, user_config: Path) -> None:
+    def __init__(
+        self, lane: Lane, placement: Placement, limits: ChildLimits, user_config: Path, *, v8: bool = False
+    ) -> None:
+        self._v8 = v8
         self._lane = lane
         self._placement = placement
         self._limits = limits
@@ -91,6 +95,8 @@ class DebugWorker:
             self._child = None
 
     def request(self, request: Mapping[str, Any], deadline_seconds: float) -> WorkerReply:
+        if self._v8 and "project" in request:
+            request = {**request, "v8": True}
         child = self._child
         if child is None or child.process.poll() is not None:
             self.close()

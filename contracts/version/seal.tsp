@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.6.0",
       note: """
-        `version/seal.schema.json` 0.6.0 removes the `VersionSealTool` descriptor from its root, so the tool registry no longer holds `version.seal` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry that 0.3.0 added goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay until M5.7h removes the contract. Migration note: a call to `version.seal` is refused as an unknown tool (`chain.dispatch.unknown_tool`); a v8 project saves a version with `version.save`.
+        `version/seal.schema.json` 0.6.0 removes the `VersionSealTool` descriptor from its root, so the tool registry no longer holds `version.seal` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry that 0.3.0 added goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay, historical, until M5.7h removes the contract. Its descriptions and examples are historical: they describe the removed tool. Migration note: a call to `version.seal` is refused as an unknown tool (`chain.dispatch.unknown_tool`); a v8 project saves a version with `version.save`.
         """,
     },
     #{
@@ -65,7 +65,7 @@ using TypeSpec.JsonSchema;
 )
 namespace Version.Seal;
 
-/** Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
+/** Historical: the arguments of version.seal, which no surface serves since M5.7b; a v8 project saves a version with version.save. The tool sealed the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). Until 0.6.0 the root carried the VersionSealTool descriptor, whose idempotency key field was idempotency_key, and the payload was VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
 @summary("version.seal arguments, provisional")
 @id("https://benchhand.dev/contracts/version/seal.schema.json")
 @extension("x-version", "0.6.0")

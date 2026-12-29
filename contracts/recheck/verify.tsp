@@ -17,7 +17,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `recheck/verify.schema.json` 0.3.0 removes the `recheckVerifyTool` descriptor from `RecheckVerifyArguments`, so the tool registry no longer holds `recheck.verify` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay until M5.7h removes the contract. Migration note: a call to `recheck.verify` is refused as an unknown tool (`chain.dispatch.unknown_tool`); v8 has no recheck stamp to verify.
+        `recheck/verify.schema.json` 0.3.0 removes the `recheckVerifyTool` descriptor from `RecheckVerifyArguments`, so the tool registry no longer holds `recheck.verify` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay, historical, until M5.7h removes the contract. Its descriptions and examples are historical: they describe the removed tool. Migration note: a call to `recheck.verify` is refused as an unknown tool (`chain.dispatch.unknown_tool`); v8 has no recheck stamp to verify.
         """,
     },
     #{
@@ -41,7 +41,7 @@ using TypeSpec.JsonSchema;
 )
 namespace Recheck.Verify;
 
-/** Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail */
+/** Historical: the verdict of recheck.verify, which no surface serves since M5.7b, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail */
 @summary("benchhand recheck.verify verdict, provisional")
 @id("https://benchhand.dev/contracts/recheck/verify.schema.json")
 @extension("x-version", "0.3.0")
@@ -94,7 +94,7 @@ union RecheckStatus {
   "fail",
 }
 
-/** The arguments of recheck.verify (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict */
+/** Historical: the arguments of recheck.verify, which no surface serves since M5.7b (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict */
 model RecheckVerifyArguments {
   /** Judge the HEAD commit rather than the staged record */
   committed?: boolean = false;
@@ -141,7 +141,7 @@ model RecheckVerifyArguments {
         severity: "error",
         path: ".benchhand/recheck.json",
         message: "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-        action: "Run the recheck again, then stamp it with recheck.stamp",
+        action: "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now",
       }
     ],
   }

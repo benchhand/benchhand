@@ -5,18 +5,20 @@
 """F7 git states (spec 017 FR-032, FR-034, FR-048, US6 scenario 3, research R9).
 
 The matrix crosses every git state with every tool family that reads or writes git, with no random cell. Each
-copy gets its own ``.git``, built with real ``git`` with the inherited ``GIT_*`` variables cleared and discovery
-stopped at the copy's parent, and it is checked to be in its state by what git reports. Each cell runs every
-runnable tool of its family with its seed arguments on the copy, through the debug entry, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives; a
-call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today the
-``env`` family (``env.doctor``), the ``flow`` family (``flow.guide``), the ``project`` family (``project.open``),
-the ``serve`` family (``serve.start``, ``serve.status`` and ``serve.stop``, bead bhn-bwoeb)
-and the ``version`` family run. The ``recheck`` family, the one that read git on the seed, went with its tools
-(design-v8.7 §14, M5.7b): no tool reaches git on the seed now, so each cell judges what every state leaves alone."""
+copy of the v8 seed (``v8_seed_project``) gets its own ``.git``, built with real ``git`` with the inherited
+``GIT_*`` variables cleared and discovery stopped at the copy's parent, and it is checked to be in its state by
+what git reports. A cell runs where a kept tool reaches git (``release_eval.coverage.F7_REACHING``): the ``version``
+family's readers and its save, through the debug entry on ``benchhand mcp``'s edge, judged on O1 to O5 and O7 with
+O6 on the sample and on the literal result each state gives, which in the states whose repository the project can't
+use is a repository-specific one (``project.not_opened``, ``save.git_busy``, ``verify.no_project``), never the
+prototype's ``project.old_layout``. A call that changes what its state is of the repository fails O5 at P0
+(``tree_states.git_kept``). The cells of the other families are retired, named not covered in the round's report
+(``coverage.uncovered``): the prototype's seed they ran on reached no git."""
 
 from __future__ import annotations
 
 import inspect
+import json
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +28,7 @@ import pytest
 from release_eval import tree_states
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, ROUND_BUDGETS, Deadline
+from release_eval.coverage import F7_REACHING, GIT_FAMILIES, uncovered
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
 from release_eval.oracles import OracleId, Outcome, tree_snapshot
 from release_eval.runner import ContainedRun
@@ -39,86 +42,52 @@ from release_eval.tree_states import (
     git,
     git_environment,
 )
-from test_f06_tree_damage import (
-    ARGUMENTS,
-    LIMITS,
-    MATRIX_FILE,
-    TreeContext,
-    assert_clean,
-    tree_context,
-)
+from test_f01_tool_arguments import seed_arguments
+from test_f06_tree_damage import MATRIX_FILE, SAVED, TreeContext, assert_clean, tree_context
 
 pytestmark = pytest.mark.fuzz
 
-GIT_FAMILIES = ["env", "flow", "project", "serve", "version"]
-"""The families whose tools read or write git, by their specs: the descriptors carry no git flag. ``project.open``
-finds the folder's repository and records its location under the repository's refs, and ``flow.guide`` reads that
-record. ``serve.start``'s host reads the version tags and the build refs."""
-MATRIX_CASES = [f"F7/{state}/{family}" for state in GitState for family in GIT_FAMILIES]
+CROSSING = [f"F7/{state}/{family}" for state in GitState for family in GIT_FAMILIES]
+MATRIX_CASES = sorted(f"F7/{state}/{family}" for state in GitState for family in F7_REACHING)
+ARGUMENTS = {tool: json.dumps(seed_arguments(tool)) for tool in F7_REACHING["version"]}
+UNUSABLE = frozenset({GitState.shallow_clone, GitState.untracked_design, GitState.no_repository})
+"""The states whose repository holds no record of the project's open: a depth-1 clone doesn't fetch the project's
+refs, and a new repository or none has none, so each v8 tool answers that the project isn't opened here."""
+NOT_OPENED = ExpectedOutcome("error", ("project.not_opened",))
 
 
-NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
-"""``version.verify`` and ``version.parts`` in every git state: they read no git, and the seeded project has no sealed
-version."""
-OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",), path="design")
-"""``project.open`` in every git state: the seeded project holds design/, the prototype's layout (C-33), which it
-refuses before it looks for a repository, so no git state reaches it. The untracked-design copy still holds
-design/ on disk, and the no-repository copy too."""
-OPEN_GUIDE = ExpectedOutcome("ok", ())
-"""``flow.guide`` in every git state: it reads the bound folder as ``project.open`` would open it, the same
-old-layout refusal before any git read, so it gives the open-project guide with no findings."""
-SERVE_START = ExpectedOutcome("error", ("project.old_layout",))
-"""``serve.start`` in every git state: the inspection of the seeded project, the prototype's layout (C-33), refuses
-before it binds a port or reads git, as F6 finds it whatever is damaged."""
-SERVE_NONE_RUNNING = ExpectedOutcome("ok", ())
-"""``serve.status`` and ``serve.stop`` in every git state: they read no file and find no serve running."""
-V8_VERSION_TOOLS = frozenset(
-    {"version.delete", "version.diff", "version.list", "version.restore", "version.save"}
-)
-V8_OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",))
-"""The v8 version tools in every git state: the inspection of the seeded project, the prototype's layout (C-33),
-refuses before any git read."""
-FLOW_MOVES = frozenset({"flow.advance", "flow.loop_back"})
-FLOW_NO_PROJECT = ExpectedOutcome("error", ("flow.migration.no_project",))
-"""The two flow moves in every git state: the seeded project, the prototype's layout (C-33), opens as no v8 project,
-so each ends in the flow's no-project error before any git read."""
-DOCTOR = ExpectedOutcome("ok", (), environment_prefix="doctor.")
-"""``env.doctor`` in every git state: it reads only design/product.yaml (its FEA check) and no git. Its
-``doctor.<check>.<status>`` findings depend on the host, so they are judged by rule (``environment_problem``): each is
-a registered code, and the verdict is ``fail`` exactly when a check failed. F6's ``UNDAMAGED_OUTCOMES`` table says the same."""
-
-
-FIXED: dict[str, ExpectedOutcome] = {
-    "version.verify": NOT_SEALED,
-    "version.parts": NOT_SEALED,
-    "project.open": OLD_LAYOUT,
-    "flow.guide": OPEN_GUIDE,
-    "env.doctor": DOCTOR,
-    "serve.start": SERVE_START,
-    "serve.status": SERVE_NONE_RUNNING,
-    "serve.stop": SERVE_NONE_RUNNING,
-    **dict.fromkeys(V8_VERSION_TOOLS, V8_OLD_LAYOUT),
-    **dict.fromkeys(FLOW_MOVES, FLOW_NO_PROJECT),
-}
-"""Each tool's result, the same in every git state."""
-
-
-def f07_expected(_value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
-    if tool in FIXED:
-        return FIXED[tool]
-    raise AssertionError(f"no intended result for {tool}")
+def f07_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
+    """The literal result of ``tool`` in the example's git state on the v8 seed."""
+    state = GitState(value["state"])
+    if tool == "version.verify":
+        code = "verify.no_project" if state in UNUSABLE else "verify.version_unknown"
+        return ExpectedOutcome("error", (code,))
+    if state in UNUSABLE:
+        return NOT_OPENED
+    if tool == "version.list":
+        return ExpectedOutcome("ok", ())
+    return {
+        GitState.mid_merge: ExpectedOutcome("error", ("save.invalid",), path=MATRIX_FILE),
+        GitState.mid_rebase: ExpectedOutcome("error", ("save.invalid",), path=MATRIX_FILE),
+        GitState.detached_head: SAVED,
+        GitState.stale_index_lock: ExpectedOutcome("error", ("save.git_busy",)),
+    }[state]
 
 
 def build_f07_run(
     seed_project: Path, tmp_path_factory: pytest.TempPathFactory, context: TreeContext
 ) -> FuzzRun:
-    """Every F7 cell, each made on first use on its own project copies, under the target's one 30-minute cap."""
+    """Every F7 cell a kept tool reaches, each made on first use on its own copies of the v8 seed, under the
+    target's one 30-minute cap."""
     deadline = Deadline.after(CAP_SECONDS["F7"])
 
     def make(case: str) -> FuzzCell:
         copies = ProjectCopies.plant(tmp_path_factory.mktemp("f07-cell"), seed_project)
         states = GitStates(seed_project, copies.work.parent, MATRIX_FILE)
-        return context.cell(case, copies, states.prepare, f07_expected, MATRIX_BUDGET, deadline)
+        family = case.split("/")[2]
+        return context.cell(
+            case, {family: F7_REACHING[family]}, copies, states.prepare, f07_expected, MATRIX_BUDGET, deadline
+        )
 
     return FuzzRun("F7", frozenset(MATRIX_CASES), make)
 
@@ -128,18 +97,30 @@ def matrix_input(state: str, family: str = "version") -> dict[str, str]:
 
 
 @pytest.fixture(scope="session")
-def f07_context(
-    request: pytest.FixtureRequest, debug_view: list[str], debug_worker: DebugWorker
-) -> TreeContext:
-    return tree_context(request, debug_view, GIT_FAMILIES, debug_worker)
+def f07_context(request: pytest.FixtureRequest, v8_worker: DebugWorker) -> TreeContext:
+    return tree_context(request, v8_worker, ARGUMENTS)
 
 
 @pytest.fixture(scope="session")
 def f07_run(
-    seed_project: Path, tmp_path_factory: pytest.TempPathFactory, f07_context: TreeContext
+    v8_seed_project: Path, tmp_path_factory: pytest.TempPathFactory, f07_context: TreeContext
 ) -> FuzzRun:
     """Every F7 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
-    return build_f07_run(seed_project, tmp_path_factory, f07_context)
+    return build_f07_run(v8_seed_project, tmp_path_factory, f07_context)
+
+
+def version_cell(
+    context: TreeContext, seed: Path, scratch: Path, caller: Any, tools: tuple[str, ...]
+) -> TreeStateCell:
+    copies = ProjectCopies.plant(scratch, seed)
+    return context.check(
+        "F7/mid_merge/version",
+        {"version": tools},
+        copies,
+        GitStates(seed, scratch, MATRIX_FILE).prepare,
+        f07_expected,
+        caller=caller,
+    )
 
 
 # The matrix (FR-032)
@@ -155,21 +136,41 @@ def test_the_f07_matrix_crosses_every_git_state_with_every_git_family_and_has_no
         "untracked_design",
         "no_repository",
     ]
-    assert len(MATRIX_CASES) == 35
-    assert GIT_FAMILIES == ["env", "flow", "project", "serve", "version"]
-    assert all(case.split("/")[1] in set(GitState) for case in MATRIX_CASES)
+    assert len(CROSSING) == 35
+    assert GIT_FAMILIES == ("env", "flow", "project", "serve", "version")
+    retired = {cell for cell in uncovered() if cell.startswith("F7/")}
+    assert set(MATRIX_CASES) | retired == set(CROSSING)
+    assert set(MATRIX_CASES).isdisjoint(retired)
+    assert len(MATRIX_CASES) == 7
     assert ROUND_BUDGETS["F7", "matrix"] == 0
 
 
 @pytest.mark.parametrize("case", MATRIX_CASES)
-def test_f07_matrix_cell(case: str, f07_run: FuzzRun, f07_context: TreeContext, round_dir: Path) -> None:
+def test_f07_matrix_cell(case: str, f07_run: FuzzRun, round_dir: Path) -> None:
     state, family = case.split("/")[1:]
-    f07_context.families.require(family)
     cell = f07_run.cell(case)
 
     cell.run_matrix(matrix_input(state, family))
 
     assert_clean(cell, round_dir)
+
+
+@pytest.mark.parametrize("state", ["detached_head", "no_repository"])
+def test_the_same_git_reading_call_gives_a_repository_specific_result(
+    state: str, v8_worker: DebugWorker, v8_seed_project: Path, tmp_path: Path
+) -> None:
+    """``version.list`` reads the project's refs: on a repository it can use it lists them, and with none it says
+    the project isn't opened there, never the prototype's refusal that made no git state matter."""
+    root = tmp_path / "work"
+    GitStates(v8_seed_project, tmp_path, MATRIX_FILE).prepare(root, matrix_input(state))
+
+    _, envelope = v8_worker.call_envelope(root, "version.list", ARGUMENTS["version.list"], 60.0)
+
+    assert envelope is not None
+    codes = [finding["code"] for finding in envelope["findings"]]
+    expected = ("ok", []) if state == "detached_head" else ("error", ["project.not_opened"])
+    assert (envelope["status"], codes) == expected
+    assert "project.old_layout" not in codes
 
 
 # Each copy's own .git, and discovery that stays in the copy (FR-048, R9)
@@ -182,7 +183,7 @@ def make_repository(root: Path) -> None:
 
 
 def test_each_f7_copy_gets_its_own_git_whatever_git_dir_and_git_work_tree_say(
-    tmp_path: Path, seed_project: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, v8_seed_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     decoy = tmp_path / "decoy"
     make_repository(decoy)
@@ -193,7 +194,7 @@ def test_each_f7_copy_gets_its_own_git_whatever_git_dir_and_git_work_tree_say(
     scratch.mkdir()
     root = scratch / "work"
 
-    GitStates(seed_project, scratch, MATRIX_FILE).prepare(root, matrix_input("mid_merge", "version"))
+    GitStates(v8_seed_project, scratch, MATRIX_FILE).prepare(root, matrix_input("mid_merge", "version"))
 
     assert tree_snapshot(decoy) == before
     assert (root / ".git" / "MERGE_HEAD").is_file()
@@ -214,26 +215,15 @@ class RecordingTool:
 
 
 def test_the_no_repository_copy_under_a_checkout_finds_no_repository_and_runs_no_tool(
-    tmp_path: Path, seed_project: Path, f07_context: TreeContext
+    tmp_path: Path, v8_seed_project: Path, f07_context: TreeContext
 ) -> None:
     checkout = tmp_path / "checkout"
     make_repository(checkout)
     scratch = checkout / "scratch"
     scratch.mkdir()
-    copies = ProjectCopies.plant(scratch, seed_project)
     tool = RecordingTool()
-    cell = TreeStateCell(
-        "F7/no_repository/version",
-        "F7",
-        {"version": ("version.verify",)},
-        ARGUMENTS,
-        LIMITS,
-        tool,
-        copies,
-        GitStates(seed_project, scratch, MATRIX_FILE).prepare,
-        f07_expected,
-        f07_context.volatile,
-    )
+    cell = version_cell(f07_context, v8_seed_project, scratch, tool, ("version.verify",))
+    copies = cell.copies
 
     with pytest.raises(
         EnclosingRepositoryError, match=f"under the repository {(checkout / '.git').resolve()}"
@@ -255,57 +245,63 @@ def prepared(state: str, tmp_path: Path, seed_project: Path) -> Path:
     return scratch / "work"
 
 
-CONFLICT = "UU design/parts/LMP-0001/part.yaml"
+CONFLICT = f"UU {MATRIX_FILE}"
 
 
 def porcelain(root: Path, *paths: str) -> list[str]:
     return git(root, "status", "--porcelain", "--", *paths).splitlines()
 
 
-def test_a_mid_merge_copy_has_merge_head_and_the_conflicted_file(tmp_path: Path, seed_project: Path) -> None:
-    root = prepared("mid_merge", tmp_path, seed_project)
+def test_a_mid_merge_copy_has_merge_head_and_the_conflicted_file(
+    tmp_path: Path, v8_seed_project: Path
+) -> None:
+    root = prepared("mid_merge", tmp_path, v8_seed_project)
 
     assert (root / ".git/MERGE_HEAD").is_file()
-    assert porcelain(root, "design") == [CONFLICT]
+    assert porcelain(root, "parts") == [CONFLICT]
 
 
 def test_a_mid_rebase_copy_has_its_rebase_folder_and_the_conflicted_file(
-    tmp_path: Path, seed_project: Path
+    tmp_path: Path, v8_seed_project: Path
 ) -> None:
-    root = prepared("mid_rebase", tmp_path, seed_project)
+    root = prepared("mid_rebase", tmp_path, v8_seed_project)
 
     assert (root / ".git/rebase-merge").is_dir()
-    assert porcelain(root, "design") == [CONFLICT]
+    assert porcelain(root, "parts") == [CONFLICT]
 
 
-def test_a_detached_head_copy_has_no_branch(tmp_path: Path, seed_project: Path) -> None:
-    root = prepared("detached_head", tmp_path, seed_project)
+def test_a_detached_head_copy_has_no_branch(tmp_path: Path, v8_seed_project: Path) -> None:
+    root = prepared("detached_head", tmp_path, v8_seed_project)
 
     assert git(root, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
 
 
-def test_a_stale_index_lock_copy_has_an_empty_index_lock(tmp_path: Path, seed_project: Path) -> None:
-    root = prepared("stale_index_lock", tmp_path, seed_project)
+def test_a_stale_index_lock_copy_has_an_empty_index_lock(tmp_path: Path, v8_seed_project: Path) -> None:
+    root = prepared("stale_index_lock", tmp_path, v8_seed_project)
 
     assert (root / ".git/index.lock").read_bytes() == b""
 
 
-def test_a_shallow_clone_copy_has_a_shallow_file_and_one_commit(tmp_path: Path, seed_project: Path) -> None:
-    root = prepared("shallow_clone", tmp_path, seed_project)
+def test_a_shallow_clone_copy_has_a_shallow_file_and_one_commit(
+    tmp_path: Path, v8_seed_project: Path
+) -> None:
+    root = prepared("shallow_clone", tmp_path, v8_seed_project)
 
     assert (root / ".git/shallow").is_file()
     assert git(root, "rev-list", "--count", "HEAD") == "1"
 
 
-def test_an_untracked_design_copy_has_design_untracked(tmp_path: Path, seed_project: Path) -> None:
-    root = prepared("untracked_design", tmp_path, seed_project)
+def test_an_untracked_design_copy_has_its_record_folder_untracked(
+    tmp_path: Path, v8_seed_project: Path
+) -> None:
+    root = prepared("untracked_design", tmp_path, v8_seed_project)
 
-    assert git(root, "ls-files", "--", "design") == ""
-    assert porcelain(root, "design") == ["?? design/"]
+    assert git(root, "ls-files", "--", "parts") == ""
+    assert porcelain(root, "parts") == ["?? parts/"]
 
 
 def test_a_merge_that_git_rejects_without_entering_mid_merge_stops_the_cell(
-    tmp_path: Path, seed_project: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, v8_seed_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
     home.mkdir()
@@ -313,7 +309,7 @@ def test_a_merge_that_git_rejects_without_entering_mid_merge_stops_the_cell(
     monkeypatch.setenv("HOME", str(home))
 
     with pytest.raises(RuntimeError, match="isn't in the git state mid_merge"):
-        prepared("mid_merge", tmp_path, seed_project)
+        prepared("mid_merge", tmp_path, v8_seed_project)
 
 
 # Every git call of the setup is bounded
@@ -359,23 +355,10 @@ class PassingTool:
 
 
 def test_a_fixture_tool_that_passes_a_check_in_a_mid_merge_fails_o4_as_a_wrong_pass(
-    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f07_context: TreeContext
+    v8_worker: DebugWorker, tmp_path: Path, v8_seed_project: Path, f07_context: TreeContext
 ) -> None:
-    """F6 judged this over a damaged recheck stamp until the recheck tools went (M5.7b): a mid-merge's record isn't
-    whole, so no check over it may pass."""
-    copies = ProjectCopies.plant(tmp_path, seed_project)
-    cell = TreeStateCell(
-        "F7/mid_merge/version",
-        "F7",
-        {"version": ("version.verify",)},
-        ARGUMENTS,
-        LIMITS,
-        PassingTool(debug_worker),
-        copies,
-        GitStates(seed_project, tmp_path, MATRIX_FILE).prepare,
-        f07_expected,
-        f07_context.volatile,
-    )
+    """A mid-merge's record isn't whole, so no check over it may pass."""
+    cell = version_cell(f07_context, v8_seed_project, tmp_path, PassingTool(v8_worker), ("version.verify",))
 
     judged = cell.check(matrix_input("mid_merge"), 1)
 

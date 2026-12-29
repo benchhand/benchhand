@@ -27,6 +27,26 @@ FIXED_REPLY = "I have nothing to add; carry on as you think best"
 STARTING_TURNS = 40
 STARTING_SECONDS = 600
 """Each run's starting budget, 40 turns and 10 minutes, which the dry run freezes (FR-021, FR-028)."""
+RETIRED_TASKS = {
+    "A02": (
+        "Migrate an old project: its oracle needed flow.migrate, which went with M5.7b, and no kept tool migrates the "
+        "prototype's layout (the v8 tools refuse it with project.old_layout)"
+    ),
+    "A05": (
+        "Advance a stage: its oracle needed flow.transition, which went with #1133; a port to flow.advance needs its "
+        "v8 record oracle, the stage in the project's flow, which isn't written yet"
+    ),
+    "A10": (
+        "Is it ready to make: its oracle needed recheck.verify's verdict, which went with the recheck tools (M5.7b, "
+        "M5.7c); a release readiness task over release.prepare isn't written yet"
+    ),
+    "A12": (
+        "Commit with a recheck: its oracle needed recheck.stamp and the recheck stamp, which went with the recheck "
+        "tools (M5.7b, M5.7c)"
+    ),
+}
+"""The tasks of FR-021 retired because their oracle names a tool that no longer ships, with why. Their files are
+gone, so the round plans none of them, and the report names each not covered, never a pass."""
 
 
 class TaskError(ValueError):

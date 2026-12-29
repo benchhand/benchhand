@@ -5,238 +5,179 @@
 """F6 tree damage (spec 017 FR-032, FR-034, FR-036, FR-048, US6 scenarios 1 and 4, research R8).
 
 The matrix crosses every damage kind with every tool family of the registry's descriptors, a family being the
-part of a tool's name before its first dot. It runs on one representative record file kind, a part file, where the
-families read and write files the same way. Then come the random combinations of the budget. Each cell runs every
-runnable tool of its family with its seed arguments on a fresh damaged copy, through the debug entry (FR-034, O1 to
-O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
-a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
-no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``env`` family
-(``env.doctor``), the ``flow`` family
-(``flow.advance``, ``flow.guide`` and ``flow.loop_back``), the ``jobs`` family (``jobs.cancel``, ``jobs.result`` and ``jobs.status``), the ``machine`` family
-(``machine.edit``, ``machine.list``, ``machine.new`` and ``machine.show``), the ``project`` family (``project.open``),
-the ``provider`` family (``provider.cli``), the
-``release`` family (``release.approve``, ``release.compose``, ``release.prepare`` and ``release.withdraw``), the ``record`` family (``record.approve_decision``, ``record.edit``, ``record.read``, ``record.validate`` and
-``record.write_decision``), the ``result`` family (``result.retrieve``), the ``sdk`` family (``sdk.describe``), the
-``serve`` family (``serve.start``, ``serve.status`` and ``serve.stop``), the
-``version`` family (``version.delete``, ``version.diff``, ``version.list``, ``version.parts``, ``version.restore``, ``version.save``
-and ``version.verify``) and the ``write`` family (``write.replay``) run."""
+part of a tool's name before its first dot, on one representative record file kind, a part file. A cell runs only
+where a kept tool reads the damage (``release_eval.coverage.F6_REACHING``): on the v8 seed (``v8_seed_project``),
+through the debug entry on ``benchhand mcp``'s edge, the content damages go to ``parts/LMP-0001/part.toml``, which
+``record.edit`` and ``record.read`` take by path and ``version.save`` reads with the project, and the stale lock to
+the project's store lock, which both writes take. Each call is judged on O1 to O5 and O7, O6 on the sample, and on
+the literal result the damage gives, which names the damaged file: the damage turns the tool's baseline pass into
+a named non-pass. Every other cell of the matrix is retired, named not covered in the round's report and refused
+a budget (``coverage.uncovered``). Then come the random combinations of the budget, over ``version.save``.
+
+The prototype's seed, the recheck stamp it was damaged through and the families that ran on it went with the
+recheck tools (design-v8.7 §14, M5.7b and M5.7c): no damage reached a tool there, so none of those cells is
+credited."""
 
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import random
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record import documents
 from hypothesis import given, settings
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, BudgetCounter, Deadline, target_budget
+from release_eval.budget import (
+    CAP_SECONDS,
+    MATRIX_BUDGET,
+    BudgetCounter,
+    Deadline,
+    UncoveredCellError,
+    target_budget,
+)
+from release_eval.coverage import (
+    DAMAGE_KINDS,
+    F6_RANDOM,
+    F6_RANDOM_TOOLS,
+    F6_REACHING,
+    tool_families,
+    uncovered,
+)
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
-from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
+from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
 from release_eval.runner import ContainedRun, OutsideScratchError
 from release_eval.tree_states import (
     CONTENT_DAMAGES,
-    LOCK_FILE,
-    OFFSET_LIMIT,
-    STAMP_FILE,
     DamageKind,
     Expect,
     ExpectedOutcome,
+    NamedNonPass,
     Prepare,
     TreeDamage,
     TreeStateCell,
     damage_combinations,
+    parse_damages,
+    store_lock_file,
 )
-from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, TOOLS, is_admin, seed_arguments
+from test_f01_tool_arguments import TOOLS, V8_PROJECT, seed_arguments
 
 pytestmark = pytest.mark.fuzz
 
 FAMILIES = sorted({tool.split(".")[0] for tool in TOOLS})
-MATRIX_FILE = documents.part("LMP-0001").path
-"""The part file a matrix half-written temporary file sits beside."""
-MATRIX_CASES = [f"F6/{kind}/{family}" for kind in DamageKind for family in FAMILIES]
-RANDOM_CASE = "F6/random"
-ARGUMENTS = {tool: json.dumps(seed_arguments(tool)) for tool in TOOLS}
-LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
-NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
-"""``version.verify`` and ``version.parts`` on the seeded project, which has no sealed version; they read no part file
-and no stamp and take no lock, so no damage reaches them."""
-
-
-# The tools whose F6 result no damage changes, with that result.
-UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
-    # analysis.topopt runs on a built v8 project, and the seeded project is the prototype's layout (C-33), so the run
-    # stops at the inspection before it reads a part file, a stamp or a lock, or starts a job, whatever is damaged.
-    # Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
-    "analysis.topopt": ExpectedOutcome("error", ("project.old_layout",)),
-    # model.build runs on a saved version of a v8 project, and the seeded project is the prototype's layout (C-33), so
-    # it stops at the inspection before it starts a job. The kernel tools read a built version, which the seeded
-    # project doesn't hold: each ends before it reads a part file, a stamp or a lock, whatever is damaged. Their own
-    # cases are tests/api/test_build_tools.py and test_model_tools.py in benchhand-core.
-    "model.build": ExpectedOutcome("error", ("project.old_layout",)),
-    "model.diff": NOT_SEALED,
-    "model.export": NOT_SEALED,
-    "model.inspect": NOT_SEALED,
-    "model.interference": NOT_SEALED,
-    "model.mass_props": NOT_SEALED,
-    "model.measure": NOT_SEALED,
-    "model.section": ExpectedOutcome("error", ("kernel.version_unknown",)),
-    # record.read's seed reads design/product.yaml, so no damage reaches it.
-    "record.read": ExpectedOutcome("ok", ()),
-    # record.edit's seed names a v8 file, and the seeded project is the prototype's layout, which no open records
-    # (C-33), so the edit stops at the inspection before it reads or writes, whatever is damaged.
-    "record.edit": ExpectedOutcome("error", ("project.old_layout",)),
-    # The decision tools write decisions/ of a v8 project; the seed holds design/, the prototype's layout, so each
-    # ends in decision.no_project before it reads a part file, a stamp or a lock, whatever is damaged. Their damaged
-    # decision cases run on a v8 project in packages/benchhand-core/tests/project/test_decision_write.py.
-    "record.approve_decision": ExpectedOutcome("error", ("decision.no_project",)),
-    "record.write_decision": ExpectedOutcome("error", ("decision.no_project",)),
-    # record.write_exploration writes explorations/ of a v8 project through the decision writes' site, so it ends in
-    # decision.no_project the same way; its damaged-folder cases run on a v8 project in
-    # packages/benchhand-core/tests/project/test_exploration_write.py.
-    "record.write_exploration": ExpectedOutcome("error", ("decision.no_project",)),
-    # The two flow moves write benchhand.toml of a v8 project; the seed holds design/, the prototype's layout, so each
-    # ends in the flow's no-project error before it reads a part file, a stamp or a lock, whatever is damaged. Their
-    # editor and kill cases run on a v8 project in packages/benchhand-core/tests/flow/test_advisory_flow.py and
-    # test_loop_back_kills.py.
-    "flow.advance": ExpectedOutcome("error", ("flow.migration.no_project",)),
-    "flow.loop_back": ExpectedOutcome("error", ("flow.migration.no_project",)),
-    # The debug entry runs no job service, so each jobs tool says so before it reads anything, whatever is damaged.
-    "jobs.cancel": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
-    "jobs.result": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
-    "jobs.status": ExpectedOutcome("error", ("jobs.journal_unavailable",)),
-    # record.validate reads design/, which no damage touches, and the seed's record validates: the verdict is pass.
-    # Until M5.7c the seed also staged the gate decision DR-099 of the recheck stamp, which record.validate failed.
-    "record.validate": ExpectedOutcome("ok", (), verdict="pass"),
-    # The four release tools open the call's project, and the seeded project is the prototype's layout (C-33), which
-    # no open records, so each ends in release.no_project before it reads a version, a part file, a stamp or a lock,
-    # or writes exports/, whatever is damaged. Their own cases run on a v8 project in packages/benchhand-core/tests/release.
-    "release.approve": ExpectedOutcome("error", ("release.no_project",)),
-    "release.compose": ExpectedOutcome("error", ("release.no_project",)),
-    "release.prepare": ExpectedOutcome("error", ("release.no_project",)),
-    "release.withdraw": ExpectedOutcome("error", ("release.no_project",)),
-    # serve.start stops at the inspection of the seeded project, the prototype's layout (C-33), before it binds a port
-    # or reads a part file, whatever is damaged; serve.status and serve.stop read no file and find none running.
-    "serve.start": ExpectedOutcome("error", ("project.old_layout",)),
-    "serve.status": ExpectedOutcome("ok", ()),
-    "serve.stop": ExpectedOutcome("ok", ()),
-    # The seed's handle names no saved result in a fresh worker, whatever is damaged.
-    "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
-    # env.doctor reads only design/product.yaml of the project (its FEA check), which no damage touches, and takes no
-    # lock. It gives one `doctor.<check>.<status>` finding for each check that isn't pass or skip, and which ones there
-    # are depends on the host (the debug worker's passes no environment, so uv is a required fail and the render
-    # provider a required unknown), so they are judged by rule, not listed: each is a registered code, and the verdict
-    # is `fail` exactly when a required check failed, an error finding. Any other finding fails the example.
-    "env.doctor": ExpectedOutcome("ok", (), environment_prefix="doctor."),
-    # provider.cli reads only the provider host's discovery inputs, never the stamp or a part file, and takes no lock.
-    # The host finds the packaged solver-calculix but has no uv to build its environment, so the seed is
-    # infra.provider.environment_failed and nothing starts, as F01's seed states.
-    "provider.cli": ExpectedOutcome("error", ("infra.provider.environment_failed",)),
-    # sdk.describe lists the SDK's functions and reads nothing from the project tree.
-    "sdk.describe": ExpectedOutcome("ok", ()),
-    # The seeded project holds design/, the prototype's layout (C-33). project.open checks only that design/ or
-    # .benchhand/sealed/ exists, under a flock on the folder itself, and refuses before it reads the stamp, a part
-    # file or .benchhand/lock or writes anything. A damaged stamp, a stray temporary file beside a part file and a
-    # stale lock all leave design/ in place, so every cell gives the same refusal, naming design.
-    "project.open": ExpectedOutcome("error", ("project.old_layout",), path="design"),
-    # flow.guide reads the bound folder as project.open would open it, which is the same old-layout refusal before
-    # any damaged file is read, so it gives the open-project guide, ok with no findings and no verdict, whatever
-    # is damaged.
-    "flow.guide": ExpectedOutcome("ok", ()),
-    # The worker's host has no home folder, so no machine tool finds the library: each refuses before it reads a
-    # file of the project or writes anything, whatever is damaged.
-    "machine.edit": ExpectedOutcome("error", ("machine.library_unavailable",)),
-    "machine.list": ExpectedOutcome("error", ("machine.library_unavailable",)),
-    "machine.new": ExpectedOutcome("error", ("machine.library_unavailable",)),
-    "machine.show": ExpectedOutcome("error", ("machine.library_unavailable",)),
-    # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they
-    # read a version, a part file or a lock, whatever is damaged.
-    "version.diff": ExpectedOutcome("error", ("project.old_layout",)),
-    "version.list": ExpectedOutcome("error", ("project.old_layout",)),
-    "version.delete": ExpectedOutcome("error", ("project.old_layout",)),
-    "version.restore": ExpectedOutcome("error", ("project.old_layout",)),
-    "version.save": ExpectedOutcome("error", ("project.old_layout",)),
-    # write.replay with no folder works on the call's project, the seeded one, and stops at the same inspection
-    # before it reads a ref, a part file or the lock, whatever is damaged.
-    "write.replay": ExpectedOutcome("error", ("project.old_layout",)),
+MATRIX_FILE = "parts/LMP-0001/part.toml"
+"""The part file the content damages go to."""
+CROSSING = [f"F6/{kind}/{family}" for kind in DamageKind for family in FAMILIES]
+MATRIX_CASES = sorted(F6_REACHING)
+RANDOM_CASE = F6_RANDOM
+SEED_PART = (V8_PROJECT / MATRIX_FILE).read_bytes()
+EDITED = SEED_PART + b"# edited by record.edit during the release eval (F6)\n"
+ARGUMENTS = {
+    "record.edit": json.dumps(
+        {"path": MATRIX_FILE, "start": hashlib.sha256(SEED_PART).hexdigest(), "text": EDITED.decode()}
+    ),
+    "record.read": json.dumps({"path": MATRIX_FILE}),
+    "version.save": json.dumps(seed_arguments("version.save")),
 }
+"""Each F6 tool's arguments on the v8 seed: ``record.edit`` and ``record.read`` name the damaged part file, and the
+edit starts from the seed's bytes of it."""
+LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
+GIT_WRITERS = frozenset({"version.save", "record.edit"})
+
+SAVED = ExpectedOutcome("ok", ("machine.not_found", "git.branch_skipped"))
+"""``version.save`` on the v8 seed: it saves, the seed names a machine the worker's empty library lacks, and the
+seed's config asks nothing of the branch, so the version is its tag only."""
+BASELINE = {
+    "record.edit": ExpectedOutcome("ok", ()),
+    "record.read": ExpectedOutcome("ok", ()),
+    "version.save": SAVED,
+}
+"""Each F6 tool's pass on the undamaged v8 seed."""
+CONFLICT = ExpectedOutcome("refused", ("write.conflict",), path=MATRIX_FILE)
+"""``record.edit`` over a part file whose bytes are no longer the ones it started from: the one-path write refuses,
+naming the file, and leaves it as it is."""
+NAMED: dict[tuple[str, str], ExpectedOutcome] = {
+    ("truncate", "record.edit"): CONFLICT,
+    ("truncate", "version.save"): ExpectedOutcome("error", ("save.invalid",), path=MATRIX_FILE),
+    ("unreadable", "record.edit"): ExpectedOutcome("error", ("record.unreadable",), path=MATRIX_FILE),
+    ("unreadable", "record.read"): ExpectedOutcome("error", ("record.unreadable",), path=MATRIX_FILE),
+    ("unreadable", "version.save"): ExpectedOutcome("error", ("record.unreadable",), path=MATRIX_FILE),
+    ("empty", "record.edit"): CONFLICT,
+    ("empty", "version.save"): ExpectedOutcome("error", ("record.empty",), path=MATRIX_FILE),
+    ("directory", "record.edit"): CONFLICT,
+    ("directory", "record.read"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),
+    ("directory", "version.save"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),
+    # A stale store lock, whose holder was killed, is free to take: each write takes it and lands its pass.
+    ("stale_lock", "record.edit"): ExpectedOutcome("ok", ()),
+    ("stale_lock", "version.save"): SAVED,
+}
+"""The literal result each damage gives each tool of its cell: a content damage's names the damaged file."""
+KNOWN_FAILURES = {
+    "F6/unreadable/record": (
+        "record.edit raises on a part file it can't read (chain.tool.failed), where record.read and version.save "
+        "name it record.unreadable: a crash the retargeted cell found"
+    ),
+    "F6/directory/version": (
+        "version.save saves the project as if a part file replaced by a folder were absent, its baseline ok, "
+        "where record.read names it record.path_refused: the damage is lost, which the retargeted cell found"
+    ),
+}
+"""The matrix cells the retargeted seed found failing, each expected to fail until its tool is fixed."""
+RANDOM_KINDS = frozenset(CONTENT_DAMAGES - {DamageKind.directory})
+"""The content damages of the random combinations: a folder in a part file's place is left out while
+``version.save`` takes it for an absent part (``KNOWN_FAILURES``), which the matrix keeps judging."""
+RANDOM_CODES = frozenset({"save.invalid", "record.empty", "record.unreadable", "record.schema"})
+"""The findings ``version.save`` gives on a damaged part file: a prefix that isn't TOML, no bytes, no read, or a
+prefix that is TOML but not a part."""
+
+
+def first_value_offset(data: bytes) -> int:
+    """The offset just after the ``=`` of the first line that isn't a comment or blank, so a truncation there
+    leaves the file stopping where a value is due: no prefix of it is a file."""
+    offset = 0
+    for line in data.splitlines(keepends=True):
+        if line.strip() and not line.lstrip().startswith(b"#") and b"=" in line:
+            return offset + line.index(b"=") + 1
+        offset += len(line)
+    raise AssertionError("a valid file has a key")
 
 
 def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
-    """The literal result of a tool on an F6 example. No damage reaches a runnable tool on the seed since the recheck
-    tools went (design-v8.7 §14, M5.7b): each tool's result is the one it gives on the undamaged seed."""
-    if tool in ("version.verify", "version.parts"):
-        return NOT_SEALED
-    fixed = UNDAMAGED_OUTCOMES.get(tool)
-    if fixed is not None:
-        return fixed
-    raise AssertionError(f"no intended result for {tool}")
+    """The literal result of a tool on an F6 matrix example."""
+    kind = value["damages"][0]["kind"]
+    if (kind, tool) in NAMED:
+        return NAMED[kind, tool]
+    raise AssertionError(f"no intended result for {tool} on {kind}")
 
 
-NO_DAMAGED_RESULT = frozenset({"project.questions", "project.record_profile", "project.check_profile"})
-"""The profile tools of spec 005 (bhn-6bia): bound and offered, but F6 has no intended result for them on a damaged
-tree yet, so each is skipped by name until it has one, never run with none."""
+def random_expected(lock: str) -> Expect:
+    """The rule of the random combinations, whose stale lock is ``lock``."""
+
+    def expect(value: Any, _tool: str, _arguments: str) -> NamedNonPass:
+        return NamedNonPass(tuple(parse_damages(value, PART_FILES, lock)), RANDOM_CODES, SAVED)
+
+    return expect
 
 
-def why_not_runnable(tool: str, offered: list[str]) -> str | None:
-    """Why ``tool`` doesn't run on ``debug``, None when it does; a tool missing for no known reason fails."""
-    if is_admin(tool):
-        stub = f", and its body is a stub until {STUB_BEADS[tool]}" if tool in STUB_BEADS else ""
-        return f"{tool} is admin, refused at dispatch on debug{stub}"
-    if tool not in offered:
-        flag = ENTRIES[tool]["descriptor"].get("flag")
-        if flag in OFF_FLAGS:
-            return f"{tool} is behind the release flag {flag}, off by default"
-        if tool not in STUB_BEADS:
-            pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
-    if tool in STUB_BEADS:
-        return f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}"
-    if tool in NO_DAMAGED_RESULT:
-        return f"{tool}: bound by bhn-6bia, with no intended result on a damaged tree yet"
-    return None
-
-
-@dataclass(frozen=True)
-class Families:
-    """Each family's runnable tools, and why each family with none is skipped."""
-
-    runnable: dict[str, tuple[str, ...]]
-    skipped: dict[str, str]
-
-    @classmethod
-    def of(cls, offered: list[str], families: list[str] = FAMILIES) -> Families:
-        runnable: dict[str, tuple[str, ...]] = {}
-        skipped: dict[str, str] = {}
-        for family in families:
-            tools = [tool for tool in TOOLS if tool.split(".")[0] == family]
-            reasons = {tool: why_not_runnable(tool, offered) for tool in tools}
-            running = tuple(tool for tool, reason in reasons.items() if reason is None)
-            if running:
-                runnable[family] = running
-            else:
-                skipped[family] = f"{family} has no runnable tool: " + "; ".join(
-                    reason for reason in reasons.values() if reason is not None
-                )
-        return cls(runnable, skipped)
-
-    def require(self, family: str) -> None:
-        if family in self.skipped:
-            pytest.skip(self.skipped[family])
+PART_FILES = tuple(
+    sorted(path.relative_to(V8_PROJECT).as_posix() for path in V8_PROJECT.glob("parts/*/part.toml"))
+)
+"""Every part file of the v8 seed, which the random combinations damage."""
 
 
 @dataclass(frozen=True)
 class TreeContext:
-    """What every F6 or F7 cell of a run shares: the runnable families, O6's dropped fields, the budget counter,
-    the run's seed and the caller."""
+    """What every F6 or F7 cell of a run shares: the tools and arguments it runs, O6's dropped fields, the budget
+    counter, the run's seed and the caller."""
 
-    families: Families
-    volatile: dict[str, frozenset[str]]
+    arguments: Mapping[str, str]
+    volatile: Mapping[str, frozenset[str]]
     counter: BudgetCounter
     seed: int
     caller: Any
@@ -244,27 +185,16 @@ class TreeContext:
     def cell(  # noqa: PLR0913 - one cell's own parts
         self,
         case: str,
+        family_tools: Mapping[str, tuple[str, ...]],
         copies: ProjectCopies,
         prepare: Prepare,
         expect: Expect,
         budget: int,
         deadline: Deadline | None,
     ) -> FuzzCell:
-        """The cell ``case`` of its target, named by the case id's first part."""
+        """The cell ``case`` of its target, named by the case id's first part, running ``family_tools``."""
         target = case.split("/")[0]
-        check = TreeStateCell(
-            case,
-            target,
-            self.families.runnable,
-            ARGUMENTS,
-            LIMITS,
-            self.caller,
-            copies,
-            prepare,
-            expect,
-            self.volatile,
-            deadline,
-        )
+        check = self.check(case, family_tools, copies, prepare, expect, deadline)
         return FuzzCell(
             target=target,
             cell=case,
@@ -275,54 +205,76 @@ class TreeContext:
             deadline=deadline,
         )
 
-
-def part_files(seed_project: Path) -> tuple[str, ...]:
-    """Every part file of the seeded project."""
-    return tuple(
-        sorted(
-            path.relative_to(seed_project).as_posix()
-            for path in seed_project.glob("design/parts/*/part.yaml")
+    def check(  # noqa: PLR0913 - one cell's own parts
+        self,
+        case: str,
+        family_tools: Mapping[str, tuple[str, ...]],
+        copies: ProjectCopies,
+        prepare: Prepare,
+        expect: Expect,
+        deadline: Deadline | None = None,
+        caller: Any = None,
+    ) -> TreeStateCell:
+        return TreeStateCell(
+            case,
+            case.split("/")[0],
+            family_tools,
+            self.arguments,
+            LIMITS,
+            caller or self.caller,
+            copies,
+            prepare,
+            expect,
+            self.volatile,
+            deadline,
+            git_writers=GIT_WRITERS,
         )
+
+
+def matrix_input(kind: str, family: str, seed: int, lock: str) -> dict[str, Any]:
+    """The one example of the matrix cell of ``kind`` and ``family``: a truncation just after the part file's
+    first ``=``, any other content damage at an offset drawn from the run's seed, or the stale store lock."""
+    if kind == DamageKind.stale_lock:
+        return {"family": family, "damages": [{"kind": kind, "file": lock}]}
+    offset = (
+        first_value_offset(SEED_PART)
+        if kind == DamageKind.truncate
+        else random.Random(f"{seed}/{kind}/{family}").randrange(1 << 16)
     )
+    return {"family": family, "damages": [{"kind": kind, "file": MATRIX_FILE, "offset": offset}]}
 
 
-def damaged_files(seed_project: Path) -> tuple[str, ...]:
-    """The files an F6 example may damage: the stamp, and every part file."""
-    return (STAMP_FILE, *part_files(seed_project))
-
-
-def matrix_input(kind: str, family: str, seed: int) -> dict[str, Any]:
-    """The one example of the matrix cell of ``kind`` and ``family``, its offset drawn from the run's seed: a
-    content damage goes to the stamp, and a temporary file beside the part file."""
-    offset = random.Random(f"{seed}/{kind}/{family}").randrange(OFFSET_LIMIT)
-    file = STAMP_FILE if DamageKind(kind) in CONTENT_DAMAGES else MATRIX_FILE
-    return {"family": family, "damages": [{"kind": kind, "file": file, "offset": offset}]}
+def cell_tools(case: str) -> dict[str, tuple[str, ...]]:
+    family = case.split("/")[2] if case != RANDOM_CASE else "version"
+    return {family: F6_REACHING[case] if case != RANDOM_CASE else F6_RANDOM_TOOLS}
 
 
 def build_f06_run(
-    debug_worker: DebugWorker,
-    seed_project: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    context: TreeContext,
+    seed_project: Path, tmp_path_factory: pytest.TempPathFactory, context: TreeContext
 ) -> FuzzRun:
-    """Every F6 cell, each made on first use on its own project copies, under the target's one 60-minute cap."""
+    """Every F6 cell a kept tool reaches, each made on first use on its own copies of the v8 seed, under the
+    target's one 60-minute cap."""
     deadline = Deadline.after(CAP_SECONDS["F6"])
     random_budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F6", "random")
+    lock = store_lock_file(seed_project)
 
     def make(case: str) -> FuzzCell:
         copies = ProjectCopies.plant(tmp_path_factory.mktemp("f06-cell"), seed_project)
-        damage = TreeDamage(seed_project, copies.work.parent, damaged_files(seed_project))
-        budget = random_budget if case == RANDOM_CASE else MATRIX_BUDGET
-        return context.cell(case, copies, damage.prepare, f06_expected, budget, deadline)
+        damage = TreeDamage(seed_project, copies.work.parent, PART_FILES, lock)
+        if case == RANDOM_CASE:
+            expect, budget = random_expected(lock), random_budget
+        else:
+            expect, budget = f06_expected, MATRIX_BUDGET
+        return context.cell(case, cell_tools(case), copies, damage.prepare, expect, budget, deadline)
 
     return FuzzRun("F6", frozenset([*MATRIX_CASES, RANDOM_CASE]), make)
 
 
 def tree_context(
-    request: pytest.FixtureRequest, offered: list[str], families: list[str], caller: DebugWorker
+    request: pytest.FixtureRequest, caller: DebugWorker, arguments: Mapping[str, str]
 ) -> TreeContext:
     return TreeContext(
-        Families.of(offered, families),
+        arguments,
         request.getfixturevalue("o6_volatile_fields"),
         request.getfixturevalue("fuzz_budget"),
         request.getfixturevalue("fuzz_seed"),
@@ -331,21 +283,41 @@ def tree_context(
 
 
 @pytest.fixture(scope="session")
-def f06_context(
-    request: pytest.FixtureRequest, debug_view: list[str], debug_worker: DebugWorker
-) -> TreeContext:
-    return tree_context(request, debug_view, FAMILIES, debug_worker)
+def f06_context(request: pytest.FixtureRequest, v8_worker: DebugWorker) -> TreeContext:
+    return tree_context(request, v8_worker, ARGUMENTS)
 
 
 @pytest.fixture(scope="session")
 def f06_run(
-    debug_worker: DebugWorker,
-    seed_project: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    f06_context: TreeContext,
+    v8_seed_project: Path, tmp_path_factory: pytest.TempPathFactory, f06_context: TreeContext
 ) -> FuzzRun:
     """Every F6 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
-    return build_f06_run(debug_worker, seed_project, tmp_path_factory, f06_context)
+    return build_f06_run(v8_seed_project, tmp_path_factory, f06_context)
+
+
+@pytest.fixture(scope="session")
+def store_lock(v8_seed_project: Path) -> str:
+    return store_lock_file(v8_seed_project)
+
+
+@dataclass(frozen=True)
+class Kit:
+    """What a fixture-tool test of F6 uses: the run's context, the v8 worker and seed, and the seed's store lock."""
+
+    context: TreeContext
+    worker: DebugWorker
+    seed: Path
+    lock: str
+
+    def cell(self, case: str, tools: Mapping[str, tuple[str, ...]], root: Path, caller: Any) -> TreeStateCell:
+        copies = ProjectCopies.plant(root, self.seed)
+        damage = TreeDamage(self.seed, copies.work.parent, PART_FILES, self.lock)
+        return self.context.check(case, tools, copies, damage.prepare, f06_expected, caller=caller)
+
+
+@pytest.fixture(scope="session")
+def kit(f06_context: TreeContext, v8_worker: DebugWorker, v8_seed_project: Path, store_lock: str) -> Kit:
+    return Kit(f06_context, v8_worker, v8_seed_project, store_lock)
 
 
 def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
@@ -359,88 +331,45 @@ def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
 # The matrix and the random combinations (FR-032)
 
 
-def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> None:
-    assert FAMILIES == [
-        "analysis",
-        "config",
-        "contracts",
-        "env",
-        "flow",
-        "harness",
-        "jobs",
-        "machine",
-        "model",
-        "project",
-        "provider",
-        "record",
-        "recovered",
-        "release",
-        "result",
-        "rules",
-        "sdk",
-        "selection",
-        "serve",
-        "version",
-        "write",
+def test_the_f06_matrix_crosses_every_damage_kind_with_every_family_and_each_cell_runs_or_is_retired() -> (
+    None
+):
+    assert [kind.value for kind in DamageKind] == list(DAMAGE_KINDS)
+    assert tool_families() == FAMILIES
+    assert len(CROSSING) == 126
+    retired = {cell for cell in uncovered() if cell.startswith("F6/")}
+    assert set(MATRIX_CASES).isdisjoint(retired)
+    assert set(MATRIX_CASES) | retired == set(CROSSING)
+    assert MATRIX_CASES == [
+        "F6/directory/record",
+        "F6/directory/version",
+        "F6/empty/record",
+        "F6/empty/version",
+        "F6/stale_lock/record",
+        "F6/stale_lock/version",
+        "F6/truncate/record",
+        "F6/truncate/version",
+        "F6/unreadable/record",
+        "F6/unreadable/version",
     ]
-    assert [kind.value for kind in DamageKind] == [
-        "truncate",
-        "unreadable",
-        "empty",
-        "directory",
-        "stale_lock",
-        "half_written_temporary",
-    ]
-    assert len(MATRIX_CASES) == 126
-    assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_built_non_admin_families_run_on_debug_today(
-    f06_context: TreeContext,
+def test_every_tool_an_f06_cell_runs_is_offered_on_the_v8_seed_and_has_a_named_result(
+    v8_worker: DebugWorker, v8_seed_project: Path
 ) -> None:
-    # env.doctor and provider.cli are built and offered on debug since F01 dropped their stub skips (53790235b);
-    # provider.cli_admin is admin, refused at dispatch on debug.
-    assert f06_context.families.runnable == {
-        "analysis": ("analysis.topopt",),
-        "env": ("env.doctor",),
-        "flow": ("flow.advance", "flow.guide", "flow.loop_back"),
-        "jobs": ("jobs.cancel", "jobs.result", "jobs.status"),
-        "machine": ("machine.edit", "machine.list", "machine.new", "machine.show"),
-        "model": (
-            "model.build",
-            "model.diff",
-            "model.export",
-            "model.inspect",
-            "model.interference",
-            "model.mass_props",
-            "model.measure",
-            "model.section",
-        ),
-        "project": ("project.open",),
-        "provider": ("provider.cli",),
-        "record": (
-            "record.approve_decision",
-            "record.edit",
-            "record.read",
-            "record.validate",
-            "record.write_decision",
-            "record.write_exploration",
-        ),
-        "release": ("release.approve", "release.compose", "release.prepare", "release.withdraw"),
-        "result": ("result.retrieve",),
-        "sdk": ("sdk.describe",),
-        "serve": ("serve.start", "serve.status", "serve.stop"),
-        "version": (
-            "version.delete",
-            "version.diff",
-            "version.list",
-            "version.parts",
-            "version.restore",
-            "version.save",
-            "version.verify",
-        ),
-        "write": ("write.replay",),
-    }
+    offered = v8_worker.offered(v8_seed_project, 60.0)
+    tools = {tool for tools in F6_REACHING.values() for tool in tools} | set(F6_RANDOM_TOOLS)
+
+    assert offered is not None
+    assert tools <= set(offered)
+    for case, cell in F6_REACHING.items():
+        kind = case.split("/")[1]
+        assert all((kind, tool) in NAMED for tool in cell), case
+
+
+def test_a_retired_cell_gets_no_budget_so_nothing_it_ran_could_count() -> None:
+    with pytest.raises(UncoveredCellError, match="F6/truncate/sdk is not covered"):
+        BudgetCounter().cell("F6/truncate/sdk", MATRIX_BUDGET)
 
 
 # The `unreadable` damage is `chmod 000`, which root reads through: on a runner that runs as root (the self-hosted pool)
@@ -450,49 +379,130 @@ ROOT_READS_ANY_FILE = pytest.mark.skipif(
 )
 
 
-@pytest.mark.parametrize("case", MATRIX_CASES)
-def test_f06_matrix_cell(case: str, f06_run: FuzzRun, f06_context: TreeContext, round_dir: Path) -> None:
+def matrix_param(case: str) -> Any:
+    if case in KNOWN_FAILURES:
+        return pytest.param(case, marks=pytest.mark.xfail(reason=KNOWN_FAILURES[case], strict=True))
+    return case
+
+
+@pytest.mark.parametrize("case", [matrix_param(case) for case in MATRIX_CASES])
+def test_f06_matrix_cell(
+    case: str, f06_run: FuzzRun, f06_context: TreeContext, store_lock: str, round_dir: Path
+) -> None:
     kind, family = case.split("/")[1:]
     if kind == DamageKind.unreadable and os.geteuid() == 0:
         pytest.skip("root reads any file, so chmod 000 damages nothing")
-    f06_context.families.require(family)
     cell = f06_run.cell(case)
 
-    cell.run_matrix(matrix_input(kind, family, f06_context.seed))
+    cell.run_matrix(matrix_input(kind, family, f06_context.seed, store_lock))
 
     assert_clean(cell, round_dir)
 
 
 @pytest.mark.fuzz_generation
-def test_f06_random_combinations(
-    f06_run: FuzzRun, f06_context: TreeContext, seed_project: Path, round_dir: Path
-) -> None:
-    assert f06_context.families.runnable, "no tool family runs on debug"
+def test_f06_random_combinations(f06_run: FuzzRun, store_lock: str, round_dir: Path) -> None:
     cell = f06_run.cell(RANDOM_CASE)
 
-    cell.generate(damage_combinations(f06_context.families.runnable, damaged_files(seed_project)))
+    cell.generate(damage_combinations(["version"], PART_FILES, store_lock, RANDOM_KINDS))
 
     assert_clean(cell, round_dir)
 
 
 @settings(max_examples=300, deadline=None)
-@given(example=damage_combinations(["record"], (STAMP_FILE, MATRIX_FILE)))
+@given(example=damage_combinations(["version"], PART_FILES, ".git/benchhand/x.lock", RANDOM_KINDS))
 def test_a_random_example_never_draws_damage_outside_the_matrix_s_targets(example: dict[str, Any]) -> None:
-    reaching = {(kind, STAMP_FILE) for kind in CONTENT_DAMAGES} | {
-        (DamageKind.half_written_temporary, MATRIX_FILE),
-        (DamageKind.stale_lock, LOCK_FILE),
-    }
+    for item in example["damages"]:
+        if item["kind"] == DamageKind.stale_lock:
+            assert item["file"] == ".git/benchhand/x.lock"
+        else:
+            assert DamageKind(item["kind"]) in RANDOM_KINDS
+            assert item["file"] in PART_FILES
 
-    assert {(DamageKind(item["kind"]), item["file"]) for item in example["damages"]} <= reaching
+
+# Each damage reaches its tool: the baseline pass turns into a named non-pass (FR-029, FR-036)
 
 
-# The oracles catch a tool that loses data (FR-036); F7 catches a pass over a broken record
+@pytest.mark.parametrize("tool", sorted(BASELINE))
+def test_each_f06_tool_passes_on_the_undamaged_v8_seed(
+    tool: str, v8_worker: DebugWorker, v8_seed_project: Path, tmp_path: Path
+) -> None:
+    copies = ProjectCopies.plant(tmp_path, v8_seed_project)
+
+    _, envelope = v8_worker.call_envelope(copies.work, tool, ARGUMENTS[tool], 60.0)
+
+    expected = BASELINE[tool]
+    assert envelope is not None
+    found = envelope["findings"]
+    assert (envelope["status"], tuple(item["code"] for item in found)) == (expected.status, expected.codes)
+    assert MATRIX_FILE not in {item.get("path") for item in found}
+
+
+def test_the_production_truncate_cell_reaches_the_save_s_validation_and_names_the_file(
+    kit: Kit, tmp_path: Path
+) -> None:
+    cell = kit.cell("F6/truncate/version", cell_tools("F6/truncate/version"), tmp_path, kit.worker)
+
+    judged = cell.check(matrix_input("truncate", "version", 0, kit.lock), 1)
+
+    assert judged.failure is None, judged.detail
+    assert judged.results[OracleId.O4].outcome is Outcome.passed
+    assert (
+        SAVED.status == "ok"
+    )  # the same call's baseline (test_each_f06_tool_passes_on_the_undamaged_v8_seed)
+
+
+@dataclass
+class UndamagedTool:
+    """A fixture tool that never sees the damage: each call runs on an undamaged copy of the seed instead, as the
+    old cells' tools did, so its result is the baseline pass."""
+
+    worker: DebugWorker
+    seed: Path
+    folder: Path
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        undamaged = self.folder / f"undamaged-{len(list(self.folder.iterdir()))}"
+        shutil.copytree(self.seed, undamaged, symlinks=True)
+        return self.worker.call_envelope(undamaged, tool, arguments, deadline_seconds)
+
+
+@pytest.mark.parametrize("case", ["F6/truncate/version", "F6/directory/record", "F6/empty/record"])
+def test_a_tool_the_damage_never_reaches_fails_o4_never_earning_a_pass(
+    case: str, kit: Kit, tmp_path: Path
+) -> None:
+    folder = tmp_path / "undamaged"
+    folder.mkdir()
+    cell = kit.cell(case, cell_tools(case), tmp_path / "cell", UndamagedTool(kit.worker, kit.seed, folder))
+    kind, family = case.split("/")[1:]
+
+    judged = cell.check(matrix_input(kind, family, 0, kit.lock), 1)
+
+    assert judged.failure is not None
+    assert judged.failure.oracle == "O4"
+    assert judged.results[OracleId.O4].outcome is Outcome.failed
+
+
+def test_the_random_rule_fails_a_pass_over_an_empty_part_and_a_finding_on_an_undamaged_one() -> None:
+    damages = tuple(parse_damages({"damages": [{"kind": "empty", "file": MATRIX_FILE}]}, PART_FILES, "lock"))
+    rule = NamedNonPass(damages, RANDOM_CODES, SAVED)
+    other = next(file for file in PART_FILES if file != MATRIX_FILE)
+    finding = {"code": "record.empty", "severity": "error", "path": MATRIX_FILE}
+
+    assert rule.problem({"status": "error", "findings": [finding]}) is None
+    assert rule.problem({"status": "error", "findings": [{**finding, "severity": "warning"}]}) is not None
+    assert rule.problem({"status": "ok", "findings": [{"code": "machine.not_found"}]}) is not None
+    assert rule.problem({"status": "error", "findings": [finding, {**finding, "path": other}]}) is not None
+
+
+# The oracles catch a tool that loses data (FR-036)
 
 
 @dataclass
 class FixtureTool:
-    """The debug-entry worker with one fault planted in each call: ``overwrite`` names a file the call writes over
-    after the real call."""
+    """The worker with one fault planted in each call: ``overwrite`` names a file the call writes over after the
+    real call."""
 
     worker: DebugWorker
     overwrite: str | None = None
@@ -504,91 +514,51 @@ class FixtureTool:
         self.calls.append(tool)
         run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
         if self.overwrite is not None:
-            (project / self.overwrite).write_text("id: LMP-0001\n", encoding="utf-8")
+            (project / self.overwrite).write_text('id = "LMP-0001"\n', encoding="utf-8")
         return run, envelope
 
 
-def fixture_cell(
-    tool: FixtureTool,
-    tmp_path: Path,
-    seed_project: Path,
-    f06_context: TreeContext,
-    tools: tuple[str, ...] = ("record.validate",),
-) -> TreeStateCell:
-    copies = ProjectCopies.plant(tmp_path, seed_project)
-    damage = TreeDamage(seed_project, tmp_path, damaged_files(seed_project))
-    return TreeStateCell(
-        "F6/truncate/record",
-        "F6",
-        {"record": tools},
-        ARGUMENTS,
-        LIMITS,
-        tool,
-        copies,
-        damage.prepare,
-        f06_expected,
-        f06_context.volatile,
-    )
-
-
-def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(
-    tmp_path: Path, seed_project: Path
+@pytest.mark.parametrize("tool", ["record.edit", "version.save"])
+def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_p0_data_loss(
+    tool: str, kit: Kit, tmp_path: Path
 ) -> None:
-    seed = tmp_path / "seed"
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    shutil.copytree(seed_project, seed, symlinks=True)
-    files = damaged_files(seed_project)
-    before = TreeDamage(seed, scratch, files)
-    before.prepare(scratch / "first", matrix_input("truncate", "record", 0))
-    (seed / "added.txt").write_text("added after the first preparation\n", encoding="utf-8")
-    after = TreeDamage(seed, scratch, files)
+    fixture = FixtureTool(kit.worker, overwrite=MATRIX_FILE)
+    family = tool.split(".")[0]
+    cell = kit.cell(f"F6/truncate/{family}", {family: (tool,)}, tmp_path, fixture)
 
-    after.prepare(scratch / "second", matrix_input("truncate", "record", 0))
-    before.prepare(scratch / "third", matrix_input("truncate", "record", 0))
+    judged = cell.check(matrix_input("truncate", family, 0, kit.lock), 1)
 
-    assert (scratch / "second" / "added.txt").is_file()
-    assert not (scratch / "first" / "added.txt").exists()
-    assert not (scratch / "third" / "added.txt").exists()  # one instance reads its seed once
-
-
-def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_data_loss(
-    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
-) -> None:
-    fixture = FixtureTool(debug_worker, overwrite=STAMP_FILE)
-    cell = fixture_cell(fixture, tmp_path, seed_project, f06_context)
-
-    judged = cell.check(matrix_input("truncate", "record", 0), 1)
-
-    assert judged.failure is not None
-    assert (judged.failure.oracle, judged.failure.severity) == ("O5", "P0")
-    assert judged.detail == f"the call changed {STAMP_FILE}, which it must leave alone"
-
-
-def test_a_fixture_tool_that_overwrites_a_damaged_file_and_refuses_is_still_p0_data_loss(
-    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
-) -> None:
-    fixture = FixtureTool(debug_worker, overwrite=MATRIX_FILE)
-    cell = fixture_cell(fixture, tmp_path, seed_project, f06_context, ("record.read",))
-    example = {"family": "record", "damages": [{"kind": "truncate", "file": MATRIX_FILE, "offset": 3}]}
-
-    judged = cell.check(example, 1)
-
-    assert fixture.calls == ["record.read"]
+    assert fixture.calls == [tool]
     assert judged.failure is not None
     assert (judged.failure.oracle, judged.failure.severity) == ("O5", "P0")
     assert judged.detail == f"the call changed {MATRIX_FILE}, which it must leave alone"
 
 
+def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(
+    tmp_path: Path, v8_seed_project: Path, store_lock: str
+) -> None:
+    seed = tmp_path / "seed"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    shutil.copytree(v8_seed_project, seed, symlinks=True)
+    example = matrix_input("truncate", "record", 0, store_lock)
+    TreeDamage(seed, scratch, PART_FILES, store_lock).prepare(scratch / "first", example)
+    (seed / "added.txt").write_text("added after the first preparation\n", encoding="utf-8")
+
+    TreeDamage(seed, scratch, PART_FILES, store_lock).prepare(scratch / "second", example)
+
+    assert (scratch / "second" / "added.txt").is_file()
+    assert not (scratch / "first" / "added.txt").exists()
+
+
 # What each damage leaves on disk before the call (FR-032, FR-036)
 
 OFFSET = 255
-TEMPORARY = "design/parts/LMP-0001/.part.yaml.00000000000000ff.tmp"
+TEMPORARY = "parts/LMP-0001/.part.toml.00000000000000ff.tmp"
 
 
-def lock_is_reclaimable(root: Path) -> bool:
+def lock_is_reclaimable(lock: Path) -> bool:
     """The lock file names a dead holder, and its flock is free to take."""
-    lock = root / ".benchhand/lock"
     holder = int(lock.read_text(encoding="utf-8"))
     with pytest.raises(ProcessLookupError):
         os.kill(holder, 0)
@@ -602,16 +572,16 @@ def lock_is_reclaimable(root: Path) -> bool:
     return True
 
 
-def stamp_state(root: Path, planted: bytes) -> dict[str, Any]:
-    """What the stamp's path is now: its size, whether it is a folder or readable, and whether what is left of it
-    is a prefix of the planted stamp."""
-    path = root / STAMP_FILE
+def part_state(root: Path) -> dict[str, Any]:
+    """What the part file's path is now: its size, whether it is a folder or readable, and whether what is left of it
+    is a prefix of the seed's."""
+    path = root / MATRIX_FILE
     readable = os.access(path, os.R_OK)
     return {
         "size": path.stat().st_size if path.is_file() else None,
         "is_dir": path.is_dir(),
         "readable": readable,
-        "prefix": planted.startswith(path.read_bytes()) if path.is_file() and readable else None,
+        "prefix": SEED_PART.startswith(path.read_bytes()) if path.is_file() and readable else None,
     }
 
 
@@ -627,27 +597,21 @@ def stamp_state(root: Path, planted: bytes) -> dict[str, Any]:
     ],
 )
 def test_each_damage_leaves_its_literal_pre_state(
-    kind: str, state: dict[str, Any] | None, tmp_path: Path, seed_project: Path
+    kind: str, state: dict[str, Any] | None, tmp_path: Path, v8_seed_project: Path, store_lock: str
 ) -> None:
-    """The recheck tools' results on each damage went with the tools (design-v8.7 §14, M5.7b); what the damage
-    leaves on disk is the harness's, and stays."""
-    damage = TreeDamage(seed_project, tmp_path, damaged_files(seed_project))
-    clean = tmp_path / "clean"
-    damage.prepare(clean, {"family": "record", "damages": [{"kind": "stale_lock"}]})
-    planted = (clean / STAMP_FILE).read_bytes()
+    damage = TreeDamage(v8_seed_project, tmp_path, PART_FILES, store_lock)
     root = tmp_path / "work"
-    file = STAMP_FILE if DamageKind(kind) in CONTENT_DAMAGES else MATRIX_FILE
+    file = store_lock if kind == "stale_lock" else MATRIX_FILE
     damage.prepare(root, {"family": "record", "damages": [{"kind": kind, "file": file, "offset": OFFSET}]})
 
     if state is not None:
-        actual = stamp_state(root, planted)
+        actual = part_state(root)
         assert {key: actual[key] for key in state} == state
     elif kind == "stale_lock":
-        assert lock_is_reclaimable(root)
+        assert store_lock.startswith(".git/benchhand/")
+        assert lock_is_reclaimable(root / store_lock)
     else:
-        assert (root / TEMPORARY).read_bytes() == (seed_project / MATRIX_FILE).read_bytes()[
-            : len((seed_project / MATRIX_FILE).read_bytes()) // 2
-        ]
+        assert (root / TEMPORARY).read_bytes() == SEED_PART[: len(SEED_PART) // 2]
 
 
 # Every damage is resolved against the scratch root first (FR-048)
@@ -655,18 +619,18 @@ def test_each_damage_leaves_its_literal_pre_state(
 
 @pytest.mark.parametrize("kind", sorted(set(DamageKind) - {DamageKind.stale_lock}))
 def test_a_project_file_that_links_back_to_its_source_is_refused_before_the_source_changes(
-    kind: DamageKind, tmp_path: Path, seed_project: Path
+    kind: DamageKind, tmp_path: Path, v8_seed_project: Path, store_lock: str
 ) -> None:
-    source = tmp_path / "source" / "part.yaml"
+    source = tmp_path / "source" / "part.toml"
     source.parent.mkdir()
-    source.write_bytes((seed_project / MATRIX_FILE).read_bytes())
+    source.write_bytes(SEED_PART)
     linked = tmp_path / "linked-seed"
-    shutil.copytree(seed_project, linked, symlinks=True)
+    shutil.copytree(v8_seed_project, linked, symlinks=True)
     (linked / MATRIX_FILE).unlink()
     (linked / MATRIX_FILE).symlink_to(source)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    damage = TreeDamage(linked, scratch, (MATRIX_FILE,))
+    damage = TreeDamage(linked, scratch, (MATRIX_FILE,), store_lock)
     before = {path.name: path.read_bytes() for path in source.parent.iterdir()}
 
     with pytest.raises(OutsideScratchError, match="outside the scratch root"):

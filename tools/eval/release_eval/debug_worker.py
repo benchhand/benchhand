@@ -28,12 +28,16 @@ Each request is one JSON object per line, and each reply one JSON line:
   ``"evaluations": [...]``, each like a check's ``evaluation``.
 
 A ``call`` may name a ``"surface"``, ``cli`` for an admin tool, which ``debug`` refuses at dispatch (F5's
-``rules.compile``). Edge code sets the surface, never a client value, so the worker is that edge code.
+``rules.compile``). Edge code sets the surface, never a client value, so the worker is that edge code. A request
+with ``"v8": true`` runs on ``benchhand mcp``'s edge over a v8 project (``build_edge(..., server=True)``), so the
+v8 tools reach the project, its files and its git, as F6, F7 and F8's v8 cells need; without it the edge is the
+debug entry's, whose session binds the prototype's layout alone.
 
 A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "ordering": <ordering>, "stage":
 <bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
-``before`` the call; ``during`` it, just before the call's first ``write_atomic``, after its reads, or at its return
-when it writes nothing; ``recheck``, just before a write session's re-check of the files it read, the last point
+``before`` the call; ``during`` it, after its reads, just before its first ``write_atomic`` or at the first named
+fault point of a write it crosses (``benchhand_core.project.faults``: the one-path write of ``record.edit`` crosses
+``plan.synced`` before it checks and installs its file), or at its return when it writes nothing; ``recheck``, just before a write session's re-check of the files it read, the last point
 at which a changed file is refused; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
 ``stage`` the save is also staged in Git, so it changes what a tool that reads the index sees. The reply then holds
 ``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote, and
@@ -73,6 +77,7 @@ from benchhand_core.cel.bundle import BundleRefused, Origin, RuleListSource, loa
 from benchhand_core.cel.host import PACKAGED_PROFILES, Program
 from benchhand_core.cel.profile import DECLARATION_SUFFIX
 from benchhand_core.middleware import Surface
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.record.validate import validate
 from benchhand_core.storage import atomic
 
@@ -98,13 +103,16 @@ def _host(project: Path, user_config: Path) -> Host:
     )
 
 
-def _edge(project: Path, edges: dict[Path, Edge], user_config: Path) -> Edge:
-    """The project's edge, built on first use. ``edges`` holds the ``EDGES_KEPT`` most recently used and drops the
-    rest, so a long run's worker holds a few projects' setup and registries, not every project's."""
-    edge = edges.pop(project, None)
+def _edge(project: Path, edges: dict[tuple[Path, bool], Edge], user_config: Path, v8: bool = False) -> Edge:
+    """The project's edge, built on first use: with ``v8``, ``benchhand mcp``'s edge over a v8 project, whose session
+    is a server session, so the v8 tools reach the project rather than its inspection. ``edges`` holds the
+    ``EDGES_KEPT`` most recently used and drops the rest, so a long run's worker holds a few projects' setup and
+    registries, not every project's."""
+    key = (project, v8)
+    edge = edges.pop(key, None)
     if edge is None:
-        edge = build_edge(project, _host(project, user_config))
-    edges[project] = edge
+        edge = build_edge(project, _host(project, user_config), server=v8)
+    edges[key] = edge
     if len(edges) > EDGES_KEPT:
         del edges[next(iter(edges))]
         gc.collect()
@@ -168,7 +176,7 @@ def _rule_list(host: CelHost, request: dict) -> dict:
     return {"rule_list": {"accepted": True, "findings": [], "evaluations": evaluations}}
 
 
-def _reply(request: dict, edges: dict[Path, Edge], user_config: Path, host: CelHost) -> dict:
+def _reply(request: dict, edges: dict[tuple[Path, bool], Edge], user_config: Path, host: CelHost) -> dict:
     if request["op"] == "cel_check":
         return _cel_check(host, request)
     if request["op"] == "rule_list":
@@ -178,7 +186,7 @@ def _reply(request: dict, edges: dict[Path, Edge], user_config: Path, host: CelH
         return {
             "findings": [finding.model_dump(mode="json", exclude_none=True) for finding in validate(project)]
         }
-    edge = _edge(project, edges, user_config)
+    edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}
     arguments = request["arguments"].encode("utf-8")
@@ -284,7 +292,11 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
         editor_save("before")
     hook = (lambda: editor_save("write")) if ordering == "during" else (lambda: None)
     recheck = (lambda: editor_save("recheck")) if ordering == "recheck" else (lambda: None)
-    with _watched_writes(project, landed["written"], hook), _before_recheck(recheck):
+    with (
+        _watched_writes(project, landed["written"], hook),
+        _before_recheck(recheck),
+        fault_hook(lambda _point: hook()),
+    ):
         started = time.monotonic()
         if ordering == "random":
             timer.start()
@@ -314,7 +326,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--user-config", type=Path, required=True)
     user_config = parser.parse_args().user_config
-    edges: dict[Path, Edge] = {}
+    edges: dict[tuple[Path, bool], Edge] = {}
     host = _cel_host()
     for line in sys.stdin:
         sys.stdout.write(json.dumps(_reply(json.loads(line), edges, user_config, host)) + "\n")

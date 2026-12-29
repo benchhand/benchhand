@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import hashlib
 import json
 import re
 import shutil
@@ -39,6 +40,7 @@ from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.evidence.waivers import WaiverScope, service_class, waiver_problem
 from benchhand_core.record.store import load_record
+from benchhand_core.storage.observed import observing_packaged
 from repo_support import CHECKOUT
 
 ORACLE = json.loads((Path(__file__).parent / "service_scope.412b5d9.json").read_text(encoding="utf-8"))
@@ -159,6 +161,30 @@ def test_the_table_is_read_once_per_process(monkeypatch: pytest.MonkeyPatch) -> 
     finally:
         scope._loaded.cache_clear()
     assert len(reads) == 1
+
+
+def test_each_use_of_the_cached_table_tells_the_observer_the_digest_of_the_bytes_its_load_parsed(
+    lamp_arm: Path, shipped_as: Any, tmp_path: Path
+) -> None:
+    """bhn-f9nh r1, P3, ported from the evidence tools' stamp test (M5.7b), which ``record.validate`` now reaches
+    through the frozen record's downgrade check (``waivers.service_class``): one read and one digest. The table
+    loads once a process; a later use tells the packaged-read observer, which stamps a tool's inputs, the bytes that
+    load parsed, without reading the file again, though it changed since."""
+    raw = (files("benchhand_core.record.evidence") / "data" / scope.TABLE_FILE).read_bytes()
+    shipped_as(raw)
+    table = tmp_path / "data" / scope.TABLE_FILE
+    told: list[tuple[Path, str]] = []
+
+    with observing_packaged(lambda path, sha256: told.append((path, sha256))):
+        first = service_class(with_class(view(load_record(lamp_arm)), "production"))
+        table.write_bytes(raw + b"# changed after the load\n")
+        second = scope.service_classes()
+
+    parsed = hashlib.sha256(raw).hexdigest()
+    assert first == "production"
+    assert "production" in second
+    assert told == [(table, parsed), (table, parsed)]
+    assert hashlib.sha256(table.read_bytes()).hexdigest() != parsed
 
 
 def test_the_shipped_table_is_a_detached_snapshot() -> None:
