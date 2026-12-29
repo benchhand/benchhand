@@ -164,6 +164,38 @@ def test_a_host_made_while_stop_all_ran_is_stopped_by_its_start_and_never_publis
         pass  # the stopped host's socket is closed: nothing answers its port
 
 
+def test_a_start_behind_admitted_before_stop_all_is_cancelled_though_its_thread_had_not_begun(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``start_behind`` takes the project's start before its worker runs. A ``stop_all`` between the two must still
+    cancel it: the worker is held before its start and released after the close, and no host is published (bead
+    bhn-86eah, PR #1541 r1)."""
+    entered, release, done = threading.Event(), threading.Event(), threading.Event()
+    real = running._held_start  # noqa: SLF001 - the worker's first step
+    outcomes: list[object] = []
+
+    def held(*args: Any) -> Any:
+        entered.set()
+        release.wait()
+        return real(*args)
+
+    def outcome(found: object) -> None:
+        outcomes.append(found)
+        done.set()
+
+    monkeypatch.setattr(running, "_held_start", held)
+    assert running.start_behind(lamp.folder, outcome) is True
+    entered.wait()
+    running.stop_all()
+    release.set()
+    done.wait()
+
+    (found,) = outcomes
+    assert isinstance(found, Finding)
+    assert found.code == running.CANCELLED
+    assert running.running(lamp.folder) is None
+
+
 def test_a_start_after_stop_all_publishes_its_host_as_before(lamp: World) -> None:
     running.stop_all()
     found = running.start_for(lamp.folder)

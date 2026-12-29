@@ -32,12 +32,16 @@ One bad source never stops or silences the feed. A journal row that doesn't read
 skipped, an event that doesn't fit the contract is dropped alone, with every other event of its poll kept, and a
 poll that fails in any other way keeps the last state and is tried again at the next.
 
-The work of one poll is bounded, whatever the project holds (bead bhn-asfud). The walk of the repository's refs reads
-at most :data:`MOST_REFS_WALKED` names and keeps at most :data:`MOST_REFS_KEPT`, and a repository past either has its
-refs read as unreadable, so the last state stays and no ref event is told, never a part of them; the journal's newest
-:data:`MOST_JOB_ROWS` rows are read, those of at most :data:`ENTRY_MAX_CHARS` characters; a poll looks at the
-:data:`MOST_NEW_REFS` first new refs, and the rest wait for the polls after it. So the events of one poll are at most three for each of
-those rows, the new tags, and :data:`MOST_NEW_REFS`. ``build.attached`` is told for a ref whose build
+The work of one poll is bounded, whatever the project holds (beads bhn-asfud, bhn-86eah). The walk of the repository's
+refs reads at most :data:`MOST_REFS_WALKED` names and keeps at most :data:`MOST_REFS_KEPT`, and a repository with more
+than :data:`MOST_TAGS_WALKED` tags is read before any tag's manifest is; a repository past any of these has its tags and
+refs read as unreadable, so the last state stays and no tag or ref event is told, never a part of them. Of the journal,
+the rows of a live job (queued or running) and the rows of the others are each looked at newest first, at most
+:data:`MOST_JOB_ROWS` of each, so a live build is never hidden by newer rows that are final, and those of at most
+:data:`ENTRY_MAX_CHARS` characters are read. A poll looks at the :data:`MOST_NEW_REFS` first new refs, and the rest wait
+for the polls after it. A ref is new when its name wasn't read before or it names another object than it did, so a
+build ref repaired in place is told once it is whole. So the events of one poll are at most three for each of those
+rows, the new tags, and :data:`MOST_NEW_REFS`. ``build.attached`` is told for a ref whose build
 is whole by its receipt (:func:`~benchhand_core.kernel.attach.attached_receipt`): a ref that is no whole build of its
 version tells nothing. Nothing is written in the project and no lock is taken."""
 
@@ -71,6 +75,7 @@ from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.read import Refused
 from benchhand_core.project.refs import REF_ROOT
 from benchhand_core.project.store import Store
+from benchhand_core.project.versions import TAGS
 from benchhand_core.storage.inside import read_regular
 
 __all__ = [
@@ -81,6 +86,7 @@ __all__ = [
     "MOST_NEW_REFS",
     "MOST_REFS_KEPT",
     "MOST_REFS_WALKED",
+    "MOST_TAGS_WALKED",
     "POLL_S",
     "RING",
     "EventSource",
@@ -103,10 +109,13 @@ MOST_REFS_WALKED: Final = 100_000
 """The most ref names one poll reads of the repository; past it the refs read as unreadable for that poll."""
 MOST_REFS_KEPT: Final = 20_000
 """The most refs of the project's builds, build failures and releases one poll keeps; past it they read as unreadable."""
+MOST_TAGS_WALKED: Final = 5_000
+"""The most tags the repository may hold for one poll to read the project's versions (each is a tag object and a
+manifest read); past it the tags read as unreadable for that poll."""
 MOST_NEW_REFS: Final = 64
 """The most new refs one poll looks at (each is a Git read); the rest are looked at by the polls after it."""
 MOST_JOB_ROWS: Final = 10_000
-"""The most rows of the journal one poll reads, the newest by row number."""
+"""The most rows of the journal one poll looks at of each kind, live jobs and the others, the newest by row number."""
 ENTRY_MAX_CHARS: Final = 64 * 1024
 """The most characters of a journal row's entry; a row with a longer one is no job event."""
 BUILD_TOOL: Final = "model.build"
@@ -116,6 +125,9 @@ _LOG_MAX_BYTES = 1024 * 1024
 _FAILED_HELD: Final = 4 * RING
 """The most failed jobs the poller remembers as told, so a failure the journal and its ref both show is told once."""
 _RELEASES = "refs/tags/release/"
+_LIVE: Final = ("queued", "running")
+"""The statuses of a job that isn't over: its row isn't moved to the end of the journal when it changes, so the
+newest rows of the journal may not hold it."""
 _STEPS: Final = {
     "queued": ("queued",),
     "running": ("queued", "running"),
@@ -148,7 +160,9 @@ class _State:
     """What one poll read; a field is None when its source couldn't be read."""
 
     tags: Mapping[str, tuple[str, str]] | None  # version -> (tag name, version commit)
-    refs: frozenset[str] | None  # every ref name of the project's builds and build failures, and release tags
+    refs: (
+        Mapping[str, str] | None
+    )  # ref name -> target of the project's builds and build failures, and release tags
     stage: str | None
     stage_read: bool
     jobs: Mapping[str, tuple[str, str]] | None  # job id -> (status, version) of each model/build job
@@ -291,12 +305,14 @@ class EventSource:
         tags = refs = None
         if not isinstance(store, Finding):
             with contextlib.suppress(OSError, pygit2.GitError, ValueError):
+                names = _names(store.repo)
+                _within_tags(names)
                 tags = {
                     tag.version: (tag.name, str(tag.commit))
                     for tag in self._kept.tags(store)
                     if tag.commit is not None
                 }
-                refs = frozenset(_refs(store.repo, self._kept.opened.project_id, tags))
+                refs = dict(_refs(store.repo, self._kept.opened.project_id, tags, names))
         opened = inspect_project(self._kept.opened.folder)
         stage = opened.stage if isinstance(opened, Opened) else None
         return _State(tags, refs, stage, isinstance(opened, Opened), _jobs(self._kept.opened.folder))
@@ -323,21 +339,45 @@ def _fits(event: Mapping[str, Any]) -> bool:
     return True
 
 
-def _refs(repo: pygit2.Repository, project_id: str, tags: Mapping[str, tuple[str, str]]) -> Iterator[str]:
-    """The refs of the project's builds and build failures, and its releases; :class:`_OverLimit` once the walk read
-    :data:`MOST_REFS_WALKED` names or found :data:`MOST_REFS_KEPT`."""
+def _names(repo: pygit2.Repository) -> list[str]:
+    """The names of the repository's refs; :class:`_OverLimit` once the walk read :data:`MOST_REFS_WALKED`."""
+    names: list[str] = []
+    for walked, name in enumerate(repo.references, 1):
+        if walked > MOST_REFS_WALKED:
+            raise _OverLimit(f"more than {MOST_REFS_WALKED} refs")
+        names.append(name)
+    return names
+
+
+def _within_tags(names: list[str]) -> None:
+    """:class:`_OverLimit` when ``names`` hold more than :data:`MOST_TAGS_WALKED` tags, before one's object is read."""
+    tags = sum(1 for name in names if name.startswith(TAGS))
+    if tags > MOST_TAGS_WALKED:
+        raise _OverLimit(f"more than {MOST_TAGS_WALKED} tags")
+
+
+def _refs(
+    repo: pygit2.Repository, project_id: str, tags: Mapping[str, tuple[str, str]], names: list[str]
+) -> Iterator[tuple[str, str]]:
+    """The refs of the project's builds and build failures, and its releases, each with what it names now (a ref that
+    is gone since the walk is left out); :class:`_OverLimit` once the walk found :data:`MOST_REFS_KEPT`."""
     builds = f"{REF_ROOT}{project_id}/{BUILDS}/"
     failed = f"{REF_ROOT}{project_id}/{BUILD_FAILED}/"
     releases = {f"{_RELEASES}{name}" for name, _ in tags.values()}
     kept = 0
-    for walked, name in enumerate(repo.references, 1):
-        if walked > MOST_REFS_WALKED:
-            raise _OverLimit(f"more than {MOST_REFS_WALKED} refs")
+    for name in names:
         if name.startswith((builds, failed)) or name in releases:
             kept += 1
             if kept > MOST_REFS_KEPT:
                 raise _OverLimit(f"more than {MOST_REFS_KEPT} refs of the project's builds")
-            yield name
+            target = repo.references.get(name)
+            if target is not None:
+                yield name, str(target.target)
+
+
+def _is_new(old: Mapping[str, str], name: str, target: str) -> bool:
+    """Whether the ref ``name`` at ``target`` is new: unread before, or naming another object than it did."""
+    return old.get(name) != target
 
 
 def _within_new_refs(old: _State, new: _State) -> _State:
@@ -345,10 +385,11 @@ def _within_new_refs(old: _State, new: _State) -> _State:
     next poll finds them new again."""
     if old.refs is None or new.refs is None:
         return new
-    added = sorted(new.refs - old.refs)
+    added = sorted(name for name, target in new.refs.items() if _is_new(old.refs, name, target))
     if len(added) <= MOST_NEW_REFS:
         return new
-    return replace(new, refs=new.refs - frozenset(added[MOST_NEW_REFS:]))
+    left = set(added[MOST_NEW_REFS:])
+    return replace(new, refs={name: target for name, target in new.refs.items() if name not in left})
 
 
 def _kept_state(old: _State, new: _State) -> _State:
@@ -375,7 +416,8 @@ def _changes(old: _State, new: _State, store: Store | None, project_id: str) -> 
     if old.jobs is not None and new.jobs is not None:
         events.extend(_job_changes(old.jobs, new.jobs))
     if old.refs is not None and new.refs is not None and store is not None:
-        events.extend(_ref_changes(store, project_id, sorted(new.refs - old.refs), tags))
+        added = sorted(name for name, target in new.refs.items() if _is_new(old.refs, name, target))
+        events.extend(_ref_changes(store, project_id, added, tags))
     if old.stage_read and new.stage_read and new.stage is not None and new.stage != old.stage:
         events.append({"type": "flow.stage_changed", "from": old.stage, "to": new.stage})
     return events
@@ -499,10 +541,7 @@ def _read_copy(copy: Path) -> dict[str, tuple[str, str]] | None:
     except sqlite3.Error:
         return None
     try:
-        rows = connection.execute(
-            "SELECT job_id, status, entry FROM jobs WHERE length(entry) <= ? ORDER BY rowid DESC LIMIT ?",
-            (ENTRY_MAX_CHARS, MOST_JOB_ROWS),
-        ).fetchall()
+        rows = [*_rows(connection, _LIVE, "IN"), *_rows(connection, _LIVE, "NOT IN")]
     except sqlite3.Error:
         return None
     finally:
@@ -513,6 +552,21 @@ def _read_copy(copy: Path) -> dict[str, tuple[str, str]] | None:
         if version is not None:
             found[str(job)] = (str(status), version)
     return found
+
+
+def _rows(
+    connection: sqlite3.Connection, statuses: tuple[str, ...], match: str
+) -> list[tuple[Any, Any, Any]]:
+    """The newest :data:`MOST_JOB_ROWS` rows whose status is (``match`` ``IN``) or isn't (``NOT IN``) one of
+    ``statuses``, those with an entry of at most :data:`ENTRY_MAX_CHARS` characters. The limit is taken before the
+    length is read, so the rows looked at are bounded, not only those returned."""
+    marks = ", ".join("?" for _ in statuses)
+    return connection.execute(
+        "SELECT job_id, status, entry FROM ("  # noqa: S608 - the marks are placeholders, the match is a constant
+        f"SELECT job_id, status, entry FROM jobs WHERE status {match} ({marks}) ORDER BY rowid DESC LIMIT ?"
+        ") WHERE length(entry) <= ?",
+        (*statuses, MOST_JOB_ROWS, ENTRY_MAX_CHARS),
+    ).fetchall()
 
 
 def _build_version(entry: object) -> str | None:

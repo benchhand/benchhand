@@ -32,8 +32,8 @@ receipt row's size fits what is left of :data:`READ_MAX_BYTES` for the request, 
 that is ``unknown`` with ``diff.budget_exceeded`` with nothing of its STEP read (bead bhn-asfud).
 
 What a request writes is two things, each in the project folder and neither of the record. The complete body is the
-cache file above, whatever the budget or the kernel, since the hashes alone can settle every part; it is written with
-each folder of its path opened from the project with no link followed, and a link or a file at one of them is no
+cache file above, whatever the budget or the kernel, since the hashes alone can settle every part; it is written and read
+with each folder of its path opened from the project with no link followed, and a link or a file at one of them is no
 cache and no error. The pairs the kernel's partition gets, when it runs, are written below a request root of
 ``.benchhand/work/kernel/``, since the provider reads its inputs beneath the project; a work folder that is a link
 or not a folder is ``serve.read_failed`` and nothing is written or sent. The request root is removed when the
@@ -66,7 +66,7 @@ from benchhand_core.preview.api_saved import RECORD_MAX_BYTES, Saved, open_saved
 from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.version_diff import diff_payload, diff_tags
 from benchhand_core.storage.atomic import make_dirs, write_atomic_at
-from benchhand_core.storage.inside import LinkedFolderError, open_folder_below, read_regular
+from benchhand_core.storage.inside import LinkedFolderError, open_folder_below, read_regular_below
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["CACHE", "Kernel", "compare"]
@@ -112,7 +112,7 @@ def compare(kept: KeptBuilds, named: str, kernel: Kernel | None) -> Reply:
     a, b = _side(kept, first), _side(kept, second)
     budget = diffing.budget_after(0.0)
     cache = _cache_file(kept, a, b)
-    cached = None if cache is None else _cached(cache, a, b, budget)
+    cached = None if cache is None else _cached(kept.opened.folder, cache, a, b, budget)
     if cached is not None:
         return json_reply(cached)
     body = ServeCompare.model_validate(
@@ -306,12 +306,15 @@ def _cache_file(kept: KeptBuilds, a: _Side, b: _Side) -> Path | None:
     return kept.opened.folder.joinpath(*CACHE, f"{a.build.commit}-{b.build.commit}.json")
 
 
-def _cached(path: Path, a: _Side, b: _Side, budget: float) -> ServeCompare | None:
-    """The cached body at ``path`` when it reads, fits the contract, is of these sides and this budget, and accounts
+def _cached(folder: Path, path: Path, a: _Side, b: _Side, budget: float) -> ServeCompare | None:
+    """The cached body at ``path`` below the project ``folder``, read with no link followed (a link at a folder of its
+    way or at the file is no cache), when it reads, fits the contract, is of these sides and this budget, and accounts
     for the pinned manifests' parts as a complete compare does (:func:`_accounts`). Its ``complete`` isn't trusted: a
     body that accounts for every part is complete, whatever bit was stored (bead bhn-nlklc)."""
     try:
-        body = ServeCompare.model_validate_json(read_regular(path, RECORD_MAX_BYTES))
+        body = ServeCompare.model_validate_json(
+            read_regular_below(folder, path.relative_to(folder).parts, RECORD_MAX_BYTES)
+        )
     except (OSError, ValueError, ValidationError):
         return None
     sides = body.model_dump(mode="json", include={"a", "b"})
