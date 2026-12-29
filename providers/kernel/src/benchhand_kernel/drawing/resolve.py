@@ -563,7 +563,7 @@ def _whole_run(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radi
             return False
         runs.append((ring, span))
     runs.sort(key=lambda run: run[1][0])
-    return all(_joined(low, high, axis, radius) for low, high in pairwise(runs))
+    return bool(runs) and all(_joined(low, high, axis, radius) for low, high in pairwise(runs))
 
 
 def _span(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float] | None:
