@@ -142,7 +142,7 @@ SWEEP = [
     (["version"], ["\x00", "not/a/path"], USAGE, "unexpected extra argument"),
     (["version"], ["--undo"], USAGE, "No such option"),
     (["version"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "No such option"),
-    (["doctor"], [], REFUSED, "chromium (required)"),
+    (["doctor"], [], REFUSED, "viewer.threejs (optional)"),
     (["debug", "call"], [], USAGE, "Missing argument"),
     (["debug", "call"], ["no.such.tool", "{}"], USAGE, "It offers:"),
     (["debug", "call"], ["env.setup", "{}"], USAGE, "It offers:"),

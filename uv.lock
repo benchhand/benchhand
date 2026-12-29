@@ -143,6 +143,7 @@ version = "0.0.0"
 source = { editable = "packages/benchhand" }
 dependencies = [
     { name = "benchhand-core" },
+    { name = "benchhand-kernel" },
     { name = "benchhand-sdk" },
     { name = "mcp" },
     { name = "openfeature-sdk" },
@@ -154,6 +155,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "benchhand-core", editable = "packages/benchhand-core" },
+    { name = "benchhand-kernel", editable = "providers/kernel" },
     { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "openfeature-sdk", specifier = "==0.10.0" },

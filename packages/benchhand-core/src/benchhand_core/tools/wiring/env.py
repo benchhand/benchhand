@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from types import MappingProxyType
 
 from benchhand_core.env.setup_tool import env_setup_body
@@ -19,13 +20,16 @@ from benchhand_core.tools.wiring.shared import built_factory
 
 
 def _env_doctor(inputs: RunInputs) -> ToolBody:
-    """The ``env.doctor`` body over the run's provider host, the ``providers`` of the edge's inputs, and the CLI's
-    core command names, their ``reserved_names``, which no provider is mounted under (spec 009, FR-053). An edge with
-    no host, such as a run outside a project, gives no provider checks."""
+    """The ``env.doctor`` body over the run's provider host, the ``providers`` of the edge's inputs, or, for a server
+    whose session ``project.open`` bound after start, the host its ``provider_hosts`` makes for that project, as the
+    ``model.*`` tools do, and the CLI's core command names, their ``reserved_names``, which no provider is mounted
+    under (spec 009, FR-053). An edge with neither, such as a run outside a project, gives no provider checks."""
     host = getattr(inputs, "providers", None)
-    if not isinstance(host, ProviderHost):
-        return env_doctor_body(inputs)
-    return env_doctor_body(inputs, providers=host, reserved=getattr(inputs, "reserved_names", frozenset()))
+    hosts: Callable[[Path], ProviderHost | None] | None = getattr(inputs, "provider_hosts", None)
+    reserved = getattr(inputs, "reserved_names", frozenset())
+    if isinstance(host, ProviderHost):
+        return env_doctor_body(inputs, providers=host, reserved=reserved)
+    return env_doctor_body(inputs, reserved=reserved, hosts=hosts)
 
 
 def _env_warm(inputs: RunInputs) -> ToolBody:

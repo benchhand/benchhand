@@ -4,7 +4,7 @@
 
 """``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), the helpers a source uses to build
 a ``DoctorCheck``, and the Phase 3 sources of research R7: ``uv``, ``config``, the ``fea.solver`` gate and the
-placeholders of the owners that aren't installed yet. The FreeCAD check is spec 28's, in ``freecad_check``. The
+viewer bundle. Design-v8.7 §13 drops the Chromium check: no provider of this release renders in Chromium. The FreeCAD check is spec 28's, in ``freecad_check``. The
 check and report shapes are the generated ``env/doctor`` models (ADR-0017).
 
 Each source declares how it inspects (FR-066; security S6): ``probe`` is ``None`` for a passive check, which reads
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -31,6 +30,7 @@ from benchhand_core.providers.environments.builder import GET_UV
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 from benchhand_core.storage import system_git
+from benchhand_core.storage.inside import read_regular
 
 from .probe import (
     DEFAULT_PROBE_LIMITS,
@@ -475,51 +475,58 @@ class FeaSolverCheck:
         return [DoctorCheck(**identity, status=CheckStatus.unknown, reason=_SOLVER_MISSING, fix=_SOLVER_FIX)]
 
 
-# --- placeholders --------------------------------------------------------------------------------------------
+# --- the viewer ------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class OwnerMissingCheck:
-    """A check whose owner isn't installed yet: ``unknown`` with that reason and a fix (FR-030). Its owner's
-    spec swaps it for the real check."""
+VIEWER_FIX = (
+    "Reinstall benchhand, whose package ships the viewer: uv tool install --reinstall benchhand, or the install "
+    "command you used."
+)
+"""The fix of a viewer whose bundle the package lacks: a damaged or partial install."""
 
-    id: str
-    title: str
-    owner: str
-    required: bool
-    reason: str
-    fix: str
+
+class ViewerCheck:
+    """``viewer.threejs`` (optional; owner ``viewer``): the viewer page of a build holds three.js inline, from the
+    ``viewer.js`` bundle that ships in ``benchhand_core.viewer`` (design-v8.7 §10), so the check passes when the
+    package holds that file as a regular, non-empty UTF-8 file, and warns, with a reinstall as its fix, when it
+    doesn't: an absent, special, oversized, empty or undecodable file all fail the page the viewer writes. It reads the
+    file once, capped, and runs nothing. ``bundle`` is the file to look for, the package's own by default. It replaces the
+    placeholder whose fix named an upgrade, which no release could give (bhn-ph5oq, F9)."""
+
+    id = "viewer.threejs"
+    title = "Viewer three.js bundle"
+    owner = "viewer"
+    required = False
     probe: Probe | None = None
 
+    def __init__(self, bundle: Path | None = None) -> None:
+        self._bundle = bundle
+
     def run(self) -> Sequence[DoctorCheck]:
-        return [
-            DoctorCheck(
-                id=self.id,
-                title=self.title,
-                owner=self.owner,
-                required=self.required,
-                status=CheckStatus.unknown,
-                reason=self.reason,
-                fix=self.fix,
-            )
-        ]
+        identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        if _usable_bundle(self._bundle if self._bundle is not None else _viewer_bundle()):
+            return [DoctorCheck(**identity, status=CheckStatus.pass_)]
+        reason = "The package has no usable viewer bundle, so a build's viewer page can't be written."
+        return [DoctorCheck(**identity, status=CheckStatus.warn, reason=reason, fix=VIEWER_FIX)]
 
 
-def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -> OwnerMissingCheck:  # noqa: A002
-    return OwnerMissingCheck(
-        id=id,
-        title=title,
-        owner=owner,
-        required=required,
-        reason=f"The {what} isn't installed.",
-        fix=f"Upgrade benchhand to a version with the {what}.",
-    )
+def _viewer_bundle() -> Path:
+    from benchhand_core import viewer  # noqa: PLC0415 - the viewer package is read only when the check runs
+
+    return Path(viewer.__file__).parent / "viewer.js"
 
 
-CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
-"""The render provider's check, until its provider reports Chromium."""
-VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
-"""Spec 39, Phase 5; not required."""
+_VIEWER_BUNDLE_CAP = 16 * 1024 * 1024
+"""The most bytes the check reads of ``viewer.js``: the shipped bundle is well under 1 MiB."""
+
+
+def _usable_bundle(path: Path) -> bool:
+    """Whether ``path`` is a regular file of non-empty UTF-8 text, as the viewer page reads it."""
+    try:
+        data = read_regular(path, _VIEWER_BUNDLE_CAP)
+        return bool(data.decode("utf-8").strip())
+    except (OSError, ValueError):
+        return False
 
 
 def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only and named
@@ -544,8 +551,7 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
         GitCheck(environ, budget=budget),
         config,
         *providers,
-        CHROMIUM_PLACEHOLDER,
-        VIEWER_PLACEHOLDER,
+        ViewerCheck(),
         freecad,
         FeaSolverCheck(project_root, on_read),
         *(() if hosts is None else (hosts,)),

@@ -120,17 +120,21 @@ def test_the_exit_code_and_json_of_a_failed_required_check(
     assert err == "doctor: fail\n"
 
 
-def test_a_required_check_that_is_unknown_exits_1(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """FR-022, FR-030: with uv and the configuration passing, the owners that aren't installed leave the required
-    checks ``unknown``, so the report is ``unknown`` and the command never passes."""
+def test_a_host_with_uv_and_no_project_passes_and_exits_0(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-022: with uv and the configuration passing and no project, no required check is unknown: the Chromium
+    placeholder that left the report ``unknown`` on every host is gone (design-v8.7 §13; bhn-ph5oq, F4), and the
+    viewer's bundle ships in the package."""
     _install_uv(machine)
     code, out, err = _run(["doctor", "--json"], capsys)
     envelope = json.loads(out)
     checks = _checks(envelope["payload"])
     assert (checks["uv"]["status"], checks["config"]["status"]) == ("pass", "pass")
-    assert (checks["chromium"]["status"], checks["chromium"]["required"]) == ("unknown", True)
-    assert (code, envelope["verdict"], envelope["payload"]["status"]) == (1, "unknown", "unknown")
-    assert err == "doctor: unknown\n"
+    assert "chromium" not in checks
+    assert (checks["viewer.threejs"]["status"], checks["viewer.threejs"]["required"]) == ("pass", False)
+    assert (code, envelope["verdict"], envelope["payload"]["status"]) == (0, "pass", "pass")
+    assert err == "doctor: pass\n"
 
 
 def test_the_text_prints_each_check_with_its_reason_facts_and_fix(
@@ -138,20 +142,18 @@ def test_the_text_prints_each_check_with_its_reason_facts_and_fix(
 ) -> None:
     _install_uv(machine)
     code, out, err = _run(["doctor"], capsys)
-    assert code == 1
+    assert code == 0
     assert "pass uv (required): uv\n  version: 0.9.7\n" in out
-    assert (
-        "unknown chromium (required): Chromium\n"
-        "  reason: The render provider isn't installed.\n"
-        "  fix: Upgrade benchhand to a version with the render provider.\n"
-    ) in out
-    assert "unknown viewer.threejs (optional): Viewer three.js cache\n" in out
+    assert "pass viewer.threejs (optional): Viewer three.js bundle\n" in out
+    assert "freecad (optional): FreeCAD\n  reason: No supported FreeCAD was found" in out
+    assert "  fix: Run benchhand setup to download a supported FreeCAD.\n" in out
     assert (
         "skip fea.solver (required): FEA solver\n  reason: No project is open, so no profile enables FEA.\n"
         in out
     )
-    assert out.splitlines()[-1].startswith("unknown: the required checks only, in ")
-    assert err == "doctor: unknown\n"
+    assert "Upgrade benchhand" not in out
+    assert out.splitlines()[-1].startswith("pass: the required checks only, in ")
+    assert err == "doctor: pass\n"
 
 
 def test_allow_unsupported_is_the_tools_argument(
@@ -194,7 +196,7 @@ def test_doctor_reports_spec28_freecad_check(
     assert (freecad["status"], freecad["required"], freecad["owner"]) == ("warn", False, "freecad-runtime")
     assert freecad["fix"] == "Run benchhand setup to download a supported FreeCAD."
     assert "No supported FreeCAD was found" in freecad["reason"]
-    assert (code, report["status"], report["results_unknown"]) == (1, "unknown", False)
+    assert (code, report["status"], report["results_unknown"]) == (0, "pass", False)
 
 
 def test_a_limit_the_files_set_out_of_range_is_a_failed_config_check_not_a_refusal(
@@ -265,12 +267,11 @@ def test_an_optional_failed_check_is_a_warning_and_a_skipped_one_has_no_finding(
     _install_uv(machine)
     code, out, _err = _run(["doctor", "--json"], capsys)
     envelope = json.loads(out)
-    assert code == 1
+    assert code == 0  # FreeCAD is optional, so its warning leaves the report passing
     by_code = {f["code"]: f for f in envelope["findings"]}
     assert "doctor.uv.pass" not in by_code
     assert by_code["doctor.freecad.warn"]["severity"] == "warning"
     assert by_code["doctor.freecad.warn"]["action"] == "Run benchhand setup to download a supported FreeCAD."
-    assert by_code["doctor.chromium.unknown"]["severity"] == "warning"
 
 
 def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
@@ -776,7 +777,7 @@ def test_doctor_warm_json_stdout_is_one_document_the_doctors(
         {"environments": []}
     ]
     assert re.search(r"^warm-up first response: \d+ ms$", err, re.MULTILINE)
-    assert code == 1  # the required checks that are unknown, as plain ``doctor`` exits
+    assert code == 0  # no environment to build, and every required check passes or is skipped
 
 
 def test_doctor_warm_outside_a_project_refuses_with_one_envelope(
@@ -950,3 +951,39 @@ def test_doctor_warm_names_a_freecad_environment_it_didnt_build_and_fails(
     assert code == 1
     assert "  gamma: not_run (the warm-up builds no freecad environment" in out
     assert "gamma: finished" not in out
+
+
+FAILING_UV = (
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\necho "no index" >&2\nexit 1\n'
+)
+"""A ``uv`` whose every build fails at once: enough to show which command starts a build."""
+
+
+def test_the_command_an_unbuilt_environments_fix_names_builds_that_environment(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """bhn-ph5oq F1: the doctor's fix for an environment no warm-up has built names a command, and running that
+    command starts the build of that environment. ``benchhand setup`` plans no provider environment, so a fix that
+    named it sent the user to "Nothing to set up"."""
+    uv = machine / "uv"
+    uv.write_text(FAILING_UV, encoding="utf-8")
+    uv.chmod(0o755)
+    (user_config_dir / "alpha").mkdir()
+    (user_config_dir / "alpha" / "benchhand-provider.toml").write_text(PROVIDER, encoding="utf-8")
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(_project(tmp_path / "project", FEA_OFF_PROFILE))
+
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    fix = _checks(json.loads(out)["payload"])["provider.environment.alpha"]["fix"]
+    named = re.match(r"Run benchhand ([a-z][a-z -]*[a-z])\b", fix)
+    assert named is not None, fix
+
+    _code, ran, _err = _run(named.group(1).split(), capsys)
+
+    assert re.search(r"^\s*alpha: (running|finished)", ran, re.MULTILINE), ran

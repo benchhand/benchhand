@@ -56,8 +56,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CELCHECK = ROOT / "tools" / "celcheck"
 FIXTURES = ROOT / "tests" / "fixtures" / "cel"
-HOST_PACKAGES = ("benchhand", "benchhand-core", "benchhand-contracts", "benchhand-sdk", "benchhand-provider")
-"""The workspace packages `benchhand` needs, each built to a wheel. A package it comes to need and this list lacks
+HOST_PACKAGES = (
+    "packages/benchhand",
+    "packages/benchhand-core",
+    "packages/benchhand-contracts",
+    "packages/benchhand-sdk",
+    "packages/benchhand-provider",
+    "providers/kernel",
+)
+"""The workspace folders of the packages `benchhand` needs, each built to a wheel (benchhand depends on
+benchhand-kernel since bhn-ph5oq). A package it comes to need and this list lacks
 makes the install fail: the installer then looks for it on an index, where it isn't."""
 DISTRIBUTION = "benchhand-celcheck"
 SYSTEM_FOLDERS = (Path("/usr/bin"), Path("/bin"))
@@ -283,7 +291,7 @@ def build(scratch: Path) -> Built:
     tool = scratch / "reference" / "benchhand-celcheck"
     for package in HOST_PACKAGES:
         run(
-            ["uv", "build", "--wheel", "--quiet", "--out-dir", wheels, ROOT / "packages" / package],
+            ["uv", "build", "--wheel", "--quiet", "--out-dir", wheels, ROOT / package],
             cwd=ROOT,
             seconds=BUILD_SECONDS,
         )

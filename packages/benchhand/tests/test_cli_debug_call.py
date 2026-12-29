@@ -158,17 +158,17 @@ def test_a_read_tool_prints_its_envelope_on_stdout_through_the_debug_surface(
     code, out, err = _run(["debug", "call", "env.doctor", '{"allow_unsupported": false}', "--json"], capsys)
     envelope = json.loads(out)
     assert (envelope["status"], envelope["provenance"]["tool"]) == ("ok", "env.doctor")
-    # no project, so the FEA gate is skipped; the owners that aren't installed leave required checks unknown
-    assert envelope["payload"]["status"] == "unknown"
-    assert (code, envelope["verdict"]) == (1, "unknown")
-    assert err == "debug call: unknown\n"
+    # no project, so the FEA gate is skipped, and every required check passes or is skipped
+    assert envelope["payload"]["status"] == "pass"
+    assert (code, envelope["verdict"]) == (0, "pass")
+    assert err == "debug call: pass\n"
     assert surfaces == [Surface.debug]
 
     # the text output shows the payload, and no argument means {}
     code, text, _err = _run(["debug", "call", "env.doctor"], capsys)
     # the findings come before the payload
-    assert text.startswith("warning doctor.") and "\nwarning doctor.chromium.unknown chromium:" in "\n" + text
-    assert (code, json.loads(text[text.index("{\n") :])["status"]) == (1, "unknown")
+    assert text.startswith("warning doctor.") and "\nwarning doctor.freecad.warn freecad:" in "\n" + text
+    assert (code, json.loads(text[text.index("{\n") :])["status"]) == (0, "pass")
 
 
 def test_a_dash_reads_the_arguments_from_stdin(
@@ -177,7 +177,7 @@ def test_a_dash_reads_the_arguments_from_stdin(
     _stdin(monkeypatch, b'{"allow_unsupported": false}\n')
     code, out, _err = _run(["debug", "call", "env.doctor", "-", "--json"], capsys)
     envelope = json.loads(out)
-    assert (code, envelope["status"], envelope["payload"]["status"]) == (1, "ok", "unknown")
+    assert (code, envelope["status"], envelope["payload"]["status"]) == (0, "ok", "pass")
     _stdin(monkeypatch, b'{"allow_unsupported": 3}')
     code, out, _err = _run(["debug", "call", "env.doctor", "-", "--json"], capsys)
     assert (code, _codes(json.loads(out))) == (1, [codes.VALIDATION_ARGUMENT_INVALID])

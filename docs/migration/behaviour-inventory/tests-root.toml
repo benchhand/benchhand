@@ -49,6 +49,12 @@ bead = "M5.6"
 reason = "new v8 test module: M5.6's installed-wheel journey: from an empty folder and a brief, the installed candidate saves, builds, prepares, approves, composes and verifies sheet-bracket, a recipient with no benchhand opens its zip, and a backup restored into a clean folder passes benchhand verify; lamp-fdm-full is a strict xfail until bhn-hdcaj.36"
 
 [[module]]
+path = "tests/test_fresh_install.py"
+disposition = "keep"
+bead = "bhn-ph5oq"
+reason = "new v8 test module: the benchhand wheel installed alone by name, as a user's uv tool install is, holds both kernel providers, its doctor's fixes name no upgrade, its environment fixes name benchhand doctor --warm, and the MCP env.doctor of a server that project.open bound checks the providers and names BENCHHAND_WHEELHOUSE"
+
+[[module]]
 path = "tests/test_acceptance_document.py"
 disposition = "keep"
 bead = "M4.18"

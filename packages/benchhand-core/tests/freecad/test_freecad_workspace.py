@@ -424,9 +424,15 @@ def test_an_installed_kernel_lock_takes_each_placeholders_sha256_from_the_wheelh
     assert not (tmp_path / "cache").exists()  # nothing is built
 
 
-def test_an_installed_kernel_lock_with_no_wheelhouse_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(EnvironmentBuildFailure, match="no wheelhouse is set: set BENCHHAND_WHEELHOUSE"):
+def test_an_installed_kernel_lock_with_no_wheelhouse_is_refused_with_a_fix_that_names_the_variable(
+    tmp_path: Path,
+) -> None:
+    """The fix is what the doctor's environment check names, whose reason holds no build text (bhn-ph5oq, F3)."""
+    with pytest.raises(
+        EnvironmentBuildFailure, match="no wheelhouse is set: set BENCHHAND_WHEELHOUSE"
+    ) as refused:
         from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), None, tmp_path)
+    assert refused.value.fix is not None and "set BENCHHAND_WHEELHOUSE to that folder" in refused.value.fix
 
 
 def test_a_wheelhouse_without_its_sha256sums_is_refused(tmp_path: Path) -> None:

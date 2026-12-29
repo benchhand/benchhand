@@ -12,12 +12,13 @@ The lead does this stage itself. Read-only `source-<subject>` researchers may he
 
 ## Steps
 
-1. Check that the environment is ready before any build. Start the warm-up of the build tools in the background and go on with ground work. Before the first layout build, make sure the warm-up has finished.
-2. Inspect the user's needs and any existing hardware.
-3. Ask the use-case questions below, as focused questions, before you select a material or a process.
-4. Record the product's use case from the answers. Keep requirements, preferences, assumptions and open questions in separate lists.
-5. Ask whether the generated results (STEP, GLB, renders and check bundles) are stored in git. If the project profile already holds the answer, do not ask again.
-6. Leave the stage once the use case is recorded.
+1. The warm-up of the build tools starts by itself when `project.open` opens the project. Go on with ground work, and before the first build call `env.doctor` to check that the kernel's environment is ready.
+2. List the project folder with your own tools, then read each relevant record text file with `record.read`, `benchhand.toml` first.
+3. Inspect the user's needs and any existing hardware.
+4. Ask the use-case questions below, a few at a time, before you select a material or a process.
+5. Record the product's use case from the answers. Keep requirements, preferences, assumptions and open questions in separate lists.
+6. Ask whether the generated results (STEP, GLB, renders and check bundles) are stored in git. If the project profile already holds the answer, do not ask again.
+7. Leave the stage once the use case is recorded.
 
 Do not assume an available printer, material or process. A missing fact stays unknown. Never default a process, material, property, capability, tolerance, evidence result or service requirement: unknown is not a pass.
 
@@ -27,17 +28,18 @@ Each product variant or size class is its own project. Assembly configurations e
 
 ## Use-case questions
 
-Ask these before you select a material or a process:
+The record covers the product being designed and its interfaces. Ask about the things around it, such as a wall or a shelf, only as far as an interface needs: never ask the user to design or detail a part they don't want designed.
+
+Ask these as a short list, a few at a time, before you select a material or a process:
 
 - What must the product do? Who uses it, and where?
-- Which loads apply, and where do they enter the product? Include magnitude, direction, impact, vibration, cyclic and sustained loading.
-- What motion, speed, duty cycle, friction, wear and service life apply?
-- Which temperature range and heat sources apply? Which moisture, conditioning, chemical, UV and corrosion exposures matter?
-- What accuracy, repeatability, finish and dimensional stability does the function need?
-- What are the failure consequences and the forbidden outcomes? Which standards or safety rules apply? Who supervises and approves?
-- What quantity, budget and lead time apply? How will the product be maintained and repaired?
-- Which equipment, stock, tools, operators and measurement capability are available? Is outsourcing acceptable?
-- What may the release claim? Which operating limits, exclusions and evidence does it need?
+- What does it meet, and what does each interface need?
+- Which loads apply, and where do they enter?
+- Which temperatures, moisture, chemicals and UV does it see?
+- What accuracy and finish does the function need?
+- What happens if it fails? Which rules apply, and who approves?
+- How many, at what budget and by when? Which equipment is available?
+- What may the release claim, and within which limits?
 
 Do not infer the service or the loads from illustrative geometry, available equipment, a material label or a capability profile. Keep the sources of facts apart from the capability that is available to build them.
 

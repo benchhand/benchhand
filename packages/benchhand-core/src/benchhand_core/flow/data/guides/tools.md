@@ -38,7 +38,7 @@ Use it to check that the profile is settled before a build, and when validation 
 
 ## record.read
 
-Use it to read a file of the project by its path in the project folder: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
+It reads one file at a time, by its path in the project folder, so list the folder with your own tools first: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
 
 ## record.edit
 
@@ -110,7 +110,7 @@ Use it to get a shape suggestion for a made part that has load cases: pass the `
 
 ## env.doctor
 
-Use it before the first build, and when a tool fails for a reason that looks like the environment. It reports what is missing.
+Use it before the first build and when a tool fails on the environment. It reports what is missing and the warm-up that `project.open` starts.
 
 ## jobs.status
 

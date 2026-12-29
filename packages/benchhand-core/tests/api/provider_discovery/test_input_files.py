@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +233,31 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
         host.open_inputs(report_of(tmp_path, site), ["alpha"])
     assert refused.value.code == "infra.provider.manifest_changed"
     assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_manifest_replaced_by_a_fifo_after_discovery_is_refused_and_never_opened(
+    tmp_path: Path, site: Path
+) -> None:
+    """PR #1549 review, P1: the input check opened the manifest before any cap applied, so a FIFO put at its path,
+    which discovery's target comparison still matches, held the MCP call forever. It reads a regular file only."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    manifest = tmp_path / "user" / "beta" / "benchhand-provider.toml"
+    manifest.unlink()
+    os.mkfifo(manifest)
+    outcome: list[ProviderFailure | None] = []
+    checker = threading.Thread(target=lambda: outcome.append(host.check_inputs()), daemon=True)
+    checker.start()
+    checker.join(5)
+    blocked = checker.is_alive()
+    if blocked:  # a check that opens the FIFO waits here: release it so the test ends
+        os.close(os.open(manifest, os.O_RDWR))
+        checker.join(5)
+    assert not blocked, "the input check blocked on the FIFO"
+    assert outcome
+    assert outcome[0] is not None
+    assert outcome[0].code == "infra.provider.manifest_changed"
 
 
 WRITTEN_ID = "01J9Z3K4M5N6P7Q8R9S0T1V2W3"

@@ -186,8 +186,8 @@ production package root, so ``record.validate``'s stamp names the packaged flow 
 ENVIRONMENT_FINDINGS = {"env.doctor": "doctor."}
 """The tools whose seed also gets findings from the environment it runs in, with the code prefix they have. The
 doctor reports each check that isn't ``pass`` or ``skip`` as a finding (spec 009 FR-009), so the sandbox, which has
-no FreeCAD, Chromium or viewer cache, gives it ``doctor.freecad.unknown``, ``doctor.chromium.unknown`` and
-``doctor.viewer.threejs.unknown``, and ``doctor.uv.fail`` (an error) where its PATH holds no ``uv``. Which ones
+no FreeCAD, gives it ``doctor.freecad.warn`` or ``doctor.freecad.unknown``, and ``doctor.uv.fail`` (an error) where
+its PATH holds no ``uv``. Which ones
 depend on the machine, so the seed reaches its intended result when its status is the one in ``BUILT_SEED_RESULTS``
 and every finding but the intended ones has the prefix, whatever its severity: the tool's status is ``ok`` for a
 failed check too (FR-006 maps it to the exit code, not the status)."""

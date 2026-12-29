@@ -90,6 +90,11 @@ class ProviderView(Protocol):
         """The refusal when a settings or manifest file changed since discovery, else None."""
         ...
 
+    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+        """The refusal of the first lock of the providers ``names`` that no longer holds the bytes its manifest's
+        sha256 names, else None: the check a build makes first, which ``check_inputs`` leaves out."""
+        ...
+
 
 WarmOf = Callable[[str, float], bool]
 """The warm-up of one provider (``warm_provider``): True once a warm-up that covers it has ended within the seconds
@@ -125,6 +130,18 @@ _CHANGED_FIX = (
 )
 _RESTART_FIX = (
     "Restart benchhand to pick up the changed settings or manifests, then run benchhand setup again."
+)
+_GAP_FIX = (
+    "The environment of {name} is built when the provider starts, under the FreeCAD found then, so "
+    "benchhand doctor --warm builds nothing for it: use {name} in a call, then run benchhand doctor again."
+)
+_LOCK_REASON = (
+    "The lock of the provider's environment is gone or changed since the host resolved its environment key, so a "
+    "build of the environment is refused."
+)
+_LOCK_FIX = (
+    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
+    "benchhand doctor again."
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
@@ -419,7 +436,8 @@ def _finding_facts(finding: Finding, places: Places) -> list[DoctorFact]:
 
 class ProviderEnvironmentCheck(_Provider):
     """``provider.environment.<name>``: one provider's environment state, read and never changed. A failure here
-    names the provider's environment and a setup that rebuilds it, a different action from uv's (FR-036)."""
+    names the provider's environment, the fix benchhand gave its build's failure, and ``benchhand doctor --warm``,
+    which rebuilds it, a different action from uv's (FR-036)."""
 
     def __init__(self, name: str, segment: str, host: ProviderView) -> None:
         super().__init__(name, segment, host)
@@ -450,6 +468,20 @@ class ProviderEnvironmentCheck(_Provider):
             CheckStatus.skip, reason=f"The provider isn't used ({why}), so nothing builds its environment."
         )
 
+    def _finished(self, facts: list[DoctorFact], warm: WarmState) -> DoctorCheck:
+        """A built environment passes only while its lock still holds the bytes its key came from: the cached state
+        stays ``ready`` after the lock is removed or edited, though a build of it is refused."""
+        failure = self._host.check_locks((self._name,))
+        if failure is None:
+            return self._check(CheckStatus.pass_, facts=facts, warm=warm)
+        return self._check(
+            CheckStatus.fail,
+            reason=_LOCK_REASON,
+            fix=_LOCK_FIX,
+            facts=[*facts, DoctorFact(name="code", value=failure.code)],
+            warm=warm,
+        )
+
     def _state(self, entry: ProviderInspection) -> DoctorCheck:
         state = entry.environment
         facts = [
@@ -458,7 +490,7 @@ class ProviderEnvironmentCheck(_Provider):
         ]
         warm = WarmState(state=WarmUpValue(state.warm_up), progress=state.progress or None)
         if state.availability in _FINISHED:
-            return self._check(CheckStatus.pass_, facts=facts, warm=warm)
+            return self._finished(facts, warm)
         if state.warm_up == "running":
             return self._check(
                 CheckStatus.unknown,
@@ -472,7 +504,7 @@ class ProviderEnvironmentCheck(_Provider):
             return self._check(
                 CheckStatus.fail,
                 reason="The last build of the environment failed.",
-                fix=_failed_fix(self._name),
+                fix=_failed_doctor_fix(self._name, state.failure, gap=entry.warm_gap is not None),
                 facts=facts,
                 warm=warm,
             )
@@ -480,14 +512,14 @@ class ProviderEnvironmentCheck(_Provider):
             return self._check(
                 CheckStatus.unknown,
                 reason="No warm-up has run in this session, so the host can't tell whether the environment is built.",
-                fix=_build_fix(self._name),
+                fix=_build_fix(self._name, gap=entry.warm_gap is not None),
                 facts=facts,
                 warm=warm,
             )
         return self._check(
             CheckStatus.fail,
             reason="The warm-up ended and left no finished environment.",
-            fix=_build_fix(self._name),
+            fix=_build_fix(self._name, gap=entry.warm_gap is not None),
             facts=facts,
             warm=warm,
         )
@@ -508,8 +540,30 @@ def _needs_of(entry: ProviderInspection) -> str:
     return ", ".join(needs) or "none"
 
 
-def _build_fix(name: str) -> str:
-    return f"Run benchhand setup to build the environment of {name}, then run benchhand doctor again."
+def _build_fix(name: str, *, gap: bool = False) -> str:
+    """The doctor's fix of an environment that isn't built: ``benchhand doctor --warm`` builds it and reports it
+    again. ``benchhand setup`` plans no provider environment, so naming it would send the user to a command that
+    says there is nothing to set up (bhn-ph5oq, F1). A ``gap`` provider, a FreeCAD one the warm-up builds nothing
+    for, is built when it starts, so ``--warm`` can't build it: the fix is a call that starts it."""
+    if gap:
+        return _GAP_FIX.format(name=name)
+    return f"Run benchhand doctor --warm, which builds the environment of {name} and reports its state."
+
+
+def _failed_doctor_fix(name: str, failure: ProviderFailure, *, gap: bool = False) -> str:
+    """The doctor's fix of a failed build: the fix benchhand gave the failure when it has one, such as the missing
+    wheelhouse of a release's kernel lock (bhn-ph5oq, F3), then the doctor's warm-up, or for a ``gap`` provider, a
+    call that starts it. The failure's message isn't shown: a check's reason holds fixed text, never a host path or
+    a build tool's output."""
+    rebuild = (
+        f"then use {name} in a call, which builds its environment as it starts, and run benchhand doctor again."
+        if gap
+        else f"then run benchhand doctor --warm to build the environment of {name} again."
+    )
+    own = failure.fix
+    if own:
+        return f"{own.rstrip('.')}, {rebuild}"
+    return f"Read the finding of the failed build of {name}, correct what it names, {rebuild}"
 
 
 def _failed_fix(name: str) -> str:
