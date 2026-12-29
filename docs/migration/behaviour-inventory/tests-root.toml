@@ -336,11 +336,6 @@ disposition = "keep"
 reason = "common/finding contract; kept"
 
 [[module]]
-path = "tests/test_flatmat_rename.py"
-disposition = "keep"
-reason = "release tooling; the sheet provider's package is benchhand-flatmat in providers/flatmat (bhn-1u5li), new in this repository"
-
-[[module]]
 path = "tests/test_flow_activation_contract.py"
 disposition = "port"
 bead = "bhn-yxm1r.8"
