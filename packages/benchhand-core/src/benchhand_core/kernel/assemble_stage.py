@@ -165,7 +165,16 @@ class HostKernel(HostPartsKernel):
     def draw_sheet(self, out_dir: Path, request: KernelDrawSheetInput) -> KernelSheet:
         name = provider_of(SHEET_KERNEL)
         asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
-        return sheet_of(name, self.request(name, out_dir, asked, SWEEP_HOOK))
+        negotiated: frozenset[str] = frozenset()
+
+        def sendable(features: frozenset[str]) -> Mapping[str, Any]:
+            nonlocal negotiated
+            negotiated = features
+            return asked
+
+        outcome = self._send(name, out_dir, sendable, SWEEP_HOOK)
+        assert outcome is not None  # a stage given whole is always sent
+        return sheet_of(name, outcome, negotiated)
 
     def interference(
         self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput

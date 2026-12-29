@@ -448,6 +448,42 @@ def test_a_fit_painted_on_an_added_diameter_of_another_feature_is_never_credited
     assert (result["status"], result["reason"]) == ("unknown", "check.not_run")
 
 
+@pytest.mark.parametrize("size", ["general", "interface"])
+def test_a_diameter_added_for_a_fit_by_a_provider_without_fit_diameter_is_never_credited(
+    tmp_path: Path, size: str
+) -> None:
+    """PR #1527 delta review, P2: the sheet paints the hole's sourced fit exactly under ``hole_diameter`` and its
+    annotation model binds it to the hole, but the provider negotiated no ``fit-diameter``: the reply is invalid,
+    no PDF is written, and the limits stay unknown."""
+    project = _project(tmp_path, FIT)
+    _unsized_hole(project, size)
+    _fit(project, _limits(_KNOWN))
+    kernel = replace(_painting("+0.012/0"), negotiated=frozenset({"progress"}))
+
+    done, _ = _built(project, kernel)
+
+    sheet = _checks(done, "drawing.sheet")["BRK-0001"]
+    assert (sheet["status"], sheet["reason"]) == ("fail", "kernel.reply_invalid")
+    assert (
+        "adds the diameter hole_diameter for a fit, from a provider that didn't negotiate fit-diameter"
+        in (sheet["message"])
+    )
+    assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
+    result = _checks(done, "drawing.limit_source")["BRK-0001/IF-001"]
+    assert (result["status"], result["reason"]) == ("unknown", "check.not_run")
+
+
+def test_a_fit_on_a_size_the_table_gives_needs_no_fit_diameter(tmp_path: Path) -> None:
+    """The hole's fit follows the table's own ``hole_diameter``, so the kernel adds no diameter and a provider
+    without ``fit-diameter`` is credited as before."""
+    project = _project(tmp_path, FIT)
+    _fit(project, _limits(_KNOWN))
+
+    done, _ = _built(project, replace(_painting("+0.012/0"), negotiated=frozenset()))
+
+    assert _sheets(done)["BRK-0001"] == ("pass", None)
+
+
 def _no_hole_diameter(request: KernelDrawSheetInput) -> KernelSheet:
     """The fixture's sheet with nothing painted for ``hole_diameter``, as a provider that added no diameter."""
     sheet = drawn(request)

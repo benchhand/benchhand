@@ -97,6 +97,7 @@ from benchhand_core.project.job import Job, make_new_job_folder, publish_in_job
 from benchhand_core.project.load import RECORD_SCHEMA, Loaded, part_file
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.providers.negotiation import FIT_DIAMETER
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -152,6 +153,9 @@ class KernelSheet:
     findings: tuple[Finding, ...] = ()
     refused: bool = False
     annotations: Mapping[str, Any] | None = None
+    features: frozenset[str] = frozenset()
+    """The features the provider negotiated with the host, the ones its request went out under; none for a reply
+    that isn't a sheet, and so no ``fit-diameter`` to credit an added diameter under."""
 
 
 class SheetKernel(Protocol):
@@ -476,7 +480,7 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
     if sheet is None:
         _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
         return
-    mismatch = _mismatch(sheet, asked, reply.annotations)
+    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features)
     if mismatch is not None:
         _refused(run, pn, (_invalid(reply.provider, pn, mismatch),))
         return
@@ -522,9 +526,13 @@ def _request(
 
 
 def _mismatch(
-    sheet: Mapping[str, Any], asked: KernelDrawSheetInput, annotations: Mapping[str, Any] | None
+    sheet: Mapping[str, Any],
+    asked: KernelDrawSheetInput,
+    annotations: Mapping[str, Any] | None,
+    features: Collection[str],
 ) -> str | None:
-    """Why the returned ``sheet`` isn't the one asked for: another part, revision or date in its title block."""
+    """Why the returned ``sheet`` isn't the one asked for: another part, revision or date in its title block, or a
+    diameter added for a fit that the provider sent without negotiating ``fit-diameter`` (``features``)."""
     fields = {
         each.get("key"): each.get("value") for each in sheet.get("fields") or [] if isinstance(each, Mapping)
     }
@@ -538,7 +546,20 @@ def _mismatch(
     for key, value in wanted.items():
         if fields.get(key) != value:
             return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
-    return _fit_unpainted(sheet, asked, annotations)
+    return _added_unnegotiated(asked, features) or _fit_unpainted(sheet, asked, annotations)
+
+
+def _added_unnegotiated(asked: KernelDrawSheetInput, features: Collection[str]) -> str | None:
+    """Why the reply can't be credited with the diameters the request's fits make the kernel add, or None: the
+    provider didn't negotiate ``fit-diameter``, so the host doesn't read a diameter it adds as the host's own
+    protocol says (a binding the reply gets right isn't enough; PR #1527 delta review, P2)."""
+    added = [each.id for each in _added_requests(asked.drawing, _requested_fits(asked))]
+    if not added or FIT_DIAMETER in features:
+        return None
+    return (
+        f"a sheet that adds the diameter {', '.join(sorted(added))} for a fit, from a provider that "
+        f"didn't negotiate {FIT_DIAMETER}"
+    )
 
 
 def _fit_unpainted(
@@ -764,9 +785,9 @@ def uncredited_limit(subject: str, why: str) -> CheckResult:
     return _limit(subject, CheckResultStatus.unknown, OUTPUT_CHANGED, message[:_MESSAGE_MAX], {})
 
 
-def sheet_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSheet:
-    """The sheet of the hook's ``outcome`` on the provider ``name``: the painted list of a reply whose coverage is
-    ``pass``, as its JSON; the findings of a sheet the kernel refused; or the finding of a failed call, a refusal of
+def sheet_of(name: str, outcome: HookOutcome | ProviderFailure, features: frozenset[str]) -> KernelSheet:
+    """The sheet of the hook's ``outcome`` on the provider ``name``, which negotiated ``features``: the painted
+    list of a reply whose coverage is ``pass``, as its JSON, with those features; the findings of a sheet the kernel refused; or the finding of a failed call, a refusal of
     the request, or a reply that answers another operation or breaks its contract."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
     raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
@@ -782,5 +803,10 @@ def sheet_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSheet:
         and isinstance(output.values, KernelDrawSheetValues1)
         and hooked.coverage == "pass"
     ):
-        return KernelSheet(name, sheet=raw["values"]["sheet"], annotations=raw["values"]["annotations"])
+        return KernelSheet(
+            name,
+            sheet=raw["values"]["sheet"],
+            annotations=raw["values"]["annotations"],
+            features=features,
+        )
     return KernelSheet(name, findings=answer.findings or (_invalid(name, _OPERATION, "no sheet"),))
