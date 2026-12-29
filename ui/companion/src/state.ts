@@ -36,7 +36,7 @@ export type Connection = "connecting" | "open" | "closed";
 /** The hash holds the hidden parts: `#hide=GHA-0001,GHA-0002`, so a shared link opens the same view. */
 export function readHidden(): string[] {
   const v = new URLSearchParams(location.hash.slice(1)).get("hide");
-  return v ? v.split(",").filter(Boolean) : [];
+  return v ? [...new Set(v.split(",").filter(Boolean))] : [];
 }
 
 export interface State {

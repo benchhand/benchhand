@@ -98,6 +98,23 @@ describe("the parsers", () => {
     expect(() => partBody(part, "api/parts/LMP-0004")).toThrow(ShapeError);
   });
 
+  it("read a part with no parameters, and refuse parameters that are null or not a map", () => {
+    const part = fixture("parts/LMP-0004@0.2.0", "lamp") as { part: Record<string, unknown> };
+    const { parameters: _held, ...without } = part.part;
+    expect(() => partBody({ ...part, part: without }, "api/parts/LMP-0004")).not.toThrow();
+    for (const bad of [null, [], "none", 3]) {
+      expect(() => partBody({ ...part, part: { ...part.part, parameters: bad } }, "api/parts/LMP-0004")).toThrow(
+        "part.parameters is not an object",
+      );
+    }
+  });
+
+  it("refuse a compare with no machine changes list", () => {
+    const compare = fixture("diff/0.1.0-0.2.0", "lamp") as { entities: Record<string, unknown> };
+    delete compare.entities.machines;
+    expect(() => compareBody(compare, "api/diff/0.1.0-0.2.0")).toThrow("entities.machines is not a list");
+  });
+
   it("refuse a body that is not an object", () => {
     for (const parse of [projectBody, versionsBody, flowBody, filesBody, checksBody, compareBody, partBody]) {
       expect(() => parse([], "api/x")).toThrow(ShapeError);

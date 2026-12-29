@@ -91,6 +91,8 @@ export type Sides = Pick<EntityDiffChange, "before" | "after">;
 /** A parameter of a part that the compare changed: its name and the value each side holds. */
 export interface ParameterDelta extends Sides {
   name: string;
+  /** The element of a vector parameter this change is of; absent for the whole parameter. */
+  index?: number;
   op: EntityDiffChange["op"];
 }
 /** A part the compare found added, removed or changed, with the lines of what the compare measured and the
@@ -145,11 +147,18 @@ function oriented(c: EntityDiffChange, flip: boolean): EntityDiffChange {
   return out;
 }
 
-/** A parameter's key is `<PN>/<name>` and its field is `value`: the part and the name the model reads. */
-function parameterOf(c: EntityDiffChange): { pn: string; name: string } | null {
-  if (c.kind !== "parameter" || c.field !== "value" || c.index !== undefined) return null;
+/** A parameter's name as the page prints it: a vector's element after its name, `size[1]`. */
+export const parameterLabel = (x: { name: string; index?: number }): string =>
+  x.index === undefined ? x.name : `${x.name}[${x.index}]`;
+
+/** A parameter's key is `<PN>/<name>` and its field is `value`: the part and the name the model reads. A vector
+ * edited element by element comes as one change per element, each with its `index`. */
+function parameterOf(c: EntityDiffChange): { pn: string; name: string; index?: number } | null {
+  if (c.kind !== "parameter" || c.field !== "value") return null;
   const at = c.key.indexOf("/");
-  return at > 0 && at < c.key.length - 1 ? { pn: c.key.slice(0, at), name: c.key.slice(at + 1) } : null;
+  if (at <= 0 || at >= c.key.length - 1) return null;
+  const found = { pn: c.key.slice(0, at), name: c.key.slice(at + 1) };
+  return c.index === undefined ? found : { ...found, index: c.index };
 }
 
 /** Changes from `from` to `to`, from the server's compare of the two. The compare is asked in version order, so a
@@ -164,9 +173,11 @@ export async function changesBetween(rec: RecordModel, from: ServeVersion, to: S
     const read = oriented(c, flip);
     const param = parameterOf(read);
     const owner = param ? byPn.get(param.pn) : undefined;
-    if (param && owner)
-      owner.parameters.push({ name: param.name, op: read.op, before: read.before, after: read.after });
-    else
+    if (param && owner) {
+      const delta: ParameterDelta = { name: param.name, op: read.op, before: read.before, after: read.after };
+      if (param.index !== undefined) delta.index = param.index;
+      owner.parameters.push(delta);
+    } else
       record.push({
         kind: read.kind,
         key: read.key,
@@ -176,6 +187,21 @@ export async function changesBetween(rec: RecordModel, from: ServeVersion, to: S
         before: read.before,
         after: read.after,
       });
+  }
+  // A machine snapshot's change is no part's: it is shown under Record with the process as its key.
+  for (const m of d.entities.machines) {
+    const read = oriented(
+      { kind: "machine", key: m.process, field: m.field, op: m.op, before: m.before, after: m.after, reasons: [] },
+      flip,
+    );
+    record.push({
+      kind: read.kind,
+      key: read.key,
+      field: read.field,
+      op: read.op,
+      before: read.before,
+      after: read.after,
+    });
   }
   const uncompared = d.parts.flatMap((row) =>
     row.state === "error" || row.state === "unknown" ? [{ pn: row.pn, message: row.message }] : [],

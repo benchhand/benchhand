@@ -108,7 +108,8 @@ export const partsIndexBody: Parser<ServePartsIndex> = body({
 export const partBody: Parser<ServePart> = body({
   version: str,
   pn: str,
-  part: shape({ title: str, supply: oneOf("make", "buy", "existing") }),
+  // `parameters` may be absent (a part with none), never null: an absent map is the part's own word that it has none.
+  part: shape({ title: str, supply: oneOf("make", "buy", "existing"), parameters: opt(shape({})) }),
 });
 
 export const checksBody: Parser<ServeChecks> = body({
@@ -140,7 +141,10 @@ export const compareBody: Parser<ServeCompare> = body({
   a: shape({ version: str }),
   b: shape({ version: str }),
   entities: shape({
-    changes: list(shape({ kind: str, key: str, field: opt(str), op: oneOf("added", "removed", "changed") })),
+    changes: list(
+      shape({ kind: str, key: str, field: opt(str), index: opt(count), op: oneOf("added", "removed", "changed") }),
+    ),
+    machines: list(shape({ process: str, field: str, op: oneOf("added", "removed", "changed") })),
   }),
   parts: list(shape({ pn: str, state: ROW_STATE })),
   complete: (x, at) => (typeof x === "boolean" ? x : fail(at, "true or false")),

@@ -31,6 +31,10 @@ async function open(page: Page, query: string, panes = 1): Promise<void> {
   await expect(page.locator("#views canvas")).toHaveCount(panes);
 }
 
+/** Two animation frames: every task the page queued before them has run. */
+const settle = (page: Page) =>
+  page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
 for (const { mode, panes } of MODES) {
   test(`comparing 0.1.0 and 0.2.0 tints and labels LMP-0004 alone in ${mode}`, async ({ page }) => {
     await open(page, `version=0.2.0&compare=0.1.0&mode=${mode}`, panes);
@@ -191,4 +195,138 @@ test("an entity change that no part line holds is listed under Record as the rec
   } finally {
     site.override("diff/0.1.0-0.2.0", { body: JSON.stringify(await fixture("diff/0.1.0-0.2.0", "lamp")) });
   }
+});
+
+test("a compare that answers after a newer version is shown never tints or labels it", async ({ page }) => {
+  // Hold 0.1.0 → 0.2.0 and 0.3.0's model, choose 0.2.0, then 0.3.0, and release the stale compare once 0.3.0 is shown.
+  let releaseDiff: () => void = () => {};
+  const diffHeld = new Promise<void>((done) => {
+    releaseDiff = done;
+  });
+  let releaseModel: () => void = () => {};
+  const modelHeld = new Promise<void>((done) => {
+    releaseModel = done;
+  });
+  await page.route(`${site.url}api/diff/0.1.0-0.2.0`, async (r) => {
+    await diffHeld;
+    await r.continue();
+  });
+  await page.route(`${site.url}api/model/0.3.0`, async (r) => {
+    await modelHeld;
+    await r.continue();
+  });
+  await open(page, "version=0.1.0");
+  await page.locator('.step[data-v="0.2.0"]').click();
+  await page.locator('.step[data-v="0.3.0"]').click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.3.0");
+  await expect(page.locator("#viewer-title")).toContainText("compared with 0.2.0");
+
+  const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/api/diff/0.1.0-0.2.0"));
+  releaseDiff();
+  await answered;
+  await settle(page);
+  releaseModel();
+  await expect(page.locator("#views")).not.toHaveAttribute("aria-busy", "true");
+  await settle(page);
+
+  // The 0.2.0 → 0.3.0 compare has no answer for LMP-0004: nothing is tinted, labelled or said to have changed.
+  await expect(page.locator("#views canvas")).toHaveAttribute("data-tinted", "");
+  await expect(page.locator("#callouts .callout")).toHaveCount(0);
+  await expect(page.locator("#panel-body")).toContainText("Not compared");
+  await expect(page.locator("#panel-body")).not.toContainText("cap_wall");
+});
+
+/** Answer the detail of `pn` at `version` with `answer`, whatever else the page asks. */
+async function answerPart(page: Page, version: string, pn: string, answer: { status: number; body: unknown }) {
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/parts/${pn}`) && url.searchParams.get("version") === version,
+    (r) =>
+      r.fulfill({
+        status: answer.status,
+        contentType: "application/json",
+        body: JSON.stringify(answer.body),
+      }),
+  );
+}
+
+test.describe("a part's parameters", () => {
+  const detail = (page: Page) => page.locator('[data-detail="LMP-0004"]');
+  const opened = async (page: Page, query: string) => {
+    await open(page, query);
+    await page.locator('[data-key="expand:LMP-0004"]').click();
+  };
+
+  test("never read as none when the shown version's part did not load", async ({ page }) => {
+    await answerPart(page, "0.2.0", "LMP-0004", {
+      status: 404,
+      body: { status: 404, findings: [{ code: "serve.not_found", severity: "error", message: "gone" }] },
+    });
+    await opened(page, "version=0.2.0&compare=none&tab=parts");
+    await expect(detail(page)).toContainText("didn't load");
+    await expect(detail(page)).not.toContainText("This part has no parameters");
+    await expect(detail(page).locator("table")).toHaveCount(0);
+  });
+
+  test("never read as none when the part's body holds null for its parameters", async ({ page }) => {
+    const body = (await fixture("parts/LMP-0004@0.2.0", "lamp")) as { part: Record<string, unknown> };
+    body.part.parameters = null;
+    await answerPart(page, "0.2.0", "LMP-0004", { status: 200, body });
+    await opened(page, "version=0.2.0&compare=none&tab=parts");
+    await expect(detail(page)).toContainText("didn't load");
+    await expect(detail(page)).not.toContainText("This part has no parameters");
+  });
+
+  test("says none for a part whose body omits its parameters", async ({ page }) => {
+    const body = (await fixture("parts/LMP-0004@0.2.0", "lamp")) as { part: Record<string, unknown> };
+    delete body.part.parameters;
+    await answerPart(page, "0.2.0", "LMP-0004", { status: 200, body });
+    await opened(page, "version=0.2.0&compare=none&tab=parts");
+    await expect(detail(page)).toContainText("This part has no parameters");
+  });
+
+  test("never read as not in the compared version when that version's part did not load", async ({ page }) => {
+    await answerPart(page, "0.1.0", "LMP-0004", {
+      status: 404,
+      body: { status: 404, findings: [{ code: "serve.not_found", severity: "error", message: "gone" }] },
+    });
+    await opened(page, "version=0.2.0&compare=0.1.0&tab=parts");
+    await expect(detail(page)).toContainText("didn't load");
+    await expect(detail(page)).not.toContainText("not in 0.1.0");
+  });
+});
+
+test("a vector parameter's element and a machine's change are listed, as the record holds them", async ({ page }) => {
+  const body = (await fixture("diff/0.1.0-0.2.0", "lamp")) as {
+    entities: { changes: Record<string, unknown>[]; machines: Record<string, unknown>[] };
+  };
+  body.entities.changes.push({
+    kind: "parameter",
+    key: "LMP-0004/size",
+    field: "value",
+    index: 1,
+    op: "changed",
+    before: 4,
+    after: 5,
+    reasons: [],
+  });
+  body.entities.machines.push({
+    process: "fdm",
+    field: "nozzle_mm",
+    op: "changed",
+    before: 0.4,
+    after: 0.6,
+    reasons: [],
+  });
+  await page.route(`${site.url}api/diff/0.1.0-0.2.0`, (r) =>
+    r.fulfill({ contentType: "application/json", body: JSON.stringify(body) }),
+  );
+  await open(page, "version=0.2.0&compare=0.1.0");
+  const row = page.locator('li.row[data-pn="LMP-0004"]');
+  await expect(row.locator('[data-param="size[1]"] del')).toHaveText("4");
+  await expect(row.locator('[data-param="size[1]"] ins')).toHaveText("5");
+  await expect(page.locator("#callouts .callout-list li").filter({ hasText: "size[1] 4 → 5" })).toHaveCount(1);
+  const machine = page.locator('li.record-change[data-entity="machine:fdm"]');
+  await expect(machine).toContainText("nozzle_mm");
+  await expect(machine.locator("del")).toHaveText("0.4");
+  await expect(machine.locator("ins")).toHaveText("0.6");
 });

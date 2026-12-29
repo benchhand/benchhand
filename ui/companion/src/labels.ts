@@ -15,7 +15,7 @@
 import * as THREE from "three";
 import { copy } from "./copy";
 import { h } from "./dom";
-import { type Change, type PartChange, valueText } from "./record";
+import { type Change, type PartChange, parameterLabel, valueText } from "./record";
 import { isHidden, isSelected, state } from "./state";
 import { type PartMesh, partOf, type View } from "./stage";
 
@@ -97,9 +97,10 @@ function linesFor(p: PartChange, pane: number, side: boolean): Line[] {
   const params: Line[] = p.parameters.map((x) => {
     const before = valueText(x.before);
     const after = valueText(x.after);
-    if (side) return { name: x.name, value: pane === 0 ? before : after };
+    const name = parameterLabel(x);
+    if (side) return { name, value: pane === 0 ? before : after };
     return {
-      name: x.name,
+      name,
       value: x.op === "added" ? after : x.op === "removed" ? before : `${before} ${copy.changes.arrow} ${after}`,
     };
   });

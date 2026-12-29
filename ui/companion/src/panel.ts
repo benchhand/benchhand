@@ -30,6 +30,7 @@ import {
   type Changes,
   changesBetween,
   type ParameterDelta,
+  parameterLabel,
   type PartChange,
   projectName,
   type RecordChange,
@@ -83,8 +84,8 @@ const lineText = (x: PartChange["lines"][number]): string => copy.viewer.volume(
 const parameterLine = (x: ParameterDelta) =>
   h(
     "p.change-line.param-line",
-    { dataset: { param: x.name } },
-    h("span.param-name", {}, x.name),
+    { dataset: { param: parameterLabel(x) } },
+    h("span.param-name", {}, parameterLabel(x)),
     " ",
     x.op === "added" ? h("span.muted", {}, copy.changes.paramOp.added) : h("del.old", {}, valueText(x.before)),
     x.op === "removed"
@@ -211,14 +212,18 @@ const opened = new Set<string>();
 
 type Parameters = NonNullable<PartFile["parameters"]>;
 
-/** The parameters a version holds for a part, or null when it holds no such part. */
-async function parametersOf(version: string, pn: string): Promise<Parameters | null> {
-  try {
-    return (await getPart(version, pn)).part.parameters ?? {};
-  } catch (err) {
-    if (err instanceof RecordFetchError && err.why.endsWith("404")) return null;
-    throw err;
-  }
+/** The parameters a version's part.toml holds for a part: the part's response, or an error. A 404, a body that
+ * isn't a part of that version and a null `parameters` are never an empty map: only a part whose body omits
+ * `parameters` has none. */
+async function parametersOf(version: string, pn: string): Promise<Parameters> {
+  return (await getPart(version, pn)).part.parameters ?? {};
+}
+
+/** The compared version's parameters for a part, or null when the version's own index of parts establishes that it
+ * holds no such part. A part its index lists must answer, or the read fails. */
+async function baseParametersOf(version: string, pn: string): Promise<Parameters | null> {
+  const { parts } = await getParts(version);
+  return parts.some((p) => p.pn === pn) ? parametersOf(version, pn) : null;
 }
 
 /** A part's parameters on the shown version, and on the compared version beside them when the part is there. A
@@ -226,9 +231,9 @@ async function parametersOf(version: string, pn: string): Promise<Parameters | n
 async function parameterTable(cur: ServeVersion, base: ServeVersion | null, pn: string): Promise<HTMLElement> {
   const [now, before] = await Promise.all([
     parametersOf(cur.version, pn),
-    base ? parametersOf(base.version, pn) : null,
+    base ? baseParametersOf(base.version, pn) : null,
   ]);
-  const names = [...new Set([...Object.keys(now ?? {}), ...Object.keys(before ?? {})])];
+  const names = [...new Set([...Object.keys(now), ...Object.keys(before ?? {})])];
   const head = h(
     "tr",
     {},
@@ -239,7 +244,7 @@ async function parameterTable(cur: ServeVersion, base: ServeVersion | null, pn: 
   const cell = (set: Parameters | null, name: string, v: ServeVersion) =>
     h("td", {}, set === null ? h("span.muted", {}, copy.parts.notHeld(v.version)) : valueText(set[name]));
   const rows = names.map((name) => {
-    const differs = !!base && JSON.stringify(now?.[name]) !== JSON.stringify(before?.[name]);
+    const differs = !!base && JSON.stringify(now[name]) !== JSON.stringify(before?.[name]);
     return h(
       `tr${differs ? ".is-changed" : ""}`,
       { dataset: { param: name } },
@@ -591,7 +596,10 @@ async function drawBody(force = false): Promise<void> {
   drawn = key;
   const el = body();
   el.setAttribute("aria-busy", "true");
-  const slow = setTimeout(() => fill(el, skeleton(4)), 120);
+  // A draw a newer one superseded leaves the body to it: its placeholder never covers the newer draw's content.
+  const slow = setTimeout(() => {
+    if (drawn === key) fill(el, skeleton(4));
+  }, 120);
   const active = document.activeElement;
   const focusKey = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
   try {
@@ -606,7 +614,7 @@ async function drawBody(force = false): Promise<void> {
     );
   } finally {
     clearTimeout(slow);
-    el.removeAttribute("aria-busy");
+    if (drawn === key) el.removeAttribute("aria-busy");
   }
 }
 
