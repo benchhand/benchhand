@@ -501,9 +501,11 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).wheels }}
     runs-on: ubuntu-latest
     # `task test-wheel` runs the tier on four xdist workers (bhn-p49v2). Serial it took 8:20 to 9:15 here and hit the
-    # old 10-minute limit (run 51739572807). With four workers the step took 5:35 on #1293 (job 160007826043); the
-    # budget is about twice that, and at least 8 minutes.
-    timeout-minutes: 12
+    # old 10-minute limit (run 51739572807). Across 37 successful merge-group runs from 12-26 to 12-29 the job took
+    # 491 s at the median, 607 s at p90 and 675 s at most; in merge group 52468618201 pytest had reached 91 % when
+    # the job hit the old 12-minute limit. The full wheel tier took 851 s on a local host pinned to 4 CPUs. 20 minutes
+    # is a ceiling that still stops a hung run (pytest runs with --timeout=0), not a target run time.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
