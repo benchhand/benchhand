@@ -27,28 +27,15 @@ function store(key: string, on: boolean): void {
   }
 }
 
-export type PageName = "brief" | "design" | "develop";
 export type Tab = "changes" | "checks" | "parts" | "files";
 export type Mode = "single" | "overlay" | "side";
-/** The live band's state. `open` and `busy` are a live stream's alone; a replay of recorded events is `replay`, and
- * `replaying` while it plays them, so a page with no stream never says it is live. */
-export type Connection = "connecting" | "open" | "busy" | "closed" | "replay" | "replaying";
+/** The live band's state: `open` only while the event stream is connected, so a page with no stream never says it
+ * is live. */
+export type Connection = "connecting" | "open" | "closed";
 
-/**
- * The hash holds the page and the hidden parts: `#/design?hide=GHA-0001,GHA-0002`. The page part is `/brief` or
- * `/design`, or nothing for the workbench; `hide` lists the parts the view leaves out.
- */
-export const PAGES: readonly PageName[] = ["brief", "design", "develop"];
-function hashParts(): { page: PageName | null; query: string } {
-  const raw = location.hash.slice(1);
-  const m = raw.match(/^\/([a-z]+)\??(.*)$/);
-  if (!m) return { page: null, query: raw };
-  const name = PAGES.find((p) => p === m[1]);
-  return { page: name ?? null, query: m[2] ?? "" };
-}
-export const readPage = (): PageName | null => hashParts().page;
+/** The hash holds the hidden parts: `#hide=GHA-0001,GHA-0002`, so a shared link opens the same view. */
 export function readHidden(): string[] {
-  const v = new URLSearchParams(hashParts().query).get("hide");
+  const v = new URLSearchParams(location.hash.slice(1)).get("hide");
   return v ? v.split(",").filter(Boolean) : [];
 }
 
@@ -58,19 +45,18 @@ export interface State {
   noCompare: boolean; // the owner chose No comparison: moving between versions keeps it off
   mode: Mode;
   tab: Tab;
-  page: PageName | null; // null for the workbench, or a phase's own page
   selected: string[]; // part numbers, in the order they were selected
   hidden: string[]; // part numbers left out of the model
   selectColour: boolean; // paint selected parts in the selection colour
   labels: boolean; // part labels on the model
-  pending: { version: string; percent: number; step?: string } | null; // while the agent builds
+  pending: { version: string } | null; // while the agent builds
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
   connection: Connection;
 }
 
-/** A change to the state. `versions` announces that the record gained a version; `fromHistory` and `push` steer the history entry. */
-export type Patch = Partial<State> & { fromHistory?: boolean; push?: boolean; versions?: boolean };
+/** A change to the state. `versions` announces that the record gained a version. */
+export type Patch = Partial<State> & { versions?: boolean };
 type Listener = (state: State, patch: Patch) => void;
 const listeners = new Set<Listener>();
 
@@ -80,7 +66,6 @@ export const state: State = {
   noCompare: false,
   mode: "single",
   tab: "changes",
-  page: readPage(),
   selected: [],
   hidden: readHidden(),
   selectColour: stored(SELECT_KEY),
@@ -91,17 +76,14 @@ export const state: State = {
   connection: "connecting",
 };
 
-/** Write the hash from the state. Opening or leaving a page adds a history entry, so Back returns. */
-function writeHash(push: boolean): void {
-  const params = new URLSearchParams(hashParts().query);
+/** Write the hash from the state. */
+function writeHash(): void {
+  const params = new URLSearchParams(location.hash.slice(1));
   if (state.hidden.length) params.set("hide", state.hidden.join(","));
   else params.delete("hide");
-  const query = params.toString().replaceAll("%2C", ",");
-  const hash = state.page ? `/${state.page}${query ? `?${query}` : ""}` : query;
+  const hash = params.toString().replaceAll("%2C", ",");
   const url = `${location.pathname}${location.search}${hash ? `#${hash}` : ""}`;
-  if (url === `${location.pathname}${location.search}${location.hash}`) return;
-  if (push) history.pushState(null, "", url);
-  else history.replaceState(null, "", url);
+  if (url !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(null, "", url);
 }
 
 function writeCompare(): void {
@@ -113,15 +95,11 @@ function writeCompare(): void {
 }
 
 export function set(patch: Patch): void {
-  const { fromHistory, push, versions: _versions, ...values } = patch;
-  const wasPage = state.page;
+  const { versions: _versions, ...values } = patch;
   Object.assign(state, values);
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
-  // Leaving the workbench for a page adds a history entry; moving between pages or back replaces it. Leaving a page
-  // to open something in the workbench (`push`) adds one too, so Back returns to the page.
-  if ("page" in patch && !fromHistory) writeHash(!!push || (!wasPage && !!values.page));
-  else if ("hidden" in patch) writeHash(false);
+  if ("hidden" in patch) writeHash();
   if ("base" in patch || "noCompare" in patch) writeCompare();
   for (const fn of listeners) fn(state, patch);
 }

@@ -10,7 +10,8 @@
 // Part labels (labels.ts) follow the compare on every tab but Checks.
 
 import * as THREE from "three";
-import type { Version } from "./adapter/types";
+import { getChecks, getParts, modelUrl } from "./adapter/api";
+import type { ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
 import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus } from "./dom";
 import { cameraMoving, clearLabels, placeLabels, setLabels } from "./labels";
@@ -18,11 +19,12 @@ import { bindPicking } from "./pick";
 import {
   byLabel,
   changesBetween,
-  findingMarks,
+  hasModel,
+  numberOf,
   nearestModel,
   type PartChange,
   type RecordModel,
-  referenceParts,
+  resultMarks,
   versionOf,
 } from "./record";
 import { isHidden, isSelected, set, state, subscribe } from "./state";
@@ -32,7 +34,9 @@ let stage: Stage | null = null;
 let rec: RecordModel | null = null;
 let changes = new Map<string, PartChange>(); // PN -> the change
 let marks = new Map<string, "fail" | "warn">(); // PN -> fail | warn
-let reference: Set<string> = new Set();
+/** Parts the framing leaves out. The record names none yet: the roles of a GLB's parts (M6.3a) will. */
+const reference: Set<string> = new Set();
+let titles = new Map<string, string>(); // PN -> title, from the shown version's parts
 let loadedKey = "";
 /** The newest draw. A draw that resumes after a newer one started leaves the viewer to it. */
 let drawn = 0;
@@ -306,9 +310,9 @@ function drawViewControls(): void {
   if (note) keepFocus(note, () => fill(note, hiddenNote()));
 }
 
-function baseSelect(cur: Version) {
+function baseSelect(cur: ServeVersion) {
   const options = model()
-    .versions.filter((v) => v.number < cur.number)
+    .versions.filter((v) => numberOf(model(), v) < numberOf(model(), cur))
     .reverse();
   if (!options.length) return null;
   return h(
@@ -326,55 +330,58 @@ function baseSelect(cur: Version) {
         },
       },
       h("option", { value: "none", selected: state.base ? null : true }, copy.viewer.noCompare),
-      options.map((v) => h("option", { value: v.label, selected: v.label === state.base ? true : null }, v.label)),
-    ),
-  );
-}
-
-/** The compared version, and the version whose model stands in for it when it has none. */
-function compareTarget(): { want: Version | null; model: Version | null } {
-  const want = state.base ? (byLabel(model(), state.base) ?? null) : null;
-  if (!want) return { want: null, model: null };
-  return { want, model: want.glb ? want : nearestModel(model(), want) };
-}
-
-function viewerTitle(cur: Version, want: Version | null, withModel: Version | null) {
-  let note: string | null = null;
-  if (want) {
-    note = copy.viewer.comparedWith(want.label);
-    if (withModel && withModel !== want) note += ` (${copy.viewer.nearestModel(withModel.label)})`;
-  }
-  return h(
-    "h2.viewer-title",
-    { id: "viewer-title" },
-    h("span.v", {}, copy.viewer.title(cur.label)),
-    note ? h("span.muted", {}, ` ${note}`) : null,
-  );
-}
-
-function noModel(cur: Version) {
-  const nearest = nearestModel(model(), cur);
-  if (!nearest) return h("div.views.no-model", {}, emptyState(copy.viewer.noModel(cur.label)));
-  return h(
-    "div.views.no-model",
-    {},
-    emptyState(
-      copy.viewer.noModel(cur.label),
-      copy.viewer.noModelHint(nearest.label),
-      h(
-        "button.btn",
-        { type: "button", onClick: () => set({ version: nearest.label, base: null }) },
-        copy.viewer.noModelNext(nearest.label),
+      options.map((v) =>
+        h("option", { value: v.version, selected: v.version === state.base ? true : null }, v.version),
       ),
     ),
   );
 }
 
-function stageBody(cur: Version) {
-  const views = cur.glb
-    ? h("div.views", { id: "views", "aria-busy": "true" }, h("p.loading", {}, copy.viewer.loading(cur.label)))
+/** The compared version, and the version whose model stands in for it when it has none. */
+function compareTarget(): { want: ServeVersion | null; model: ServeVersion | null } {
+  const want = state.base ? (byLabel(model(), state.base) ?? null) : null;
+  if (!want) return { want: null, model: null };
+  return { want, model: hasModel(want) ? want : nearestModel(model(), want) };
+}
+
+function viewerTitle(cur: ServeVersion, want: ServeVersion | null, withModel: ServeVersion | null) {
+  let note: string | null = null;
+  if (want) {
+    note = copy.viewer.comparedWith(want.version);
+    if (withModel && withModel !== want) note += ` (${copy.viewer.nearestModel(withModel.version)})`;
+  }
+  return h(
+    "h2.viewer-title",
+    { id: "viewer-title" },
+    h("span.v", {}, copy.viewer.title(cur.version)),
+    note ? h("span.muted", {}, ` ${note}`) : null,
+  );
+}
+
+function noModel(cur: ServeVersion) {
+  const nearest = nearestModel(model(), cur);
+  if (!nearest) return h("div.views.no-model", {}, emptyState(copy.viewer.noModel(cur.version)));
+  return h(
+    "div.views.no-model",
+    {},
+    emptyState(
+      copy.viewer.noModel(cur.version),
+      copy.viewer.noModelHint(nearest.version),
+      h(
+        "button.btn",
+        { type: "button", onClick: () => set({ version: nearest.version, base: null }) },
+        copy.viewer.noModelNext(nearest.version),
+      ),
+    ),
+  );
+}
+
+function stageBody(cur: ServeVersion) {
+  const built = hasModel(cur);
+  const views = built
+    ? h("div.views", { id: "views", "aria-busy": "true" }, h("p.loading", {}, copy.viewer.loading(cur.version)))
     : noModel(cur);
-  const tools = cur.glb
+  const tools = built
     ? h(
         "div.viewer-tools",
         {},
@@ -399,12 +406,25 @@ function dropViews(): void {
   stage.views = [];
 }
 
+/** What the model paints from: the compare's changes and the shown version's check results. A compare that didn't
+ * load leaves the model unpainted and says so in the viewer (the draw's error state). */
+async function readPaint(cur: ServeVersion, want: ServeVersion | null): Promise<void> {
+  const [changed, parts, checks] = await Promise.all([
+    want ? changesBetween(model(), want, cur) : null,
+    getParts(cur.version),
+    hasModel(cur) ? getChecks(cur.version) : null,
+  ]);
+  changes = new Map((changed?.parts ?? []).map((p) => [p.pn, p]));
+  titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
+  marks = resultMarks(checks?.checks.checks ?? [], new Set(titles.keys()));
+}
+
 /** Draw the viewer for the shown version and its compare. GL views rebuild only when one of those changes. */
 export async function drawViewer(force = false): Promise<void> {
   const cur = versionOf(model(), state.version);
   const { want, model: withModel } = compareTarget();
   const mode = want ? state.mode : "single";
-  const key = `${cur.label}|${want?.label}|${mode}`;
+  const key = `${cur.version}|${want?.version}|${mode}`;
   if (key === loadedKey && !force) {
     repaint();
     return;
@@ -412,11 +432,17 @@ export async function drawViewer(force = false): Promise<void> {
   loadedKey = key;
   drawn += 1;
   const gen = drawn;
-  const diffBody = want ? await changesBetween(want, cur) : { parts: [] };
+  let paintFailure: string | null = null;
+  try {
+    await readPaint(cur, want);
+  } catch (err) {
+    paintFailure = err instanceof Error ? err.message : String(err);
+    changes = new Map();
+    marks = new Map();
+  }
   if (gen !== drawn) return;
-  changes = new Map(diffBody.parts.map((p) => [p.pn, p]));
-  marks = findingMarks(model(), cur);
   clearLabels();
+  const built = hasModel(cur);
   keepFocus(host(), () =>
     fill(
       host(),
@@ -428,29 +454,30 @@ export async function drawViewer(force = false): Promise<void> {
           "div.viewer-controls",
           {},
           baseSelect(cur),
-          modeControl(!!withModel && !!cur.glb),
-          cur.glb ? [labelsToggle(), selectToggle(), h("span.hidden-note", { id: "hidden-note" }, hiddenNote())] : null,
+          modeControl(!!withModel && built),
+          built ? [labelsToggle(), selectToggle(), h("span.hidden-note", { id: "hidden-note" }, hiddenNote())] : null,
         ),
       ),
+      paintFailure ? errorState(copy.viewer.paintError(cur.version), paintFailure, () => void drawViewer(true)) : null,
       stageBody(cur),
     ),
   );
-  if (!cur.glb) {
+  if (!built) {
     dropViews();
     return;
   }
-  const usable = withModel && cur.glb ? withModel : null;
+  const usable = withModel && built ? withModel : null;
   try {
-    await loadViews(gen, cur, cur.glb, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
+    await loadViews(gen, cur, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
     if (gen !== drawn) return;
     document.getElementById("views")?.removeAttribute("aria-busy");
-    for (const fn of shownListeners) fn(cur.label);
+    for (const fn of shownListeners) fn(cur.version);
   } catch (err) {
     if (gen !== drawn) return;
     fill(
       byId("views"),
       errorState(
-        copy.viewer.error(cur.label),
+        copy.viewer.error(cur.version),
         err instanceof Error ? err.message : String(err),
         () => void drawViewer(true),
       ),
@@ -460,10 +487,9 @@ export async function drawViewer(force = false): Promise<void> {
 
 async function loadViews(
   gen: number,
-  cur: Version,
-  curGlb: string,
-  sideBase: Version | null,
-  overlayBase: Version | null,
+  cur: ServeVersion,
+  sideBase: ServeVersion | null,
+  overlayBase: ServeVersion | null,
 ): Promise<void> {
   const views = byId("views");
   if (!stage) {
@@ -474,7 +500,7 @@ async function loadViews(
     bindPicking(host(), {
       stage,
       reference,
-      titleOf: (pn) => model().parts.find((p) => p.PN === pn)?.title,
+      titleOf: (pn) => titles.get(pn),
       preview: (pn) => {
         if (preview !== pn) {
           preview = pn;
@@ -492,17 +518,17 @@ async function loadViews(
   const current = stage;
   current.host = views;
   views.classList.toggle("side", !!sideBase);
-  current.setViews(sideBase ? [sideBase.label, cur.label] : [cur.label]);
+  current.setViews(sideBase ? [sideBase.version, cur.version] : [cur.version]);
   // The labels hold their sides while the camera moves, and settle once it stops.
   for (const c of current.allControls) {
     c.addEventListener("start", () => cameraMoving(true));
     c.addEventListener("end", () => cameraMoving(false));
   }
   for (const [i, v] of current.views.entries()) {
-    const name = sideBase && i === 0 ? sideBase.label : cur.label;
+    const name = sideBase && i === 0 ? sideBase.version : cur.version;
     v.renderer.domElement.setAttribute("aria-label", copy.viewer.canvas(name) + copy.viewer.keys);
   }
-  const urls = sideBase ? [sideBase.glb, curGlb] : [curGlb];
+  const urls = sideBase ? [modelUrl(sideBase.version), modelUrl(cur.version)] : [modelUrl(cur.version)];
   await Promise.all(
     current.views.map((v, i) => {
       const url = urls[i];
@@ -519,10 +545,10 @@ async function loadViews(
   repaint();
 }
 
-async function overlayRemoved(on: Stage, base: Version): Promise<void> {
+async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
   const view = on.views[0];
-  if (!view || !base.glb) return;
-  const root = await loadScene(base.glb);
+  if (!view) return;
+  const root = await loadScene(modelUrl(base.version));
   const keep: THREE.Mesh[] = [];
   root.traverse((o) => {
     const pn = partOf(o);
@@ -544,7 +570,7 @@ function labelsKey(e: KeyboardEvent): void {
   const target = e.target instanceof Element ? e.target : null;
   if (target?.closest("input, select, textarea, [contenteditable], .pick-menu")) return;
   // Single-key shortcuts work only while focus is in the viewer column, so typing elsewhere never sets them off.
-  if (state.page || !target?.closest(".viewer-col")) return;
+  if (!target?.closest(".viewer-col")) return;
   if (k === "f") {
     e.preventDefault();
     toggleFull();
@@ -555,10 +581,9 @@ function labelsKey(e: KeyboardEvent): void {
   set({ labels: !state.labels });
 }
 
-/** Escape clears the selection, unless it is closing something smaller first or a phase page is open. */
+/** Escape clears the selection, unless it is closing something smaller first. */
 function clearKey(e: KeyboardEvent): void {
   if (e.key !== "Escape" || e.defaultPrevented || !state.selected.length) return;
-  if (state.page) return;
   if (document.querySelector(".term.open")) return;
   if (e.target instanceof Element && e.target.closest("select, input:not([type=checkbox]), textarea, details[open]"))
     return;
@@ -567,7 +592,6 @@ function clearKey(e: KeyboardEvent): void {
 
 export function initViewer(record: RecordModel): void {
   rec = record;
-  reference = referenceParts(record);
   const loop = () => {
     if (labelled && stage) placeLabels(stage.camera);
     requestAnimationFrame(loop);

@@ -9,7 +9,7 @@ The command parses its arguments and hands over to :mod:`benchhand_core.preview.
 server's rule, a folder whose ``benchhand.toml`` is a regular file inside it (``edge.SERVER_RULE_COMMANDS``), and
 outside one it is refused with ``cli.project_required``, exit 1. A project that doesn't open, as
 ``inspect_project`` judges it with nothing written, and a port that can't be bound are refused with their finding,
-exit 1. Otherwise it prints the index's URL on stdout, opens it in the default browser with ``--open`` once the
+exit 1. Otherwise it prints the companion page's URL on stdout, opens it in the default browser with ``--open`` once the
 socket listens, from a thread of its own so a launcher that waits for its browser never holds the host, and serves
 until Ctrl-C, then exits 0. A project ``benchhand.toml`` that gives no settings is the open's refusal too, exit 1
 (``edge.OPEN_JUDGES_PROJECT_SETTINGS``)."""
@@ -40,7 +40,7 @@ ServeProjectOption = Annotated[
         help="The project folder, which holds benchhand.toml; default: the working directory.",
     ),
 ]
-OpenOption = Annotated[bool, typer.Option("--open", help="Open the index in the default browser.")]
+OpenOption = Annotated[bool, typer.Option("--open", help="Open the companion page in the default browser.")]
 PortOption = Annotated[
     int | None,
     typer.Option(
@@ -65,7 +65,8 @@ def serve(
 ) -> None:
     """Serve the viewers and reports of the kept builds on 127.0.0.1.
 
-    Prints the URL of the index, which lists the saved versions; each file is served read-only until Ctrl-C."""
+    Prints the URL of the companion page, which shows the record and the model of the saved versions; the index of the
+    kept builds is at /builds. Each file is served read-only until Ctrl-C."""
     edge = ctx.find_object(Edge)
     if edge is None:
         raise typer.Exit(USAGE_EXIT)

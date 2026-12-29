@@ -1,0 +1,42 @@
+{
+  "version": "0.4.0",
+  "version_commit": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+  "files": [
+    {
+      "path": "benchhand.toml",
+      "size": 412
+    },
+    {
+      "path": "parts/DLT-0001/model.py",
+      "size": 1840
+    },
+    {
+      "path": "parts/DLT-0001/part.toml",
+      "size": 380
+    },
+    {
+      "path": "parts/DLT-0002/model.py",
+      "size": 1840
+    },
+    {
+      "path": "parts/DLT-0002/part.toml",
+      "size": 380
+    },
+    {
+      "path": "parts/DLT-0003/model.py",
+      "size": 1840
+    },
+    {
+      "path": "parts/DLT-0003/part.toml",
+      "size": 380
+    },
+    {
+      "path": "parts/DLT-0004/model.py",
+      "size": 1840
+    },
+    {
+      "path": "parts/DLT-0004/part.toml",
+      "size": 380
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "version": "0.4.0",
+  "parts": [
+    {
+      "pn": "DLT-0001",
+      "title": "Base plate",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "DLT-0002",
+      "title": "Hinge arm",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "DLT-0003",
+      "title": "Latch hook",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "DLT-0004",
+      "title": "Cover",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "DLT-0101",
+      "title": "M4 screw",
+      "supply": "buy"
+    },
+    {
+      "pn": "DLT-0102",
+      "title": "Torsion spring",
+      "supply": "buy"
+    },
+    {
+      "pn": "DLT-0901",
+      "title": "Customer rail",
+      "supply": "existing"
+    }
+  ]
+}

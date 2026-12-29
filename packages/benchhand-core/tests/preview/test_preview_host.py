@@ -74,7 +74,7 @@ class Served:
             connection.close()
 
     def links(self) -> list[str]:
-        index = self.get("/")
+        index = self.get("/builds")
         assert index.status == 200, index.body
         return re.findall(r'href="([^"]+)"', index.body.decode())
 
@@ -149,7 +149,7 @@ def test_the_index_links_each_version_s_attached_viewer_and_report_and_serves_th
     assert not isinstance(outcome, Finding) and outcome is not None
     served = _serve(project, serving)
 
-    index = served.get("/")
+    index = served.get("/builds")
     links = served.links()
 
     assert index.status == 200 and index.kind == "text/html; charset=utf-8"
@@ -214,10 +214,10 @@ def test_a_build_is_served_from_its_job_directory_only_once_its_receipt_exists(
     receipt.rename(aside)
     served = _serve(project, serving)
 
-    before = served.get("/")
+    before = served.get("/builds")
     viewer_before = served.get(f"/v/{version}/{VIEWER_PAGE}")
     aside.rename(receipt)
-    after = served.get("/")
+    after = served.get("/builds")
     viewer_after = served.get(f"/v/{version}/{VIEWER_PAGE}")
 
     assert before.status == 200 and "no build with a receipt yet" in before.body.decode()
@@ -386,7 +386,7 @@ def test_a_second_build_s_job_directory_is_never_shown_once_the_version_is_attac
     _build(project, version)
     served = _serve(project, serving)
 
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
 
     assert f"attached, build commit {str(outcome.commit)[:12]}" in index and "job directory" not in index
     assert served.get(f"/v/{version}/{VIEWER_PAGE}").body == _attached_bytes(project, commit, VIEWER_PAGE)
@@ -470,7 +470,7 @@ def test_a_build_ref_moved_to_another_version_s_build_shows_no_build_of_its_own_
 
     repo = pygit2.Repository(str(project.root))
     repo.references.create(build_ref(project.open().project_id, second_commit), outcome.commit)
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
     viewer = served.get(f"/v/{second}/{VIEWER_PAGE}")
 
     assert served.links() == [f"/v/{version}/{VIEWER_PAGE}", f"/v/{version}/{REPORT_PAGE}"]
@@ -497,7 +497,7 @@ def test_a_job_directory_whose_outputs_present_finds_no_output_is_never_shown(
     receipt_file.write_bytes(json.dumps(receipt).encode())
     served = _serve(project, serving)
 
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
     viewer = served.get(f"/v/{version}/{VIEWER_PAGE}")
 
     assert served.links() == []
@@ -529,9 +529,9 @@ def test_more_newer_job_directories_than_the_scan_reads_say_discovery_is_incompl
     fakes = _fake_jobs(project, done, SCAN_LIMIT)
     served = _serve(project, serving)
 
-    beyond = served.get("/").body.decode()
+    beyond = served.get("/builds").body.decode()
     shutil.rmtree(fakes[0])
-    within = served.get("/").body.decode()
+    within = served.get("/builds").body.decode()
 
     assert "no build with a receipt yet" not in beyond
     assert f"only the {SCAN_LIMIT} newest job directories were looked at" in beyond
@@ -572,7 +572,7 @@ def test_an_attached_build_whose_tree_holds_a_link_or_a_row_over_the_cap_is_not_
         _put(repo, index, "receipt.json", json.dumps(receipt).encode())
 
     _rebuilt(project, outcome.commit, commit, over)
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
 
     assert link.status == 404 and b"viewer/index.html isn't a regular file" in link.body
     assert served.links() == []

@@ -21,30 +21,30 @@ const settle = (page: Page) =>
   page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 test("a comparison that answers late does not replace the version chosen after it", async ({ page }) => {
-  // Hold v2 → v4's diff until v5 is on screen.
+  // Hold 0.2.0 → 0.4.0's compare until 0.5.0 is on screen.
   let release: () => void = () => {};
   const held = new Promise<void>((done) => {
     release = done;
   });
-  await page.route(`${site.url}api/diff/v2-v4.json`, async (r) => {
+  await page.route(`${site.url}api/diff/0.2.0-0.4.0`, async (r) => {
     await held;
     await r.continue();
   });
   await page.goto(site.url);
-  await expect(page.locator("#viewer-title .v")).toHaveText("v6");
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.6.0");
 
-  await page.locator('.step[data-v="v4"]').click();
-  await page.locator('.step[data-v="v5"]').click();
-  await expect(page.locator("#viewer-title .v")).toHaveText("v5");
+  await page.locator('.step[data-v="0.4.0"]').click();
+  await page.locator('.step[data-v="0.5.0"]').click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.5.0");
   await expect(page.locator(".views.no-model")).toBeVisible();
 
-  const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/api/diff/v2-v4.json"));
+  const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/api/diff/0.2.0-0.4.0"));
   release();
   await answered;
   await settle(page);
   await settle(page);
 
-  await expect(page.locator("#viewer-title .v")).toHaveText("v5");
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.5.0");
   await expect(page.locator(".views.no-model")).toBeVisible();
   await expect(page.locator("#views canvas")).toHaveCount(0);
 });
@@ -96,14 +96,14 @@ test("a part picked on the model selects it after the model is rebuilt for anoth
   // The first model picks: the test's way of clicking a part works.
   expect(await pickOnModel(page)).toHaveLength(1);
 
-  // v4, then side by side, then back to v6 alone: each builds a new #views.
-  await page.locator('.step[data-v="v4"]').click();
-  await expect(page.locator("#viewer-title .v")).toHaveText("v4");
+  // 0.4.0, then side by side, then back to 0.6.0 alone: each builds a new #views.
+  await page.locator('.step[data-v="0.4.0"]').click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.4.0");
   await page.locator('[data-key="mode:side"]').click();
   await expect(page.locator("#views.side")).toBeVisible();
-  await page.locator('.step[data-v="v6"]').click();
+  await page.locator('.step[data-v="0.6.0"]').click();
   await page.locator('[data-key="mode:single"]').click();
-  await expect(page.locator("#viewer-title .v")).toHaveText("v6");
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.6.0");
   await expect(page.locator("#views:not(.side)")).not.toHaveAttribute("aria-busy", "true");
   await expect(page.locator('#panel-body button.ref[aria-pressed="true"]')).toHaveCount(0);
 

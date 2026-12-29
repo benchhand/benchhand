@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The column beside the model: one tab per kind of record, each about the shown version. Changes holds the
-// recorded diff from the compared version, Checks the check results with what each failure holds, Parts the
-// parts and their parameters (both versions' values while a compare is on), Files what can be viewed or
-// downloaded. The open tab also decides what the model paints.
+// server's compare with the compared version, Checks the results of the version's kept build, Parts the parts of its
+// tree, Files what can be downloaded. The open tab also decides what the model paints. The tabs read only what the
+// contracts of `serve` carry; what they leave out (a part's parameters, the check's evidence, the phases) is M6.2b's
+// and M6.2c's, and has no slot here.
 
-import { getFiles, getMetrics, getPart } from "./adapter/api";
-import type { Check, FileEntry, MetricsBody, Value, Version } from "./adapter/types";
+import { fileUrl, getChecks, getFiles, getParts } from "./adapter/api";
+import type { CheckResult, ServeFile, ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
 import {
   announce,
@@ -18,32 +19,25 @@ import {
   emptyState,
   errorState,
   fill,
-  fmt,
   h,
   icon,
   skeleton,
   status,
-  term,
   type UiEvent,
 } from "./dom";
 import {
   byLabel,
   type Changes,
   changesBetween,
-  findingGroups,
-  type GroupedFinding,
-  type GroupKind,
-  operationParts,
   type PartChange,
-  type RecordFieldChange,
+  projectName,
   type RecordModel,
-  referenceParts,
   versionOf,
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
 import { STATUS_KIND } from "./status";
-import { fetchFile, RecordFetchError, recordUrl } from "./url";
-import { openBlob, packAll, save } from "./zip";
+import { fetchFile, RecordFetchError } from "./url";
+import { packAll, save } from "./zip";
 
 let rec: RecordModel | null = null;
 let drawn = "";
@@ -53,10 +47,7 @@ const model = (): RecordModel => {
   return rec;
 };
 const body = () => byId("panel-body");
-const partTitle = (pn: string): string => model().parts.find((p) => p.PN === pn)?.title ?? pn;
-const families: Record<string, string> = copy.checks.families;
-const familyTips: Record<string, string | undefined> = copy.checks.familyTip;
-const checkName = (family: string): string => families[family] ?? family;
+let titles = new Map<string, string>(); // PN -> title, from the parts of the version the tab shows
 const adds = (e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): boolean =>
   e.shiftKey || e.metaKey || e.ctrlKey;
 
@@ -66,7 +57,7 @@ const partRef = (pn: string, words: string = pn) =>
     "button.ref",
     {
       type: "button",
-      title: partTitle(pn),
+      title: titles.get(pn) ?? pn,
       "aria-pressed": String(isSelected(pn)),
       "data-pn": pn,
       onClick: (e) => set({ selected: picked(pn, adds(e)) }),
@@ -74,68 +65,18 @@ const partRef = (pn: string, words: string = pn) =>
     words,
   );
 
-/** The unit a record key names itself (`engagement_length_mm`, `hinge_deg`). A key without one gets none. */
-const unitOf = (key: string): string | null => key.match(/_(mm|deg)$/)?.[1] ?? null;
-const withUnit = (key: string, v: Value | undefined): string => {
-  const unit = unitOf(key);
-  return unit && typeof v === "number" ? copy.parts.withUnit(fmt(v), unit) : fmt(v);
-};
-/** A value that changed: the old one struck, the new one after it. */
-const changedValue = (from: Value, to: Value, key = "") =>
-  h(
-    "span.delta",
-    {},
-    h("del", {}, h("span.visually-hidden", {}, `${copy.changes.was} `), withUnit(key, from)),
-    " ",
-    h("ins", {}, h("span.visually-hidden", {}, `${copy.changes.now} `), withUnit(key, to)),
-  );
-
-/** Long text that changed: only the changed words, with a few words of context either side. */
-function textDelta(from: Value, to: Value) {
-  const a = String(from ?? "").split(/\s+/);
-  const b = String(to ?? "").split(/\s+/);
-  let p = 0;
-  while (p < a.length && p < b.length && a[p] === b[p]) p += 1;
-  let s = 0;
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s += 1;
-  const CONTEXT = 4;
-  const cut = (words: string[]) => (words.length > 12 ? [...words.slice(0, 12), "…"] : words).join(" ");
-  const before = a.slice(Math.max(0, p - CONTEXT), p).join(" ");
-  const after = a.slice(a.length - s, a.length - s + CONTEXT).join(" ");
-  return h(
-    "p.text-delta",
-    {},
-    p > CONTEXT ? "… " : "",
-    before,
-    " ",
-    a.length - s > p
-      ? h("del", {}, h("span.visually-hidden", {}, `${copy.changes.was} `), cut(a.slice(p, a.length - s)))
-      : null,
-    " ",
-    b.length - s > p
-      ? h("ins", {}, h("span.visually-hidden", {}, `${copy.changes.now} `), cut(b.slice(p, b.length - s)))
-      : null,
-    " ",
-    after,
-    s > CONTEXT ? " …" : "",
-  );
+/** The parts of the version a tab shows, which also names the parts the other tabs refer to. */
+async function partsOf(cur: ServeVersion): Promise<ServePartRow[]> {
+  const { parts } = await getParts(cur.version);
+  titles = new Map(parts.map((p) => [p.pn, p.title]));
+  return parts;
 }
 
-const isLong = (v: Value): boolean => typeof v === "string" && v.length > 40;
-const fieldName = (path: string): string => path.match(/([A-Za-z0-9_]+)(\[\d+\])?$/)?.[1] ?? path;
-/** One changed value as a line of text: the name, the old value struck, the new one. */
-const changeLine = (name: string, from: Value, to: Value, key = name) =>
-  h("p.change-line", {}, h("span.change-name", {}, name), " ", changedValue(from, to, key));
-/** A changed record field: the file and field it sits in, then the change as running text. */
-const recordRow = (r: RecordFieldChange) =>
-  h(
-    "li.row.record-field",
-    {},
-    h("p.field-path", {}, h("span.path", {}, r.file), ` ${copy.changes.fieldSep} `, h("span", {}, r.path)),
-    isLong(r.from) || isLong(r.to) ? textDelta(r.from, r.to) : changeLine(fieldName(r.path), r.from, r.to),
-  );
+/* ---- Changes ---- */
 
-/** A changed part: its number and title on one line, each changed parameter on its own line under it. */
+const lineText = (x: PartChange["lines"][number]): string => copy.viewer.volume(x.kind, copy.changes.mm3(x.mm3));
+
+/** A changed part: its number and title on one line, what the compare measured under it. */
 const partChange = (p: PartChange) =>
   h(
     `li.row.change-${p.change}`,
@@ -144,374 +85,134 @@ const partChange = (p: PartChange) =>
       "p.row-head",
       {},
       partRef(p.pn),
-      h("span.row-title", {}, partTitle(p.pn)),
-      p.change === "changed" ? null : h("span.muted", {}, copy.changes.change[p.change]),
+      h("span.row-title", {}, titles.get(p.pn) ?? ""),
+      h("span.muted", {}, copy.changes.change[p.change]),
     ),
-    p.params.map((x) => changeLine(x.name, x.from, x.to)),
+    p.lines.map((x) => h("p.change-line", {}, lineText(x))),
   );
 
-async function changesTab(cur: Version): Promise<Child[]> {
+async function changesTab(cur: ServeVersion): Promise<Child[]> {
   const base = state.base ? byLabel(model(), state.base) : null;
   if (!base) {
-    return [emptyState(state.noCompare ? copy.changes.off(cur.label) : copy.changes.noBase(cur.label))];
+    return [emptyState(state.noCompare ? copy.changes.off(cur.version) : copy.changes.noBase(cur.version))];
   }
-  const d = await changesBetween(base, cur);
-  const out: Child[] = [h("h3.panel-heading", {}, copy.changes.heading(base.label, cur.label))];
-  if (!d.recorded) out.push(h("p.note", {}, status("nodata", copy.changes.noDiff(base.label, cur.label))));
-  // The parts and the record files are separate sections: a diff that changes only a record field still shows it.
+  const [d, ,]: [Changes, ServePartRow[]] = await Promise.all([changesBetween(model(), base, cur), partsOf(cur)]);
+  const out: Child[] = [h("h3.panel-heading", {}, copy.changes.heading(base.version, cur.version))];
   if (d.parts.length) {
+    out.push(h("h4.group-heading", {}, copy.changes.parts), h("ul.rows", {}, d.parts.map(partChange)));
+  } else if (d.complete && !d.uncompared.length) {
+    // Only a compare that answered for every part can say nothing changed.
+    out.push(emptyState(copy.changes.noChange(base.version, cur.version)));
+  }
+  if (d.uncompared.length) {
     out.push(
-      h("h4.group-heading", {}, d.recorded ? copy.changes.parts : copy.changes.partSet),
-      h("ul.rows", {}, d.parts.map(partChange)),
-    );
-  } else {
-    out.push(
-      emptyState(
-        d.recorded ? copy.changes.noChange(base.label, cur.label) : copy.changes.samePartList(base.label, cur.label),
+      h("h4.group-heading", {}, copy.changes.uncompared),
+      h("p.note", {}, status("warn", copy.changes.uncomparedNote)),
+      h(
+        "ul.rows",
+        {},
+        d.uncompared.map((u) =>
+          h("li.row", { dataset: { pn: u.pn } }, h("p.row-head", {}, partRef(u.pn), h("span.muted", {}, u.message))),
+        ),
       ),
     );
   }
-  if (d.records.length) {
-    out.push(h("h4.group-heading", {}, copy.changes.records), h("ul.rows", {}, d.records.map(recordRow)));
-  }
+  if (!d.complete) out.push(h("p.note", {}, status("warn", copy.changes.incomplete)));
   return out;
 }
 
 /* ---- Checks ---- */
 
-const outcomeWords: Record<string, string> = copy.checks.outcome;
-const groupNames: Record<string, string> = copy.checks.groups;
-const severityWords: Record<string, string> = copy.checks.severity;
-
-const doubts: Record<string, string> = copy.checks.doubt;
-
-/** The counts the check credits (status.ts). Counts that don't add up show as not verified, never as passes. */
-function countLine(c: Check) {
-  const counts = c.counts;
-  if (!counts) return h("p.counts.counts-unverified", {}, status("warn", copy.checks.countsUnverified));
-  const bits: string[] = [];
-  if (c.expected && counts.pass !== undefined) bits.push(copy.checks.passedOf(counts.pass, c.expected));
-  else if (counts.pass) bits.push(`${counts.pass} ${copy.checks.outcome.pass}`);
-  for (const k of ["fail", "unknown", "not_applicable"] as const) {
-    if (counts[k]) bits.push(`${counts[k]} ${outcomeWords[k]}`);
-  }
-  return bits.length
-    ? h(
-        "p.counts",
-        {},
-        bits.flatMap((b, i) => [i ? " · " : null, h("span.count", {}, b)]),
-      )
-    : null;
-}
-
-/** What the record holds for one finding: its subject, code, and the why, consequence and remedy it states. */
-function findingDetail(x: GroupedFinding, opPart: Map<string, string | undefined>) {
-  const f = x.finding;
-  const d = copy.checks.detail;
-  const op = f.subject?.assembly_operation;
-  const pn = (op ? opPart.get(op) : undefined) ?? f.subject?.part ?? null;
-  const row = (label: string, value: Child) => (value ? [h("dt", {}, label), h("dd", {}, value)] : null);
-  return h(
-    "li.finding",
-    {},
-    h("span.op", {}, op ?? ""),
-    h(
-      "span.finding-subject",
-      {},
-      pn ? partRef(pn) : null,
-      f.severity ? h("span.muted", {}, severityWords[f.severity] ?? f.severity) : null,
-      x.segments ? h("span.muted", {}, copy.checks.segments(x.segments)) : null,
-    ),
-    h(
-      "dl.finding-fields",
-      {},
-      row(d.code, f.code ? h("code", {}, f.code) : null),
-      row(d.message, f.uncertainty ?? f.message),
-      row(d.consequence, f.consequence),
-      row(d.remedy, f.remedy),
-    ),
-  );
-}
-
-function findingList(c: Check) {
-  const groups = findingGroups(c);
-  const opPart = operationParts(model().assembly);
-  const kinds = (Object.entries(groups) as [GroupKind, GroupedFinding[]][]).filter(([, list]) => list.length);
-  if (!kinds.length) return null;
-  return h(
-    "div.findings",
-    {},
-    kinds.map(([kind, list]) => [
-      h(
-        "h5.finding-heading",
-        { id: `check-${c.family}-${kind}`, tabindex: "-1" },
-        status(kind === "blocked" ? "fail" : "warn", `${groupNames[kind]} · ${list.length}`),
-      ),
-      h(
-        "ul.finding-list",
-        {},
-        list.map((x) => findingDetail(x, opPart)),
-      ),
-    ]),
-  );
-}
-
-/** The check's evidence file, as a link to its row in Files. */
-function evidence(c: Check, files: FileEntry[]) {
-  const f = files.find((x) => x.check === c.family);
-  if (!f) return null;
-  return h(
-    "p.evidence",
-    {},
-    h("span.muted", {}, `${copy.checks.detail.evidence} `),
-    h(
-      "button.link",
-      {
-        type: "button",
-        "data-key": `evidence:${c.family}`,
-        title: copy.checks.evidenceOpen(f.name),
-        onClick: () => openFile(f),
-      },
-      icon("file-text"),
-      h("span.path", {}, f.name),
-    ),
-  );
-}
-
-function openFile(f: FileEntry): void {
-  set({ tab: "files" });
-  const id = fileId(f);
-  const tryFocus = (n: number) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ block: "center" });
-      el.focus();
-    } else if (n > 0) setTimeout(() => tryFocus(n - 1), 60);
-  };
-  tryFocus(20);
-}
-
-function checkRow(family: string, c: Check | undefined, cur: Version, files: FileEntry[]) {
-  const name = checkName(family);
-  // The same mapping as the timeline (status.ts): only a complete, explicit pass shows as passed.
-  const kind = STATUS_KIND[c?.status ?? "unavailable"];
-  // Anything short of a pass shows what the record holds about it.
-  const failed = !!c && c.status !== "pass";
+/** One result of a check, as the kept build recorded it: the check, its subject, its status in its own word and
+ * shape, what it measured and what it says. Only a `pass` result takes the pass colour (status.ts). */
+function checkRow(r: CheckResult) {
+  const kind = STATUS_KIND[r.status];
   return h(
     `li.check.check-${kind}`,
-    { id: `check-${family}`, tabindex: "-1" },
+    { dataset: { check: r.check, subject: r.subject } },
     h(
       "div.row-head",
       {},
-      h("span.check-name", {}, term(name, familyTips[family])),
-      h("span.row-end", {}, c ? status(kind) : status(kind, copy.checks.noResult(cur.label))),
+      h("span.check-name", {}, h("code", {}, r.check)),
+      titles.has(r.subject) ? partRef(r.subject) : h("span.muted", {}, r.subject),
+      h("span.row-end", {}, status(kind)),
     ),
-    c ? countLine(c) : null,
-    c?.doubt ? h("p.counts.check-doubt", {}, doubts[c.doubt] ?? c.doubt) : null,
-    failed && c?.producer ? h("p.counts", {}, copy.checks.producer(c.producer)) : null,
-    failed && c ? findingList(c) : null,
-    failed && c ? evidence(c, files) : null,
+    r.measured ? h("p.counts", {}, copy.checks.measured(r.measured.value, r.measured.unit)) : null,
+    h("p.counts", {}, `${copy.checks.milestone[r.milestone]} · ${r.message}`),
   );
 }
 
-async function checksTab(cur: Version): Promise<Child[]> {
-  const present = cur.checks.map((c) => c.family);
-  // Load simulation and motion sweep gate the analysis milestone, so their absence is shown, not hidden.
-  const shown = [...present, ...["fea", "sweep"].filter((required) => !present.includes(required))];
-  const files = (await getFiles(cur.label)).files;
+async function checksTab(cur: ServeVersion): Promise<Child[]> {
+  if (!cur.build) return [emptyState(copy.checks.notBuilt(cur.version))];
+  const [checks] = await Promise.all([getChecks(cur.version), partsOf(cur)]);
+  const results = checks.checks.checks;
   return [
-    h("h3.panel-heading", {}, copy.checks.heading(cur.label)),
-    h(
-      "ul.rows",
-      {},
-      shown.map((f) =>
-        checkRow(
-          f,
-          cur.checks.find((c) => c.family === f),
-          cur,
-          files,
-        ),
-      ),
-    ),
+    h("h3.panel-heading", {}, copy.checks.heading(cur.version)),
+    h("p.counts", {}, copy.checks.counts(cur.build.counts)),
+    results.length ? h("ul.rows", {}, results.map(checkRow)) : emptyState(copy.checks.none(cur.version)),
   ];
 }
 
 /* ---- Parts ---- */
 
-async function partDetail(pn: string, latest: string) {
-  const p = await getPart(pn);
-  const params = Object.entries(p.params ?? {}).filter(([, v]) => typeof v === "number" || typeof v === "string");
-  return h(
-    "div.part-detail",
-    { id: `detail-${pn}` },
-    p.part.make_buy === "make" && p.part.material
-      ? h("p.muted", {}, `${copy.parts.material}: ${p.part.material}`)
-      : null,
-    params.length
-      ? [
-          h("h5.finding-heading", {}, `${copy.parts.params} · ${copy.parts.paramsOf(latest)}`),
-          h(
-            "dl.params",
-            {},
-            params.map(([k, v]) => [h("dt", {}, k), h(typeof v === "number" ? "dd.val" : "dd", {}, withUnit(k, v))]),
-          ),
-        ]
-      : h("p.muted", {}, copy.parts.noParams),
-  );
-}
-
-const round1 = (v: number): number => Number(v.toFixed(1));
-
-interface MetricRow {
-  name: string;
-  from: string;
-  to: string;
-}
-
-/** Metric deltas the record holds for a part on both versions: volume, surface area, bounding box. */
-function metricRows(pn: string, ma: MetricsBody | null, mb: MetricsBody | null): MetricRow[] {
-  const a = ma?.parts[pn];
-  const b = mb?.parts[pn];
-  if (!a || !b) return [];
-  const rows: MetricRow[] = [];
-  const u = copy.parts.units;
-  const entries = [
-    ["volume_mm3", copy.parts.metricNames.volume_mm3, u.mm3, a.volume_mm3, b.volume_mm3],
-    ["area_mm2", copy.parts.metricNames.area_mm2, u.mm2, a.area_mm2, b.area_mm2],
-  ] as const;
-  for (const [, name, unit, from, to] of entries) {
-    if (typeof from !== "number" || typeof to !== "number" || round1(from) === round1(to)) continue;
-    rows.push({ name, from: copy.parts.withUnit(round1(from), unit), to: copy.parts.withUnit(round1(to), unit) });
-  }
-  const sa = a.bbox_mm?.size?.map(round1);
-  const sb = b.bbox_mm?.size?.map(round1);
-  if (sa && sb && sa.join() !== sb.join()) {
-    const size = (s: number[]) => copy.parts.withUnit(copy.parts.size(s[0] ?? 0, s[1] ?? 0, s[2] ?? 0), u.mm);
-    rows.push({ name: copy.parts.metricNames.size, from: size(sa), to: size(sb) });
-  }
-  return rows;
-}
-
-/** A value cell: mono for a raw number, the text face for words. */
-const valueCell = (cls: string, key: string, v: Value) =>
-  h(`td.${cls}${typeof v === "number" ? ".val" : ""}`, {}, withUnit(key, v));
-
-/** Both versions' values side by side: parameter, then the compared version, then the shown one. */
-function compareTable(base: Version, cur: Version, params: PartChange["params"], metrics: MetricRow[]) {
-  if (!params.length && !metrics.length) return null;
-  return h(
-    "table.data.compare",
-    {},
-    h("caption.visually-hidden", {}, copy.parts.compared(base.label, cur.label)),
-    h(
-      "thead",
-      {},
-      h("tr", {}, h("td", {}), h("th", { scope: "col" }, base.label), h("th", { scope: "col" }, cur.label)),
-    ),
-    h(
-      "tbody",
-      {},
-      params.map((x) =>
-        h(
-          "tr",
-          {},
-          h("th", { scope: "row" }, x.name),
-          valueCell("was", x.name, x.from),
-          valueCell("now", x.name, x.to),
-        ),
-      ),
-      metrics.map((m) =>
-        h("tr.metric", {}, h("th", { scope: "row" }, m.name), h("td.was.val", {}, m.from), h("td.now.val", {}, m.to)),
-      ),
-    ),
-  );
-}
-
-interface CompareData {
-  base: Version | null;
-  diffs: Map<string, PartChange>;
-  ma: MetricsBody | null;
-  mb: MetricsBody | null;
-}
-
-/** The compare's part diffs and both versions' metrics; empty with no comparison. */
-async function compareData(cur: Version): Promise<CompareData> {
-  const base = state.base ? (byLabel(model(), state.base) ?? null) : null;
-  if (!base) return { base, diffs: new Map(), ma: null, mb: null };
-  const d: Changes = await changesBetween(base, cur);
-  const [ma, mb] = await Promise.all([getMetrics(base.label), getMetrics(cur.label)]);
-  return { base, diffs: new Map(d.parts.map((p) => [p.pn, p])), ma, mb };
-}
-
-async function partsTab(cur: Version): Promise<Child[]> {
-  const ref = referenceParts(model());
-  const inVersion = model().parts.filter((p) => cur.parts.includes(p.PN));
+async function partsTab(cur: ServeVersion): Promise<Child[]> {
+  const parts = await partsOf(cur);
+  const base = state.base ? byLabel(model(), state.base) : null;
+  const changed = new Map((base ? (await changesBetween(model(), base, cur)).parts : []).map((p) => [p.pn, p.change]));
   const groups = [
-    ["made", inVersion.filter((p) => p.make_buy === "make")],
-    ["bought", inVersion.filter((p) => p.make_buy !== "make" && !ref.has(p.PN))],
-    ["reference", inVersion.filter((p) => ref.has(p.PN))],
+    ["made", parts.filter((p) => p.supply === "make")],
+    ["bought", parts.filter((p) => p.supply === "buy")],
+    ["existing", parts.filter((p) => p.supply === "existing")],
   ] as const;
-  const { base, diffs, ma, mb } = await compareData(cur);
-  const details = new Map(
-    await Promise.all(
-      [...opened]
-        .filter((pn) => cur.parts.includes(pn))
-        .map(async (pn) => [pn, await partDetail(pn, model().latest)] as const),
-    ),
-  );
-  const row = (p: { PN: string; title: string }) => {
-    const params = diffs.get(p.PN)?.params ?? [];
-    const metrics = base ? metricRows(p.PN, ma, mb) : [];
-    const changed = params.length || metrics.length;
-    const pnRef = partRef(p.PN);
-    pnRef.dataset.key = `ref:${p.PN}`;
+  const row = (p: ServePartRow) => {
+    const pnRef = partRef(p.pn);
+    pnRef.dataset.key = `ref:${p.pn}`;
     pnRef.title = copy.parts.selectTip(p.title);
+    const change = changed.get(p.pn);
     const classes = [
-      isSelected(p.PN) ? ".is-selected" : "",
-      isHidden(p.PN) ? ".is-hidden" : "",
-      changed ? ".change-changed" : "",
+      isSelected(p.pn) ? ".is-selected" : "",
+      isHidden(p.pn) ? ".is-hidden" : "",
+      change ? `.change-${change}` : "",
     ].join("");
     return h(
       `li.row.part-row${classes}`,
       {
-        dataset: { pn: p.PN },
+        dataset: { pn: p.pn },
         onClick: (e) => {
           const onControl = e
             .composedPath()
             .some((el) => el instanceof Element && el.matches("button, a, input, summary"));
-          if (!onControl) set({ selected: picked(p.PN, adds(e)) });
+          if (!onControl) set({ selected: picked(p.pn, adds(e)) });
         },
       },
-      h("div.row-head.part-head", {}, visibilityBox(p.PN), pnRef, h("span.row-title", {}, p.title), foldButton(p.PN)),
-      base ? compareTable(base, cur, params, metrics) : null,
-      details.get(p.PN) ?? null,
+      h(
+        "div.row-head.part-head",
+        {},
+        visibilityBox(p.pn),
+        pnRef,
+        h("span.row-title", {}, p.title),
+        p.material ? h("span.muted", {}, p.material) : null,
+      ),
     );
   };
   return [
     h(
       "div.panel-head",
       {},
-      h("h3.panel-heading", {}, copy.parts.heading(cur.label, inVersion.length)),
+      h("h3.panel-heading", {}, copy.parts.heading(cur.version, parts.length)),
       h(
         "span.muted.selected-count",
         { "aria-live": "polite" },
         state.selected.length ? copy.parts.selectedCount(state.selected.length) : "",
       ),
     ),
-    visibilityAll(inVersion.map((p) => p.PN)),
+    visibilityAll(parts.map((p) => p.pn)),
     h(
       "div.parts-list",
       { onKeydown: listKey },
       groups
         .filter(([, list]) => list.length)
-        .map(([g, list]) => [
-          h(
-            "h4.group-heading",
-            {},
-            g === "reference" ? term(copy.parts.reference, copy.parts.referenceTip) : copy.parts[g],
-          ),
-          h("ul.rows", {}, list.map(row)),
-        ]),
+        .map(([g, list]) => [h("h4.group-heading", {}, copy.parts[g]), h("ul.rows", {}, list.map(row))]),
     ),
   ];
 }
@@ -561,29 +262,6 @@ function syncAll(btn: HTMLElement, pns: string[]): void {
   );
 }
 
-/** A part's fold: opens its details in place, without selecting it. Several can be open at once. */
-const opened = new Set<string>();
-function foldButton(pn: string) {
-  const open = opened.has(pn);
-  return h(
-    "button.btn.btn-icon.btn-quiet.fold",
-    {
-      type: "button",
-      "data-key": `fold:${pn}`,
-      "aria-expanded": String(open),
-      "aria-controls": `detail-${pn}`,
-      "aria-label": copy.parts.details(pn),
-      title: copy.parts.details(pn),
-      onClick: () => {
-        if (opened.has(pn)) opened.delete(pn);
-        else opened.add(pn);
-        void drawBody(true);
-      },
-    },
-    icon("chevron-down"),
-  );
-}
-
 /** Up and Down move between parts; with Shift they also add the part moved to to the selection. */
 function listKey(e: UiEvent): void {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -603,23 +281,6 @@ function listKey(e: UiEvent): void {
 
 /* ---- Files ---- */
 
-const FILE_KINDS: Record<string, string[]> = {
-  model: ["STEP", "STL", "3MF"],
-  drawing: ["PDF"],
-  print: ["3MF"],
-  report: ["PDF", "JSON"],
-  guide: ["MD"],
-};
-const fileId = (f: FileEntry): string => `file-${f.id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
-
-/** A file the record server serves: the file list gives its URL, on the page's own origin (url.ts). A file the
- * record holds no copy of, or one whose URL leaves the origin or isn't HTTP(S), gets no row and no button. */
-type Served = FileEntry & { href: string };
-function served(f: FileEntry): Served | null {
-  const href = recordUrl(f.url);
-  return href ? { ...f, href } : null;
-}
-
 type Packing = { done: number; total: number } | { error: string } | { saved: string } | null;
 let packing: Packing = null;
 const isBusy = (p: Packing): p is { done: number; total: number } => !!p && "done" in p;
@@ -632,17 +293,13 @@ function showProgress(done: number, all: number): void {
   if (bar) bar.value = done;
 }
 
-/** Fetch and pack every ready file; each lands in the zip under its kind, or under its own path. */
-async function runPack(ready: Served[], name: string): Promise<void> {
-  packing = { done: 0, total: ready.length };
+/** Fetch and pack every file of the version; each lands in the zip under its own path. */
+async function runPack(version: string, files: ServeFile[], name: string): Promise<void> {
+  packing = { done: 0, total: files.length };
   void drawBody(true);
-  const files = ready.map((f) => ({
-    name: f.name,
-    path: f.name.includes("/") ? f.name : `${f.kind}/${f.name}`,
-    url: f.href,
-  }));
+  const entries = files.map((f) => ({ name: f.path, path: f.path, url: fileUrl(version, f.path) }));
   try {
-    const blob = await packAll(files, showProgress);
+    const blob = await packAll(entries, showProgress);
     packing = { saved: name };
     save(blob, name);
     announce(copy.files.saved(name));
@@ -664,9 +321,9 @@ function packStatus() {
   );
 }
 
-function downloadAll(cur: Version, ready: Served[]) {
-  const name = copy.files.allName(model().project.id, cur.label);
-  const total = ready.reduce((s, f) => s + (f.size ?? 0), 0);
+function downloadAll(cur: ServeVersion, files: ServeFile[]) {
+  const name = copy.files.allName(projectName(model().project), cur.version);
+  const total = files.reduce((s, f) => s + f.size, 0);
   const busy = isBusy(packing);
   return h(
     "div.download-all",
@@ -676,15 +333,15 @@ function downloadAll(cur: Version, ready: Served[]) {
       {
         type: "button",
         "data-key": "download-all",
-        disabled: busy || !ready.length,
+        disabled: busy || !files.length,
         "aria-describedby": "pack-status",
-        title: copy.files.allTip(ready.length, cur.label, bytes(total)),
-        onClick: () => void runPack(ready, name),
+        title: copy.files.allTip(files.length, cur.version, bytes(total)),
+        onClick: () => void runPack(cur.version, files, name),
       },
       icon(busy ? "loader-circle" : "file-archive"),
       h("span", {}, copy.files.all),
     ),
-    h("span.muted.pack-note", {}, `${ready.length} · ${bytes(total)}`),
+    h("span.muted.pack-note", {}, `${files.length} · ${bytes(total)}`),
     isBusy(packing)
       ? h("progress", {
           id: "pack-bar",
@@ -697,75 +354,73 @@ function downloadAll(cur: Version, ready: Served[]) {
   );
 }
 
-/** A file that didn't open or download: its id, and what went wrong, shown in its row. */
-let fileFailure: { id: string; text: string } | null = null;
+/** A file that didn't download: its path, and what went wrong, shown in its row. */
+let fileFailure: { path: string; text: string } | null = null;
 
-/** Open or download one file from the page's own copy of it: fetched on the page's origin with no redirect followed
- * and its bytes capped (url.ts), then handed to the browser as a local blob, so no link leaves the page. A document
- * opens only when the server gives it its media type. A refusal shows in the file's row. */
-async function getFile(f: Served): Promise<void> {
-  const pdf = f.format === "PDF";
-  const name = f.name.split("/").at(-1) ?? f.name;
+/** Download one file of the version's tree: fetched on the page's origin with no redirect followed and its bytes
+ * capped (url.ts), then handed to the browser as a local blob, so no link leaves the page. A refusal shows in the
+ * file's row. */
+async function getFile(version: string, f: ServeFile): Promise<void> {
+  const name = f.path.split("/").at(-1) ?? f.path;
   try {
-    const blob = await fetchFile(f.href, pdf ? "application/pdf" : null);
+    save(await fetchFile(fileUrl(version, f.path), null), name);
     fileFailure = null;
-    if (pdf) openBlob(blob, name);
-    else save(blob, name);
   } catch (err) {
     const why = err instanceof RecordFetchError ? err.why : String(err);
-    fileFailure = { id: f.id, text: pdf ? copy.files.notOpened(f.name, why) : copy.files.notDownloaded(f.name, why) };
+    fileFailure = { path: f.path, text: copy.files.notDownloaded(f.path, why) };
   }
   void drawBody(true);
 }
 
-function fileRow(f: Served) {
-  const pdf = f.format === "PDF";
-  const label = pdf ? copy.files.open(f.name) : copy.files.download(f.name, bytes(f.size));
-  const end = h(
-    "button.btn.btn-icon",
-    {
-      type: "button",
-      "data-key": `file:${f.id}`,
-      "aria-label": label,
-      title: label,
-      onClick: () => void getFile(f),
-    },
-    icon(pdf ? "file-text" : "download"),
-  );
-  const failed = fileFailure?.id === f.id ? fileFailure.text : null;
-  const textual = f.kind === "drawing" || f.kind === "report" || f.kind === "guide";
+const fileKey = (f: ServeFile): string => `file-${f.path.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+
+function fileRow(version: string, f: ServeFile) {
+  const label = copy.files.download(f.path, bytes(f.size));
+  const failed = fileFailure?.path === f.path ? fileFailure.text : null;
   return h(
     "li.row.file",
-    { id: fileId(f), tabindex: "-1" },
+    { id: fileKey(f), tabindex: "-1" },
     h(
       "div.row-head",
       {},
-      icon(textual ? "file-text" : "box"),
-      h("span.file-name.path", {}, f.name),
-      f.part && !f.name.includes(f.part) ? h("span.muted", {}, f.part) : null,
-      h("span.row-end", {}, h("span.muted", {}, `${f.format} · ${bytes(f.size)}`), end),
+      icon("file-text"),
+      h("span.file-name.path", {}, f.path),
+      h(
+        "span.row-end",
+        {},
+        h("span.muted", {}, bytes(f.size)),
+        h(
+          "button.btn.btn-icon",
+          {
+            type: "button",
+            "data-key": `file:${f.path}`,
+            "aria-label": label,
+            title: label,
+            onClick: () => void getFile(version, f),
+          },
+          icon("download"),
+        ),
+      ),
     ),
     failed ? h("p.file-status", { role: "alert" }, status("fail", failed)) : null,
   );
 }
 
-async function filesTab(cur: Version): Promise<Child[]> {
-  const list = (await getFiles(cur.label)).files.filter((f) => FILE_KINDS[f.kind]?.includes(f.format));
-  // Files lists only what the record server holds; a file it has no copy of gets no row.
-  const ready = list.map(served).filter((f): f is Served => f !== null);
-  if (!ready.length) return [emptyState(copy.files.none(cur.label))];
-  const groupTitles: Record<string, string> = copy.files.groups;
+async function filesTab(cur: ServeVersion): Promise<Child[]> {
+  const { files } = await getFiles(cur.version);
+  if (!files.length) return [emptyState(copy.files.none(cur.version))];
   return [
-    h("h3.panel-heading", {}, copy.files.heading(cur.label)),
-    downloadAll(cur, ready),
-    Object.keys(FILE_KINDS).map((kind) => {
-      const own = ready.filter((f) => f.kind === kind);
-      return own.length ? [h("h4.group-heading", {}, groupTitles[kind]), h("ul.rows", {}, own.map(fileRow))] : null;
-    }),
+    h("h3.panel-heading", {}, copy.files.heading(cur.version)),
+    downloadAll(cur, files),
+    h(
+      "ul.rows",
+      {},
+      files.map((f) => fileRow(cur.version, f)),
+    ),
   ];
 }
 
-const RENDER: Record<Tab, (cur: Version) => Promise<Child[]>> = {
+const RENDER: Record<Tab, (cur: ServeVersion) => Promise<Child[]>> = {
   changes: changesTab,
   checks: checksTab,
   parts: partsTab,
@@ -774,7 +429,7 @@ const RENDER: Record<Tab, (cur: Version) => Promise<Child[]>> = {
 
 async function drawBody(force = false): Promise<void> {
   const cur = versionOf(model(), state.version);
-  const key = `${state.tab}|${cur.label}|${state.base}`;
+  const key = `${state.tab}|${cur.version}|${state.base}`;
   if (key === drawn && !force) {
     markSelected();
     return;
@@ -826,6 +481,9 @@ function markSelected(): void {
   const count = body().querySelector(".selected-count");
   if (count) count.textContent = state.selected.length ? copy.parts.selectedCount(state.selected.length) : "";
 }
+
+/** Draw the open tab again: after the record changed under it. */
+export const redrawPanel = (): void => void drawBody(true);
 
 function tabKey(e: UiEvent): void {
   const i = Math.max(0, TABS.indexOf(state.tab));
