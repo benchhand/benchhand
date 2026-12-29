@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The shard count has one source, the plan job's `splits` output. A shell loop over `1 2 3 4 5 6` or a
+# `test-shards-complete -- 6` call in ci.yml is a literal count that drifts when the plan changes (bhn-h378s). The
+# rule replaced `test_every_other_shard_count_reads_the_plan`'s literal checks.
+id: ci-no-literal-shard-count
+language: yaml
+severity: error
+message: Read the shard count from the plan's `splits` output, not a literal.
+note: The plan job sets the count once; a literal in a run script is a second source that goes stale.
+files:
+  - .github/workflows/ci.yml
+rule:
+  kind: block_scalar
+  regex: 1 2 3 4 5 6|test-shards-complete -- [0-9]

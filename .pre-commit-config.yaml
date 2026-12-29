@@ -58,7 +58,7 @@ repos:
         entry: task lint-ast
         language: system
         pass_filenames: false
-        files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/)
+        files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/|\.github/.*\.ya?ml$)
       - id: typos
         name: typos
         entry: task spell
