@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``GET /api/explorations`` and ``GET /api/explorations/<EX>`` (bead bhn-bn3w.9.29, M6.10c).
+
+lamp-fdm is saved as 0.1.0 with exploration EX-001, its first round and DR-001, which says ``accepted`` with no
+approval of the user's, and as 0.2.0 with the user's approval of DR-001 and a second round that feeds it. The files are
+``project/test_explorations.py``'s. 0.3.0 holds DR-001 edited by hand after that approval, so it reads as
+proposed again. Each test reads the real host on a free loopback port over HTTP; the default run
+blocks sockets, so the module opts in."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from project.save_support import World, saved, world
+from project.test_explorations import (
+    DECISION,
+    DECISION_BODY,
+    EXPLORATION,
+    EXPLORATION_TEXT,
+    PNG,
+    ROUND_1,
+    ROUND_1_TEXT,
+    ROUND_2,
+    ROUND_2_TEXT,
+    SKETCH,
+    _decision_text,
+    _write,
+)
+
+pytestmark = pytest.mark.enable_socket
+
+SERVE = "https://benchhand.dev/contracts/serve/"
+UNAPPROVED = (
+    '+++\nid = "DR-001"\ntitle = "Anchor at the shaft root"\nstatus = "accepted"\ndate = "2026-12-21"\n+++\n'
+    f"{DECISION_BODY}"
+)
+"""DR-001 as a hand edit types it: accepted, with no approval of the user's, so it reads as proposed."""
+
+
+@dataclass
+class Lamp:
+    project: World
+    port: int
+
+    def get(self, path: str) -> tuple[int, bytes]:
+        connection = http.client.HTTPConnection(LOOPBACK, self.port, timeout=30)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            return response.status, response.read()
+        finally:
+            connection.close()
+
+    def ok(self, path: str, schema: str) -> Any:
+        status, body = self.get(path)
+        assert status == 200, body[:400]
+        document = json.loads(body)
+        assert violations(f"{SERVE}{schema}.schema.json", document) == []
+        return document
+
+
+@pytest.fixture(scope="module")
+def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
+    project = world(tmp_path_factory.mktemp("explorations"), lamp=True)
+    for relative, data in (
+        (EXPLORATION, EXPLORATION_TEXT),
+        (ROUND_1, ROUND_1_TEXT),
+        (SKETCH, PNG),
+        (DECISION, UNAPPROVED),
+    ):
+        _write(project.folder, relative, data)
+    assert saved(project.save("the first round", version="0.1.0")).version == "0.1.0"
+    _write(project.folder, DECISION, _decision_text())
+    _write(project.folder, ROUND_2, ROUND_2_TEXT)
+    assert saved(project.save("the approved round", version="0.2.0")).version == "0.2.0"
+    decision = project.folder / DECISION
+    decision.write_text(decision.read_text() + "A hand edit after the approval.\n")
+    assert saved(project.save("a hand edit", version="0.3.0")).version == "0.3.0"
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    thread = threading.Thread(target=host.serve, daemon=True)
+    thread.start()
+    yield Lamp(project, host.port)
+    host.stop()
+    thread.join(10)
+
+
+def _concepts(round_body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {concept.pop("id"): concept for concept in round_body["concepts"]}
+
+
+def test_the_list_gives_each_exploration_of_the_version_with_its_rounds_and_first_version(lamp: Lamp) -> None:
+    first = lamp.ok("/api/explorations?version=0.1.0", "explorations")
+    newest = lamp.ok("/api/explorations?version=0.2.0", "explorations")
+
+    entry = {"id": "EX-001", "path": "explorations/EX-001-harness-anchor", "first_version": "0.1.0"}
+    assert [
+        {key: each[key] for key in entry} | {"rounds": each["rounds"]} for each in first["explorations"]
+    ] == [entry | {"rounds": 1}]
+    assert [(each["rounds"], each["first_version"]) for each in newest["explorations"]] == [(2, "0.1.0")]
+    assert newest["version"] == "0.2.0"
+    assert newest["explorations"][0]["file"] == {
+        "id": "EX-001",
+        "title": "Harness anchor",
+        "question": "How the harness anchors to the mount",
+    }
+
+
+def test_a_round_that_feeds_no_approved_decision_shows_no_fate_and_derives_each_total(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.1.0", "exploration")
+
+    (round_1,) = body["rounds"]
+    assert (round_1["decision_status"], round_1["fate_shown"], round_1["first_version"]) == (
+        None,
+        False,
+        "0.1.0",
+    )
+    concepts = _concepts(round_1)
+    assert concepts["shaft-root"] == {
+        "fate": None,
+        "total": {"percent": 70.0, "scored": 2, "of": 2},
+        "incomplete": False,
+        "sketch": {
+            "path": "explorations/EX-001-harness-anchor/sketches/shaft-root.png",
+            "url": "/api/files/0.1.0/explorations/EX-001-harness-anchor/sketches/shaft-root.png",
+        },
+    }
+    assert concepts["collar"]["total"] == {"percent": 55.0, "scored": 2, "of": 2}
+    assert concepts["swivel"] == {
+        "fate": None,
+        "total": {"percent": None, "scored": 0, "of": 2},
+        "incomplete": True,
+        "sketch": None,
+    }
+
+
+def test_the_fates_show_only_once_the_user_s_approval_of_the_round_s_decision_counts(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.2.0", "exploration")
+
+    round_1, round_2 = body["rounds"]
+    assert (round_1["fate_shown"], round_1["first_version"]) == (False, "0.1.0")  # it names no decision
+    assert (round_2["decision_status"], round_2["fate_shown"], round_2["first_version"]) == (
+        "accepted",
+        True,
+        "0.2.0",
+    )
+    assert {pn: concept["fate"] for pn, concept in _concepts(round_2).items()} == {
+        "shaft-root": "chosen",
+        "shaft-root-b": "dropped",
+    }
+    assert {concept["total"]["of"] for concept in round_2["concepts"]} == {0}
+
+
+def test_a_decision_edited_after_its_approval_hides_the_fates_of_the_round_that_feeds_it(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.3.0", "exploration")
+
+    round_2 = body["rounds"][1]
+    assert (round_2["decision_status"], round_2["fate_shown"]) == ("proposed", False)
+    assert {concept["fate"] for concept in round_2["concepts"]} == {None}
+    assert round_2["first_version"] == "0.2.0"
+
+
+def test_a_sketch_s_url_gives_its_exact_bytes_on_the_bounded_file_route(lamp: Lamp) -> None:
+    body = lamp.ok("/api/explorations/EX-001?version=0.1.0", "exploration")
+    url = _concepts(body["rounds"][0])["shaft-root"]["sketch"]["url"]
+
+    assert lamp.get(url) == (200, PNG)
+
+
+def test_an_exploration_the_version_doesn_t_hold_is_404(lamp: Lamp) -> None:
+    status, body = lamp.get("/api/explorations/EX-002")
+
+    assert status == 404
+    assert json.loads(body)["findings"][0]["code"] == "serve.not_found"

@@ -11,6 +11,8 @@ import "./decisions.tsp";
 import "./diff.tsp";
 import "./error.tsp";
 import "./events.tsp";
+import "./exploration.tsp";
+import "./explorations.tsp";
 import "./files.tsp";
 import "./flow.tsp";
 import "./interfaces.tsp";

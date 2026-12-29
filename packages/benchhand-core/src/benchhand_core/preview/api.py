@@ -21,6 +21,8 @@ Each route answers with the body its contract in ``contracts/serve/`` holds, as 
 ``/api/files/<V>``                  the files of a version's tree, by path and size
 ``/api/files/<V>/<path>``           the bounded file route: one file's bytes
 ``/api/model/<V>``                  the kept build's GLB, as ``model/gltf-binary``
+``/api/explorations``               the explorations of a saved version, by id (:mod:`.api_explorations`)
+``/api/explorations/<EX>``          one exploration and each of its rounds
 ``/api/diff/<A>-<B>``               the compare of two saved versions, entities and geometry (:mod:`.api_diff`)
 ==================================  =====================================================================
 
@@ -47,7 +49,7 @@ from benchhand_contracts.models.serve.versions_schema import ServeVersions
 from pydantic import ValidationError
 
 from benchhand_core.flow.advisory import BuildChecks, conditions, read_facts
-from benchhand_core.preview import api_build, api_diff, api_files, api_record
+from benchhand_core.preview import api_build, api_diff, api_explorations, api_files, api_record
 from benchhand_core.preview.api_diff import Kernel
 from benchhand_core.preview.api_reply import (
     BAD_REQUEST,
@@ -163,6 +165,8 @@ def _resolve(segments: list[str]) -> tuple[Handler, str | None, tuple[str, ...]]
         return _file, tail[0], tail[1:]
     if head == "diff" and len(tail) == 1 and tail[0]:
         return _diff, None, tail
+    if head == "explorations" and len(tail) <= 1 and (not tail or tail[0]):
+        return _explorations, None, tail
     raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, "no such route")
 
 
@@ -181,6 +185,13 @@ def _diff(call: Call) -> Reply:
             HTTPStatus.BAD_REQUEST, BAD_REQUEST, "the compare names its versions in the path, so no ?version="
         )
     return api_diff.compare(call.kept, call.rest[0], call.kernel)
+
+
+def _explorations(call: Call) -> Reply:
+    saved = open_saved(call.kept, call.version)
+    if not call.rest:
+        return api_explorations.explorations(call.kept, saved)
+    return api_explorations.exploration(call.kept, saved, call.rest[0])
 
 
 def _file(call: Call) -> Reply:
