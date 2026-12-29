@@ -174,3 +174,9 @@ path = "packages/benchhand-core/tests/release/test_release_delete.py"
 disposition = "port"
 bead = "M5.3"
 reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a delete racing a release approval ends with exactly one of them done, a pending release is delete.pending until release.withdraw or release.compose, and a released version is delete.released (M5.3, bhn-dvcjf.3)"
+
+[[module]]
+path = "packages/benchhand-core/tests/kernel/test_work_folder.py"
+disposition = "port"
+bead = "M4.4"
+reason = "new v8 test module, which reaches storage.staging through kernel/test_built_version.py: the five inspections, model.export and model.diff refuse a link or a file at .benchhand, its work folder or its kernel folder with kernel.work_refused before a scratch folder is made or the provider is sent a request (M4.4, bhn-qzg9g)"
