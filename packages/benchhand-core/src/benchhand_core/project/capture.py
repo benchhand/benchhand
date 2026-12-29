@@ -315,9 +315,9 @@ def capture(
     """Capture the source of the project in ``folder``, which lies at ``project_path`` in the worktree of ``repo``,
     against H's tree ``head`` (None when ``<W>/head`` is absent), and what ``widened`` adds. Source that changes on
     every attempt gives ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
-    ``record.path_refused``, as is a folder at a named path or a FIFO at a source path; a file past its cap
-    ``record.too_large``; and a folder or file the operating system won't search or read ``record.unreadable``. The
-    caller holds the project lock."""
+    ``record.path_refused``, as is a folder at a named path or at a file of H's taken as absent, or a FIFO at a
+    source path; a file past its cap ``record.too_large``; and a folder or file the operating system won't search
+    or read ``record.unreadable``. The caller holds the project lock."""
     prefix = "" if project_path == "." else f"{project_path}/"
     widened = widened or Widened()
     trees = tuple(tree for tree in (head, *widened.history) if tree is not None)
@@ -406,19 +406,23 @@ class _Capture:
                 self.prefix + path
             ):
                 matched.add(path)
-        referenced = self._referenced(named, frozenset(listing.files))
+        referenced = self._referenced(named, listing)
         return _Source(frozenset(named | referenced), frozenset(matched - referenced)), listing
 
-    def _referenced(self, named: set[str], listed: frozenset[str]) -> set[str]:
-        """Each sketch a round of ``named`` names that the walk ``listed``: a named path, so an ignore rule never
-        drops an image a round names. A round that can't be read here names none; its staging says why."""
+    def _referenced(self, named: set[str], listing: _Listing) -> set[str]:
+        """Each sketch a round of ``named`` names that the walk listed as a file: a named path, so an ignore rule
+        never drops an image a round names, and a folder at one is :class:`NotAFile`, as at any named path. A round
+        that can't be read here names none; its staging says why."""
         found: set[str] = set()
+        listed = frozenset(listing.files)
         for path in sorted(named):
             place = exploration_path(path)
             if place is None or place[1] is None:
                 continue
             for sketch in _round_sketches(self.root, path):
                 candidate = f"{EXPLORATIONS_DIR}/{place[0]}/{sketch}"
+                if candidate in listing.folders:
+                    raise NotAFile(candidate, "a folder")
                 if candidate in listed:
                     found.add(candidate)
         return found
@@ -428,7 +432,9 @@ class _Capture:
     ) -> tuple[set[str], set[str]]:
         """H's source paths the walk didn't find as source: those to read, below a folder the walk didn't enter,
         and those absent. A glob match a rule now hides is absent unread, and so is a path the walk shows absent,
-        a spelling a case-insensitive volume would open as the listed one included."""
+        a spelling a case-insensitive volume would open as the listed one included. Before a path is taken as
+        absent, a folder, FIFO, socket or device at it is :class:`NotAFile`: a file a version holds is never
+        taken as deleted because something that isn't a file replaced it."""
         to_read: set[str] = set()
         absent: set[str] = set()
         for path in self.head_paths:
@@ -436,7 +442,11 @@ class _Capture:
             if path in source.paths() or not (named or any(r.glob_matched(path) for r in rules)):
                 continue
             hidden = not named and self.repo.path_is_ignored(self.prefix + path)
-            (absent if hidden or listing.shows_absent(path) else to_read).add(path)
+            if hidden or listing.shows_absent(path):
+                _refuse_unless_file(self.root, path)
+                absent.add(path)
+            else:
+                to_read.add(path)
         return to_read, absent
 
     def _staged(self, path: str, entry: Entry | None) -> _Staged:
@@ -606,6 +616,18 @@ def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
     """Whether a read of the project files reads ``path``: a project file, a sketch, whose digest a round's entity
     holds, or a ``[build.inputs]`` file."""
     return is_project_file(path) or is_sketch_path(path) or any(path in r.inputs for r in rules)
+
+
+def _refuse_unless_file(root: int, path: str) -> None:
+    """Raise :class:`NotAFile` when a folder, a FIFO, a socket or a device is at ``path``, which a version holds as
+    a file. Below a link or a folder the operating system won't search, what is there isn't known, as the walk
+    leaves it, so the path stays absent as before."""
+    try:
+        found = probe(root, path)
+    except (LinkedFolder, Unreadable):
+        return
+    if found is not None and not (stat.S_ISREG(found[5]) or stat.S_ISLNK(found[5])):
+        raise NotAFile(path, kind_of(found[5]))
 
 
 def _round_sketches(root: int, path: str) -> list[str]:

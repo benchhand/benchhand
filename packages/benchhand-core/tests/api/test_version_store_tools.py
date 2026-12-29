@@ -1202,6 +1202,37 @@ def test_a_saved_file_that_became_a_folder_or_a_fifo_is_refused_never_saved_as_a
     assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
 
 
+@pytest.mark.parametrize("ignored", [False, True])
+@pytest.mark.parametrize("how", ["folder", "fifo"])
+def test_a_saved_glob_file_that_became_a_folder_or_a_fifo_is_refused_never_saved_as_absent(
+    world: World, how: str, ignored: bool
+) -> None:
+    path = "assets/notes.txt"
+    (world.root / "assets").mkdir()
+    (world.root / path).write_text("the bracket's notes\n", encoding="utf-8")
+    _ok(world.save("the first bracket"))
+    _damage(world, path, how)
+    if ignored:  # a rule hides it now: still never taken as deleted while something else sits there
+        with (world.root / ".gitignore").open("a", encoding="utf-8") as rules:
+            rules.write(f"/{path}\n")
+    refs = _all_refs(world)
+
+    result = world.save("the bracket without its notes")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
+    assert _all_refs(world) == refs
+    assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
+
+
+def test_a_new_folder_that_only_matches_a_glob_is_saved(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / "assets" / "photos").mkdir(parents=True)
+    (world.root / "assets" / "photos" / "side.txt").write_text("a side view\n", encoding="utf-8")
+
+    _ok(world.save("the bracket with photos"))
+
+
 def test_a_folder_named_as_a_record_file_the_project_never_held_is_refused(world: World) -> None:
     (world.root / "interfaces.toml").mkdir()
     refs = _all_refs(world)
