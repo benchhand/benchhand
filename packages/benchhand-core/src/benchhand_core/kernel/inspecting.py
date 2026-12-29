@@ -99,6 +99,7 @@ from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, To
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.evidence.obligations import PROCESS_CHECKS
 from benchhand_core.record.finding import Severity
+from benchhand_core.storage.inside import folder_identity
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
@@ -389,7 +390,11 @@ def _payload(answer: Answer, plan: Plan, svg: str | None, version: ResolvedVersi
 
 
 def _finish(
-    call: CallState, tool: str, planned: tuple[ResolvedVersion | None, Plan], sent: tuple[Path, KernelReply]
+    call: CallState,
+    tool: str,
+    planned: tuple[ResolvedVersion | None, Plan],
+    sent: tuple[Path, KernelReply],
+    identity: tuple[int, int],
 ) -> Envelope:
     version, plan = planned
     out_dir, reply = sent
@@ -404,7 +409,9 @@ def _finish(
         if saved is not None and version is not None:
             root = call.context.project_root
             assert root is not None
-            relative = publish_export(root, version, SVG_NAME, saved.data).relative_to(root).as_posix()
+            relative = (
+                publish_export(root, identity, version, SVG_NAME, saved.data).relative_to(root).as_posix()
+            )
             artifacts.append(_artifact_of(version.exports, saved))
     except KernelStagingError as refused:
         return error_envelope(
@@ -496,6 +503,7 @@ def inspect_body(tool: str, link: KernelLink, versions: VersionReader = resolved
         root = call.context.project_root
         if root is None:
             return no_project()
+        identity = folder_identity(root)  # held from the request's start to the write of the drawing
 
         def run(out_dir: Path) -> Envelope:
             planned = _planned(call, tool, out_dir, versions)
@@ -503,7 +511,7 @@ def inspect_body(tool: str, link: KernelLink, versions: VersionReader = resolved
                 return planned
             wire = planned[1].request.model_dump(mode="json", by_alias=True, exclude_none=True)
             reply = link.send(call, _INSPECT, out_dir, wire)
-            return _finish(call, tool, planned, (out_dir, reply))
+            return _finish(call, tool, planned, (out_dir, reply), identity)
 
         return with_request_root(ProjectLayout(root), tool, run)
 

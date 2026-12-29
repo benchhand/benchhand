@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -18,7 +20,7 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntr
 
 from benchhand_core.jobs.errors import JobUnverifiable, OwnedElsewhere, UnknownJob
 from benchhand_core.jobs.journal import JournalBusy, JournalError, OutcomesUnwritten, UnverifiableEntry
-from benchhand_core.jobs.paths import LEGACY_RUNS
+from benchhand_core.jobs.paths import JOB_LOGS, LEGACY_RUNS
 from benchhand_core.jobs.recovery import OwnerState, rerun_call
 from benchhand_core.jobs.specs import (
     TERMINAL,
@@ -29,6 +31,7 @@ from benchhand_core.jobs.specs import (
     _UnconfirmedStart,
 )
 from benchhand_core.jobs.staging import remove_stale_staging
+from benchhand_core.storage.inside import open_folder_below
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
@@ -144,14 +147,22 @@ def _judge_unfinished(self: JobService) -> tuple[tuple[str, ...], tuple[str, ...
 def _delete_job_files(self: JobService, job_id: str) -> None:
     """Delete the files the service writes for a pruned row, by its job id (a valid JobId) under
     .benchhand/logs/jobs/: its log, its default output and its kept result (FR-009, FR-055). A result path the
-    caller chose is the caller's and stays. A link there is skipped, not deleted. A file that is gone, or can't
-    be deleted, is left, and never fails the prune."""
-    logs = self._job_logs
-    for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
-        path = logs / name
-        with suppress(OSError):  # a linked logs/jobs inside .benchhand/ is an accepted gap (ADR-0026)
-            if not path.is_symlink():
-                path.unlink()
+    caller chose is the caller's and stays. A link there is skipped, not deleted. A file that is gone, or can't be
+    deleted, is left, and never fails the prune. The folder is opened with no link followed: a link at it, or at a
+    folder on the way, leaves every file where it is."""
+    try:
+        folder = open_folder_below(self.project_root, JOB_LOGS.split("/"))
+    except OSError:  # a linked or unreadable folder: nothing is deleted through it
+        return
+    if folder is None:
+        return
+    try:
+        for name in (f"{job_id}.log", f"{job_id}.output.json", f"{job_id}.result.json"):
+            with suppress(OSError):
+                if not stat.S_ISLNK(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
+                    os.unlink(name, dir_fd=folder)
+    finally:
+        os.close(folder)
 
 
 def reap(self: JobService) -> list[JobHandle]:

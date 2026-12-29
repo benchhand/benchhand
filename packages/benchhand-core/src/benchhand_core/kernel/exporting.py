@@ -71,6 +71,7 @@ from benchhand_core.kernel.versions import GEOMETRY_MISSING, Preflight, Resolved
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
+from benchhand_core.storage.inside import folder_identity
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "not_kept", "role_of"]
@@ -283,6 +284,7 @@ def _artifact(path: Path, fmt: str, saved: VerifiedArtifact) -> Artifact:
 
 def _kept(
     call: CallState,
+    identity: tuple[int, int],
     version: ResolvedVersion,
     output: KernelExportOutput,
     matched: Mapping[str, Mapping[str, VerifiedArtifact]],
@@ -303,7 +305,7 @@ def _kept(
             if refused is not None:
                 failures.append(refused)
                 continue
-            target = publish_export(root, version, f"{pn}.{fmt}", saved.data)
+            target = publish_export(root, identity, version, f"{pn}.{fmt}", saved.data)
             files.append(
                 {
                     "pn": pn,
@@ -323,8 +325,14 @@ def _checks_of(output: KernelExportOutput) -> list[dict[str, Any]]:
 
 
 def _finish(
-    call: CallState, version: ResolvedVersion, request: Request, out_dir: Path, reply: KernelReply
+    call: CallState,
+    planned: tuple[tuple[int, int], ResolvedVersion, Request],
+    out_dir: Path,
+    reply: KernelReply,
 ) -> Envelope:
+    """The envelope of the reply: ``planned`` is the project folder's identity as the request started, the version
+    and the request."""
+    identity, version, request = planned
     answer = answer_export(reply, TOOL)
     findings = [*version.findings, *answer.findings]
     if answer.output is None:
@@ -337,7 +345,7 @@ def _finish(
             [finding_of(refused.code, Severity.error, TOOL, refused.message), *findings], reply.uses
         )
     try:
-        files, artifacts, failures = _kept(call, version, output, matched)
+        files, artifacts, failures = _kept(call, identity, version, output, matched)
     except KernelStagingError as refused:  # the version's export folder is a link: nothing was written
         return error_envelope(
             [finding_of(refused.code, Severity.error, TOOL, refused.message), *findings], reply.uses
@@ -392,6 +400,7 @@ def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBod
         root = call.context.project_root
         if root is None:
             return no_project()
+        identity = folder_identity(root)  # held from the request's start to the write of each export
 
         def run(out_dir: Path) -> Envelope:
             planned = _planned(call, arguments, out_dir, versions)
@@ -399,7 +408,9 @@ def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBod
                 return planned
             version, request = planned
             wire = request.model.model_dump(mode="json", by_alias=True, exclude_none=True)
-            return _finish(call, version, request, out_dir, link.send(call, "export", out_dir, wire))
+            return _finish(
+                call, (identity, version, request), out_dir, link.send(call, "export", out_dir, wire)
+            )
 
         return with_request_root(ProjectLayout(root), TOOL, run)
 

@@ -35,8 +35,10 @@ import os
 import socket
 import stat
 import threading
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 from typing import Any, NoReturn
@@ -58,6 +60,7 @@ from benchhand_core.jobs.errors import (
     JobNotSucceeded,
     JobResultTooLarge,
     LaunchFailed,
+    LogFolderRefused,
     NotFinalised,
     ResultMissing,
 )
@@ -83,6 +86,12 @@ from benchhand_core.jobs.kept_output import (  # noqa: F401 - re-exported after 
 )
 from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD, KeyOutcome, key_outcome
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, DEFAULT_MAX_RUNNING_JOBS, RESULT_MAX_BYTES
+from benchhand_core.jobs.log_folder import (
+    check_log_folder,
+    open_log_folder,
+    project_identity,
+    write_log_file,
+)
 from benchhand_core.jobs.paths import job_logs
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.recovery import (
@@ -122,7 +131,7 @@ from benchhand_core.jobs.specs import (  # noqa: F401 - re-exported after the sp
 )
 from benchhand_core.jobs.work import BoundedLog, JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.storage.atomic import make_dirs, write_atomic
+from benchhand_core.storage.atomic import write_atomic
 
 ORDERED_ATTEMPTS: Ordered = ((OwnToolJobKind.model_build.value, "version"),)
 """The attempts whose order the journal's prune keeps (journal.py, `Ordered`): a `model.build` of one version, whose
@@ -174,13 +183,18 @@ def _too_large(job_id: str) -> JobResultTooLarge:
     return JobResultTooLarge(f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read")
 
 
-def _worker_output(path: Path) -> bytes | None:
+_LOG_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+"""How a job's log is opened in the job logs folder: appended to, made when missing, and never through a link."""
+
+
+def _worker_output(path: Path | str, dir_fd: int | None = None) -> bytes | None:
     """The bytes the worker wrote to its output file, as written, or None when there is no regular file there or it
     can't be read. The open doesn't block, so a FIFO isn't waited on. Raises _OutputOverCap for a file over
     RESULT_MAX_BYTES, by the size the open handle reports, before any of it is read; the read is bounded too, for a
-    file that grows (FR-055)."""
+    file that grows (FR-055). With `dir_fd`, `path` is a name in that open folder, and a link at it isn't followed."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | (os.O_NOFOLLOW if dir_fd is not None else 0)
     try:
-        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+        with open(os.open(path, flags, dir_fd=dir_fd), "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode):
                 return None
@@ -340,6 +354,8 @@ class JobService:
         unconfirmed start's job failed to launch (FR-050). Raises what `start` raises otherwise."""
         spec = start.spec
         _check_spec(spec, self._job_logs)
+        identity = project_identity(self.project_root)  # held to the job's last write
+        check_log_folder(self.project_root, identity)  # a link there is refused before any row is written
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._locked():
             retry_of = self._unconfirmed_start_of(start)
@@ -350,7 +366,7 @@ class JobService:
                     raise LaunchFailed(retried, None)
                 return retried, True
             self._reap_before_start(start)
-            job = self._queue(start)
+            job = self._queue(start, identity)
             if job.entry.idempotency_key is None:
                 self._check_capacity()  # a keyed start is checked in its transaction, once its key resolves
             replayed = self._commit_queued(job, start, cwd)
@@ -370,12 +386,17 @@ class JobService:
     _retried = service_journal._retried
     _new_job_id = service_journal._new_job_id
 
-    def _queue(self, start: JobStart) -> _Job:
+    def _queue(self, start: JobStart, identity: tuple[int, int]) -> _Job:
         job_id = self._new_job_id()
         logs = self._job_logs
         spec = start.spec
-        output = Path(spec.result_path) if spec.result_path is not None else logs / f"{job_id}.output.json"
-        output = output.resolve()
+        # The default output isn't resolved: the folder it is in is opened with no link followed, and a link there
+        # is refused, so it must not be followed here.
+        output = (
+            Path(spec.result_path).resolve()
+            if spec.result_path is not None
+            else logs / f"{job_id}.output.json"
+        )
         log_path = str(logs / f"{job_id}.log")
         # The worker's output and the kept result are both a resultPath: the handle's and the row's.
         _check_job_file_paths(
@@ -405,7 +426,7 @@ class JobService:
             started_at=None,
             finished_at=None,
         )
-        return _Job(entry, output, journaled=False, finaliser=start.finaliser)
+        return _Job(entry, output, journaled=False, finaliser=start.finaliser, identity=identity)
 
     _kept_path = service_journal._kept_path
 
@@ -491,19 +512,51 @@ class JobService:
         """Call the launcher, without the lock. The work it returns is put in `launched` at once, so a log whose
         close raises still leaves it to be stopped."""
         entry = job.entry
-        make_dirs(self._job_logs)
-        if not job.output.is_dir():  # a folder there is no result, and stays (see _worker_output)
+        folder = open_log_folder(self.project_root, job.identity)
+        assert folder is not None  # a missing folder was made
+        try:
+            if self._in_logs(job):
+                self._clear_output(job, folder)
+            else:
+                self._clear_chosen_output(job.output)
+            with open(os.open(f"{entry.job_id}.log", _LOG_FLAGS, 0o644, dir_fd=folder), "ab") as log:
+                launch = WorkLaunch(
+                    job_id=entry.job_id,
+                    cwd=cwd,
+                    output=job.output,
+                    log=BoundedLog(log, self._log_max_bytes),
+                    grace_seconds=self.grace_seconds,
+                    write_output=self._output_writer(job),
+                )
+                launched.append(launcher(launch))
+        finally:
+            os.close(folder)
+
+    def _in_logs(self, job: _Job) -> bool:
+        """Whether the job's output is the default one, a file of the job logs folder (a chosen path is never
+        inside it: `_check_spec`)."""
+        return job.output.parent == self._job_logs
+
+    @staticmethod
+    def _clear_output(job: _Job, folder: int) -> None:
+        """Delete the default output a reused job id might leave, through the open job logs folder. A folder there is
+        no result, and stays (see _worker_output)."""
+        with suppress(FileNotFoundError, IsADirectoryError, PermissionError):
+            os.unlink(job.output.name, dir_fd=folder)
+
+    @staticmethod
+    def _clear_chosen_output(output: Path) -> None:
+        if not output.is_dir():  # a folder there is no result, and stays (see _worker_output)
             with suppress(FileNotFoundError):
-                job.output.unlink()
-        with open(entry.log_path, "ab") as log:
-            launch = WorkLaunch(
-                job_id=entry.job_id,
-                cwd=cwd,
-                output=job.output,
-                log=BoundedLog(log, self._log_max_bytes),
-                grace_seconds=self.grace_seconds,
-            )
-            launched.append(launcher(launch))
+                output.unlink()
+
+    def _output_writer(self, job: _Job) -> Callable[[bytes], None]:
+        """How the job's in-process work writes its output: into the job logs folder as opened and held to the project
+        at the write, when the output is the default one, and by its path when the caller chose it."""
+        output = job.output
+        if not self._in_logs(job):
+            return partial(write_atomic, output)
+        return partial(write_log_file, self.project_root, job.identity, output.name)
 
     def _adopt(self, job: _Job, work: JobWork | None, error: BaseException | None) -> None:
         """Own the launched `work` and journal it running, or fail the launch that raised `error`. The caller holds
@@ -684,9 +737,13 @@ class JobService:
         if finaliser is None or entry.status not in FINISHED_STATUSES:
             return entry
         try:
-            output = _worker_output(job.output)
+            output = self._output_read(job)
         except _OutputOverCap:
             output, entry = None, _output_over_cap(entry)
+        except (
+            LogFolderRefused
+        ) as refused:  # the folder or the project isn't the job's: nothing is read or kept
+            return _revised(entry, error=_not_finalised(entry, refused))
         finished = FinishedJob(
             job_id=entry.job_id,
             tool=entry.tool,
@@ -699,7 +756,7 @@ class JobService:
             kept = None
             if len(result) <= RESULT_MAX_BYTES:
                 kept = self._kept_path(entry.job_id)
-                write_atomic(kept, result)
+                write_log_file(self.project_root, job.identity, kept.name, result)
         except Exception as error:  # noqa: BLE001 - the job keeps its final status
             return _revised(entry, error=_not_finalised(entry, error))
         return _revised(
@@ -707,6 +764,20 @@ class JobService:
             result_path=None if kept is None else str(kept),
             result_sha256=hashlib.sha256(result).hexdigest(),
         )
+
+    def _output_read(self, job: _Job) -> bytes | None:
+        """The bytes the job's worker wrote to its output file. The default output is read through the job logs
+        folder as opened now with no link followed and held to the project the job started in, which raises
+        `LogFolderRefused` when it isn't; a chosen path is read by its path."""
+        if not self._in_logs(job):
+            return _worker_output(job.output)
+        folder = open_log_folder(self.project_root, job.identity, create=False)
+        if folder is None:
+            return None
+        try:
+            return _worker_output(job.output.name, folder)
+        finally:
+            os.close(folder)
 
     cancel = service_lifecycle.cancel
     cancel_answer = service_lifecycle.cancel_answer

@@ -142,14 +142,19 @@ def resolved(
 VERSION_READ_FAILED = "version.read_failed"
 
 
-def publish_export(root: Path, version: ResolvedVersion, name: str, data: bytes) -> Path:
+def publish_export(
+    root: Path, identity: tuple[int, int], version: ResolvedVersion, name: str, data: bytes
+) -> Path:
     """Write ``data`` whole as ``name`` in the version's export folder below the project folder ``root``, and give
     its path: every folder from ``root`` down is opened with no link followed, and a missing one made, so a linked
-    ``.benchhand``, ``exports`` or version folder sends nothing elsewhere. A link at one, or a file in a folder's
-    place, is ``kernel.export_refused`` (``KernelStagingError``), and nothing is written."""
+    ``.benchhand``, ``exports`` or version folder sends nothing elsewhere. ``identity`` is the project folder's
+    device and inode as the request started (``folder_identity``), which ``root`` is held to: a project moved while
+    the request ran, with a link or another folder at its old path, sends nothing there. A link at one, a folder
+    that isn't the request's, or a file in a folder's place, is ``kernel.export_refused`` (``KernelStagingError``),
+    and nothing is written."""
     try:
         parts = version.exports.relative_to(root).parts
-        folder = open_folder_below(root, parts, create=True, sync_above=True)
+        folder = open_folder_below(root, parts, create=True, sync_above=True, identity=identity)
     except (ValueError, OSError) as refused:  # LinkedFolderError among them
         message = (
             f"the export folder of {version.key} isn't a folder below the project, with no link: {refused}"

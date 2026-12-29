@@ -76,6 +76,11 @@ class LinkedFolderError(OSError):
     """A folder that is a link where a real folder is required."""
 
 
+class RootMovedError(LinkedFolderError):
+    """The folder at a root's path isn't the one whose device and inode the caller held: it was moved or replaced,
+    or is now a link."""
+
+
 class FileOverCapError(OSError):
     """A regular file larger than the cap its reader allows. `size` is its size when the reader knows it: the
     size `read_regular` found before reading, or the bytes it read of a file that grew past the cap."""
@@ -202,8 +207,20 @@ def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
         os.close(fd)
 
 
+def folder_identity(path: Path) -> tuple[int, int]:
+    """The device and inode of the folder `path`, as a request that writes below it starts: the identity that
+    `open_folder_below` holds the root to. `OSError` when the folder can't be read."""
+    found = os.stat(path)
+    return found.st_dev, found.st_ino
+
+
 def open_folder_below(
-    root: Path, parts: Sequence[str], *, create: bool = False, sync_above: bool = False
+    root: Path,
+    parts: Sequence[str],
+    *,
+    create: bool = False,
+    sync_above: bool = False,
+    identity: tuple[int, int] | None = None,
 ) -> int | None:
     """A descriptor of the folder `root/parts`, which the caller closes: `root` is opened as it is, and each folder
     of `parts` from the one before it with no link followed. `LinkedFolderError` when one is a link or not a folder,
@@ -211,9 +228,14 @@ def open_folder_below(
     `.` or `..` is refused the same way. None when one is missing; with `create` each missing one is made, and the
     folder above it synced, so it is on disk before anything goes into it. With `sync_above` each folder that holds
     the next one is synced too, `root` first, though that one was there already: an earlier write may have made it
-    and failed that sync, so a write that then puts a file in it puts it on disk. The walk opens each folder once."""
-    fd = os.open(root, _WRITE_FOLDER & ~os.O_NOFOLLOW)
+    and failed that sync, so a write that then puts a file in it puts it on disk. The walk opens each folder once.
+    With `identity`, the device and inode the caller held from the start of its request (`folder_identity`), `root`
+    is opened with no link followed either, and `RootMovedError` is raised, before anything is made, when it isn't
+    that folder: a project moved while the request ran, with a link or another folder put at its old path."""
+    fd = _opened_root(root, identity)
     try:
+        if identity is not None:
+            _held_to(fd, root, identity)
         for name in parts:
             if name in ("", ".", "..") or "/" in name:
                 raise LinkedFolderError(f"{name!r}: not a folder name")
@@ -227,6 +249,23 @@ def open_folder_below(
         os.close(fd)
         raise
     return fd
+
+
+def _opened_root(root: Path, identity: tuple[int, int] | None) -> int:
+    if identity is None:
+        return os.open(root, _WRITE_FOLDER & ~os.O_NOFOLLOW)
+    try:
+        return os.open(root, _WRITE_FOLDER)
+    except OSError as failed:
+        if failed.errno in _NOT_A_FOLDER:
+            raise RootMovedError(f"{root}: a link or not a folder") from failed
+        raise
+
+
+def _held_to(fd: int, root: Path, identity: tuple[int, int]) -> None:
+    found = os.fstat(fd)
+    if (found.st_dev, found.st_ino) != identity:
+        raise RootMovedError(f"{root}: another folder is at its path")
 
 
 def open_folder_at(fd: int, name: str) -> int | None:

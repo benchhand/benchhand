@@ -132,12 +132,15 @@ class _Job:
     `journaled`. `output` is the file its worker writes its result to. `work` is the job's work until reaped.
     `finaliser` turns it into its kept result when it is reaped (FR-057); the reap detaches it for that one call,
     so a reaped job holds none. `cancelled` is set once the service accepted a cancel of the running work, before
-    its `terminate`, so a terminate that raises still leaves the job `cancelled` at the reap that ends it."""
+    its `terminate`, so a terminate that raises still leaves the job `cancelled` at the reap that ends it.
+    `identity` is the device and inode of the project folder as the job started, which each write of the job into
+    the job logs folder is held to (log_folder.py)."""
 
     entry: JobJournalEntry
     output: Path
     journaled: bool
     finaliser: ResultFinaliser | None
+    identity: tuple[int, int]
     progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
     work: JobWork | None = None
     cancelled: bool = False

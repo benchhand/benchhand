@@ -80,13 +80,17 @@ class JobWork(Protocol):
 @dataclass(frozen=True)
 class WorkLaunch:
     """What the service gives a launcher: the job's id, the folder it runs from, the file it writes its result
-    to, the log to write its output to and the grace period of a stop."""
+    to, the log to write its output to and the grace period of a stop. `write_output` writes the bytes of the
+    result to `output` whole, for work in this process: into the job logs folder when `output` is the default
+    one, opened with no link followed and held to the project the job started in, so a project moved while the job
+    ran gets no write. None where the launcher's caller made no service: the work writes `output` by its path."""
 
     job_id: str
     cwd: Path
     output: Path
     log: BoundedLog
     grace_seconds: float
+    write_output: Callable[[bytes], None] | None = None
 
 
 WorkLauncher = Callable[[WorkLaunch], JobWork]

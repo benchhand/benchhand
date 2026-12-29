@@ -6,7 +6,7 @@
 that starts its own job: ``evidence.assess`` and ``version.seal``.
 
 ``start_thread`` starts ``run`` on a daemon thread. ``run`` returns the job's output, written atomically to the job's
-output file before the work counts as exited, and its exit status. Anything ``run`` raises ends the work with status
+output file (``WorkLaunch.write_output``, which holds the project the job started in) before the work counts as exited, and its exit status. Anything ``run`` raises ends the work with status
 1 and no output, logged. ``terminate`` sets the work's ``cancel`` event, which ``run`` may ask, and waits up to its
 grace for the work to end, plus the work's stop allowance: how long the work takes at most to stop once it sees the
 cancel, such as a build's provider request, which ends only after the provider's cancel grace and its group's kill
@@ -24,7 +24,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
-from pathlib import Path
+from functools import partial
 from time import monotonic
 
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
@@ -51,10 +51,15 @@ class ThreadWork:
     ``stop_allowance_s`` is how long the work takes at most to end once it sees its cancel, beyond the grace."""
 
     def __init__(
-        self, identity: ProcessIdentity, output: Path, name: str, *, stop_allowance_s: float = 0.0
+        self,
+        identity: ProcessIdentity,
+        write_output: Callable[[bytes], None],
+        name: str,
+        *,
+        stop_allowance_s: float = 0.0,
     ) -> None:
         self._identity = identity
-        self._output = output
+        self._write_output = write_output
         self._name = name
         self._stop_allowance_s = stop_allowance_s
         self._clock = monotonic
@@ -80,7 +85,7 @@ class ThreadWork:
             try:
                 output, status = run()
                 if output is not None:
-                    write_atomic(self._output, output)
+                    self._write_output(output)
                 self._status = status
             except Exception:  # noqa: BLE001 - the job fails, whatever went wrong
                 log.exception("the job work %s failed", self._name)
@@ -134,8 +139,9 @@ def start_thread(
     identity = process_identity(pid)
     if identity is None:
         raise RuntimeError("the process has no identity")
+    write_output = launch.write_output or partial(write_atomic, launch.output)
     work = ThreadWork(
-        ProcessIdentity(pid=pid, identity=identity), launch.output, name, stop_allowance_s=stop_allowance_s
+        ProcessIdentity(pid=pid, identity=identity), write_output, name, stop_allowance_s=stop_allowance_s
     )
     work.start(run(work))
     return work

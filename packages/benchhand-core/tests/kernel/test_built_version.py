@@ -444,6 +444,38 @@ def test_a_section_never_writes_through_a_linked_export_folder(
     assert sorted(each.name for each in elsewhere.iterdir()) == ["section.svg"]
 
 
+@pytest.mark.parametrize("how", ["folder", "link"])
+def test_a_section_never_writes_into_a_project_moved_while_the_request_ran(
+    built: tuple[Served, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """PR #1295 delta review: the project moves after the request started, and another folder, or a link to one, is
+    put at its old path. The section is refused with kernel.export_refused and the other folder gets no export."""
+    served, _job_id = built
+    folder = served.project.folder
+    other = tmp_path / "other"
+    (other / ".benchhand" / "exports").mkdir(parents=True)
+    real_send = served.link.send
+
+    def moving(call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]) -> KernelReply:
+        reply = real_send(call, hook_id, out_dir, input_value)
+        folder.rename(tmp_path / "moved")
+        if how == "link":
+            folder.symlink_to(other, target_is_directory=True)
+        else:
+            other.rename(folder)
+        return reply
+
+    monkeypatch.setattr(served.link, "send", moving)
+
+    result = served.call("model.section", {"version": served.version, **SECTION})
+
+    assert result.status is EnvelopeStatus.error
+    assert "kernel.export_refused" in [
+        each.code for each in result.findings
+    ]  # the audit's write may be refused too
+    assert list((other if how == "link" else folder).joinpath(".benchhand", "exports").iterdir()) == []
+
+
 def test_a_saved_version_with_no_build_is_geometry_missing_and_names_model_build(served: Served) -> None:
     result = served.call("model.mass_props", {"version": served.version})
 
