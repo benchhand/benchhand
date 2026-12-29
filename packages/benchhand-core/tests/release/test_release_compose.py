@@ -74,11 +74,15 @@ def no_signing_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def built(
-    tmp_path: Path, edit: Callable[[Path], None] | None = None, source: Path | None = None
+    tmp_path: Path,
+    edit: Callable[[Path], None] | None = None,
+    source: Path | None = None,
+    subfolder: str | None = FOLDER,
 ) -> tuple[World, str]:
-    """A saved, built and attached copy of the lamp (or ``source``) in ``<repo>/lamp-fdm``."""
+    """A saved, built and attached copy of the lamp (or ``source``) in ``<repo>/lamp-fdm``, or at the repository's
+    root with ``subfolder=None``."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    project = world(tmp_path, lamp=source is None, source=source, subfolder=FOLDER)
+    project = world(tmp_path, lamp=source is None, source=source, subfolder=subfolder)
     if edit is not None:
         edit(project.folder)
     version = saved(project.save("the lamp")).version
@@ -151,7 +155,7 @@ def test_the_recipient_extracts_the_lamp_s_zip_to_a_path_with_spaces_and_finds_e
     lamp: tuple[World, str], tmp_path: Path
 ) -> None:
     """The §10 recipient test, the part a test can do: extracted with no benchhand, MCP or kernel, under a path with
-    spaces, the zip holds exactly the manifest's entries and ``manifest.json``, each with its sha256 and size, the
+    spaces, the zip holds exactly the manifest's entries, ``manifest.json`` and ``okh.toml``, each with its sha256 and size, the
     report, PDF and viewer open as files, and every link of each page names a file of the zip, never the network."""
     project, version = lamp
     stored = approved(project, version)
@@ -166,7 +170,7 @@ def test_the_recipient_extracts_the_lamp_s_zip_to_a_path_with_spaces_and_finds_e
     assert hashlib.sha256(manifest_bytes).hexdigest() == stored.manifest_sha256
     manifest = ReleaseManifest.model_validate_json(manifest_bytes)
     files = {str(path.relative_to(recipient)) for path in recipient.rglob("*") if path.is_file()}
-    assert files == {entry.path for entry in manifest.entries} | {"manifest.json"}
+    assert files == {entry.path for entry in manifest.entries} | {"manifest.json", "okh.toml"}
     for entry in manifest.entries:
         held = (recipient / entry.path).read_bytes()
         assert (hashlib.sha256(held).hexdigest(), len(held)) == (entry.sha256, entry.size), entry.path

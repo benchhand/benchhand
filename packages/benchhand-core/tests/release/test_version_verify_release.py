@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import shutil
 import zipfile
 import zlib
@@ -353,6 +354,22 @@ def _manifest_edited(edit: Callable[[dict[str, Any]], None]) -> Callable[[bytes]
     return edited
 
 
+def _member_replaced(name: str, edit: Callable[[bytes], bytes]) -> Callable[[bytes], bytes]:
+    """The zip composed again as compose writes it, its member ``name`` the bytes ``edit`` gives."""
+
+    def edited(data: bytes) -> bytes:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = {each: archive.read(each) for each in archive.namelist()}
+        edited_member = edit(members[name])
+        assert edited_member != members[name], f"the edit left {name} as it was"
+        members[name] = edited_member
+        out = io.BytesIO()
+        archiving.write_zip(out, [(each, lambda held=held: held) for each, held in members.items()])
+        return out.getvalue()
+
+    return edited
+
+
 def _flipped_reading(document: dict[str, Any]) -> None:
     first = document["release_checks"][0]
     first["reading"] = "waived" if first["reading"] == "pass" else "pass"
@@ -382,6 +399,29 @@ def test_an_issued_manifest_whose_gate_view_isn_t_the_approved_one_is_zip_manife
 
     assert _rows(found)["zip"] == "fail"
     assert ("zip.manifest_mismatch", "error") in _codes(found)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda held: re.sub(rb'release_date = "[0-9-]+"', b'release_date = "2000-01-01"', held),
+        lambda held: held.replace(b'okhv = "2.4"\n', b'okhv = "2.4"\nlicensor = "Someone"\n'),
+        lambda held: held.replace(b"[benchhand]", b"[benchhand_x]"),
+    ],
+    ids=["a changed release_date", "an added field", "the partial mark renamed"],
+)
+def test_a_tampered_okh_toml_is_zip_okh_mismatch(
+    lamp: tuple[World, str], edit: Callable[[bytes], bytes]
+) -> None:
+    """The issued zip's ``okh.toml`` edited, its entry hashes and the tag's zip reference made to match, the
+    manifest and the approval left as they are: the file isn't what the manifest and ``[project]`` derive."""
+    project, version = lamp
+    _reissue(project, version, _member_replaced("okh.toml", edit))
+
+    found = _verified(project, version)
+
+    assert (_rows(found)["zip"], _rows(found)["entries"]) == ("fail", "pass")
+    assert _codes(found) == [("zip.okh_mismatch", "error")]
 
 
 def _drift_unwaived(document: dict[str, Any]) -> None:

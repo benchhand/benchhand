@@ -20,7 +20,9 @@ import signal
 import subprocess
 import tempfile
 import time
+import tomllib
 import traceback
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -32,6 +34,7 @@ from benchhand_core.project import refs
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release import approve as approving
 from benchhand_core.release import compose as composing
 from benchhand_core.release import pending as pending_release
 from benchhand_core.release import tag as tagging
@@ -141,6 +144,19 @@ def test_a_kill_after_the_pending_ref_is_reported_and_a_rerun_composes_and_tags_
     assert repo_of(project).references.get(pending_ref(project.open().project_id, version)) is None
 
 
+def _approved_just_before_midnight(project: World, version: str) -> None:
+    """The approval is dated the last second of 2026-11-02 UTC, so every later clock the compose and its rerun read
+    is past that midnight."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(approving, "_now", lambda: "2026-11-02T23:59:59Z")
+        approved(project, version)
+
+
+def _okh_release_date(project: World, zip_path: str) -> str:
+    with zipfile.ZipFile(project.folder / zip_path) as archive:
+        return tomllib.loads(archive.read("okh.toml").decode("utf-8"))["release_date"]
+
+
 def test_a_kill_after_the_zip_link_reruns_to_the_same_zip_bytes_and_name_and_tags_it(
     lamp: tuple[World, str],
 ) -> None:
@@ -148,7 +164,7 @@ def test_a_kill_after_the_zip_link_reruns_to_the_same_zip_bytes_and_name_and_tag
     ``release.interrupted``; a rerun builds the same bytes, finds the name with an equal sha256, accepts it and
     tags it."""
     project, version = lamp
-    approved(project, version)
+    _approved_just_before_midnight(project, version)
     _kill_compose_at(project, version, "release.zip_linked")
     left = exports(project)
     assert len(left) == 1 and _release_tags(project) == []
@@ -157,6 +173,7 @@ def test_a_kill_after_the_zip_link_reruns_to_the_same_zip_bytes_and_name_and_tag
     found = composed(project, version)
 
     assert exports(project) == left
+    assert _okh_release_date(project, found.zip) == "2026-11-02"
     assert {Path(found.zip).name: found.zip_sha256} == left
     message = tag_message(project, found.release_tag)
     assert {message.zip.name: message.zip.sha256} == left

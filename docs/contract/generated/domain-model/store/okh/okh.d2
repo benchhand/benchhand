@@ -1,0 +1,30 @@
+...@../../classes
+direction: right
+
+"aggregate__store_okh": {
+  class: aggregate
+  label: "okh"
+  "store_okh": {
+    class: document
+    label: "okh  «document»"
+    shape: sql_table
+    "okhv": "const \"2.4\"" { constraint: "req" }
+    "name": "OkhText"
+    "version": "ManifestSemver" { constraint: "req" }
+    "release_date": "string" { constraint: "req" }
+    "licensor": "OkhText"
+    "readme": "OkhText"
+    "bom": "OkhText"
+    "benchhand": "OkhPartial" { constraint: "req" }
+  }
+  "store_okh__OkhPartial": {
+    class: owned
+    label: "OkhPartial  «type»"
+    shape: sql_table
+    "partial": "const true" { constraint: "req" }
+    "source": "const manifest.json" { constraint: "req" }
+    "missing": "enum name|repo|license|licensor|function[3..5]" { constraint: "req" }
+  }
+}
+
+"aggregate__store_okh"."store_okh"."benchhand" -> "aggregate__store_okh"."store_okh__OkhPartial": "benchhand [1]" { class: composition }

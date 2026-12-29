@@ -21,7 +21,8 @@ Under the project lock, also run on its own after a crash:
    executable blob as a save captures it, and held to the planned sha256 and size. Each is read as the zip writes it
    and dropped after, so one entry's bytes are held at a time. A missing or different one is
    ``release.missing_output`` naming it, and no zip is left. ``manifest.json`` is the pending commit's bytes, copied
-   byte for byte.
+   byte for byte, and so is ``okh.toml``, which must be the file its manifest and the version's ``[project]`` table
+   derive (:func:`~benchhand_core.release.okh.okh_bytes`).
 4. **The zip** (:mod:`~benchhand_core.release.archive`): deterministic, linked create-only to
    ``exports/<project>-<pfx><semver>-<sha8>.zip``. ``<project>`` is the last segment of the project path the version's
    manifest records, ``project`` for a project at its repository's root. A name that holds other bytes is
@@ -58,6 +59,7 @@ from benchhand_core.project.store import Store
 from benchhand_core.project.versions import VersionTag
 from benchhand_core.record.finding import error, warning
 from benchhand_core.release.archive import EXPORTS, Entry, ZipConflict, publish_zip
+from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
 from benchhand_core.release.payload import SOURCE_PREFIX, entry_role
 from benchhand_core.release.pending import (
     APPROVAL_FILE,
@@ -119,6 +121,7 @@ class _Pending:
     approval: ReleaseApproval
     manifest: ReleaseManifest
     manifest_bytes: bytes
+    okh_bytes: bytes
 
 
 class _Stop(Exception):
@@ -139,17 +142,17 @@ def _file(commit: pygit2.Commit, name: str) -> bytes | None:
     return entry.data if isinstance(entry, pygit2.Blob) and entry.size <= _RECORD_CAP else None
 
 
-def _records(repo: pygit2.Repository, commit: pygit2.Oid, version: str) -> tuple[bytes, bytes]:
+def _records(repo: pygit2.Repository, commit: pygit2.Oid, version: str) -> tuple[bytes, bytes, bytes]:
     unreadable = _stop(
         RECORD_UNREADABLE, f"{version}: its pending approval can't be read; approve it again", version
     )
     found = repo.get(commit)
     if not isinstance(found, pygit2.Commit):
         raise unreadable
-    stored, manifest = approval_bytes(repo, commit), _file(found, MANIFEST_FILE)
-    if stored is None or manifest is None:
+    stored, manifest, okh = approval_bytes(repo, commit), _file(found, MANIFEST_FILE), _file(found, OKH_FILE)
+    if stored is None or manifest is None or okh is None:
         raise unreadable
-    return stored, manifest
+    return stored, manifest, okh
 
 
 def _read_pending(store: Store, project_id: str, tag: VersionTag) -> _Pending:
@@ -164,7 +167,7 @@ def _read_pending(store: Store, project_id: str, tag: VersionTag) -> _Pending:
     commit = reference.target
     if not isinstance(commit, pygit2.Oid):
         raise _stop(RECORD_UNREADABLE, f"{name} isn't a ref to a commit", version)
-    stored, manifest_bytes = _records(repo, commit, version)
+    stored, manifest_bytes, okh = _records(repo, commit, version)
     try:
         raw = json.loads(stored)
         approval = ReleaseApproval.model_validate(raw)
@@ -174,7 +177,7 @@ def _read_pending(store: Store, project_id: str, tag: VersionTag) -> _Pending:
             RECORD_UNREADABLE, f"{version}: its {APPROVAL_FILE} or {MANIFEST_FILE} breaks its schema", version
         ) from None
     _held_together(repo, commit, approval, manifest)
-    return _Pending(name, commit, raw, approval, manifest, manifest_bytes)
+    return _Pending(name, commit, raw, approval, manifest, manifest_bytes, okh)
 
 
 def _held_together(
@@ -197,6 +200,18 @@ def _held_together(
     if not together:
         message = f"{approval.version}: its pending approval and manifest don't agree; approve it again"
         raise _stop(RECORD_UNREADABLE, message, approval.version)
+
+
+def _okh_held(pending: _Pending, tree: pygit2.Tree) -> None:
+    """The pending commit's ``okh.toml`` is the one its manifest and the version's ``[project]`` table derive."""
+    version = pending.approval.version
+    try:
+        derived = okh_bytes(pending.manifest, project_settings(tree))
+    except ValueError:
+        derived = None
+    if derived != pending.okh_bytes:
+        message = f"{version}: its pending {OKH_FILE} isn't the one its manifest derives; approve it again"
+        raise _stop(RECORD_UNREADABLE, message, version)
 
 
 def _build(store: Store, opened: Opened, tag: VersionTag, pending: _Pending) -> AttachedBuild:
@@ -260,7 +275,7 @@ def _entries(
         (each.path, functools.partial(_entry, store, opened, build, tree, each))
         for each in pending.approval.payload
     ]
-    return [*entries, (MANIFEST_FILE, lambda: pending.manifest_bytes)]
+    return [*entries, (MANIFEST_FILE, lambda: pending.manifest_bytes), (OKH_FILE, lambda: pending.okh_bytes)]
 
 
 def _issued(store: Store, ref: str, pending: _Pending, version: str) -> Composed | None:
@@ -318,6 +333,7 @@ def _compose_locked(store: Store, opened: Opened, version: str) -> Composed:
         raise _Stop(pinned)
     tag, tree = pinned
     pending = _read_pending(store, opened.project_id, tag)
+    _okh_held(pending, tree)
     ref = release_tag(tag.name)
     issued = _issued(store, ref, pending, tag.version)
     if issued is not None:

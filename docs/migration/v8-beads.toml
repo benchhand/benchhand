@@ -395,6 +395,11 @@ id = "M6.6"
 title = "Merge of named versions"
 
 [[bead]]
+id = "M6.6b"
+title = "OKH-LOSH export of the release manifest: `okh.toml` in the handover zip (§§10, M6.6)"
+ledger = "bhn-bn3w.9.19"
+
+[[bead]]
 id = "M6.7"
 title = "`protect` rulesets"
 
