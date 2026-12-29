@@ -308,6 +308,15 @@ def test_a_bore_split_into_two_cylinder_faces_is_one_axis(shapes: dict[str, Any]
     )
 
 
+def test_the_seat_s_two_faces_joined_at_a_circle_are_one_whole_wall(shapes: dict[str, Any]) -> None:
+    """LMP-0004's seat: face 6 goes once round over y -3.1..0 and face 13 over y 0..2.5, and the two share one edge,
+    the whole circle at y = 0. Each face's trims close its own span and the spans meet, so the seat is the whole wall
+    of its bore, as a diameter or fit on it needs."""
+    part, entry = shapes["LMP-0004"], _entry("LMP-0004")
+    seat = resolve_features(part, entry, {"seat"})["seat"]
+    assert resolve_whole_axes(part, entry, {"seat"}) == {"seat": seat}
+
+
 def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str, Any]) -> None:
     """LMP-0004's insert hole: its cylinder and its floor, square to the axis at 63.7 mm, the end of the axis."""
     hole = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"insert_hole"})["insert_hole"]
@@ -600,6 +609,57 @@ def test_a_lip_inside_a_bore_s_nominal_radius_keeps_its_faces_apart() -> None:
             "one bore",
         )
     ]
+
+
+def _stacked(part: Any, radius: float) -> Any:
+    """``part`` with its radius-``radius`` cylinder left as two faces, z -10..0 and 0..10, that share the circle at
+    z = 0, as two bodies fused without merging their faces leave it."""
+    cylinders = [
+        face for face in part.faces() if face.geom_type == bd.GeomType.CYLINDER and face.radius == radius
+    ]
+    assert len(cylinders) == 2  # the case under test, not a cylinder the kernel merged into one face
+    return part
+
+
+def _stacked_shaft() -> Any:
+    with bd.SkipClean():
+        return _stacked(bd.Pos(0, 0, -5) * bd.Cylinder(5, 10) + bd.Pos(0, 0, 5) * bd.Cylinder(5, 10), 5.0)
+
+
+def _stacked_bore(*cuts: Any) -> Any:
+    """The stacked bore in a 20 mm block, less ``cuts``."""
+    bore = bd.Cylinder(2, 20)
+    with bd.SkipClean():  # not reentrant, so the cuts are made inside it
+        block = (bd.Pos(0, 0, -5) * bd.Box(20, 20, 10) - bore) + (bd.Pos(0, 0, 5) * bd.Box(20, 20, 10) - bore)
+        for cut in cuts:
+            block = block - cut
+        return _stacked(block, 2.0)
+
+
+@pytest.mark.parametrize(
+    ("part", "walls", "radius"),
+    [(_stacked_shaft, SHAFT_WALLS, 5.0), (_stacked_bore, BORE_WALLS, 2.0)],
+    ids=["shaft", "bore"],
+)
+def test_two_faces_joined_end_to_end_at_a_whole_circle_are_one_whole_axis(
+    part: Any, walls: Any, radius: float
+) -> None:
+    """Each face goes once round over its own half of the axis, and they share the circle where one ends and the
+    other starts, so together they are the whole wall from z -10 to 10."""
+    shape, features = part(), {"bore": {"kind": "bore", "locator": {"patches": list(walls)}}}
+    bore = resolve_features(shape, features, {"bore"})["bore"]
+    assert isinstance(bore, AxisFeature)
+    assert (bore.radius, len(bore.faces), bore.ends) == (radius, 2, ((0.0, 0.0, -10.0), (0.0, 0.0, 10.0)))
+    assert resolve_whole_axes(shape, features, {"bore"}) == {"bore": bore}
+
+
+def test_two_faces_joined_at_a_whole_circle_are_not_whole_when_a_cross_hole_trims_one() -> None:
+    """The stacked bore with a ⌀2 cross hole along y through its lower face at z = -5: the faces still share the
+    circle at z = 0, but the lower face's trims no longer close its span, so the union isn't whole."""
+    block = _stacked_bore(bd.Pos(0, 0, -5) * bd.Rot(90, 0, 0) * bd.Cylinder(1, 20))
+    features = {"bore": {"kind": "bore", "locator": {"patches": list(BORE_WALLS)}}}
+    assert isinstance(resolve_features(block, features, {"bore"})["bore"], AxisFeature)
+    assert resolve_whole_axes(block, features, {"bore"}) == {}
 
 
 def test_the_face_round_a_through_hole_s_mouth_is_not_its_floor() -> None:
