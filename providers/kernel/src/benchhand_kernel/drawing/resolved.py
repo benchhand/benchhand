@@ -34,6 +34,9 @@ class PlaneFeature:
     thousandth of a nanoradian apart round alike. None when unknown; ``normal`` stands in."""
     exact_point: Vector | None = field(default=None, kw_only=True)
     """A point on the plane, the centre of its first face, unrounded; None when unknown, and ``point`` stands in."""
+    floor_of: str | None = field(default=None, kw_only=True)
+    """For a blind bore's floor (``floor_id``), the bore's id. The floor lies inside the part, so a view of the whole
+    part draws it hidden at most: only a section's trace of it is its edge (``layout.edge_on``)."""
 
     @property
     def analytic(self) -> tuple[Vector, Vector]:

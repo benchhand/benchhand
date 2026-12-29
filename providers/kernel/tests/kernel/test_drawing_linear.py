@@ -62,6 +62,7 @@ FEATURES = {
     "top_face": _plane_patch((-15.0, 5.0, 20.0), (0.0, 0.0, 1.0)),
     "step_face": _plane_patch((15.0, 5.0, 15.0), (0.0, 0.0, 1.0)),
     "step_riser": _plane_patch((10.0, 5.0, 17.5), (1.0, 0.0, 0.0)),
+    "front_face": _plane_patch((-15.0, -10.0, 5.0), (0.0, -1.0, 0.0)),
     "bore": {
         "locator": {
             "patches": [
@@ -341,3 +342,17 @@ def test_a_stated_tolerance_on_a_size_that_takes_a_fit_too_is_table_invalid() ->
         _table([FLOOR_THICKNESS, BORE_DEPTH]), fits=(Fit("bore", "IF-002", None, 10.0, -0.05, 0.05),)
     )
     assert {d.id: d.text for d in drawn.model.dimensions} == {"floor_thickness": "8", "bore_depth": "12"}
+
+
+def test_a_view_of_the_whole_part_that_sees_the_floor_edge_on_takes_no_thickness_from_it() -> None:
+    """A front view sees every plane of the block edge-on, the floor too, but the floor lies inside the block, so the
+    front view draws it hidden: the thickness from it goes to the section, where the cut meets the floor's own face,
+    and the step's location, whose planes the front view draws, stays in the front view."""
+    table = _table([STEP_HEIGHT, FLOOR_THICKNESS])
+    table["views"].insert(1, {"id": "front", "kind": "orthographic", "normal_to": "front_face"})
+    sheet = _compose(table)
+    assert checks.check_sheet(sheet) == []
+    assert {d.id: d.view for d in sheet.dimensions} == {
+        "step_height": "front",
+        "floor_thickness": "section_a",
+    }

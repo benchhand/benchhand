@@ -1208,7 +1208,13 @@ def test_the_head_s_locations_cap_depth_and_floor_thickness_are_drawn_with_their
         "cap_inner_depth": ["30.231"],
         "insert_floor_thickness": ["2.3"],
     }
-    assert {d.id: d.view for d in sheet.dimensions}["cap_inner_depth"] == "section_mid"
+    views = {d.id: d.view for d in sheet.dimensions}
+    assert {d: views[d] for d in painted} == {
+        "counterbore_depth": "plan",
+        "knuckle_width": "plan",
+        "cap_inner_depth": "section_mid",
+        "insert_floor_thickness": "section_mid",  # the side view sees the floor edge-on, but hidden in the cap
+    }
 
 
 def test_the_cable_entry_s_depth_between_ends_no_plane_squares_is_unsupported(shapes: dict[str, Any]) -> None:

@@ -153,7 +153,10 @@ def _arrow(tip: Point, pointing: Point, owner: str) -> Polygon:
 
 def edge_on(view: View, feature: PlaneFeature) -> bool:
     """Whether ``view`` sees the plane edge-on and draws its edge: a section, which draws only the kept side, draws
-    a plane's edge only where its cut meets the plane's own faces (``View.trace``)."""
+    a plane's edge only where its cut meets the plane's own faces (``View.trace``). A blind bore's floor lies inside
+    the part, so only a section draws its edge (``PlaneFeature.floor_of``)."""
+    if feature.floor_of is not None and view.traces is None:
+        return False
     return abs(dot(feature.normal, view.plan.direction)) <= 1e-9 and view.trace(feature.id) != ()
 
 

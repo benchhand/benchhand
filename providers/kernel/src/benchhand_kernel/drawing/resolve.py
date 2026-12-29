@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from itertools import pairwise
 from typing import Any
 
@@ -503,9 +504,10 @@ def _floor(name: str, faces: list[bd.Face], numbers: list[int], feature: AxisFea
     if len(at) != 1:
         return None
     try:
-        return _plane(floor_id(name), [face for _, face in planes], [n for n, _ in planes])
+        floor = _plane(floor_id(name), [face for _, face in planes], [n for n, _ in planes])
     except _Unresolved:
         return None
+    return replace(floor, floor_of=name)
 
 
 def _of_faces(name: str, context: _Context, numbers: list[int]) -> Feature:
