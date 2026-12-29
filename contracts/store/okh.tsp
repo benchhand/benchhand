@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `store/okh.schema.json` (version `0.2.0`) constrains `benchhand.missing` to the four lists the renderer can emit, chosen by whether `name` and `licensor` are present: `repo`, `license`, `function` with both; `repo`, `license`, `licensor`, `function` with `name` only; `name`, `repo`, `license`, `function` with `licensor` only; the five fields with neither. An `allOf` of four conditionals on the root does it. A hand-edited list such as `name`, `repo`, `function` for a file that holds both fields is now refused by the schema. That is shape polish and no credit path: `benchhand verify` compares the file byte for byte with the one it renders. The schema refuses instances it accepted before; no renderer output changes. The generated Python model leaves out the conditionals, so a reader checks a raw value with `benchhand_contracts.violations`. Migration note: none, because the renderer already emits only these lists.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/okh.schema.json` (version `0.1.0`) is provisional and new. Its root, `OkhManifest`, is the `okh.toml` of a release's handover zip (design-v8.8 §M6.6; bead `bhn-bn3w.9.19`, M6.6b), read as a TOML document, and it is a partial Benchhand export, never a complete OKH-LOSH manifest: the keys `okhv` (`2.4`), `version` and `release_date`, and the table `benchhand`, always; the keys `name`, `licensor`, `readme` and `bom`, each only when the release manifest or the project's `[project]` table holds its value, so an unknown field is left out and never given a placeholder, and no `name` or `organization` is invented. The `benchhand` table says the file is partial (`partial = true`), names the `manifest.json` it derives from (`source`), and lists the fields OKH requires that the file lacks (`missing`: `name`, `repo`, `license`, `licensor`, `function`, in that order); `repo`, `license` and `function` are always missing, as no Benchhand record holds them. `release_date` is the date of the approval, which no later `release.compose` changes. It is no OKH field: OKH leaves other keys open. Migration note: none, because the contract is new.
@@ -33,8 +39,69 @@ namespace Store.Okh;
 /** Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed */
 @summary("OkhManifest")
 @id("https://benchhand.dev/contracts/store/okh.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["name", "licensor"] },
+      then: #{
+        properties: #{
+          benchhand: #{
+            properties: #{
+              missing: #{ `const`: #["repo", "license", "function"] },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ required: #["name"], not: #{ required: #["licensor"] } },
+      then: #{
+        properties: #{
+          benchhand: #{
+            properties: #{
+              missing: #{
+                `const`: #["repo", "license", "licensor", "function"],
+              },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{ required: #["licensor"], not: #{ required: #["name"] } },
+      then: #{
+        properties: #{
+          benchhand: #{
+            properties: #{
+              missing: #{ `const`: #["name", "repo", "license", "function"] },
+            },
+          },
+        },
+      },
+    },
+    #{
+      `if`: #{
+        not: #{
+          anyOf: #[#{ required: #["name"] }, #{ required: #["licensor"] }],
+        },
+      },
+      then: #{
+        properties: #{
+          benchhand: #{
+            properties: #{
+              missing: #{
+                `const`: #["name", "repo", "license", "licensor", "function"],
+              },
+            },
+          },
+        },
+      },
+    }
+  ]
+)
 model OkhManifest {
   /** The OKH specification version whose field names the file uses; it doesn't say the file conforms to it */
   okhv: "2.4";
@@ -70,7 +137,7 @@ model OkhPartial {
   /** The zip entry the file derives from, with the version's [project] table */
   source: "manifest.json";
 
-  /** The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them */
+  /** The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them. The root pins the exact list by whether name and licensor are present, so a list the renderer can't emit is refused. benchhand verify still compares the file byte for byte */
   @minItems(3)
   @maxItems(5)
   @uniqueItems

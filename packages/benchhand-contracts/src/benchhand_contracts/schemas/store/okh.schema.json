@@ -4,7 +4,7 @@
   "title": "OkhManifest",
   "description": "Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -48,6 +48,122 @@
       "$ref": "#/$defs/OkhPartial"
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "name",
+          "licensor"
+        ]
+      },
+      "then": {
+        "properties": {
+          "benchhand": {
+            "properties": {
+              "missing": {
+                "const": [
+                  "repo",
+                  "license",
+                  "function"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "name"
+        ],
+        "not": {
+          "required": [
+            "licensor"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "benchhand": {
+            "properties": {
+              "missing": {
+                "const": [
+                  "repo",
+                  "license",
+                  "licensor",
+                  "function"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "licensor"
+        ],
+        "not": {
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "benchhand": {
+            "properties": {
+              "missing": {
+                "const": [
+                  "name",
+                  "repo",
+                  "license",
+                  "function"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "name"
+              ]
+            },
+            {
+              "required": [
+                "licensor"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "benchhand": {
+            "properties": {
+              "missing": {
+                "const": [
+                  "name",
+                  "repo",
+                  "license",
+                  "licensor",
+                  "function"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "examples": [
     {
       "okhv": "2.4",
@@ -88,7 +204,7 @@
           "const": "manifest.json"
         },
         "missing": {
-          "description": "The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them",
+          "description": "The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them. The root pins the exact list by whether name and licensor are present, so a list the renderer can't emit is refused. benchhand verify still compares the file byte for byte",
           "type": "array",
           "minItems": 3,
           "maxItems": 5,

@@ -2,14 +2,15 @@
 // Source: contracts/store/okh.tsp
 
 /**
+ * Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed
+ */
+export type OkhManifest = OkhManifest1;
+/**
  * One line of text of at most 400 characters, with no control character, so it is a TOML basic string as it stands
  */
 export type OkhText = string;
 
-/**
- * Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed
- */
-export interface OkhManifest {
+export interface OkhManifest1 {
   /**
    * The OKH specification version whose field names the file uses; it doesn't say the file conforms to it
    */
@@ -53,7 +54,7 @@ export interface OkhPartial {
    */
   source: "manifest.json";
   /**
-   * The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them
+   * The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them. The root pins the exact list by whether name and licensor are present, so a list the renderer can't emit is refused. benchhand verify still compares the file byte for byte
    *
    * @minItems 3
    * @maxItems 5
@@ -91,7 +92,7 @@ export interface OkhPartial1 {
    */
   source: "manifest.json";
   /**
-   * The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them
+   * The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them. The root pins the exact list by whether name and licensor are present, so a list the renderer can't emit is refused. benchhand verify still compares the file byte for byte
    *
    * @minItems 3
    * @maxItems 5

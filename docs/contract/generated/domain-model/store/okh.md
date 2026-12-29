@@ -39,4 +39,4 @@ The mark of a partial export. The object is closed
 |---|---|---|---|
 | `partial` | `const true` | yes | Always true: the file lacks fields OKH requires |
 | `source` | `const manifest.json` | yes | The zip entry the file derives from, with the version's [project] table |
-| `missing` | `enum name\|repo\|license\|licensor\|function[3..5]` | yes | The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them |
+| `missing` | `enum name\|repo\|license\|licensor\|function[3..5]` | yes | The fields OKH 2.4 requires that the file lacks, in the order name, repo, license, licensor, function. repo, license and function are always among them. The root pins the exact list by whether name and licensor are present, so a list the renderer can't emit is refused. benchhand verify still compares the file byte for byte |
