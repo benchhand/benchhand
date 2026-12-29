@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shutil
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -66,6 +67,10 @@ def registrar(group: list[Case]) -> Callable[[str, str], Callable[[CaseFn], Case
     return case
 
 
+FIXTURES_DIR = "fixtures"
+"""Where a session's project root holds the copy of the inputs file's ``$fixtures`` folder."""
+
+
 @dataclass
 class Kit:
     """What every case gets: the command, the kit inputs and a scratch directory for project roots."""
@@ -77,6 +82,7 @@ class Kit:
     manifest: dict[str, Any] | None = None
     inputs: dict[str, dict[str, Any]] = field(default_factory=dict)
     probe_deadline: float = 0.5
+    fixtures: Path | None = None
     _sessions: int = 0
     _first: dict[str, Any] | None = None
     _range: tuple[int, int] | None = None
@@ -87,7 +93,7 @@ class Kit:
         self._sessions += 1
         root = self.scratch / f"project-{self._sessions}"
         tmp = self.scratch / f"tmp-{self._sessions}"
-        _seed(root)
+        _seed(root, self.fixtures)
         tmp.mkdir(parents=True)
         env = {**self.env, "TMPDIR": str(tmp)}
         session = Session(self.command, project_root=root, tmp_dir=tmp, env=env, timers=self.timers)
@@ -261,9 +267,13 @@ class Kit:
         return reply
 
 
-def _seed(root: Path) -> None:
-    """A project root with files of its own, so an edit or deletion of one shows up."""
+def _seed(root: Path, fixtures: Path | None = None) -> None:
+    """A project root with files of its own, so an edit or deletion of one shows up, and the inputs file's
+    fixtures folder as ``fixtures/``, copied before the provider starts so it is part of what a write is
+    judged against."""
     (root / "hw").mkdir(parents=True)
+    if fixtures is not None:
+        shutil.copytree(fixtures, root / FIXTURES_DIR)
     (root / "hw" / "product.yaml").write_text("name: conformance\n", encoding="utf-8")
     (root / "benchhand.toml").write_text("", encoding="utf-8")
 

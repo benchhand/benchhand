@@ -1,4 +1,5 @@
 {
+  "$fixtures": "../geometry",
   "kernel/build": {
     "call": [
       {
@@ -89,11 +90,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "built"
@@ -281,11 +282,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "reused"
@@ -407,11 +408,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "reused"
@@ -419,11 +420,11 @@
           {
             "pn": "LMP-0002",
             "step": {
-              "path": "${inputsDir}/../geometry/holed.step",
+              "path": "${projectRoot}/fixtures/holed.step",
               "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/holed.glb",
+              "path": "${projectRoot}/fixtures/holed.glb",
               "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
             },
             "source": "reused"
@@ -442,11 +443,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "reused"
@@ -454,11 +455,11 @@
           {
             "pn": "LMP-0002",
             "step": {
-              "path": "${inputsDir}/../geometry/holed.step",
+              "path": "${projectRoot}/fixtures/holed.step",
               "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/holed.glb",
+              "path": "${projectRoot}/fixtures/holed.glb",
               "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
             },
             "source": "reused"
@@ -484,11 +485,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "reused"
@@ -496,11 +497,11 @@
           {
             "pn": "LMP-0002",
             "step": {
-              "path": "${inputsDir}/../geometry/holed.step",
+              "path": "${projectRoot}/fixtures/holed.step",
               "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/holed.glb",
+              "path": "${projectRoot}/fixtures/holed.glb",
               "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
             },
             "source": "reused"
@@ -519,11 +520,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "reused"
@@ -582,11 +583,11 @@
           {
             "pn": "LMP-0001",
             "step": {
-              "path": "${inputsDir}/../geometry/box.step",
+              "path": "${projectRoot}/fixtures/box.step",
               "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/box.glb",
+              "path": "${projectRoot}/fixtures/box.glb",
               "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
             },
             "source": "reused"
@@ -594,11 +595,11 @@
           {
             "pn": "LMP-0002",
             "step": {
-              "path": "${inputsDir}/../geometry/holed.step",
+              "path": "${projectRoot}/fixtures/holed.step",
               "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
             },
             "glb": {
-              "path": "${inputsDir}/../geometry/holed.glb",
+              "path": "${projectRoot}/fixtures/holed.glb",
               "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
             },
             "source": "reused"
@@ -608,7 +609,7 @@
       {
         "operation": "step_query",
         "step": {
-          "path": "${inputsDir}/../geometry/box.step",
+          "path": "${projectRoot}/fixtures/box.step",
           "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
         },
         "select": {
@@ -618,7 +619,7 @@
       {
         "operation": "step_query",
         "step": {
-          "path": "${inputsDir}/../geometry/box.step",
+          "path": "${projectRoot}/fixtures/box.step",
           "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
         },
         "select": {
@@ -628,7 +629,7 @@
       {
         "operation": "step_query",
         "step": {
-          "path": "${inputsDir}/../geometry/box.step",
+          "path": "${projectRoot}/fixtures/box.step",
           "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
         },
         "select": {
@@ -654,11 +655,11 @@
             "a": {
               "pn": "LMP-0001",
               "step": {
-                "path": "${inputsDir}/../geometry/box.step",
+                "path": "${projectRoot}/fixtures/box.step",
                 "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
               },
               "glb": {
-                "path": "${inputsDir}/../geometry/box.glb",
+                "path": "${projectRoot}/fixtures/box.glb",
                 "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
               },
               "source": "reused"
@@ -666,11 +667,11 @@
             "b": {
               "pn": "LMP-0001",
               "step": {
-                "path": "${inputsDir}/../geometry/holed.step",
+                "path": "${projectRoot}/fixtures/holed.step",
                 "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
               },
               "glb": {
-                "path": "${inputsDir}/../geometry/holed.glb",
+                "path": "${projectRoot}/fixtures/holed.glb",
                 "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
               },
               "source": "reused"

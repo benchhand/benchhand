@@ -787,6 +787,59 @@ def test_an_input_names_a_fixture_beside_its_file_and_the_outdir_and_project_roo
     assert (root / "out" / "7").is_dir()
 
 
+def _fixtures_inputs(folder: Path, declared: Any) -> Path:
+    path = folder / "conformance-inputs.json"
+    path.write_text(
+        json.dumps({"$fixtures": declared, "cli/run": {"call": {"command": "probe", "args": []}}}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_a_fixtures_folder_the_file_declares_is_copied_into_each_sessions_project_root(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "box.step").write_text("STEP", encoding="utf-8")
+    kit_folder = tmp_path / "kit"
+    kit_folder.mkdir()
+    inputs = load_inputs(_fixtures_inputs(kit_folder, "../shared"))
+    assert inputs.fixtures == (tmp_path / "shared").resolve()
+    assert "$fixtures" not in inputs
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    kit = Kit(
+        command=[sys.executable, str(RAW)], scratch=scratch, env={}, inputs=inputs, fixtures=inputs.fixtures
+    )
+
+    for _ in range(2):
+        with kit.session() as session:
+            assert (session.project_root / "fixtures" / "box.step").read_text(encoding="utf-8") == "STEP"
+            session.close()
+
+    assert (tmp_path / "shared" / "box.step").read_text(encoding="utf-8") == "STEP"
+
+
+def test_a_file_without_fixtures_seeds_no_fixtures_folder(tmp_path: Path) -> None:
+    inputs = load_inputs(_inputs_file(tmp_path, {"command": "probe", "args": []}))
+    assert inputs.fixtures is None
+    kit = Kit(command=[sys.executable, str(RAW)], scratch=tmp_path / "s", env={}, inputs=inputs)
+    (tmp_path / "s").mkdir()
+    with kit.session() as session:
+        assert not (session.project_root / "fixtures").exists()
+        session.close()
+
+
+@pytest.mark.parametrize(
+    "declared", ["missing", "/etc", "", 3, ["a"]], ids=["absent", "absolute", "empty", "int", "list"]
+)
+def test_a_fixtures_key_that_is_not_an_existing_relative_folder_is_refused(
+    tmp_path: Path, declared: Any
+) -> None:
+    with pytest.raises(kit_session.SuiteError, match=r"\$fixtures"):
+        load_inputs(_fixtures_inputs(tmp_path, declared))
+
+
 def test_the_call_case_puts_each_call_input_and_names_the_one_that_fails(tmp_path: Path) -> None:
     command_line = [sys.executable, str(RAW)]
     both = [{"command": "probe", "args": []}, {"command": "probe", "args": ["--outside"]}]
