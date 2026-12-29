@@ -14,7 +14,6 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.build_facts import build_reader, open_jobs
 from benchhand_core.tools.flow_guide import flow_guide_body
-from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.flow_moves import flow_advance_body, flow_loop_back_body
 from benchhand_core.tools.wiring.shared import built_factory, not_built
 
@@ -24,11 +23,6 @@ def _flow_guide(inputs: RunInputs) -> ToolBody:
     open-project guide (design-v8.7 §5 Flow graph). Its conditions read the newest version's build from the run's job
     service."""
     return built_factory(lambda: flow_guide_body(inputs.session, build_reader(inputs.jobs)))(inputs)
-
-
-_flow_migrate = built_factory(flow_migrate_body)
-"""Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
-loads the hybrid profile, and the flow-migration flag gates the tool."""
 
 
 def _flow_advance(inputs: RunInputs) -> ToolBody:
@@ -60,6 +54,5 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "flow.guide": _flow_guide,
         "flow.loop_back": _flow_loop_back,
         "flow.impact": not_built("flow.impact"),  # STUB(bhn-wn9bm)
-        "flow.migrate": _flow_migrate,
     }
 )

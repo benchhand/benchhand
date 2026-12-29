@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/migration 0.1.0: the arguments of flow.migrate and its result, the preview of the move to the hybrid
+"""flow/migration 0.3.0: the arguments of flow.migrate and its result, the preview of the move to the hybrid
 profile (spec 001, FR-075). A section the engine can't show holds no value, never an empty list, and an apply
 names the digest of the preview it applies."""
 
@@ -32,12 +32,6 @@ def _ready() -> dict[str, Any]:
 
 def _incomplete() -> dict[str, Any]:
     return copy.deepcopy(_schema()["$defs"]["MigrationResult"]["examples"][1])
-
-
-def _tool() -> dict[str, Any]:
-    registry = json.loads((files("benchhand_contracts") / "tools" / "registry.json").read_text())
-    [entry] = [entry for entry in registry["tools"] if entry["descriptor"]["name"] == "flow.migrate"]
-    return entry
 
 
 @pytest.mark.parametrize("section", SECTIONS)
@@ -81,20 +75,12 @@ def test_the_shared_shapes_are_refs_to_their_owners() -> None:
     }
 
 
-def test_the_descriptor_is_a_write_tool_behind_its_flag() -> None:
-    entry = _tool()
-    descriptor = entry["descriptor"]
-    assert (descriptor["access"], descriptor["stage_gate_class"], descriptor["execution_mode"]) == (
-        "write",
-        "none",
-        "sync",
-    )
-    assert descriptor["flag"] == "flow-migration"
-    assert descriptor["annotations"] == {
-        "read_only": False,
-        "destructive": False,
-        "idempotent": True,
-        "open_world": False,
-    }
-    assert entry["input"] == {"id": MIGRATION_ID, "version": "0.2.0"}
-    assert entry["payload"] == {"id": RESULT_ID, "version": "0.2.0"}
+def test_the_registry_holds_no_flow_migrate_since_0_3_0_dropped_its_descriptor() -> None:
+    """flow/migration 0.3.0 drops the flow.migrate descriptor with the tool (design-v8.7 §14, M5.7b); the shapes
+    stay until M5.7h."""
+    tools = files("benchhand_contracts") / "tools"
+    registry = json.loads((tools / "registry.json").read_text())
+
+    assert [entry for entry in registry["tools"] if entry["descriptor"]["name"] == "flow.migrate"] == []
+    assert not (tools / "flow.migrate.input.schema.json").is_file()
+    assert _schema()["x-version"] == "0.3.0"

@@ -29,32 +29,22 @@ from typing import Any
 import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.evidence_assessment_schema import AcceptedRow
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
 from benchhand_core.middleware import (
-    CallContext,
     CallState,
-    ChainSlots,
-    Envelope,
     JobServicePort,
     NoJobService,
     OneShotSession,
     ProjectSession,
-    Surface,
-    ToolBody,
-    ToolRegistry,
-    build_chain,
 )
-from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.recheck import git as recheck_git
 from benchhand_core.recheck import limits
 from benchhand_core.recheck import stamp as recheck_stamp
-from benchhand_core.recheck.git import GIT_UNAVAILABLE, READ_LIMIT, SNAPSHOT_MOVED, SNAPSHOT_UNAVAILABLE
+from benchhand_core.recheck.git import READ_LIMIT, SNAPSHOT_MOVED
 from benchhand_core.recheck.stamp import (
     DECISION_NOT_STAGED,
     PACKET_REFUSED,
@@ -69,8 +59,6 @@ from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
-from benchhand_core.tools import recheck_stamp as recheck_stamp_tool
-from benchhand_core.tools.recheck_stamp import TOOL, recheck_stamp_body
 from recheck_support import (
     APPROVED,
     SEALED_ASSESSMENT_SHA256,
@@ -81,9 +69,6 @@ from recheck_support import (
 )
 from recheck_support import (
     DAY as _DAY,
-)
-from recheck_support import (
-    FLAGS_FILE as _FLAGS_FILE,
 )
 from recheck_support import (
     GIT_SECONDS as _GIT_SECONDS,
@@ -942,90 +927,6 @@ def test_a_reader_during_the_write_sees_the_old_or_the_new_stamp_whole(
 # --- the tool (FR-064) ----------------------------------------------------------------------------------------
 
 
-def _stand_in(_call: object) -> Envelope:
-    raise AssertionError("only recheck.stamp runs in these tests")
-
-
-def _call(root: Path | None, body: ToolBody) -> Envelope:
-    shipped = json.loads((REGISTRY_FOLDER / "registry.json").read_text())["tools"]
-    bodies = {**{entry["descriptor"]["name"]: _stand_in for entry in shipped}, TOOL: body}
-    registry = ToolRegistry.load(bodies, defined_flags=defined_flags(_FLAGS_FILE), enabled_flags=frozenset())
-    context = CallContext(
-        project_root=root,
-        session_id="session",
-        call_id="call",
-        benchhand_version="0.0.0",
-        surface=Surface.mcp,
-    )
-    return registry.chain(ChainSlots()).call(TOOL, b"{}", context)
-
-
-def test_the_tool_returns_the_written_stamp_as_its_payload(project: Path) -> None:
-    shown = _call(project, recheck_stamp_body(_returning(APPROVED), lambda: _DAY))
-
-    assert shown.status is EnvelopeStatus.ok
-    assert shown.model_dump(mode="json")["payload"] == _written(project)
-    assert shown.findings == [] and shown.next_actions == []
-
-
-def test_the_tool_gives_a_refusal_as_status_refused_with_its_one_finding(project: Path) -> None:
-    packet = _fixture_assessment(status={"result": "fail"})
-
-    shown = _call(project, recheck_stamp_body(_returning(packet), lambda: _DAY))
-
-    assert shown.status is EnvelopeStatus.refused
-    assert [(finding.code, finding.subject) for finding in shown.findings] == [
-        (PACKET_REFUSED, "evidence_sha256")
-    ]
-    [again] = shown.next_actions
-    assert again.tool == TOOL and not again.needs_user
-    assert not (project / STAMP_PATH).exists()
-
-
-def test_the_tool_gives_git_that_cant_run_as_an_error(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PATH", str(project / "no-git-here"))
-
-    shown = _call(project, recheck_stamp_body(_returning(APPROVED), lambda: _DAY))
-
-    assert shown.status is EnvelopeStatus.error
-    assert [finding.code for finding in shown.findings] == [GIT_UNAVAILABLE]
-    assert not (project / STAMP_PATH).exists()
-
-
-@pytest.mark.parametrize(
-    ("code", "status"),
-    [
-        pytest.param(READ_LIMIT, EnvelopeStatus.error, id="a read limit"),
-        pytest.param(SNAPSHOT_UNAVAILABLE, EnvelopeStatus.error, id="an unavailable snapshot"),
-        pytest.param(GIT_UNAVAILABLE, EnvelopeStatus.error, id="git unavailable"),
-        pytest.param(PACKET_REFUSED, EnvelopeStatus.refused, id="a refused packet"),
-        pytest.param(DECISION_NOT_STAGED, EnvelopeStatus.refused, id="no staged decision"),
-        pytest.param(SNAPSHOT_MOVED, EnvelopeStatus.refused, id="a moved snapshot"),
-        pytest.param(STRAY_FILE, EnvelopeStatus.refused, id="a stray file"),
-    ],
-)
-def test_the_tool_gives_each_refusal_the_status_fr_064_names(
-    project: Path, monkeypatch: pytest.MonkeyPatch, code: str, status: EnvelopeStatus
-) -> None:
-    """FR-064: a read limit, an unavailable snapshot and missing Git are errors with one finding, no payload and
-    no retry; the other refusals are refused, with a retry."""
-    finding = Finding.model_validate(
-        {"code": code, "severity": "error", "message": "the stamp is refused", "subject": "recheck"}
-    )
-    monkeypatch.setattr(recheck_stamp_tool, "stamp", lambda *_args, **_options: finding)
-
-    shown = _call(project, recheck_stamp_body(_returning(APPROVED), lambda: _DAY))
-
-    assert shown.status is status
-    assert [found.code for found in shown.findings] == [code]
-    assert shown.payload is None
-    if status is EnvelopeStatus.error:
-        assert shown.next_actions == []
-    else:
-        [again] = shown.next_actions
-        assert again.tool == TOOL and not again.needs_user
-
-
 @dataclass(frozen=True)
 class _RunInputs:
     """A run's inputs as the shipped wiring sees them, with no configuration file."""
@@ -1048,23 +949,3 @@ class _RunInputs:
 
     def report_config(self, call: CallState) -> None:
         return None
-
-
-def test_the_shipped_tool_stamps_the_sealed_version_with_its_default_assessment(sealed_project: Path) -> None:
-    """The shipped registry and wiring, with no test body: the default assessor on the day of the clock."""
-    _registry, chain = build_chain(
-        _RunInputs(sealed_project), defined_flags=defined_flags(_FLAGS_FILE), enabled_flags=()
-    )
-    context = CallContext(
-        project_root=sealed_project,
-        session_id="session",
-        call_id="call",
-        benchhand_version="0.0.0",
-        surface=Surface.mcp,
-    )
-
-    shown = chain.call(TOOL, b"{}", context)
-
-    assert shown.status is EnvelopeStatus.ok, shown.findings
-    assert shown.findings == []
-    assert _written(sealed_project)["assessment_sha256"] == SEALED_ASSESSMENT_SHA256

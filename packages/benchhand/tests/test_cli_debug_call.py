@@ -45,8 +45,6 @@ CHECK_TOOL = "selection.assess"
 """A shipped read tool whose body the tests replace; it takes no arguments."""
 SURFACE_NAMES = [
     "env.doctor",
-    "evidence.assess",
-    "evidence.digest",
     "flow.advance",
     "flow.guide",
     "flow.impact",
@@ -63,8 +61,6 @@ SURFACE_NAMES = [
     "project.open",
     "project.questions",
     "project.record_profile",
-    "recheck.stamp",
-    "recheck.verify",
     "record.approve_decision",
     "record.edit",
     "record.read",
@@ -87,7 +83,6 @@ SURFACE_NAMES = [
     "version.parts",
     "version.restore",
     "version.save",
-    "version.seal",
     "version.verify",
     "write.replay",
 ]

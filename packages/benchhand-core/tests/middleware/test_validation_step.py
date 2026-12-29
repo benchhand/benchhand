@@ -35,7 +35,6 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     ToolDescriptor,
 )
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
-from benchhand_contracts.models.version.seal_schema import VersionSealPayload
 from benchhand_core.envelope.store import ResultStore
 from benchhand_core.middleware import (
     BoundTool,
@@ -866,71 +865,6 @@ def test_a_check_profile_result_over_its_bound_is_sent_as_the_chains_fallback(to
     assert findings.RESULT_OVER_BOUND in [f.code for f in result.findings]
     assert findings.VALIDATION_RESULT_INVALID not in [f.code for f in result.findings]
     assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
-
-
-SEAL_TOOL = "version.seal"
-SEALED_V4: JsonObject = {
-    "version": "v4",
-    "path": ".benchhand/sealed/versions/v4",
-    "manifest_sha256": DIGEST,
-    "build_digest": DIGEST,
-    "carried": [
-        {
-            "kind": "analysis",
-            "subject": "assembly",
-            "staged_manifest_sha256": DIGEST,
-            "sealed_path": ".benchhand/sealed/analysis/v4/assembly",
-        }
-    ],
-    "not_carried": [
-        {"kind": "checks", "subject": "LMP-0001", "staged_manifest_sha256": DIGEST, "reason": "other_build"}
-    ],
-    "managed_files_restored": [],
-    "staging_removed": ["build-01JDQ3"],
-    "staging_retained_bytes": 0,
-}
-
-
-def _with_versions_kind(field: str) -> JsonObject:
-    entry = {**SEALED_V4[field][0], "kind": "versions"}
-    return {**SEALED_V4, field: [entry]}
-
-
-@pytest.mark.parametrize(
-    ("payload", "rule"),
-    [
-        pytest.param(_with_versions_kind("carried"), "carried_entry/then", id="versions-carried"),
-        pytest.param(
-            _with_versions_kind("not_carried"), "not_carried_entry/allOf/0/then", id="versions-not-carried"
-        ),
-    ],
-)
-def test_a_version_seal_payload_its_published_schema_refuses_is_withheld(
-    tools: Tools, payload: JsonObject, rule: str
-) -> None:
-    output = tools.registered.schemas(SEAL_TOOL).output_schema
-    # The `if`/`then` and `not` rules are in the published schema only; the generated model passes the payload.
-    VersionSealPayload.model_validate(payload)
-    tools.bodies.result[SEAL_TOOL] = ok(payload)
-
-    result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))
-
-    assert len(tools.bodies.calls) == 1
-    assert result.status is EnvelopeStatus.error
-    assert result.payload is None
-    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
-    assert f"{rule}/properties/kind/not)" in result.findings[0].message
-    assert_findings_match_contract(result.findings)
-    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
-
-
-def test_a_version_seal_payload_its_schema_accepts_reaches_the_caller_as_given(tools: Tools) -> None:
-    tools.bodies.result[SEAL_TOOL] = ok(SEALED_V4)
-
-    result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))
-
-    assert result.status is EnvelopeStatus.ok
-    assert without_stamp(result).model_dump() == ok(SEALED_V4).model_dump()
 
 
 class AddsAnInvalidFinding(PassThroughStep):

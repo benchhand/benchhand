@@ -188,18 +188,6 @@ Use it to check the play and the clearance of a joint or an interface against it
 
 Use it to simulate a mechanism in the assembly solver. In limit mode it refuses an assembly with coupled joints, because it would drive them independently. In cross-check mode it checks the coupled joints against the frames of the plan that you supply. Joint values that you drive, or that the plan supplies, are not independent evidence. Only what the solver solved counts.
 
-## recheck.verify
-
-Use it before you commit a change to the record, to check that the stamp of the last full recheck still matches the record. A refusal names the reason. Fix it, and verify again.
-
-## evidence.digest
-
-Use it at the design freeze, after you sealed the version and its required evidence is accepted. Name the sealed version: without one it takes the latest seal, and it refuses a version that is not sealed. The freeze records the digest beside the hash of the sealed manifest.
-
-## version.seal
-
-Use it at the design freeze, before the evidence digest, to snapshot the record and the latest build outputs of a version. The user approves the sealed manifest, and the approval carries its hash.
-
 ## docset.build
 
 Use it at the release, after the user approved the release gate; the release iteration of `checks.run` runs it. It builds the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. It states only what the record states, and infers no tool or process setting.

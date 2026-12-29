@@ -220,60 +220,6 @@
     },
     {
       "descriptor": {
-        "name": "evidence.assess",
-        "title": "Assess the evidence",
-        "description": "Assesses the evidence of one sealed version: each obligation's status, the per-level facets and staleness. Needs a sealed version; without `version`, reads the latest. A large version runs as a job.",
-        "access": "read",
-        "stage_gate_class": "none",
-        "execution_mode": "sync-or-job",
-        "phase": 3,
-        "annotations": {
-          "read_only": true,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/record/evidence-assessment.schema.json",
-        "version": "3.0.0"
-      },
-      "input_schema": "evidence.assess.input.schema.json",
-      "output_schema": "evidence.assess.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "evidence.digest",
-        "title": "Compute the acceptance digest",
-        "description": "Returns the acceptance digest of one sealed version and the inventory of hashed files. Needs a sealed version; without `version`, reads the latest.",
-        "access": "read",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "annotations": {
-          "read_only": true,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceDigestInput",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/validation/tools.schema.json",
-        "version": "0.2.0"
-      },
-      "input_schema": "evidence.digest.input.schema.json",
-      "output_schema": "evidence.digest.output.schema.json"
-    },
-    {
-      "descriptor": {
         "name": "flow.advance",
         "title": "Move to the next stage",
         "description": "Moves the project's stage, [flow] stage in benchhand.toml, along a transition out of the current stage to the stage to names, whatever the transition's conditions say: every condition only warns. The reply lists each condition of the transition as flow.guide evaluates it, and each one that fails or is unknown also comes as a flow.condition_unmet warning with its message and next action. A to that no transition from the current stage names is refused with flow.no_transition, and nothing is written. The write is a one-path write: a benchhand.toml an editor saved between the read and the install is write.conflict, and its bytes stay. Saves, builds and releases run at any stage; to go back to an earlier stage, use flow.loop_back.",
@@ -382,34 +328,6 @@
       },
       "input_schema": "flow.loop_back.input.schema.json",
       "output_schema": "flow.loop_back.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "flow.migrate",
-        "title": "Move to the hybrid profile",
-        "description": "Shows what moving the project to the hybrid flow profile would do, and changes nothing. With apply and the digest of the preview the user saw, it makes the move, and refuses when the preview changed or doesn't show every section.",
-        "access": "write",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "flag": "flow-migration",
-        "annotations": {
-          "read_only": false,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/flow/migration.schema.json",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/flow/migration.schema.json#/$defs/MigrationResult",
-        "version": "0.2.0"
-      },
-      "input_schema": "flow.migrate.input.schema.json",
-      "output_schema": "flow.migrate.output.schema.json"
     },
     {
       "descriptor": {
@@ -1064,60 +982,6 @@
     },
     {
       "descriptor": {
-        "name": "recheck.stamp",
-        "title": "Stamp the recheck",
-        "description": "Writes the recheck stamp, .benchhand/recheck.json, which binds the evidence packet of the staged record to the gate decision that approved its stage, and replaces any earlier stamp. Refuses, and writes nothing, when the packet has a due unknown check, a partial changed-only check or a blocking result, or belongs to another record or stage.",
-        "access": "write",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "annotations": {
-          "read_only": false,
-          "destructive": true,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/recheck/stamp.schema.json",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/record/recheck-stamp.schema.json",
-        "version": "0.3.0"
-      },
-      "input_schema": "recheck.stamp.input.schema.json",
-      "output_schema": "recheck.stamp.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "recheck.verify",
-        "title": "Verify the recheck stamp",
-        "description": "Checks the recheck stamp against the staged record, or with committed against the HEAD commit. It reads the decision and the flow profile from that same tree and compares the stamp manifest's blob ids with the tree's. A recheck is required from the flow's recheck threshold on. A missing, stale or out-of-stage stamp fails, and a stale stamp's finding lists the record files changed since it. Changes nothing.",
-        "access": "read",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "annotations": {
-          "read_only": true,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/recheck/verify.schema.json",
-        "version": "0.2.0"
-      },
-      "input_schema": "recheck.verify.input.schema.json",
-      "output_schema": "recheck.verify.output.schema.json"
-    },
-    {
-      "descriptor": {
         "name": "record.approve_decision",
         "title": "Record the user's approval of a decision",
         "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
@@ -1218,7 +1082,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
@@ -1813,34 +1677,6 @@
       },
       "input_schema": "version.save.input.schema.json",
       "output_schema": "version.save.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "version.seal",
-        "title": "Seal a version",
-        "description": "Seals the latest completed staged build and the authored record as the next version `vN` under `.benchhand/sealed/versions/`, with its binaries in the object store, and carries forward that build's staged check results. Needs a completed staged build whose recorded record inputs match the record, the project's main line, and no unresolved version-label collision.",
-        "access": "write",
-        "stage_gate_class": "seal",
-        "execution_mode": "sync-or-job",
-        "idempotency_key": "idempotency_key",
-        "phase": 3,
-        "annotations": {
-          "read_only": false,
-          "destructive": false,
-          "idempotent": false,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/version/seal.schema.json",
-        "version": "0.5.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
-        "version": "0.5.0"
-      },
-      "input_schema": "version.seal.input.schema.json",
-      "output_schema": "version.seal.output.schema.json"
     },
     {
       "descriptor": {

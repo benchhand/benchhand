@@ -42,18 +42,6 @@ modules = [
 ]
 
 [[deleted]]
-slice = "M5.7b"
-source = "the old tools (section 13 tools/)"
-modules = [
-  "benchhand_core.tools.version_seal",
-  "benchhand_core.tools.evidence_job",
-  "benchhand_core.tools.evidence_tools",
-  "benchhand_core.tools.recheck_stamp",
-  "benchhand_core.tools.recheck_verify",
-  "benchhand_core.tools.flow_migrate",
-]
-
-[[deleted]]
 slice = "M5.7c"
 source = "recheck/ (section 13)"
 modules = [

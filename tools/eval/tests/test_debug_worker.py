@@ -111,8 +111,6 @@ def stamped_packaged(envelope: dict[str, Any]) -> list[tuple[str, str]]:
     ("tool", "packaged"),
     [
         ("record.validate", ("package", "flow/data/flow.yaml")),
-        ("evidence.assess", ("package", "record/evidence/data/service-scope.yaml")),
-        ("evidence.digest", ("package", "record/evidence/data/service-scope.yaml")),
     ],
 )
 def test_the_workers_edge_stamps_the_packaged_inputs_of_each_tool_under_the_package_root_with_no_finding(

@@ -375,7 +375,7 @@ def test_a_decision_cell_writes_its_documents_through_its_renderer_and_reports_i
         False,
         Reader(),
         copies,
-        declared_limit("recheck.verify", None),
+        declared_limit("record.validate", None),
         (),
         render=front_matter_text,
         target="F3",
@@ -770,7 +770,7 @@ class SpendingReader:
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
         self._spend("read")
-        return run_with(), {"status": "ok", "payload": {"status": "pass"}}
+        return run_with(), {"status": "ok", "verdict": "pass", "payload": {}}
 
 
 def decision_cell(reader: SpendingReader, copies: ProjectCopies, cap: PassesAfterTheCall) -> RecordCell:
@@ -781,7 +781,7 @@ def decision_cell(reader: SpendingReader, copies: ProjectCopies, cap: PassesAfte
         False,
         reader,
         copies,
-        declared_limit("recheck.verify", None),
+        declared_limit("record.validate", None),
         (),
         deadline=cap,
         render=front_matter_text,

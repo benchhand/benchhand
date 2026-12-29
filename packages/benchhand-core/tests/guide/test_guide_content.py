@@ -874,7 +874,11 @@ def test_the_tool_notes_name_each_tool_once() -> None:
 def test_the_rule_list_selects_checks_by_their_catalogue_names(catalogue_tools: set[str]) -> None:
     assert {"record.validate", "fits.stackup", "recheck.stamp"} <= selectable_checks()
     assert "validate" not in selectable_checks()
-    assert set(CATALOGUE_NAME_OF_CHECK.values()) <= catalogue_tools
+    # A check id names its catalogue entry, a dropped one too: the evidence checks name evidence.assess, which v8
+    # dropped (M5.7b), until the rule list itself goes (M5.7e).
+    named = {tool["name"] for tool in load_catalogue(CATALOGUE).tools}
+    assert set(CATALOGUE_NAME_OF_CHECK.values()) <= named
+    assert set(CATALOGUE_NAME_OF_CHECK.values()) - catalogue_tools == {"evidence.assess"}
     assert "layout" not in selectable_checks()
     assert "cad-analyst" not in selectable_checks()
 

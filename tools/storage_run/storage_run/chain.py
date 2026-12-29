@@ -2,20 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The `--through-chain` steps: `version.parts` and `version.seal` called through spec 011's shipped registry, wiring
-and chain on the record copy (spec 003 Phase 3 review gate, bead bhn-mol-9jv.5). They follow `setup` of the
-standard run and replace everything after it.
+"""The `--through-chain` steps: `version.parts` called through spec 011's shipped registry, wiring and chain on the
+record copy (spec 003 Phase 3 review gate, bead bhn-mol-9jv.5). They follow `setup` of the standard run and replace
+everything after it.
 
-The seal runs twice: in the call, from a run with no job service, and as its own job, from a run with a real job
-service and an `idempotency_key` (FR-050). `version.parts` reads the unsealed project, then each sealed version, and
-must leave the record folder and the sealed folder byte-identical. Each envelope is checked against the tool's
-bundled output schema, and the job's kept result must hold one completion entry in the audit log, so the chain
-finalised it once (spec 011, FR-062).
-
-The shipped stage check is `StageCheckUnavailable` (`STUB(bhn-ibwg)`), which refuses every seal. The first seal
-call uses it, and must be refused with no change on disk. The later ones use `AllowStageCheck`, a labelled stand-in
-that allows every stage, as the tests of the tools do (`ShippedFlowStandIn`); the run says so in each step it
-applies to. A call holds no record value: the steps report statuses, verdicts, finding codes and counts only."""
+`version.parts` reads the unsealed project, then each version the storage seal publishes, and must leave the record
+folder and the sealed folder byte-identical. Each envelope is checked against the tool's bundled output schema. The
+`version.seal` tool is gone (design-v8.7 §14, M5.7b), so the two versions are sealed by the storage seal itself, not
+through the chain. A call holds no record value: the steps report statuses, verdicts, finding codes and counts
+only."""
 
 from __future__ import annotations
 
@@ -23,8 +18,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -33,21 +27,11 @@ from typing import Any
 from benchhand.flags import FLAGS
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
-from benchhand_core.jobs import Delivered, JobService, job_result
-from benchhand_core.middleware import (
-    CallContext,
-    ChainSlots,
-    Envelope,
-    JobServicePort,
-    Surface,
-    build_chain,
-)
-from benchhand_core.middleware.audit import AUDIT_PATH
-from benchhand_core.middleware.policy import StageAllowed, StageDecision
+from benchhand_core.middleware import CallContext, Envelope, Surface, build_chain
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.seal import SealOutcome, seal
 from benchhand_core.storage.staging import BuildWriter
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -55,64 +39,28 @@ from referencing.jsonschema import DRAFT202012
 from .run import ACTIONS, JOB_ID, ChainCall, Outcome, Run, RunInputs, StepAction
 
 PART_NUMBER = re.compile(r"[A-Z]{2,5}-[0-9]{4}")
-SEAL = "version.seal"
 PARTS = "version.parts"
 SECOND_JOB_ID = "storage-run-2"
-# The calls that ran under the stand-in stage check (`AllowStageCheck`); the shipped-check call and the parts calls did not.
-STAND_IN_STEPS = frozenset({"seal-call", "seal-job-start", "seal-job-result"})
-SEAL_KEY = "storage-run:seal:1"
-JOB_WAIT_SECONDS = 120.0
 NOT_SEALED = "version.not_sealed"
-STAGE_UNKNOWN = "chain.policy.stage_unknown"
-"""The finding code of the shipped stage check's refusal: it can't reach an answer (spec 011, FR-032)."""
 CONTRACTS = files("benchhand_contracts")
 OUTPUTS: dict[str, dict[str, Any]] = {
     name: json.loads((CONTRACTS / f"tools/{name}.output.schema.json").read_text(encoding="utf-8"))
-    for name in (SEAL, PARTS)
+    for name in (PARTS,)
 }
 """The bundled output (envelope) schema of each tool: the contract every result it sends meets."""
 REGISTRY = Registry().with_resources(
     [(schema["$id"], DRAFT202012.create_resource(schema)) for schema in OUTPUTS.values()]
 )
-JOB_ENDED = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled})
-
-
-class AllowStageCheck:
-    """A labelled stand-in for spec 001's stage check, which doesn't exist yet (`STUB(bhn-ibwg)`): it allows
-    every tool of class `seal`, as `ShippedFlowStandIn` does at a stage that runs the seal."""
-
-    def check(self, context: CallContext, stage_gate_class: Any) -> StageDecision:
-        return StageAllowed()
-
-
-@dataclass
-class _Port:
-    """The job port of a run over a real job service."""
-
-    service: JobService
-
-    def run[T](self, operation: Callable[[JobService], T], /) -> T:
-        return operation(self.service)
 
 
 def _codes(wire: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(sorted({finding["code"] for finding in wire.get("findings", [])}))
 
 
-def _call(  # noqa: PLR0913 - the project, the tool and its arguments, then the run's job port and stage check
-    root: Path,
-    tool: str,
-    arguments: Mapping[str, Any],
-    call_id: str,
-    *,
-    jobs: JobServicePort | None = None,
-    stage_check: Any = None,
-) -> tuple[Envelope, float]:
+def _call(root: Path, tool: str, arguments: Mapping[str, Any], call_id: str) -> tuple[Envelope, float]:
     """`tool` through the shipped registry, wiring and chain, as one MCP call; its own seconds."""
-    inputs = RunInputs(root) if jobs is None else RunInputs(root, jobs=jobs)
-    slots = ChainSlots() if stage_check is None else ChainSlots(stage_check=stage_check)
     _registry, chain = build_chain(
-        inputs, defined_flags={flag.key for flag in FLAGS}, enabled_flags=(), slots=slots
+        RunInputs(root), defined_flags={flag.key for flag in FLAGS}, enabled_flags=()
     )
     context = CallContext(
         project_root=root,
@@ -169,12 +117,6 @@ def _versions(project: Path) -> list[str]:
     return sorted(path.name for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
 
 
-def _audit(project: Path) -> list[dict[str, Any]]:
-    folder = project / AUDIT_PATH
-    lines = (line for path in sorted(folder.glob("*.jsonl")) for line in path.read_text().splitlines())
-    return [json.loads(line) for line in lines if line] if folder.is_dir() else []
-
-
 def parts_unsealed(run: Run) -> Outcome:
     """`version.parts` on a project with no sealed version: an error with `version.not_sealed`, and no change."""
     before = _tree(run.project)
@@ -189,39 +131,16 @@ def parts_unsealed(run: Run) -> Outcome:
     return expected, _shown(made)
 
 
-def seal_shipped(run: Run) -> Outcome:
-    """`version.seal` with the shipped stage check: refused with no change on disk, as no stage check is built."""
-    before = _tree(run.project)
-    shown, seconds = _call(run.project, SEAL, {}, "seal-shipped")
-    made = _record(run, "seal-shipped", SEAL, shown.to_wire(), seconds)
-    expected = (
-        made.status == EnvelopeStatus.refused.value
-        and made.finding_codes == (STAGE_UNKNOWN,)
-        and made.valid
-        and _tree(run.project) == before
-        and _versions(run.project) == []
-    )
-    return expected, f"{_shown(made)}; nothing sealed: {_versions(run.project) == []}"
-
-
-def seal_call(run: Run) -> Outcome:
-    """`version.seal` in the call, from a run with no job service, under the labelled stage-check stand-in."""
-    shown, seconds = _call(run.project, SEAL, {}, "seal-call", stage_check=AllowStageCheck())
-    wire = shown.to_wire()
-    made = _record(run, "seal-call", SEAL, wire, seconds)
-    payload = wire.get("payload") or {}
-    expected = (
-        made.status == EnvelopeStatus.ok.value
-        and made.valid
-        and made.job_id is None
-        and payload.get("version") == "v1"
-        and payload.get("build_digest") == run.build_digest
-        and _versions(run.project) == ["v1"]
-    )
-    return expected, (
-        f"{_shown(made)}; version {payload.get('version')}, {len(payload.get('carried', []))} carried, "
-        f"{len(payload.get('not_carried', []))} not carried, staging removed "
-        f"{len(payload.get('staging_removed', []))}; stage check: the stand-in"
+def seal_version(run: Run, version: str) -> Outcome:
+    """The storage seal of the latest completed staged build, as version `version`: the versions `version.parts`
+    reads next."""
+    outcome = seal(run.layout)
+    if not isinstance(outcome, SealOutcome):
+        return False, f"refused: {', '.join(sorted({finding.code for finding in outcome.findings}))}"
+    expected = outcome.version == version and outcome.build_digest == run.build_digest
+    return (
+        expected,
+        f"{outcome.version}, manifest {outcome.manifest_sha256[:12]}, sealed: {_versions(run.project)}",
     )
 
 
@@ -243,25 +162,6 @@ def _parts(run: Run, step: str, version: str) -> Outcome:
     return expected, (
         f"{_shown(made)}; version {payload.get('version')}, {len(payload.get('parts', []))} parts, "
         f"record and sealed folders byte-identical: {unchanged}"
-    )
-
-
-def _ended(service: JobService, job_id: str) -> bool:
-    deadline = time.monotonic() + JOB_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        service.reap()
-        if service.status(job_id).status in JOB_ENDED:
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def _completions(project: Path, job_id: str) -> int:
-    """The audit entries that finalised the job `job_id`: its completion entries, not the pending one."""
-    return sum(
-        1
-        for entry in _audit(project)
-        if entry.get("job_id") == job_id and entry.get("status") != EnvelopeStatus.pending.value
     )
 
 
@@ -302,48 +202,6 @@ def build_second(run: Run) -> Outcome:
     return staged_parts_build(run, SECOND_JOB_ID)
 
 
-def seal_job(run: Run) -> Outcome:
-    """`version.seal` with an `idempotency_key`, so it runs as its own job of a real job service: the call answers
-    `pending`, and the job's kept result is an ok envelope that validates, with one completion entry."""
-    with JobService(run.project, grace_seconds=0.5) as service:
-        shown, seconds = _call(
-            run.project,
-            SEAL,
-            {"idempotency_key": SEAL_KEY},
-            "seal-job",
-            jobs=_Port(service),
-            stage_check=AllowStageCheck(),
-        )
-        started = _record(run, "seal-job-start", SEAL, shown.to_wire(), seconds)
-        job = shown.job
-        if started.status != EnvelopeStatus.pending.value or job is None or not started.valid:
-            return False, f"{_shown(started)}; no job was started"
-        ended = _ended(service, job.job_id)
-        delivered = job_result(service, job.job_id)
-    if not ended or not isinstance(delivered, Delivered):
-        return (
-            False,
-            f"{_shown(started)}; job {job.kind} ended: {ended}, result kept: {isinstance(delivered, Delivered)}",
-        )
-    result = delivered.payload.result
-    final = _record(run, "seal-job-result", SEAL, result, 0.0)
-    completions = _completions(run.project, job.job_id)
-    payload = result.get("payload") or {}
-    expected = (
-        job.kind == "version/seal"
-        and final.status == EnvelopeStatus.ok.value
-        and final.valid
-        and payload.get("version") == "v2"
-        and completions == 1
-        and _versions(run.project) == ["v1", "v2"]
-    )
-    return expected, (
-        f"{_shown(started)}; job kind {job.kind}; result: status {final.status}, "
-        f"findings {', '.join(final.finding_codes) or 'none'}, valid: {final.valid}, "
-        f"version {payload.get('version')}; completion entries {completions}; stage check: the stand-in"
-    )
-
-
 def chain_steps() -> tuple[tuple[str, StepAction], ...]:
     """The steps of `--through-chain`, after the first (`copy` or `convert`)."""
     return (
@@ -353,10 +211,9 @@ def chain_steps() -> tuple[tuple[str, StepAction], ...]:
         ("build", build_first),
         ("result-1", ACTIONS["result-1"]),
         ("result-2", ACTIONS["result-2"]),
-        ("seal-shipped", seal_shipped),
-        ("seal-call", seal_call),
+        ("seal-1", lambda run: seal_version(run, "v1")),
         ("parts-v1", lambda run: _parts(run, "parts-v1", "v1")),
         ("build-2", build_second),
-        ("seal-job", seal_job),
+        ("seal-2", lambda run: seal_version(run, "v2")),
         ("parts-v2", lambda run: _parts(run, "parts-v2", "v2")),
     )

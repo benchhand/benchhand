@@ -11,7 +11,6 @@ parts gate decision staged, HEAD at stage ``ground``) and then judges it. The ve
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 import shutil
@@ -25,24 +24,17 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
-from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import (
-    CallContext,
     CallState,
-    Envelope,
     JobServicePort,
     NoJobService,
     OneShotSession,
     ProjectSession,
-    Surface,
-    build_chain,
 )
-from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.recheck import git as recheck_git
 from benchhand_core.recheck import limits
 from benchhand_core.recheck import stamp as recheck_stamp
@@ -64,12 +56,9 @@ from benchhand_core.recheck.verify import (
 from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage.lock import ProjectLock
-from benchhand_core.tools import recheck_verify as recheck_verify_tool
-from benchhand_core.tools.recheck_verify import TOOL
 from recheck_support import (
     APPROVING,
     DAY,
-    FLAGS_FILE,
     V1_MANIFEST_PATH,
     decision,
     git,
@@ -1248,15 +1237,6 @@ def test_verify_changes_nothing(project: Path) -> None:
 # --- the tool (FR-064; the lead's ruling (3)) -----------------------------------------------------------------
 
 
-@pytest.fixture(autouse=True)
-def _the_tool_re_forms_with_the_fixture_assessor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tool's body re-forms the assessment with the default assessor; these projects are stamped by
-    ``APPROVING``, so the tool's verify re-forms with it too."""
-    monkeypatch.setattr(
-        recheck_verify_tool, "verify", functools.partial(verify, assessor=APPROVING, today=DAY)
-    )
-
-
 @dataclass(frozen=True)
 class _RunInputs:
     """A run's inputs as the shipped wiring sees them, with no configuration file."""
@@ -1279,165 +1259,3 @@ class _RunInputs:
 
     def report_config(self, call: CallState) -> None:
         return None
-
-
-def _call(
-    root: Path | None, arguments: dict[str, Any] | None = None, *, yaml_max_bytes: int | None = None
-) -> Envelope:
-    """``recheck.verify`` through the shipped registry, wiring and chain, with the run's resolved
-    ``record.yaml_max_bytes`` when given."""
-    _registry, chain = build_chain(
-        _RunInputs(root, yaml_max_bytes=yaml_max_bytes),
-        defined_flags=defined_flags(FLAGS_FILE),
-        enabled_flags=(),
-    )
-    context = CallContext(
-        project_root=root,
-        session_id="session",
-        call_id="call",
-        benchhand_version="0.0.0",
-        surface=Surface.mcp,
-    )
-    return chain.call(TOOL, json.dumps(arguments or {}).encode(), context)
-
-
-def test_a_passing_verdict_is_ok_with_the_pass_verdict_and_its_payload(project: Path) -> None:
-    _stamped(project)
-
-    shown = _call(project)
-
-    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
-    assert shown.model_dump(mode="json")["payload"] == _verdict(project).model_dump(
-        mode="json", by_alias=True, exclude_none=True
-    )
-    assert shown.findings == [] and shown.next_actions == []
-
-
-def test_a_not_required_verdict_is_ok_with_the_pass_verdict(tmp_path: Path, template_design: Path) -> None:
-    root = _project_over(tmp_path, template_design, _threshold_at("release"))
-    _set_threshold(root, "release")
-
-    shown = _call(root)
-
-    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
-    assert shown.model_dump(mode="json")["payload"]["status"] == "not_required"
-
-
-def test_a_failing_verdict_is_ok_with_the_fail_verdict_and_its_finding(project: Path) -> None:
-    """FR-064: a failing verdict is status ok, not an error."""
-    _stamped(project)
-    _edit(project, _INTERFACES)
-
-    shown = _call(project)
-
-    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
-    payload = shown.model_dump(mode="json")["payload"]
-    assert (payload["status"], payload["changed_inputs"]) == ("fail", [_INTERFACES])
-    assert [finding.code for finding in shown.findings] == [STAMP_STALE]
-
-
-def test_the_committed_argument_judges_head(project: Path) -> None:
-    _stamped(project)
-    _commit(project)
-    _edit(project, _INTERFACES)
-
-    staged, committed = _call(project), _call(project, {"committed": True})
-
-    assert (staged.verdict, committed.verdict) == (Verdict.fail, Verdict.pass_)
-    assert committed.model_dump(mode="json")["payload"]["mode"] == "committed"
-
-
-def test_a_malformed_stamp_is_an_error_with_one_finding_and_no_payload(project: Path) -> None:
-    (project / STAMP_PATH).parent.mkdir(parents=True, exist_ok=True)
-    (project / STAMP_PATH).write_text("{")
-
-    shown = _call(project)
-
-    assert shown.status is EnvelopeStatus.error
-    assert [finding.code for finding in shown.findings] == [MALFORMED]
-    assert shown.payload is None and shown.verdict is None and shown.next_actions == []
-
-
-def test_a_read_limit_is_an_error_with_no_verdict(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(limits, "RECHECK_MAX_MANIFEST_ENTRIES", 2)
-
-    shown = _call(project)
-
-    assert shown.status is EnvelopeStatus.error
-    assert [finding.code for finding in shown.findings] == [READ_LIMIT]
-    assert shown.payload is None and shown.verdict is None
-
-
-def test_the_tool_reads_the_product_under_a_raised_record_yaml_limit(project: Path) -> None:
-    """The run's resolved ``record.yaml_max_bytes`` is in force around the body, not the default (bhn-kbhak)."""
-    _stamped(project)
-    product = _product(project)
-    product.write_text(_past_the_yaml_limit(product.read_text()))
-    git(project, "add", documents.PRODUCT.path)
-
-    by_default, raised = _call(project), _call(project, yaml_max_bytes=2 * _YAML_LIMIT)
-
-    assert [finding.code for finding in by_default.findings] == [READ_LIMIT]
-    assert (raised.status, raised.verdict) == (EnvelopeStatus.ok, Verdict.fail)
-    assert [finding.code for finding in raised.findings] == [STAMP_STALE]
-
-
-def test_the_tool_refuses_the_product_under_a_lowered_record_yaml_limit(project: Path) -> None:
-    _stamped(project)
-    size = len(_product(project).read_bytes())
-
-    by_default, lowered = _call(project), _call(project, yaml_max_bytes=size - 1)
-
-    assert (by_default.status, by_default.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
-    assert lowered.status is EnvelopeStatus.error and lowered.verdict is None
-    [finding] = lowered.findings
-    assert finding.code == READ_LIMIT and "record.yaml_max_bytes" in finding.message
-
-
-def test_a_committed_verify_of_an_unborn_head_is_refused_and_points_at_the_staged_check(
-    tmp_path: Path, template_design: Path
-) -> None:
-    root = _first_commit_project(tmp_path, template_design)
-
-    shown = _call(root, {"committed": True})
-
-    assert shown.status is EnvelopeStatus.refused
-    assert [finding.code for finding in shown.findings] == [NO_TARGET]
-    [again] = shown.next_actions
-    assert (again.tool, again.arguments, again.needs_user) == (TOOL, {}, False)
-    assert shown.payload is None and shown.verdict is None
-
-
-def test_a_moved_head_is_refused_and_the_next_action_repeats_the_call(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git(project, "stash", "-q")
-    git(project, "checkout", "-q", "-b", "other")
-    git(project, "commit", "-q", "--allow-empty", "-m", "other")
-    git(project, "checkout", "-q", "main")
-    git(project, "stash", "pop", "-q", "--index")
-
-    def switching(
-        command: Sequence[str], probe_limits: ProbeLimits, environment: dict[str, str]
-    ) -> ProbeResult:
-        result = real_run_probe(command, probe_limits, environment)
-        if "write-tree" in command:
-            git(project, "symbolic-ref", "HEAD", "refs/heads/other")
-        return result
-
-    monkeypatch.setattr(recheck_git, "run_probe", switching)
-
-    shown = _call(project)
-
-    assert shown.status is EnvelopeStatus.refused
-    assert [finding.code for finding in shown.findings] == [SNAPSHOT_MOVED]
-    [again] = shown.next_actions
-    assert (again.tool, again.arguments) == (TOOL, {"committed": False})
-    assert shown.payload is None and shown.verdict is None
-
-
-def test_a_call_with_no_project_is_an_error(project: Path) -> None:
-    shown = _call(None)
-
-    assert shown.status is EnvelopeStatus.error
-    assert [finding.code for finding in shown.findings] == [NO_PROJECT]

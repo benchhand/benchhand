@@ -10,22 +10,14 @@ write, and after its write, each with its expected result; then random delays wi
 (``release_eval.concurrent_edits``); then two stdio sessions on one project. A tool still a stub names its bead,
 and a tool behind a release flag that is off by default names the flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
 
-``version.seal`` is the exception: the chain's policy step refuses it on every ordering until spec 001's stage check
-ships (bhn-ibwg), so its body never runs and none of F8's seal cases can observe a seal. One smoke test pins that
-refusal and that the editor's save stays whole; the seal's own orderings are tracked in bhn-ibwg, and its scripted,
-random and two-session cells skip naming it.
-
-``recheck.stamp`` runs on a stampable seed: the record tests' sealed project, the template record staged at
-intent with v1 built and its gate decision approved (``recheck_support.make_sealed_project``), so every ordering
-reaches its real ``write_atomic``. It stamps the staged tree, so the editor's unstaged save of
-``design/requirements.yaml`` is never part of what it stamps, and every ordering must keep the save whole."""
+The write tool whose body reached a real write on the seed, ``recheck.stamp``, went with the recheck tools, and
+``version.seal`` with it (design-v8.7 §14, M5.7b). The fixture cases that judge a lost or mixed save now wrap
+``project.open``'s call on the same seed."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import subprocess
 import threading
 import time
 import tomllib
@@ -35,9 +27,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.storage import seal
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.seal import SealOutcome, SealRefused
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_eval import concurrent_edits
@@ -62,7 +51,6 @@ from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, V8_PROJECT, 
 pytestmark = pytest.mark.fuzz
 
 WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descriptor"]["access"] == "write")
-SNAPSHOT_MOVED = "recheck.snapshot_moved"
 _FLOW_MOVES = (
     "it writes benchhand.toml, and decisions/ for a loop back, of a v8 project, and the F8 seed holds design/, the "
     "prototype's layout, where the call ends in flow.migration.no_project before any write; its editor-save orderings "
@@ -154,12 +142,6 @@ UNSEEDED = {
 dropped: a write tool in neither this map nor ``SEEDS`` fails."""
 
 
-def stamped(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    if envelope is not None and envelope.get("status") != "ok":
-        return f"recheck.stamp gave {envelope.get('status')}, not ok: {envelope.get('findings')}"
-    return None
-
-
 def finding_codes(envelope: Mapping[str, Any] | None) -> list[Any] | None:
     """The finding codes of ``envelope``, in order; None when it is missing or its ``findings`` aren't a list of
     findings, which the contract oracle (O3) judges: an intended check gives a mismatch for it, never raises."""
@@ -169,56 +151,7 @@ def finding_codes(envelope: Mapping[str, Any] | None) -> list[Any] | None:
     return [finding.get("code") for finding in findings]
 
 
-def stamped_or_moved(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    codes = finding_codes(envelope)
-    if envelope is not None and envelope.get("status") == "refused" and codes == [SNAPSHOT_MOVED]:
-        return None
-    return stamped(_value, envelope)
-
-
-STAGE_UNKNOWN = "chain.policy.stage_unknown"
-
-
-RECORD_CHANGED = "version.record_changed"
-SEAL_BLOCKED = {
-    "version.seal": (
-        "the chain's policy step refuses every seal (chain.policy.stage_unknown) until spec 001's stage check "
-        "ships, so the call never reaches the seal (bhn-ibwg)"
-    ),
-}
-"""The write tools whose scripted, random-interleaving and two-session cells skip, with why. Each is skipped by
-name, never dropped."""
-
-
-def sealed_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    """``version.seal`` is refused by the chain's policy step, which has no stage check yet."""
-    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
-    return (
-        None
-        if got == ("refused", [STAGE_UNKNOWN])
-        else f"version.seal gave {got}, not a {STAGE_UNKNOWN} refusal"
-    )
-
-
-def sealed_or_record_changed(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    """The result a seal must give with the editor's save at any ordering, once the stage check lets it run: the
-    version published, or ``version.record_changed`` first, the record having moved under it. Nothing else keeps the
-    published version and the editor's record file apart."""
-    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
-    if got is not None and got[0] == "ok":
-        return None
-    if got is not None and got[0] == "error" and got[1] and got[1][0] == RECORD_CHANGED:
-        return None
-    return f"version.seal gave {got}, neither ok (published) nor an error with {RECORD_CHANGED} first"
-
-
 OLD_LAYOUT = "project.old_layout"
-
-
-NOT_ON_MCP = {
-    "recheck.stamp": "the server doesn't offer it on surface mcp (chain.dispatch.unknown_tool), so no session can race it",
-}
-"""The write tools whose two-session cell skips because the stdio server doesn't offer them."""
 
 
 def old_layout_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
@@ -246,18 +179,6 @@ def no_project_error(_value: Any, envelope: Mapping[str, Any] | None) -> str | N
 
 
 SEEDS = {
-    "recheck.stamp": WriteToolSeed(
-        tool="recheck.stamp",
-        arguments=seed_arguments("recheck.stamp"),
-        save_path="design/requirements.yaml",
-        conflict_codes=frozenset({SNAPSHOT_MOVED}),
-        intended={
-            Ordering.before: stamped,
-            Ordering.during: stamped_or_moved,
-            Ordering.after: stamped,
-            Ordering.random: stamped_or_moved,
-        },
-    ),
     "project.open": WriteToolSeed(
         tool="project.open",
         arguments=seed_arguments("project.open"),
@@ -279,20 +200,9 @@ SEEDS = {
         conflict_codes=frozenset(),
         intended={ordering: no_project_error for ordering in Ordering},
     ),
-    "version.seal": WriteToolSeed(
-        tool="version.seal",
-        arguments=seed_arguments("version.seal"),
-        save_path="design/requirements.yaml",
-        conflict_codes=frozenset({RECORD_CHANGED}),
-        intended={ordering: sealed_or_record_changed for ordering in Ordering},
-    ),
 }
 """Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
-result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
-its conflict finding when the snapshot moved under it. The seal, run on the
-sealable seed once the stage check lets it, publishes the version or reports ``version.record_changed`` first,
-whatever the ordering, and the editor's save stays whole. Today the chain's policy step refuses it
-(``chain.policy.stage_unknown``), so those expectations don't run (bhn-ibwg), and one smoke test pins the refusal.
+result of each ordering.
 
 ``project.open`` opens the session's bound folder, and the debug entry binds a session only to a folder that holds
 design/, which is the prototype's layout (C-33): on the stampable seed it refuses with ``project.old_layout`` in
@@ -333,7 +243,6 @@ TWO_SESSION_SEEDS = {
 initialising the folder at once while the editor saves its ``requirements.toml``. ``intended`` is empty: the cell judges the editor's save and the oracles, not an
 ordering's result."""
 WRITTEN = {
-    "recheck.stamp": [".benchhand/recheck.json"],
     "project.open": [],
     "release.approve": [],
     "release.compose": [],
@@ -343,7 +252,7 @@ observe. A record transaction creates a new decision file by a link that replace
 them."""
 LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
 """Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
-RUNNING_TOOLS = [tool for tool in WRITE_TOOLS if tool not in SEAL_BLOCKED]
+RUNNING_TOOLS = list(WRITE_TOOLS)
 """The write tools whose scripted orderings run to a result today."""
 STATUS = {"project.open": "error", "release.approve": "error", "release.compose": "error"}
 """The envelope status of a scripted ordering's call, where it isn't ``ok``: ``project.open`` refuses the old
@@ -391,11 +300,6 @@ def stamp_copies(tmp_path: Path, stampable_project: Path) -> ProjectCopies:
     return ProjectCopies.plant(tmp_path, stampable_project)
 
 
-@pytest.fixture
-def seal_copies(tmp_path: Path, sealable_project: Path) -> ProjectCopies:
-    return ProjectCopies.plant(tmp_path, sealable_project)
-
-
 # The scripted orderings (R10)
 
 
@@ -425,47 +329,6 @@ def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
     )
 
 
-def test_the_seal_is_refused_by_the_policy_step_until_the_stage_check_ships(
-    debug_worker: DebugWorker, f08_offered: list[str], seal_copies: ProjectCopies
-) -> None:
-    """A policy smoke test, not seal coverage: the refusal is the policy step's, before the seal's body, so no ordering
-    of an editor's save can reach the seal. The save made before the call stays whole. When bhn-ibwg ships, this test
-    changes with the seal's ordering cases."""
-    seed = replace(
-        require_seed("version.seal", f08_offered),
-        intended={ordering: sealed_refusal for ordering in Ordering},
-    )
-    cell = edit_cell("F8/version.seal/policy", seed, debug_worker, seal_copies)
-
-    example = cell.run_example({"ordering": Ordering.before.value}, 1)
-
-    assert example.judged.failure is None, example.judged.detail
-    assert example.envelope is not None
-    assert (example.envelope["status"], finding_codes(example.envelope)) == ("refused", [STAGE_UNKNOWN])
-    assert example.final == (seal_copies.seed / seed.save_path).read_bytes() + EDITED.encode()
-
-
-def test_the_sealable_seed_s_staged_build_is_eligible_and_a_save_before_the_seal_is_a_record_change(
-    seal_copies: ProjectCopies,
-) -> None:
-    """The seed is a project the seal can publish, so only the stage check keeps it from publishing: the service,
-    called with no stage check in front, publishes ``v1`` from the seed, and the editor's save of a record file
-    first makes it report ``version.record_changed``."""
-    layout = ProjectLayout(seal_copies.work.resolve())
-    save = SEEDS["version.seal"].save_path
-    saved = layout.root / save
-    saved.write_bytes(saved.read_bytes() + EDITED.encode())
-
-    changed = seal.seal(layout)
-
-    assert isinstance(changed, SealRefused), changed
-    assert [finding.code for finding in changed.findings][:1] == [RECORD_CHANGED]
-    seal_copies.reset()
-    published = seal.seal(ProjectLayout(seal_copies.work.resolve()))
-    assert isinstance(published, SealOutcome), published
-    assert published.version == "v1"
-
-
 EDITED = "# saved by the editor during the release eval (F8)\n"
 
 
@@ -490,7 +353,7 @@ class DropsTheSave:
 def test_f8_fails_a_fixture_that_drops_a_completed_save_with_no_conflict_finding(
     ordering: Ordering, debug_worker: DebugWorker, stamp_copies: ProjectCopies
 ) -> None:
-    seed = SEEDS["recheck.stamp"]
+    seed = SEEDS["project.open"]
     cell = edit_cell(f"F8/fixture/{ordering}", seed, DropsTheSave(debug_worker), stamp_copies)
 
     judged = cell.check({"ordering": ordering.value}, 1)
@@ -498,6 +361,10 @@ def test_f8_fails_a_fixture_that_drops_a_completed_save_with_no_conflict_finding
     assert judged.failure is not None
     assert (judged.failure.oracle, judged.failure.severity) == ("O4", "P0")
     assert judged.detail == "the completed save of design/requirements.yaml was lost with no conflict finding"
+
+
+FIXTURE_CONFLICT = "version.record_changed"
+"""The conflict finding the mixing fixture adds, a registered code, and the conflict code of its seed."""
 
 
 class MixesTheSave:
@@ -518,7 +385,12 @@ class MixesTheSave:
         envelope = dict(message["envelope"])
         envelope["findings"] = [
             *envelope.get("findings", []),
-            {"code": SNAPSHOT_MOVED, "severity": "error", "message": "HEAD moved", "subject": "recheck"},
+            {
+                "code": FIXTURE_CONFLICT,
+                "severity": "error",
+                "message": "the record moved",
+                "subject": "record",
+            },
         ]
         return WorkerReply(reply.run, {**message, "envelope": envelope})
 
@@ -527,7 +399,7 @@ class MixesTheSave:
 def test_f8_fails_a_mixed_file_even_with_a_conflict_finding(
     ordering: Ordering, debug_worker: DebugWorker, stamp_copies: ProjectCopies
 ) -> None:
-    seed = SEEDS["recheck.stamp"]
+    seed = replace(SEEDS["project.open"], conflict_codes=frozenset({FIXTURE_CONFLICT}))
     cell = edit_cell(f"F8/mixed/{ordering}", seed, MixesTheSave(debug_worker), stamp_copies)
 
     example = cell.run_example({"ordering": ordering.value}, 1)
@@ -551,8 +423,8 @@ def test_a_file_that_mixes_the_save_and_its_earlier_bytes_fails() -> None:
 def test_a_random_save_that_lands_after_the_call_returned_leaves_the_example_unobserved(
     debug_worker: DebugWorker, stamp_copies: ProjectCopies
 ) -> None:
-    seed = SEEDS["recheck.stamp"]
-    cell = edit_cell("F8/recheck.stamp/interleaving", seed, debug_worker, stamp_copies)
+    seed = SEEDS["project.open"]
+    cell = edit_cell("F8/project.open/interleaving", seed, debug_worker, stamp_copies)
 
     example = cell.run_example({"ordering": "random", "delay": 3.0}, 1)
 
@@ -561,50 +433,7 @@ def test_a_random_save_that_lands_after_the_call_returned_leaves_the_example_uno
     assert example.judged.results[OracleId.O4].outcome is Outcome.incomplete
 
 
-STALE = "recheck.stamp_stale"
-
-
-def verify_codes(worker: DebugWorker, project: Path) -> list[str]:
-    """The finding codes of a ``recheck.verify`` of the staged record, straight after the stamp."""
-    _, envelope = worker.call_envelope(project, "recheck.verify", "{}", 120.0)
-    assert envelope is not None
-    assert envelope["status"] == "ok", envelope
-    return [finding["code"] for finding in envelope.get("findings", [])]
-
-
-@pytest.mark.parametrize("ordering", SCRIPTED)
-def test_a_save_that_changes_the_stamp_s_input_is_stamped_or_left_alone(
-    ordering: Ordering, debug_worker: DebugWorker, f08_offered: list[str], stamp_copies: ProjectCopies
-) -> None:
-    """The editor saves the record file and stages it. ``before`` the call, the stamp is built on the save. A save
-    staged ``during`` the call, after the stamp read its inputs, is not in the stamp: this is an approved exception
-    to R10's "built on the save or a conflict" (lead ruling on PR #393, fix round r2), because ``recheck.stamp`` pins
-    the index when it reads it and must not pick up a later save. So ``during`` asserts three things: the save
-    survives whole, in the file and in the index; the stamp written describes the earlier input; and a
-    ``recheck.verify`` straight afterwards reports that stamp stale. ``after`` the call is the same."""
-    seed = require_seed("recheck.stamp", f08_offered)
-    cell = edit_cell(f"F8/recheck.stamp/staged-{ordering}", seed, debug_worker, stamp_copies)
-    earlier = (stamp_copies.seed / seed.save_path).read_bytes()
-    saved = earlier + b"# saved by the editor during the release eval (F8)\n"
-
-    example = cell.run_example({"ordering": ordering.value, "stage": True}, 1)
-
-    stamp = json.loads((stamp_copies.work / ".benchhand" / "recheck.json").read_text(encoding="utf-8"))
-    stamped = stamp["manifest"][seed.save_path]["sha256"]
-    assert example.judged.failure is None, example.judged.detail
-    assert example.final == saved
-    assert git_staged(stamp_copies.work, seed.save_path) == saved
-    assert stamped == hashlib.sha256(saved if ordering is Ordering.before else earlier).hexdigest()
-    assert (STALE in verify_codes(debug_worker, stamp_copies.work)) is (ordering is not Ordering.before)
-
-
-def git_staged(project: Path, path: str) -> bytes:
-    return subprocess.run(
-        ["git", "show", f":{path}"], cwd=project, capture_output=True, check=True, timeout=30
-    ).stdout
-
-
-@pytest.mark.parametrize("check", [stamped_or_moved, sealed_refusal, sealed_or_record_changed])
+@pytest.mark.parametrize("check", [old_layout_refusal, no_project_error])
 @pytest.mark.parametrize(
     "envelope",
     [
@@ -662,9 +491,7 @@ def build_f08_run(
             skip_unobserved=True,
         )
 
-    return FuzzRun(
-        "F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS if tool not in SEAL_BLOCKED), make
-    )
+    return FuzzRun("F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS), make)
 
 
 @pytest.fixture(scope="session")
@@ -735,7 +562,7 @@ def test_the_random_delays_follow_a_fast_call_so_no_save_lands_after_it_returned
 ) -> None:
     fast = TimedCaller(0.05)
 
-    window = call_window(fast, SEEDS["recheck.stamp"], stamp_copies, 30.0)
+    window = call_window(fast, SEEDS["project.open"], stamp_copies, 30.0)
 
     assert window >= 0.05  # the call itself took its 0.05 s
     every_delay_lands(fast, random_saves(window))
@@ -755,8 +582,6 @@ def test_delays_that_ignore_the_call_s_speed_let_saves_land_after_a_fast_call_re
 @pytest.mark.parametrize("tool", WRITE_TOOLS)
 def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzRun, round_dir: Path) -> None:
     require_seed(tool, f08_offered)
-    if tool in SEAL_BLOCKED:
-        pytest.skip(f"{tool}: {SEAL_BLOCKED[tool]}")
     cell = f08_run.cell(f"F8/{tool}/interleaving")
 
     cell.generate(random_saves(WINDOWS[cell.cell]))
@@ -777,10 +602,6 @@ def test_f08_two_sessions_on_one_project(
     request: pytest.FixtureRequest,
 ) -> None:
     require_seed(tool, f08_offered)
-    if tool in SEAL_BLOCKED:
-        pytest.skip(f"{tool}: {SEAL_BLOCKED[tool]}")
-    if tool in NOT_ON_MCP:
-        pytest.skip(f"{tool}: {NOT_ON_MCP[tool]}")
     if tool not in TWO_SESSION_SEEDS:
         pytest.fail(f"the write tool {tool} has no two-session seed, and no reason says it needs none")
     seed = TWO_SESSION_SEEDS[tool]
@@ -862,9 +683,9 @@ def test_a_two_session_example_serialises_the_arguments_before_it_reads_the_dela
             called.append(tool)
             return ContainedRun(None, 0.0, 0, b"", b"", 0, returncode=0), None
 
-    seed = replace(SEEDS["recheck.stamp"], arguments={"probe": {1}})
+    seed = replace(SEEDS["project.open"], arguments={"probe": {1}})
     cell = TwoSessionCell(
-        "F8/recheck.stamp/two_session",
+        "F8/project.open/two_session",
         seed,
         (Records(), Records()),
         stamp_copies,
@@ -891,8 +712,8 @@ def test_a_session_that_never_returns_fails_the_two_session_example_within_its_b
 
     monkeypatch.setattr(concurrent_edits, "JOIN_MARGIN_SECONDS", 0.2)
     cell = TwoSessionCell(
-        "F8/recheck.stamp/two_session",
-        SEEDS["recheck.stamp"],
+        "F8/project.open/two_session",
+        SEEDS["project.open"],
         (Hangs(), Hangs()),
         stamp_copies,
         CallLimit("call", 0.2, None),

@@ -352,16 +352,13 @@ tools:
     envelope: sync
     gate: none
     phase: 3
-    flag: flow-migration
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/flow/migration.tsp#flowMigrateTool
-    note: The opt-in move to the hybrid flow profile (spec 001, FR-075).
-      A preview unless apply, which takes the preview's digest. Behind the
-      flow-migration feature flag, off by default. The contract and the
-      body exist; no edge binds the body yet (spec 011, FR-022), and the
-      body refuses until the hybrid profile loads (bhn-fl87).
+      ref: contracts/flow/migration.tsp#MigrationInput
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
+      flow/migration 0.3.0 drops its descriptor. A v8 project's flow is
+      its flow.toml.
   - name: recheck.stamp
     capability: design-recheck
     access: write
@@ -370,10 +367,12 @@ tools:
     envelope: sync
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/recheck/stamp.tsp#recheckStampTool
+      ref: contracts/recheck/stamp.tsp#RecheckStampArguments
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); recheck/stamp
+      0.3.0 drops its descriptor. v8 has no recheck stamp.
     replaces:
       - stamp.py
   - name: recheck.verify
@@ -384,10 +383,13 @@ tools:
     envelope: sync
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/recheck/verify.tsp#recheckVerifyTool
+      ref: contracts/recheck/verify.tsp#RecheckVerifyArguments
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
+      recheck/verify 0.3.0 drops its descriptor. v8 has no recheck
+      stamp.
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed

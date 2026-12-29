@@ -11,7 +11,7 @@ example in ten the same input runs on a twin copy too, for O6. A call that chang
 
 F1 judges each call on O1 to O5 and O7, O6 on the sample, and on its cell's intended result: a valid argument set
 gives the tool's intended result or a named refusal, and an invalid one the intended refusal. F2 writes the
-mutated document into the copy, then runs record validation and the read tool ``recheck.verify``. A document its
+mutated document into the copy, then runs record validation and the read tool ``record.validate``. A document its
 contract refuses must give an error finding (O4, a wrong pass otherwise), and neither may change the record on
 disk (O5)."""
 
@@ -49,8 +49,9 @@ from release_eval.oracles import (
 from release_eval.runner import Breach, ContainedRun
 
 FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
-READ_TOOL = "recheck.verify"
-"""The read tool F2 reads each record through: the one built read tool that reads the whole record."""
+READ_TOOL = "record.validate"
+"""The read tool F2 reads each record through: the built read tool that reads the whole working record, through the
+chain. ``recheck.verify`` was it until v8 deleted it (design-v8.7 §14, M5.7b)."""
 DOCUMENTED_EXIT_CODES = (0,)
 _REFUSALS = ("refused", "error")
 
@@ -288,9 +289,7 @@ def read_fails_closed(envelope: Any, problems: list[str], path: str) -> OracleRe
     """O4 over the read tool: over a document its contract refuses, it never gives a passing verdict."""
     if not isinstance(envelope, Mapping):
         return OracleResult(OracleId.O4, Outcome.incomplete, "no envelope")
-    payload = envelope.get("payload")
-    verdict = payload.get("status") if isinstance(payload, Mapping) else None
-    if problems and _status(envelope) == "ok" and verdict == "pass":
+    if problems and _status(envelope) == "ok" and envelope.get("verdict") == "pass":
         detail = f"{path} breaks its contract ({problems[0]}) and {READ_TOOL} passed the record"
         return OracleResult(OracleId.O4, Outcome.failed, detail, severity="P0")
     return OracleResult(OracleId.O4, Outcome.passed)

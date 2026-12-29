@@ -897,10 +897,13 @@ tools:
     envelope: sync-or-job
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp#evidenceAssessTool
+      ref: contracts/validation/tools.tsp#EvidenceAssessInput
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
+      validation/tools 0.3.0 drops its descriptor. A v8 version's checks
+      are its build's.
     replaces:
       - evidence.py check
   - name: evidence.digest
@@ -911,10 +914,12 @@ tools:
     envelope: sync
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp#evidenceDigestTool
+      ref: contracts/validation/tools.tsp#EvidenceDigestInput
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
+      validation/tools 0.3.0 drops its descriptor.
     replaces:
       - evidence.py digest
   - name: version.parts
@@ -937,12 +942,13 @@ tools:
     envelope: sync-or-job
     gate: seal
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: plan
       ref: specs/011-tool-contract-middleware/spec.md#functional-requirements
-    note: Snapshots the record and the latest build outputs into
-      .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); version/seal
+      0.6.0 drops its descriptor. A v8 project saves a version with
+      version.save.
   - name: version.verify
     capability: version-snapshots
     access: read

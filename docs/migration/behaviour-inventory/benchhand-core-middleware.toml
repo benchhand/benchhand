@@ -18,8 +18,7 @@ reason = "a body result that carries the cut's marks is withheld; the chain fixt
 path = "packages/benchhand-core/tests/middleware/test_build.py"
 disposition = "port"
 bead = "M5.7b"
-slice = "M5.7b"
-reason = "build_chain binding of the wiring's body factories stays; its flow.migrate factory case goes with the tool"
+reason = "build_chain binding of the wiring's body factories stays; its flow.migrate factory case went with the tool (M5.7b)"
 
 [[module]]
 path = "packages/benchhand-core/tests/middleware/test_chain.py"
@@ -49,8 +48,7 @@ reason = "the bound on the envelope that leaves the chain stays; its provenance 
 path = "packages/benchhand-core/tests/middleware/test_ports.py"
 disposition = "port"
 bead = "M5.7b"
-slice = "M5.7b"
-reason = "tool ports carried on RunInputs stay; the module reaches flow.migration_surface through middleware/test_build.py"
+reason = "tool ports carried on RunInputs stay"
 
 [[module]]
 path = "packages/benchhand-core/tests/middleware/test_provenance_step.py"

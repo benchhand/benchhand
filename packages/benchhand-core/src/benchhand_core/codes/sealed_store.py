@@ -51,7 +51,6 @@ CODES: Mapping[str, str] = {
     "version.file_unlisted": "a file stands in a bundle and its manifest doesn't list it",
     "version.git_unavailable": "git can't tell the current branch, so a seal is refused",
     "version.hand_back_failed": "the results of a staged build couldn't be handed back, and they stay where they are",
-    "version.job_unavailable": "a seal that runs only as a job was called where no job service runs",
     "version.label_collision": "one version label has more than one different seal",
     "version.label_taken": "something already stands at the version's path, so the bundle wasn't published",
     "version.main_line_unset": "no main line is recorded, so a seal in git is refused",

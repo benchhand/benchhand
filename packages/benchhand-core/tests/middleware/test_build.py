@@ -19,7 +19,6 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
-from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE
 from benchhand_core.middleware import (
     BodyFactory,
     CallContext,
@@ -149,20 +148,6 @@ def test_jobs_start_is_listed_only_behind_its_flag_and_the_other_jobs_tools_are_
     assert "jobs.start" in on.view(Surface.cli)
 
 
-def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_flag(tmp_path: Path) -> None:
-    off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
-    assert "flow.migrate" not in off.view(Surface.cli)
-    on, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags={"flow-migration"})
-    assert "flow.migrate" in on.view(Surface.cli)
-    context = CallContext(
-        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
-    )
-    result = chain.call("flow.migrate", b"{}", context)
-    # The real body, not a stub: with no hybrid profile to load yet (bhn-fl87) it fails closed.
-    assert result.status == EnvelopeStatus.error
-    assert [finding.code for finding in result.findings] == [PROFILE_UNAVAILABLE]
-
-
 # Each case goes when its real body lands (the bead named is the one that builds it).
 @pytest.mark.parametrize(
     ("tool", "bead"),
@@ -203,7 +188,7 @@ def _context(tmp_path: Path, surface: Surface) -> CallContext:
 
 def test_a_built_tool_is_still_listed_beside_the_placeholder() -> None:
     registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert {"config.get", "flow.migrate"} <= set(registry.view(Surface.cli))
+    assert {"config.get", "jobs.start"} <= set(registry.view(Surface.cli))
 
 
 @pytest.mark.parametrize("surface", list(Surface))

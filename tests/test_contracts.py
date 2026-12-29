@@ -584,27 +584,15 @@ def test_version_parts_is_registered_with_the_data_model_descriptor_and_its_payl
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 
-def test_version_seal_is_registered_with_the_data_model_descriptor_its_key_and_its_payload() -> None:
-    """Spec 003 data-model.md, version.seal descriptor: write, seal class, sync-or-job, key field
-    idempotency_key, phase 3, no flag, every hint false; the payload is VersionSealPayload (plan-review C6)."""
+def test_version_seal_0_6_0_is_in_no_registry_and_carries_no_descriptor() -> None:
+    """version/seal 0.6.0 drops the version.seal descriptor with the tool (design-v8.7 §14, M5.7b); the shapes stay
+    until M5.7h."""
     registry = json.loads((CONTRACTS.parent / "tools" / "registry.json").read_text())
-    [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"]
-    descriptor = entry["descriptor"]
     published = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
 
-    assert {key: value for key, value in descriptor.items() if key != "description"} == {
-        "name": "version.seal",
-        "title": "Seal a version",
-        "access": "write",
-        "stage_gate_class": "seal",
-        "execution_mode": "sync-or-job",
-        "idempotency_key": "idempotency_key",
-        "phase": 3,
-        "annotations": {"read_only": False, "destructive": False, "idempotent": False, "open_world": False},
-    }
-    assert descriptor["description"].startswith("Seals the latest completed staged build")
-    assert (entry["input"]["id"], entry["payload"]["id"]) == (SEAL, SEAL_PAYLOAD)
-    assert entry["input"]["version"] == entry["payload"]["version"] == published["x-version"]
+    assert [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"] == []
+    assert not (CONTRACTS.parent / "tools" / "version.seal.input.schema.json").is_file()
+    assert published["x-version"] == "0.6.0"
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 
