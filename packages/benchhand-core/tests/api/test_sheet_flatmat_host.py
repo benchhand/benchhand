@@ -8,7 +8,7 @@ metal, C-15; M3.24).
 The host discovers the built-in manifest, opens its lock through the step interface, builds the ``uv`` environment
 with the real builder from the lock's exact, hashed pins, replaces the unpublished pins of benchhand's own three
 distributions with wheels built from this checkout (``freecad/workspace.py``, ``uv_lock_with_workspace_wheels``),
-starts ``python -m benchhand_sheet_flatmat`` from it and unfolds ``sheet-bracket``'s BRK-0001. The build installs flatmat and
+starts ``python -m benchhand_flatmat`` from it and unfolds ``sheet-bracket``'s BRK-0001. The build installs flatmat and
 OCP, so the module is a ``wheel`` test: the ``wheels`` job and the macOS workflow run it, never the pull request's
 default tests.
 """
@@ -33,7 +33,7 @@ pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv
 
 REPO = CHECKOUT
 BUILTIN = Path(builtin.__file__).resolve().parent
-BRACKET = REPO / "providers" / "sheet-flatmat" / "tests" / "fixtures" / "BRK-0001.step"
+BRACKET = REPO / "providers" / "flatmat" / "tests" / "fixtures" / "BRK-0001.step"
 """sheet-bracket's BRK-0001 as CadQuery builds it from its model.py: a 40 mm U of 2 mm DC01 with two 90 degree bends
 of 2 mm inner radius and 16 mm flanges beyond them, 30 mm deep. At the coupon row's K of 0.42 its flat length is
 32 + 2 * 16 + 2 * (pi / 2) * (2 + 0.42 * 2) = 72.922123 mm."""

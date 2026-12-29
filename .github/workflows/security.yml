@@ -62,7 +62,7 @@ jobs:
       # dependencies on the workspace packages pip-audit cannot resolve. The root uv.lock covers those packages' own
       # dependencies. The built-in locks of sheet-flatmat, solver-calculix and topopt-scikit are left out too: each
       # pins benchhand's own distributions, which no index has, and its provider folder's uv.lock, from which it is
-      # exported, names everything else it pins (providers/sheet-flatmat/README.md, Packaging).
+      # exported, names everything else it pins (providers/flatmat/README.md, Packaging).
       supply-chain-exclude-paths: |
         research/*
         site/*

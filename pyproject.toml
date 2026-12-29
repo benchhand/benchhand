@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 package = false
 
 [tool.uv.workspace]
-# providers/freecad by name, not providers/*: providers/sheet-flatmat is its own uv project (spec 015, FR-060).
+# providers/freecad by name, not providers/*: providers/flatmat is its own uv project (spec 015, FR-060).
 members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
@@ -485,7 +485,7 @@ forbidden_modules = [
   "benchhand_kernel",
   "benchhand_cad_app_freecad",
   "benchhand_dynamics_mujoco",
-  "benchhand_sheet_flatmat",
+  "benchhand_flatmat",
   "benchhand_solver_calculix",
   "benchhand_topopt_scikit",
 ]

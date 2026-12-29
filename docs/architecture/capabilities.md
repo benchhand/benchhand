@@ -124,7 +124,7 @@ MCP tools: 136 (81 planned, 49 proposed, 6 dropped). CLI commands: 42 (13 built,
 | [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | partial | baseline | `providers/freecad`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
-| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | partial | baseline | `providers/sheet-flatmat` | 0 | 0 |
+| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | partial | baseline | `providers/flatmat` | 0 | 0 |
 | [standards-parts-data](#standards-parts-data) | Standards and parts data | core | `containers.md:domain` | proposed | deferred | `packages/benchhand-core` | 5 | 2 |
 | [step-import](#step-import) | Supplier STEP import | core | `containers.md:recordOps` | proposed | deferred | `packages/benchhand-core` | 1 | 0 |
 | [product-docs](#product-docs) | Product documents (Typst) | providers | `containers.md:providers` | proposed | deferred | `packages/benchhand-core`, `providers/docs-typst` | 4 | 4 |
@@ -2403,14 +2403,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:sheetProvider`
 - Phase and status: P4, partial, baseline
-- Owner: `providers/sheet-flatmat`
+- Owner: `providers/flatmat`
 - Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`, `provider/protocol.schema.json#/$defs/CadAppUnfoldInput`, `provider/protocol.schema.json#/$defs/CadAppUnfoldOutput`
 - MCP tools: –
 - CLI: –
 - Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
-- Evidence: `providers/sheet-flatmat/src/benchhand_sheet_flatmat/provider.py`, `packages/benchhand-core/src/benchhand_core/providers/unfold.py`, `providers/sheet-flatmat/tests/test_check.py`
-- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx), and the host builds it from its shipped lock and unfolds sheet_bracket (test_sheet_flatmat_host.py). The golden fixtures against SheetMetal aren't built, and a flat STEP is still refused (providers/sheet-flatmat/tests/test_unfold.py).
+- Evidence: `providers/flatmat/src/benchhand_flatmat/provider.py`, `packages/benchhand-core/src/benchhand_core/providers/unfold.py`, `providers/flatmat/tests/test_check.py`
+- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx), and the host builds it from its shipped lock and unfolds sheet_bracket (test_sheet_flatmat_host.py). The golden fixtures against SheetMetal aren't built, and a flat STEP is still refused (providers/flatmat/tests/test_unfold.py).
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 
 ### freecad-environment-pins

@@ -10,7 +10,7 @@ order is searched against the machine's tools only when they are those tools. :f
 catalogue tool whose figures equal the machine's, whatever the machine calls it, and gives no name for a tool that
 matches none: a plan made against other tools than the machine's would be no evidence about it, so
 ``bend.tooling_missing`` follows. The figures are flatmat 0.2.1's own (``flatmat.tooling.PUNCHES`` and ``DIES``);
-``providers/sheet-flatmat/tests/test_plugin_recordings.py`` holds them equal to the installed catalogue. A tool's
+``providers/flatmat/tests/test_plugin_recordings.py`` holds them equal to the installed catalogue. A tool's
 width and clamp, which the machine's fields don't state, are the catalogue's."""
 
 from __future__ import annotations

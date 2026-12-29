@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The provider as the host starts it, ``python -m benchhand_sheet_flatmat``, driven by the conformance kit."""
+"""The provider as the host starts it, ``python -m benchhand_flatmat``, driven by the conformance kit."""
 
 from __future__ import annotations
 

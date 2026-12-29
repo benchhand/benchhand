@@ -1125,7 +1125,7 @@ def test_the_build_makes_every_pypi_project_the_tree_has_a_package_of(tmp_path: 
     assert [call[1] for call in calls] == [
         "--all-packages",
         "tools/celcheck",
-        "providers/sheet-flatmat",
+        "providers/flatmat",
         "providers/solver-calculix",
         "providers/topopt-scikit",
         "providers/dynamics-mujoco",

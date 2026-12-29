@@ -155,7 +155,7 @@ jobs:
           # tests, the ui/ lockfile and lint config), and the files that define how the job runs.
           UI_TESTS: ^(ui/.+|\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+)$
           # The providers with a uv project of their own, whose unit tests run in `provider-unit-tests`.
-          PROVIDERS: sheet-flatmat solver-calculix topopt-scikit dynamics-mujoco
+          PROVIDERS: flatmat solver-calculix topopt-scikit dynamics-mujoco
           # The packages every one of those provider projects depends on by path: a change to either can break all four.
           PROVIDER_DEPS: ^packages/(benchhand-provider|benchhand-contracts)/
           EVENT: ${{ github.event_name }}
@@ -613,7 +613,7 @@ jobs:
       - name: The conformance kit against every built-in provider and the reference provider
         run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
-        run: task provider-sheet-flatmat
+        run: task provider-flatmat
       # M6.8a's render draws offscreen through VTK's EGL, which needs Mesa's EGL and software GL. A host that has them
       # skips the install.
       - name: Mesa's EGL for the solver-calculix render tests
@@ -972,7 +972,7 @@ jobs:
       package-contents: block
       package-contents-paths: |
         .
-        providers/sheet-flatmat
+        providers/flatmat
         providers/solver-calculix
         providers/topopt-scikit
         providers/dynamics-mujoco
