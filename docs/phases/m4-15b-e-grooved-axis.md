@@ -26,9 +26,9 @@ protocol version changes.
     inside the gap, joins the two sets. The chain only shows that the sets join; the next two checks don't read it
     alone.
   - **The open side** (`_open_side`). The gap's slab runs between the two sets' spans. A boolean common of the part
-    with the slab's closed side finds no material there: within a bore's nominal radius, or beyond a shaft's. The
-    test uses the nominal radius and gap, not a core shrunk inside them, and doesn't depend on which faces the chain
-    visits, so a peg hung from the groove still counts.
+    with the slab's closed side finds no material there: within a bore's nominal radius, or beyond a shaft's. Any
+    solid the common leaves counts, however small, with no volume cutoff. The test uses the full nominal radius and
+    gap, and it holds whichever faces the chain visits, so a peg hung from the groove still counts.
   - **No named feature between.** The gap's interruption is the void of the slab on the open side, within a shaft's
     radius or beyond a bore's, in the parts that reach the cylinder. No other named feature holds a face of the chain
     or a face that touches the interruption, by its witness points. A feature of a kind that only shapes the surface
