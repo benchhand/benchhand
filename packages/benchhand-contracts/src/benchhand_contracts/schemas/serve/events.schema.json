@@ -5,7 +5,7 @@
   "description": "Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches",
   "x-route": "GET /api/events (text/event-stream)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "oneOf": [
     {
       "$ref": "#/$defs/VersionSavedEvent"
@@ -172,7 +172,7 @@
       }
     },
     "BuildAttachedEvent": {
-      "description": "A finished build was attached as the version's kept build, <P>/builds/<V>",
+      "description": "A finished build was attached as the version's kept build, <P>/builds/<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read",
       "type": "object",
       "additionalProperties": false,
       "required": [

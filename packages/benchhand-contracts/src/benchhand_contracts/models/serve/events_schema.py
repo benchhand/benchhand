@@ -117,7 +117,7 @@ class BuildFinishedEvent(ContractModel):
 
 class BuildAttachedEvent(ContractModel):
     """
-    A finished build was attached as the version's kept build, <P>/builds/<V>
+    A finished build was attached as the version's kept build, <P>/builds/<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read
     """
 
     model_config = ConfigDict(

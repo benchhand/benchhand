@@ -12,6 +12,7 @@ whose step never comes."""
 from __future__ import annotations
 
 import http.client
+import socket
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -125,3 +126,95 @@ def test_a_status_asked_once_a_start_behind_returned_reads_the_host_that_start_m
     assert began is True
     assert url is not None and url.startswith(f"http://{LOOPBACK}:")
     assert running.stop(lamp.folder) is True
+
+
+def test_a_host_made_while_stop_all_ran_is_stopped_by_its_start_and_never_published(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``stop_all`` snapshots the hosts running; a start still making its host isn't among them. That start must
+    stop the host it made when it finds the close passed it, and say so, so no serve outlives the server's close
+    (bead bhn-asfud)."""
+    entered, release = threading.Event(), threading.Event()
+    made: list[PreviewHost] = []
+    real = running.start
+
+    def slow(folder: Path, **kwargs: Any) -> Any:
+        entered.set()
+        release.wait()
+        found = real(folder, **kwargs)
+        assert isinstance(found, PreviewHost), found
+        made.append(found)
+        return found
+
+    monkeypatch.setattr(running, "start", slow)
+    outcomes: list[object] = []
+    starting = threading.Thread(target=lambda: outcomes.append(running.start_for(lamp.folder)), daemon=True)
+    starting.start()
+    entered.wait()
+    running.stop_all()
+    release.set()
+    starting.join()
+
+    (outcome,) = outcomes
+    assert isinstance(outcome, Finding)
+    assert outcome.code == running.CANCELLED
+    assert running.running(lamp.folder) is None
+    (host,) = made
+    with pytest.raises(OSError), socket.create_connection((LOOPBACK, host.port), timeout=10):
+        pass  # the stopped host's socket is closed: nothing answers its port
+
+
+def test_a_start_after_stop_all_publishes_its_host_as_before(lamp: World) -> None:
+    running.stop_all()
+    found = running.start_for(lamp.folder)
+
+    assert isinstance(found, running.Started) and found.started
+    assert running.running(lamp.folder) == found.url
+
+
+def test_a_stop_past_the_drain_deadline_returns_with_the_request_still_running_and_its_connection_shut(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drain's deadline, not only its normal end: a request that outlives it isn't waited for. Stop returns
+    with the handler still held, shuts its connection down so its answer reaches no one, and the handler ends once
+    the test lets it go (bead bhn-asfud, bhn-bwoeb P2)."""
+    entered, release = threading.Event(), threading.Event()
+    finished = threading.Event()
+
+    def held(*_args: Any) -> Reply:
+        entered.set()
+        release.wait()
+        finished.set()
+        return Reply(200, b"{}", "application/json")
+
+    monkeypatch.setattr(preview_host, "_answered", held)
+    monkeypatch.setattr(preview_host, "_DRAIN_WAIT_S", 0.2)
+    monkeypatch.setattr(preview_host, "REQUEST_TIMEOUT_S", 0.2)
+    host = start(lamp.folder)
+    assert isinstance(host, PreviewHost), host
+    serving = threading.Thread(target=host.serve, daemon=True)
+    serving.start()
+    outcomes: list[str] = []
+
+    def ask() -> None:
+        connection = http.client.HTTPConnection(LOOPBACK, host.port, timeout=60)
+        try:
+            connection.request("GET", "/api/project")
+            outcomes.append(str(connection.getresponse().status))
+        except (OSError, http.client.HTTPException) as failure:
+            outcomes.append(type(failure).__name__)
+        finally:
+            connection.close()
+
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    entered.wait()
+    host.stop()
+    still_running = not finished.is_set()
+    release.set()
+    asking.join()
+    serving.join()
+    assert finished.wait(60)
+
+    assert still_running
+    assert outcomes and outcomes[0] != "200"  # the answer went to a shut connection

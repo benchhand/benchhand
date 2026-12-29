@@ -32,7 +32,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_core.kernel.attach import attach
+from benchhand_core.kernel.attach import attach, build_ref
 from benchhand_core.preview import events
 from benchhand_core.preview import host as preview_host
 from benchhand_core.preview.host import LOOPBACK, MOST_HANDLERS, PreviewHost, start
@@ -404,6 +404,7 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
     host's close can't race its request, is answered 503 with no thread of its own; once one holder closes, a GET
     is answered again."""
     monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - the holders must outlast the test
+    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 600.0)
     with _serving(lamp) as host:
         holders = [socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)]
         past = socket.create_connection((LOOPBACK, host.port), timeout=60)
@@ -431,3 +432,185 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
     assert head.splitlines()[0] == b"HTTP/1.0 503 Service Unavailable"
     assert body == b"serve answers its most connections at once; try it again\n"
     assert status == 200  # noqa: PLR2004
+
+
+def _probe(port: int) -> int | None:
+    """The status of a ``GET /``, None when the connection failed."""
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=60)
+    try:
+        connection.request("GET", "/")
+        answer = connection.getresponse()
+        answer.read()
+        return answer.status
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
+
+
+def test_clients_that_send_their_headers_a_byte_at_a_time_are_closed_at_the_header_deadline(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """:data:`MOST_HANDLERS` clients each send a byte every round, so none of their reads ever times out: only a
+    deadline on the request line and headers as a whole frees their places (bead bhn-asfud). The probe is the
+    first request the host answers again; the deadline is lowered so it comes within rounds, and the round
+    count only bounds the loop, pytest-timeout ends a host that never frees a place."""
+    monkeypatch.setattr(preview_host, "HEADER_DEADLINE_S", 0.3)
+    monkeypatch.setattr(preview_host._Handler, "timeout", 600)  # noqa: SLF001 - no read of its own ends a client
+    with _serving(lamp) as host:
+        tricklers = [
+            socket.create_connection((LOOPBACK, host.port), timeout=60) for _ in range(MOST_HANDLERS)
+        ]
+        for each in tricklers:
+            each.sendall(b"GET / HTTP/1.1\r\nX-Slow: ")
+        status = None
+        for _ in range(100_000):
+            for each in tricklers:
+                with contextlib.suppress(OSError):  # a closed one is the deadline's
+                    each.sendall(b"a")
+            status = _probe(host.port)
+            if status == 200:  # noqa: PLR2004
+                break
+            time.sleep(0.02)
+        closed = []
+        for each in tricklers:
+            each.settimeout(60)
+            try:
+                closed.append(each.recv(4096) == b"")
+            except OSError:
+                closed.append(True)  # reset: the host closed it with the rest of its bytes unread
+            each.close()
+
+    assert status == 200  # noqa: PLR2004
+    assert all(closed)
+
+
+def _save_again(project: World, version: str) -> str:
+    """Save the project as ``version`` after a one-line edit, and its version commit."""
+    spec = project.folder / "spec.md"
+    spec.write_text(spec.read_text() + f"\nVersion {version}.\n")
+    assert saved(project.save(f"version {version}", version=version)).version == version
+    return project.git("rev-parse", f"v{version}^{{commit}}").strip()
+
+
+def test_a_walk_past_the_ref_limit_reads_as_unreadable_and_tells_the_build_once_the_walk_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The walk of the repository's refs is cut at :data:`~events.MOST_REFS_WALKED`: a poll past it reads no refs,
+    keeps the last state and tells nothing, rather than a part of them; the build attached meanwhile is told by the
+    first poll the walk fits (bead bhn-asfud)."""
+    project = world(tmp_path, lamp=True)
+    version = saved(project.save("the lamp", version="0.1.0")).version
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        assert attach(project.open(), _build(project, version))
+        monkeypatch.setattr(events, "MOST_REFS_WALKED", 1)
+        host.events.poll()
+        cut = host.events.newest()
+        monkeypatch.setattr(events, "MOST_REFS_WALKED", 100_000)
+        host.events.poll()
+        _, attached = listener.until("build.attached")
+        listener.close()
+
+    assert cut == 0
+    assert attached["version"] == "0.1.0"
+
+
+def test_a_poll_looks_at_the_first_new_refs_only_and_the_rest_are_told_by_the_polls_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = world(tmp_path, lamp=True)
+    commits = {version: _save_again(project, version) for version in ("0.1.0", "0.2.0", "0.3.0")}
+    monkeypatch.setattr(events, "MOST_NEW_REFS", 1)
+    told = []
+    with _serving(project) as host:
+        for version, commit in commits.items():
+            project.git("update-ref", f"refs/tags/release/v{version}", commit)
+        for _ in range(4):
+            before = host.events.newest()
+            host.events.poll()
+            told.append(host.events.newest() - before)
+        listener = _listen(host.port, {"Last-Event-ID": host.events.event_id(0)})
+        messages = listener.count(3)
+        listener.close()
+
+    assert told == [1, 1, 1, 0]
+    assert sorted(data["version"] for _, data in messages) == ["0.1.0", "0.2.0", "0.3.0"]
+    assert {data["type"] for _, data in messages} == {"release.composed"}
+
+
+def test_a_build_ref_that_is_no_whole_build_of_its_version_tells_no_build_attached(tmp_path: Path) -> None:
+    """A ref under ``<P>/builds/`` whose commit isn't the version's build, its parent another, tells nothing;
+    the whole build attached for real is told (bead bhn-asfud)."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    commit = _save_again(project, "0.2.0")
+    ref = build_ref(project.open().project_id, commit)
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        project.git(
+            "update-ref", ref, commit
+        )  # the version's own commit: its parent is not the version commit
+        host.events.poll()
+        bogus = host.events.newest()
+        project.git("update-ref", "-d", ref)
+        host.events.poll()
+        assert attach(project.open(), _build(project, "0.2.0"))
+        host.events.poll()
+        _, attached = listener.until("build.attached")
+        listener.close()
+
+    assert bogus == 0
+    assert attached["version"] == "0.2.0"
+    assert [data["type"] for _, data in listener.messages].count("build.attached") == 1
+
+
+def test_a_build_ref_nested_below_another_version_credits_that_version_with_no_build(tmp_path: Path) -> None:
+    """``<P>/builds/<A>/<B>`` at B's real build is no build of A: the event is labelled by the version commit the
+    ref's name opens with, so it is told only for the exact ``<P>/builds/<A>`` of A's own build (PR #1541 r1)."""
+    project = world(tmp_path, lamp=True)
+    first = _save_again(project, "0.1.0")
+    second = _save_again(project, "0.2.0")
+    assert attach(project.open(), _build(project, "0.2.0"))
+    project_id = project.open().project_id
+    b_build = project.git("rev-parse", build_ref(project_id, second)).strip()
+    nested = f"{build_ref(project_id, first)}/{second}"
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        project.git("update-ref", nested, b_build)
+        host.events.poll()
+        nested_told = host.events.newest()
+        project.git("update-ref", "-d", nested)
+        assert attach(project.open(), _build(project, "0.1.0"))
+        host.events.poll()
+        _, attached = listener.until("build.attached")
+        listener.close()
+
+    assert nested_told == 0
+    a_build = project.git("rev-parse", build_ref(project_id, first)).strip()
+    assert (attached["version"], attached["build_commit"]) == ("0.1.0", a_build)
+    assert [data["type"] for _, data in listener.messages].count("build.attached") == 1
+
+
+def test_the_journal_read_takes_the_newest_rows_within_the_limit_and_skips_a_long_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = world(tmp_path, lamp=True)
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    try:
+        jobs = [JOB.format(number) for number in range(5)]
+        writer.executemany(
+            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)",
+            [(job, _entry(job, "queued")) for job in jobs],
+        )
+        long = JOB.format(9)
+        writer.execute(
+            "INSERT INTO jobs VALUES (?, NULL, 'queued', NULL, ?)", (long, _entry(long, "queued") + " " * 400)
+        )
+        monkeypatch.setattr(events, "ENTRY_MAX_CHARS", 300)
+        monkeypatch.setattr(events, "MOST_JOB_ROWS", 2)
+        found = events._jobs(project.folder)  # noqa: SLF001 - the poller's read of the journal
+    finally:
+        writer.close()
+
+    assert found == {jobs[3]: ("queued", "0.1.0"), jobs[4]: ("queued", "0.1.0")}

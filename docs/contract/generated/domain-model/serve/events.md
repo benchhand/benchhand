@@ -75,7 +75,7 @@ A build's job finished with its outputs; build.attached follows when the build i
 
 ### `BuildAttachedEvent`
 
-A finished build was attached as the version's kept build, \<P>/builds/\<V>
+A finished build was attached as the version's kept build, \<P>/builds/\<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read
 
 | Field | Type | Required | Description |
 |---|---|---|---|

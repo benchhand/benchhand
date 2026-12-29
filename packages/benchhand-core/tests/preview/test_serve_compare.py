@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
+from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import attach
 from benchhand_core.kernel.geometry_diff import step_role
 from benchhand_core.middleware import CallState
@@ -32,6 +33,7 @@ from benchhand_core.preview import api_diff
 from benchhand_core.preview.api_diff import CACHE, Kernel
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from benchhand_core.preview.kept import KeptBuilds
+from benchhand_core.project.store import project_store_dir
 from kernel.test_attach import _build
 from kernel.test_built_version import context
 from kernel.test_drift import LAMP, _edit
@@ -378,3 +380,157 @@ def test_past_the_read_allowance_a_part_is_unknown_budget_exceeded_never_unchang
     assert {row["reason"] for pn, row in rows.items() if pn != first} == {"diff.budget_exceeded"}
     assert (document["complete"], link.requests) == (False, [])
     assert not _cache(lamp).exists() or list(_cache(lamp).iterdir()) == []
+
+
+class _Reads:
+    """The reads of a build's outputs that a request makes: the attach reader's, which hashes every output, and the
+    compare's own, which reads one STEP."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.whole: list[str] = []
+        self.one: list[str] = []
+        whole, one = attaching._committed_output, api_diff.attached_output  # noqa: SLF001 - the reads counted
+
+        def counted_whole(*args: Any) -> Any:
+            self.whole.append(args[-1]["role"])
+            return whole(*args)
+
+        def counted_one(*args: Any) -> Any:
+            self.one.append(args[3])
+            return one(*args)
+
+        monkeypatch.setattr(attaching, "_committed_output", counted_whole)
+        monkeypatch.setattr(api_diff, "attached_output", counted_one)
+
+
+def test_a_compare_reads_no_output_whole_and_on_a_cache_hit_only_the_steps_it_credits(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 256 MiB allowance bounds what a request reads only if the build's outputs aren't read first: each side
+    is checked by its receipt, never by hashing every output (bead bhn-asfud)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    reads = _Reads(monkeypatch)
+    with monkeypatch.context() as zero:
+        zero.setattr(api_diff, "READ_MAX_BYTES", 0)
+        with _serving(lamp, Link()) as port:
+            document = _compare(port, "0.1.0-0.2.0")
+    assert (reads.whole, reads.one) == ([], [])
+    assert {row["reason"] for row in document["parts"] if row["state"] == "unknown"} == {
+        "diff.budget_exceeded"
+    }
+
+    with _serving(lamp, Link()) as port:
+        _compare(port, "0.1.0-0.2.0")  # a miss: the STEPs are read, one at a time, and the cache is written
+        first = list(reads.one)
+        again = _compare(port, "0.1.0-0.2.0")
+    assert reads.whole == []  # no output is read whole, a hit or a miss
+    assert sorted(reads.one[len(first) :]) == sorted(first) and first  # a hit reads only the STEPs it credits
+    assert again["complete"] is True
+
+
+def test_a_cache_folder_that_is_a_link_is_no_cache_and_nothing_is_written_through_it(
+    lamp: World, tmp_path: Path
+) -> None:
+    """The cache's folders are opened with no link followed: a linked ``.benchhand/cache`` sends no write outside
+    the project (bead bhn-asfud)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    folder = lamp.folder / ".benchhand" / "cache"
+    shutil.rmtree(folder, ignore_errors=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    folder.symlink_to(outside)
+    try:
+        with _serving(lamp, Link()) as port:
+            document = _compare(port, "0.1.0-0.2.0")
+    finally:
+        folder.unlink()
+
+    assert document["complete"] is True
+    assert list(outside.rglob("*")) == []
+
+
+def test_a_linked_work_folder_is_a_structured_refusal_with_nothing_staged_or_sent(
+    lamp: World, tmp_path: Path
+) -> None:
+    """The kernel work folder is a link: the partition's scratch isn't made, so the request answers
+    ``serve.read_failed`` as ``serve/error``, instead of leaving the handler to fail with no answer."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    work = lamp.folder / ".benchhand" / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    outside = tmp_path / "scratch"
+    outside.mkdir()
+    work.symlink_to(outside)
+    link = Link()
+    try:
+        with _serving(lamp, link) as port:
+            status, body = _get(port, "/api/diff/0.1.0-0.2.0")
+    finally:
+        work.unlink()
+
+    document = json.loads(body)
+    assert status == 500  # noqa: PLR2004
+    assert violations("https://benchhand.dev/contracts/serve/error.schema.json", document) == []
+    assert document["findings"][0]["code"] == "serve.read_failed"
+    assert "scratch folder" in document["findings"][0]["message"]
+    assert (link.requests, list(outside.rglob("*"))) == ([], [])
+
+
+def test_a_cached_body_is_not_credited_when_a_step_it_was_credited_from_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both builds' STEP are large files. With the cache warm, A's LMP-0004 STEP is deleted with its ref, receipt
+    and tree untouched: the repeated request reads that row ``unknown`` ``diff.no_geometry`` and is not complete,
+    as a cold one is, instead of the cached body crediting a STEP that no longer reads."""
+    monkeypatch.setattr(attaching, "LARGE_BYTES", 1)
+    project = world(tmp_path, lamp=True)
+    assert attach(project.open(), _build(project, saved(project.save("the lamp", version="0.1.0")).version))
+    _edit(project, "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.25")
+    assert attach(
+        project.open(), _build(project, saved(project.save("a thicker cap", version="0.2.0")).version)
+    )
+    with _serving(project, Link()) as port:
+        assert _compare(port, "0.1.0-0.2.0")["complete"] is True
+        assert list(_cache(project).iterdir())  # warm
+        kept = KeptBuilds(project.open())
+        side = api_diff._side(kept, "0.1.0")  # noqa: SLF001 - the receipt row of A's STEP
+        assert side.build is not None
+        row = next(
+            row
+            for row in side.build.receipt["outputs"]
+            if row["role"] == step_role(side.build.receipt["outputs"], "LMP-0004")
+        )
+        large = project_store_dir(side.saved.store, side.saved.project_id) / "large" / row["sha256"]
+        large.unlink()
+        document = _compare(port, "0.1.0-0.2.0")
+
+    rows = _rows(document)
+    assert rows["LMP-0004"]["state"] == "unknown"
+    assert rows["LMP-0004"]["reason"] == "diff.no_geometry"
+    assert document["complete"] is False
+
+
+def test_a_step_read_that_fails_has_spent_its_receipt_size_of_the_allowance(
+    lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every STEP read is refused here, as a digest that isn't its receipt's is, after reading the whole file: the
+    allowance of the first part's two STEP stops every later read from being attempted (PR #1541 r1)."""
+    shutil.rmtree(_cache(lamp), ignore_errors=True)
+    kept = KeptBuilds(lamp.open())
+    sizes = []
+    for version in ("0.1.0", "0.2.0"):
+        build = api_diff._side(kept, version).build  # noqa: SLF001 - the sizes the receipts give
+        assert build is not None
+        role = step_role(build.receipt["outputs"], LAMP[0])
+        sizes += [row["size"] for row in build.receipt["outputs"] if row["role"] == role]
+    attempts: list[str] = []
+
+    def refused(*args: Any) -> None:
+        attempts.append(args[3])
+
+    monkeypatch.setattr(api_diff, "READ_MAX_BYTES", sum(sizes))
+    monkeypatch.setattr(api_diff, "attached_output", refused)
+    with _serving(lamp, Link()) as port:
+        document = _compare(port, "0.1.0-0.2.0")
+
+    assert len(attempts) == 2  # noqa: PLR2004 - the first part's two sides; the rest are past the allowance
+    assert document["complete"] is False
