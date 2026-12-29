@@ -478,7 +478,7 @@ def interrupted_at_once(request: pytest.FixtureRequest, monkeypatch: pytest.Monk
     def interrupt(*_args: Any, **_kwargs: Any) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(preview_host.HTTPServer, "serve_forever", interrupt)
+    monkeypatch.setattr(preview_host.ThreadingHTTPServer, "serve_forever", interrupt)
 
 
 @pytest.fixture

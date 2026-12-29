@@ -235,7 +235,6 @@ class _Handler(BaseHTTPRequestHandler):
                 refused = error_reply(HTTPStatus.SERVICE_UNAVAILABLE, [error(_TOO_MANY, ".", message)])
                 self._send(refused, head=head)
                 return
-            self.close_connection = True
             self.send_response(HTTPStatus.OK)
             for name, value in (
                 ("Content-Type", _EVENT_STREAM),
