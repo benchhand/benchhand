@@ -41,7 +41,7 @@ protocol version changes.
 - **`cap`** resolves: faces 15 and 39, z 34 to 62, radius 17. It isn't whole, because the grip flutes and the neck
   trim its wall. So its general size stays refused (batch H). Datum C, an axis datum on it, is now refused for
   having no diameter to stand on (batches B and H).
-- **`neck`** stays refused. Its two faces, x 404 to 415 and 418.5 to 430, run buried through the cap's shell: face 8
+- **`neck`** stays refused. Its two faces, x 404 to 415 and 418.5 to 430, run buried through the cap's shell. Face 8
   ends on `cap`'s face and face 41 starts on `cap_inner_wall`, so no face joins them across the gap. The block uses
   it only as `neck = { size = "general" }`, with no dimension, fit or datum on it.
 - The F table `HEAD` now takes the head's z, its plan and its section along `cap`, as the reference block does, in
