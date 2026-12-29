@@ -689,6 +689,145 @@ class Output(ContractModel):
     """
 
 
+class KernelPlateFormat(Enum):
+    """
+    A file of a print plate: the 3MF of its items' meshes, or the STEP of their shapes
+    """
+
+    field_3mf = "3mf"
+    step = "step"
+
+
+class KernelBedMm(RootModel[float]):
+    root: Annotated[float, Field(ge=0.0, le=100000.0)]
+    """
+    A length on the bed, in millimetres: finite, 0 or more
+    """
+
+
+class KernelPlateItem(ContractModel):
+    """
+    One part on a print plate: `print`, the part's own 3MF as the host published it, whose one object, as modelled, is the item's object and whose build item's rotation is the item's, and `at_mm`, the X and Y on the bed where the low corner of the part's bounding box, turned by that rotation, goes. The provider rests the turned part's lowest point on the bed, the plane Z 0, and writes the item's transform as the rotation followed by that shift, at six decimals
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    print: KernelFileRef
+    at_mm: Annotated[list[KernelBedMm], Field(max_length=2, min_length=2)]
+
+
+class Output3(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    format: KernelPlateFormat
+    path: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+
+
+class KernelExportPlate(ContractModel):
+    """
+    A print plate of a `kernel/export` request (design-v8.8 §14 M6.6a): its `name`, the bed's X and Y in millimetres, the material its parts are printed in, written as its 3MF's material, its items in their order, at most the 64 build items a readback reads, and one destination of each format, under `outDir/exports/`. The 3MF holds one object per item, named for its part, and one build item each, in the items' order; the STEP holds one product named for the plate, a compound of each part's shape turned by its rotation and moved by its item's shift
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[
+        str, Field(max_length=69, min_length=3, pattern="^[a-z0-9][a-z0-9_-]{0,63}-[1-9][0-9]{0,3}$")
+    ]
+    """
+    A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
+    """
+    bed_mm: Annotated[list[KernelBedMm], Field(max_length=2, min_length=2)]
+    material: Annotated[str | None, Field(max_length=128, min_length=1)] = None
+    items: Annotated[list[KernelPlateItem], Field(max_length=64, min_length=1)]
+    outputs: Annotated[list[Output3], Field(max_length=2, min_length=2)]
+
+
+class KernelPlateField(StrEnum):
+    """
+    A field of a print plate that its readback found wrong
+    """
+
+    plate_read = "plate.read"
+    """
+    The plate's 3MF doesn't open, isn't a mesh lib3mf reads, isn't in millimetres, or is past the readback's limits; or an item's own 3MF doesn't read so
+    """
+    plate_items = "plate.items"
+    """
+    The plate's 3MF doesn't hold one build item per item, in the items' order, each an object named for its part
+    """
+    plate_transform = "plate.transform"
+    """
+    An item's turn isn't the rotation of its part's own 3MF
+    """
+    plate_triangles = "plate.triangles"
+    """
+    An item's triangles, placed by its transform, aren't those of its part's own 3MF placed by that transform
+    """
+    plate_bed = "plate.bed"
+    """
+    An item's placed mesh leaves the bed: a corner outside 0 to the bed's X or Y, or below the plane Z 0, by more than 0.001 mm
+    """
+    plate_placement = "plate.placement"
+    """
+    An item's placed mesh doesn't have its low corner at the item's `at_mm` and its lowest point on the plane Z 0, within 0.001 mm
+    """
+    plate_overlap = "plate.overlap"
+    """
+    An item's placed footprint, the X and Y extent of its placed mesh, shares an area wider than 0.001 mm on both axes with an earlier item's; the failure names the later item's part
+    """
+    plate_step = "plate.step"
+    """
+    The plate's STEP doesn't read back as one shape holding every item's solids within the bed
+    """
+
+
+class KernelPlateFailure(ContractModel):
+    """
+    One field of a print plate found wrong, the part whose item it is when it is one item's, and what was found
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    field: KernelPlateField
+    pn: Annotated[str | None, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")] = None
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    message: Annotated[str, Field(max_length=500, min_length=1)]
+
+
+class File(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    format: KernelPlateFormat
+    path: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+    bytes: Annotated[int, Field(ge=0)]
+
+
 class KernelReadbackField(StrEnum):
     """
     A field of a print file that `fdm.print_readback` found wrong
@@ -796,7 +935,7 @@ class KernelPrintReadback(ContractModel):
     """
 
 
-class File(ContractModel):
+class File1(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -832,24 +971,6 @@ class Check(ContractModel):
     crack: Annotated[str | None, Field(max_length=500, min_length=1)] = None
     """
     The crack found, when the mesh has one
-    """
-
-
-class KernelExportOutput(ContractModel):
-    """
-    What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    kernel: KernelIdentity
-    files: Annotated[list[File], Field(max_length=10000)]
-    checks: Annotated[list[Check], Field(max_length=10000)]
-    readback: Annotated[list[KernelPrintReadback] | None, Field(max_length=5000)] = None
-    """
-    One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none
     """
 
 
@@ -3554,7 +3675,7 @@ class Part3(ContractModel):
 
 class KernelExportInput(ContractModel):
     """
-    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format. A request of `plates` alone asks no format and no output; any other asks at least one of each
     """
 
     model_config = ConfigDict(
@@ -3563,10 +3684,72 @@ class KernelExportInput(ContractModel):
     )
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
     parts: Annotated[list[Part3], Field(max_length=5000, min_length=1)]
-    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
-    outputs: Annotated[list[Output], Field(max_length=10000, min_length=1)]
+    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=0)]
+    outputs: Annotated[list[Output], Field(max_length=10000, min_length=0)]
     """
     Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
+    """
+    plates: Annotated[list[KernelExportPlate] | None, Field(max_length=1000)] = None
+    """
+    The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, each once across the request, lying in their `rotation`
+    """
+
+
+class KernelPlateReadback(ContractModel):
+    """
+    A print plate read back (design-v8.8 §14 M6.6a): lib3mf reads the plate's 3MF and each item's own 3MF, and the kernel reads the STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when lib3mf isn't installed, as on Linux arm64, with no failure, or `readback.not_compared` when an item's coordinates are too large for lib3mf's 32-bit floats to hold it to 0.001 mm, with a `plate.read` entry naming its part, which is a finding and no failure. A `pass` with a `reason` is no pass
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    status: KernelReadbackStatus
+    failures: Annotated[list[KernelPlateFailure], Field(max_length=256)]
+    reason: Annotated[str | None, Field(max_length=128, pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
+    """
+    A finding or error code, such as kernel.glb_disagrees
+    """
+
+
+class KernelPlateResult(ContractModel):
+    """
+    A print plate as written: each file at its destination, also listed as an artifact, and its readback
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[
+        str, Field(max_length=69, min_length=3, pattern="^[a-z0-9][a-z0-9_-]{0,63}-[1-9][0-9]{0,3}$")
+    ]
+    """
+    A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
+    """
+    files: Annotated[list[File], Field(max_length=2, min_length=2)]
+    readback: KernelPlateReadback
+
+
+class KernelExportOutput(ContractModel):
+    """
+    What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kernel: KernelIdentity
+    files: Annotated[list[File1], Field(max_length=10000)]
+    checks: Annotated[list[Check], Field(max_length=10000)]
+    readback: Annotated[list[KernelPrintReadback] | None, Field(max_length=5000)] = None
+    """
+    One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none
+    """
+    plates: Annotated[list[KernelPlateResult] | None, Field(max_length=1000)] = None
+    """
+    One per plate of the request, in its order, once both of its files are written; a provider before 2.29.0 sends none
     """
 
 

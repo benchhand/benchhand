@@ -4316,6 +4316,63 @@
               "path": "/work/lamp/out/exports/LMP-0003.3mf"
             }
           ]
+        },
+        {
+          "geometry": [
+            {
+              "pn": "LMP-0001",
+              "step": {
+                "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "material": "PETG"
+            }
+          ],
+          "formats": [],
+          "outputs": [],
+          "plates": [
+            {
+              "name": "h2d-1",
+              "bed_mm": [
+                325,
+                320
+              ],
+              "material": "PETG",
+              "items": [
+                {
+                  "pn": "LMP-0001",
+                  "print": {
+                    "path": "/work/lamp/out/print/LMP-0001.3mf",
+                    "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+                  },
+                  "at_mm": [
+                    5,
+                    5
+                  ]
+                }
+              ],
+              "outputs": [
+                {
+                  "format": "3mf",
+                  "path": "/work/lamp/out/exports/h2d-1.3mf"
+                },
+                {
+                  "format": "step",
+                  "path": "/work/lamp/out/exports/h2d-1.step"
+                }
+              ]
+            }
+          ]
         }
       ],
       "invalid": [
@@ -4449,6 +4506,590 @@
                 "path": "/work/lamp/out/exports/LMP-0003.3mf"
               }
             ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/geometry",
+          "instance": {
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "material": "PETG"
+              }
+            ],
+            "formats": [],
+            "outputs": [],
+            "plates": [
+              {
+                "name": "h2d-1",
+                "bed_mm": [
+                  325,
+                  320
+                ],
+                "material": "PETG",
+                "items": [
+                  {
+                    "pn": "LMP-0001",
+                    "print": {
+                      "path": "/work/lamp/out/print/LMP-0001.3mf",
+                      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+                    },
+                    "at_mm": [
+                      5,
+                      5
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "format": "3mf",
+                    "path": "/work/lamp/out/exports/h2d-1.3mf"
+                  },
+                  {
+                    "format": "step",
+                    "path": "/work/lamp/out/exports/h2d-1.step"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "LMP-0001",
+                "step": {
+                  "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "material": "PETG"
+              }
+            ],
+            "formats": [],
+            "outputs": [],
+            "plates": [
+              {
+                "name": "h2d-1",
+                "bed_mm": [
+                  325,
+                  320
+                ],
+                "material": "PETG",
+                "items": [
+                  {
+                    "pn": "LMP-0001",
+                    "print": {
+                      "path": "/work/lamp/out/print/LMP-0001.3mf",
+                      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+                    },
+                    "at_mm": [
+                      5,
+                      5
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "format": "3mf",
+                    "path": "/work/lamp/out/exports/h2d-1.3mf"
+                  },
+                  {
+                    "format": "step",
+                    "path": "/work/lamp/out/exports/h2d-1.step"
+                  }
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/geometry",
+          "instance": {
+            "geometry": {
+              "not": "an-array"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "material": "PETG"
+              }
+            ],
+            "formats": [],
+            "outputs": [],
+            "plates": [
+              {
+                "name": "h2d-1",
+                "bed_mm": [
+                  325,
+                  320
+                ],
+                "material": "PETG",
+                "items": [
+                  {
+                    "pn": "LMP-0001",
+                    "print": {
+                      "path": "/work/lamp/out/print/LMP-0001.3mf",
+                      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+                    },
+                    "at_mm": [
+                      5,
+                      5
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "format": "3mf",
+                    "path": "/work/lamp/out/exports/h2d-1.3mf"
+                  },
+                  {
+                    "format": "step",
+                    "path": "/work/lamp/out/exports/h2d-1.step"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelPlateItem",
+      "valid": [
+        {
+          "pn": "LMP-0004",
+          "print": {
+            "path": "/work/lamp/out/print/LMP-0004.3mf",
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "at_mm": [
+            135.5,
+            5
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/pn",
+          "instance": {
+            "print": {
+              "path": "/work/lamp/out/print/LMP-0004.3mf",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "at_mm": [
+              135.5,
+              5
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "pn": "LMP-0004",
+            "print": {
+              "path": "/work/lamp/out/print/LMP-0004.3mf",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "at_mm": [
+              135.5,
+              5
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/pn",
+          "instance": {
+            "pn": 12345,
+            "print": {
+              "path": "/work/lamp/out/print/LMP-0004.3mf",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "at_mm": [
+              135.5,
+              5
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportPlate",
+      "valid": [
+        {
+          "name": "h2d-1",
+          "bed_mm": [
+            325,
+            320
+          ],
+          "items": [
+            {
+              "pn": "LMP-0004",
+              "print": {
+                "path": "/work/lamp/out/print/LMP-0004.3mf",
+                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+              },
+              "at_mm": [
+                5,
+                5
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "format": "3mf",
+              "path": "/work/lamp/out/exports/h2d-1.3mf"
+            },
+            {
+              "format": "step",
+              "path": "/work/lamp/out/exports/h2d-1.step"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "bed_mm": [
+              325,
+              320
+            ],
+            "items": [
+              {
+                "pn": "LMP-0004",
+                "print": {
+                  "path": "/work/lamp/out/print/LMP-0004.3mf",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "at_mm": [
+                  5,
+                  5
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/h2d-1.3mf"
+              },
+              {
+                "format": "step",
+                "path": "/work/lamp/out/exports/h2d-1.step"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "h2d-1",
+            "bed_mm": [
+              325,
+              320
+            ],
+            "items": [
+              {
+                "pn": "LMP-0004",
+                "print": {
+                  "path": "/work/lamp/out/print/LMP-0004.3mf",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "at_mm": [
+                  5,
+                  5
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/h2d-1.3mf"
+              },
+              {
+                "format": "step",
+                "path": "/work/lamp/out/exports/h2d-1.step"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "bed_mm": [
+              325,
+              320
+            ],
+            "items": [
+              {
+                "pn": "LMP-0004",
+                "print": {
+                  "path": "/work/lamp/out/print/LMP-0004.3mf",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+                },
+                "at_mm": [
+                  5,
+                  5
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/h2d-1.3mf"
+              },
+              {
+                "format": "step",
+                "path": "/work/lamp/out/exports/h2d-1.step"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelPlateFailure",
+      "valid": [
+        {
+          "field": "plate.bed",
+          "pn": "LMP-0004",
+          "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/field",
+          "instance": {
+            "pn": "LMP-0004",
+            "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "field": "plate.bed",
+            "pn": "LMP-0004",
+            "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/field",
+          "instance": {
+            "field": 12345,
+            "pn": "LMP-0004",
+            "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelPlateReadback",
+      "valid": [
+        {
+          "status": "unknown",
+          "failures": [],
+          "reason": "readback.oracle_missing"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/status",
+          "instance": {
+            "failures": [],
+            "reason": "readback.oracle_missing"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "status": "unknown",
+            "failures": [],
+            "reason": "readback.oracle_missing",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/status",
+          "instance": {
+            "status": 12345,
+            "failures": [],
+            "reason": "readback.oracle_missing"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelPlateResult",
+      "valid": [
+        {
+          "name": "h2d-1",
+          "files": [
+            {
+              "format": "3mf",
+              "path": "/work/lamp/out/exports/h2d-1.3mf",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+              "bytes": 40960
+            },
+            {
+              "format": "step",
+              "path": "/work/lamp/out/exports/h2d-1.step",
+              "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+              "bytes": 81920
+            }
+          ],
+          "readback": {
+            "status": "fail",
+            "failures": [
+              {
+                "field": "plate.bed",
+                "pn": "LMP-0004",
+                "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/name",
+          "instance": {
+            "files": [
+              {
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/h2d-1.3mf",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+                "bytes": 40960
+              },
+              {
+                "format": "step",
+                "path": "/work/lamp/out/exports/h2d-1.step",
+                "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+                "bytes": 81920
+              }
+            ],
+            "readback": {
+              "status": "fail",
+              "failures": [
+                {
+                  "field": "plate.bed",
+                  "pn": "LMP-0004",
+                  "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "name": "h2d-1",
+            "files": [
+              {
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/h2d-1.3mf",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+                "bytes": 40960
+              },
+              {
+                "format": "step",
+                "path": "/work/lamp/out/exports/h2d-1.step",
+                "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+                "bytes": 81920
+              }
+            ],
+            "readback": {
+              "status": "fail",
+              "failures": [
+                {
+                  "field": "plate.bed",
+                  "pn": "LMP-0004",
+                  "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/name",
+          "instance": {
+            "name": 12345,
+            "files": [
+              {
+                "format": "3mf",
+                "path": "/work/lamp/out/exports/h2d-1.3mf",
+                "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+                "bytes": 40960
+              },
+              {
+                "format": "step",
+                "path": "/work/lamp/out/exports/h2d-1.step",
+                "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+                "bytes": 81920
+              }
+            ],
+            "readback": {
+              "status": "fail",
+              "failures": [
+                {
+                  "field": "plate.bed",
+                  "pn": "LMP-0004",
+                  "message": "LMP-0004's item reaches X 331.2 mm, off the bed's 325 mm"
+                }
+              ]
+            }
           }
         }
       ]
