@@ -26,7 +26,7 @@ from functools import reduce
 from typing import Any
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
+from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Dimension, ToleranceFrame
 from benchhand_kernel.drawing.detail import DetailView, callouts, circle_strokes, crossings, parent_circle
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, refused
 from benchhand_kernel.drawing.geometry import Box, Point
@@ -154,7 +154,9 @@ def detail_frames(dimension: Dimension, annotations: Annotations) -> list[Tolera
     ordinary = [d for d in diameters if d.detail is None]
     if ordinary or diameters[0] is not dimension:
         return []
-    return [f for f in annotations.frames if f.feature == name]
+    return [
+        f for f in annotations.frames if f.feature == name and f.characteristic not in RUNOUT
+    ]  # runout: rim_frame
 
 
 def _items(views: dict[str, View], annotations: Annotations, features: dict[str, Feature]) -> list[Item]:
