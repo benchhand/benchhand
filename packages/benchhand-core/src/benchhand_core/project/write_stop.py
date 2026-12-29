@@ -42,5 +42,7 @@ def write_stopped(failed: OSError, subject: str, published: bool, outcome: str) 
     if isinstance(failed, RefSyncError):  # its reason: the sync after the write of <ref> failed: <why>
         finding = error("store.sync_failed", ".", f"{reason}; {outcome}"[:4000], subject=subject)
     else:
-        finding = error("store.write_failed", ".", f"a write failed ({reason}); {outcome}"[:4000], subject=subject)
+        finding = error(
+            "store.write_failed", ".", f"a write failed ({reason}); {outcome}"[:4000], subject=subject
+        )
     return WriteStopped(finding, published)
