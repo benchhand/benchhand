@@ -42,7 +42,7 @@ namespace Env.Doctor;
 const envDoctorTool: Tool.Descriptor.ToolDescriptor = #{
   name: "env.doctor",
   title: "Check the machine",
-  description: "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
+  description: "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, the viewer bundle, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",

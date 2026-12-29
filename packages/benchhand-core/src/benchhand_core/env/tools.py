@@ -164,6 +164,9 @@ class _Watched:
         self.changed = self.changed or failure is not None
         return failure
 
+    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+        return self._host.check_locks(names)
+
 
 def _providers(
     host: ProviderView | None, reserved: Collection[str], places: Places

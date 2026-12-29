@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import yaml
@@ -73,6 +73,7 @@ from benchhand_core.freecad.versions import VersionList, read_versions
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware import CallContext, CallState, Surface
 from benchhand_core.middleware.provenance import ProvenanceStep
+from benchhand_core.providers.diagnostics import host_failure
 from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.warmer import EnvironmentState
@@ -1269,6 +1270,22 @@ def test_a_package_without_the_viewer_bundle_warns_with_a_reinstall_as_its_fix(t
     assert "uv tool install --reinstall benchhand" in check.fix
 
 
+@pytest.mark.parametrize("content", [b"", b"  \n", b"\xff"], ids=["empty", "blank", "not-utf8"])
+def test_a_viewer_bundle_that_is_empty_or_not_utf8_warns_with_a_reinstall_as_its_fix(
+    tmp_path: Path, content: bytes
+) -> None:
+    """The page reads ``viewer.js`` as UTF-8 and inlines it, so an empty or undecodable bundle can't give a viewer."""
+    bundle = tmp_path / "viewer.js"
+    bundle.write_bytes(content)
+    check = only(ViewerCheck(bundle))
+    assert (check.status, check.required, check.fix) == (W, False, VIEWER_FIX)
+
+
+def test_a_viewer_bundle_that_is_not_a_regular_file_warns_without_being_read(tmp_path: Path) -> None:
+    check = only(ViewerCheck(tmp_path))
+    assert (check.status, check.required, check.fix) == (W, False, VIEWER_FIX)
+
+
 def test_phase3_report_passes_on_a_host_with_uv_and_freecad_never_changes_it(tmp_path: Path) -> None:
     """With the Chromium placeholder gone (design-v8.7 §13; bhn-ph5oq, F4), no required check of a host with uv and
     no project is unknown, and the optional FreeCAD check that finds none leaves the report passing."""
@@ -1577,6 +1594,9 @@ class Sorting:
     def check_inputs(self) -> Any:
         return self.host.check_inputs()
 
+    def check_locks(self, names: Any) -> Any:
+        return self.host.check_locks(names)
+
 
 def test_doctor_manifest_check_keeps_the_reserved_name_facts_and_action_beside_a_more_severe_finding(
     tmp_path: Path, wheels: Path, fake_uv: FakeUv
@@ -1700,7 +1720,55 @@ def inspected_as(live: Session, environment: EnvironmentState) -> Any:
     replaced = dataclasses.replace(
         inspection, providers=(dataclasses.replace(entry, environment=environment),)
     )
-    return SimpleNamespace(inspect=lambda: replaced, check_inputs=live.host.check_inputs)
+    return SimpleNamespace(
+        inspect=lambda: replaced, check_inputs=live.host.check_inputs, check_locks=live.host.check_locks
+    )
+
+
+def test_doctor_environment_check_does_not_pass_a_built_environment_whose_lock_the_host_refuses(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """PR #1549 review, P0: ``check_inputs`` leaves locks to the build, so a cached ``ready`` state passed after the
+    lock was removed or edited, though a build of the environment is refused."""
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    inspect = inspected_as(live, EnvironmentState("beta", "finished", "ready"))
+    live.host.close()
+    refusal = host_failure("environment_failed", "a lock changed")
+    inspect.check_locks = lambda names: refusal if tuple(names) == ("beta",) else None
+    check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
+    assert (check.status, check.required) == (F, True)
+    assert "lock" in (check.reason or "")
+    assert check.fix
+    assert facts_of(check)["code"] == refusal.code
+    inspect.check_locks = lambda names: None
+    assert only(ProviderEnvironmentCheck("beta", "beta", inspect)).status == P
+
+
+@pytest.mark.parametrize("warm_up", ["missing", "stopped"])
+def test_doctor_environment_fix_of_a_provider_built_at_its_start_is_not_the_warm_up(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warm_up: Literal["missing", "stopped"]
+) -> None:
+    """PR #1549 review, P1: ``doctor --warm`` builds nothing for a FreeCAD provider with a ``warm_gap``, which the host
+    builds when the provider starts, so its fix names no command that can't build it."""
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    inspection = live.host.inspect()
+    (entry,) = inspection.providers
+    gapped = dataclasses.replace(
+        entry,
+        warm_gap="the warm-up builds no freecad environment",
+        environment=EnvironmentState("beta", warm_up, "unavailable"),
+    )
+    inspect: Any = SimpleNamespace(
+        inspect=lambda: dataclasses.replace(inspection, providers=(gapped,)),
+        check_inputs=live.host.check_inputs,
+        check_locks=live.host.check_locks,
+    )
+    live.host.close()
+    check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
+    assert check.status in {U, F}
+    assert check.fix is not None
+    assert "builds nothing for it" in check.fix
+    assert not check.fix.startswith("Run benchhand doctor --warm")
 
 
 @pytest.mark.parametrize(

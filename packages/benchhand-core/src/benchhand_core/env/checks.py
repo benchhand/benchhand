@@ -30,6 +30,7 @@ from benchhand_core.providers.environments.builder import GET_UV
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 from benchhand_core.storage import system_git
+from benchhand_core.storage.inside import read_regular
 
 from .probe import (
     DEFAULT_PROBE_LIMITS,
@@ -487,8 +488,9 @@ VIEWER_FIX = (
 class ViewerCheck:
     """``viewer.threejs`` (optional; owner ``viewer``): the viewer page of a build holds three.js inline, from the
     ``viewer.js`` bundle that ships in ``benchhand_core.viewer`` (design-v8.7 §10), so the check passes when the
-    package holds that file and warns, with a reinstall as its fix, when it doesn't. It reads only whether the file is
-    there, and runs nothing. ``bundle`` is the file to look for, the package's own by default. It replaces the
+    package holds that file as a regular, non-empty UTF-8 file, and warns, with a reinstall as its fix, when it
+    doesn't: an absent, special, oversized, empty or undecodable file all fail the page the viewer writes. It reads the
+    file once, capped, and runs nothing. ``bundle`` is the file to look for, the package's own by default. It replaces the
     placeholder whose fix named an upgrade, which no release could give (bhn-ph5oq, F9)."""
 
     id = "viewer.threejs"
@@ -502,9 +504,9 @@ class ViewerCheck:
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
-        if _is_file(self._bundle if self._bundle is not None else _viewer_bundle()):
+        if _usable_bundle(self._bundle if self._bundle is not None else _viewer_bundle()):
             return [DoctorCheck(**identity, status=CheckStatus.pass_)]
-        reason = "The package has no viewer bundle, so a build's viewer page can't be written."
+        reason = "The package has no usable viewer bundle, so a build's viewer page can't be written."
         return [DoctorCheck(**identity, status=CheckStatus.warn, reason=reason, fix=VIEWER_FIX)]
 
 
@@ -514,10 +516,16 @@ def _viewer_bundle() -> Path:
     return Path(viewer.__file__).parent / "viewer.js"
 
 
-def _is_file(path: Path) -> bool:
+_VIEWER_BUNDLE_CAP = 16 * 1024 * 1024
+"""The most bytes the check reads of ``viewer.js``: the shipped bundle is well under 1 MiB."""
+
+
+def _usable_bundle(path: Path) -> bool:
+    """Whether ``path`` is a regular file of non-empty UTF-8 text, as the viewer page reads it."""
     try:
-        return path.is_file()
-    except OSError:
+        data = read_regular(path, _VIEWER_BUNDLE_CAP)
+        return bool(data.decode("utf-8").strip())
+    except (OSError, ValueError):
         return False
 
 

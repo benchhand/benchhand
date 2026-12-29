@@ -195,6 +195,13 @@ def _result(server: Served, job_id: str) -> dict[str, Any]:
     return _ok(server.call("jobs.result", {"job_id": job_id}))["result"]
 
 
+def _environment_row(server: Served) -> dict[str, Any]:
+    """The ``env.doctor`` row of the kernel provider's environment, from a call the late-bound session answers."""
+    checks = _ok(server.call("env.doctor", {}))["checks"]
+    (row,) = [each for each in checks if each["id"] == "provider.environment." + PROVIDER.replace("-", "_")]
+    return row
+
+
 def _receipt(world: World, job_id: str) -> dict[str, Any]:
     path = world.lamp / ".benchhand" / "tmp" / f"job-{job_id}" / "receipt.json"
     return json.loads(path.read_bytes())
@@ -255,6 +262,9 @@ def test_a_part_whose_kernel_lock_changed_after_the_warm_up_is_neither_reused_no
     hit is looked up: the part is built with no key, its row names none, and the build reports the lock's
     ``kernel.reuse_unkeyed``. Only that part is asked for, so no assembly is sent.
 
+    The doctor's environment row of the kernel passes before the edit and names the lock after it (PR #1549 review,
+    P0): a cached ``ready`` state is no evidence while the lock a build reads is gone or changed.
+
     Over 1 s: it builds two environments with ``uv`` and runs two builds.
     PR-justified: the part cache's one rule that a stored part stands only for the inputs it was built from (design-v8.7
     §9 Part cache); a nightly run is too late for a false reuse that every late-bound build would take."""
@@ -271,11 +281,16 @@ def test_a_part_whose_kernel_lock_changed_after_the_warm_up_is_neither_reused_no
     assert keyed, _receipt(world, first)["parts"]
     pn = keyed[0]["pn"]
 
+    assert _environment_row(server)["status"] == "pass"  # the built environment, its lock as it was
+
     lock = world.tmp_path / "user-config" / "kernel" / LOCK_PATH
     if edit == "removed":
         lock.unlink()
     else:
         lock.write_text(lock.read_text() + "# edited after the warm-up\n")
+    row = _environment_row(server)  # the cached ``ready`` state stands, but a build of it is refused
+    assert row["status"] == "fail", row
+    assert "lock" in row["reason"], row
     again = _started(server, version, [pn])
     result = _built(server, again)
 
