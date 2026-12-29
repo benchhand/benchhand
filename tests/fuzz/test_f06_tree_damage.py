@@ -8,11 +8,11 @@ The matrix crosses every damage kind with every tool family of the registry's de
 part of a tool's name before its first dot, on one representative record file kind, a part file. A cell runs only
 where a kept tool reads the damage (``release_eval.coverage.F6_REACHING``): on the v8 seed (``v8_seed_project``),
 through the debug entry on ``benchhand mcp``'s edge, the content damages go to ``parts/LMP-0001/part.toml``, which
-``record.edit`` and ``record.read`` take by path and ``version.save`` reads with the project, and the stale lock to
-the project's store lock, which both writes take. Each call is judged on O1 to O5 and O7, O6 on the sample, and on
+``record.edit`` and ``record.read`` take by path and ``version.save`` reads with the project. Each call is judged on O1 to O5 and O7, O6 on the sample, and on
 the literal result the damage gives, which names the damaged file: the damage turns the tool's baseline pass into
 a named non-pass. Every other cell of the matrix is retired, named not covered in the round's report and refused
-a budget (``coverage.uncovered``). Then come the random combinations of the budget, over ``version.save``.
+a budget (``coverage.uncovered``), the stale store lock among them: its holder is dead, so a write takes it and gives
+the undamaged pass. Then come the random combinations of the budget, over ``version.save``.
 
 The prototype's seed, the recheck stamp it was damaged through and the families that ran on it went with the
 recheck tools (design-v8.7 §14, M5.7b and M5.7c): no damage reached a tool there, so none of those cells is
@@ -55,9 +55,11 @@ from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles
 from release_eval.runner import ContainedRun, OutsideScratchError
 from release_eval.tree_states import (
     CONTENT_DAMAGES,
+    UNREADABLE_DAMAGES,
     DamageKind,
     Expect,
     ExpectedOutcome,
+    MalformedStateError,
     NamedNonPass,
     Prepare,
     TreeDamage,
@@ -113,9 +115,6 @@ NAMED: dict[tuple[str, str], ExpectedOutcome] = {
     ("directory", "record.edit"): CONFLICT,
     ("directory", "record.read"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),
     ("directory", "version.save"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),
-    # A stale store lock, whose holder was killed, is free to take: each write takes it and lands its pass.
-    ("stale_lock", "record.edit"): ExpectedOutcome("ok", ()),
-    ("stale_lock", "version.save"): SAVED,
 }
 """The literal result each damage gives each tool of its cell: a content damage's names the damaged file."""
 KNOWN_FAILURES = {
@@ -160,7 +159,7 @@ def random_expected(lock: str) -> Expect:
     """The rule of the random combinations, whose stale lock is ``lock``."""
 
     def expect(value: Any, _tool: str, _arguments: str) -> NamedNonPass:
-        return NamedNonPass(tuple(parse_damages(value, PART_FILES, lock)), RANDOM_CODES, SAVED)
+        return NamedNonPass(tuple(parse_damages(value, PART_FILES, lock)), RANDOM_CODES)
 
     return expect
 
@@ -345,8 +344,6 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_family_and_each_cel
         "F6/directory/version",
         "F6/empty/record",
         "F6/empty/version",
-        "F6/stale_lock/record",
-        "F6/stale_lock/version",
         "F6/truncate/record",
         "F6/truncate/version",
         "F6/unreadable/record",
@@ -370,6 +367,13 @@ def test_every_tool_an_f06_cell_runs_is_offered_on_the_v8_seed_and_has_a_named_r
 def test_a_retired_cell_gets_no_budget_so_nothing_it_ran_could_count() -> None:
     with pytest.raises(UncoveredCellError, match="F6/truncate/sdk is not covered"):
         BudgetCounter().cell("F6/truncate/sdk", MATRIX_BUDGET)
+
+
+@pytest.mark.parametrize("case", ["F6/stale_lock/record", "F6/stale_lock/version"])
+def test_a_stale_lock_cell_is_retired_as_its_write_gives_the_undamaged_pass(case: str) -> None:
+    assert "no result shows the tool took the planted lock" in uncovered()[case]
+    with pytest.raises(UncoveredCellError, match=f"{case} is not covered"):
+        BudgetCounter().cell(case, MATRIX_BUDGET)
 
 
 # The `unreadable` damage is `chmod 000`, which root reads through: on a runner that runs as root (the self-hosted pool)
@@ -417,6 +421,8 @@ def test_a_random_example_never_draws_damage_outside_the_matrix_s_targets(exampl
         else:
             assert DamageKind(item["kind"]) in RANDOM_KINDS
             assert item["file"] in PART_FILES
+    assert len({item["file"] for item in example["damages"]}) == len(example["damages"])
+    assert DamageKind(example["damages"][0]["kind"]) in UNREADABLE_DAMAGES
 
 
 # Each damage reaches its tool: the baseline pass turns into a named non-pass (FR-029, FR-036)
@@ -454,7 +460,8 @@ def test_the_production_truncate_cell_reaches_the_save_s_validation_and_names_th
 @dataclass
 class UndamagedTool:
     """A fixture tool that never sees the damage: each call runs on an undamaged copy of the seed instead, as the
-    old cells' tools did, so its result is the baseline pass."""
+    old cells' tools did, so its result is the baseline pass. ``tests/fuzz/test_coverage_guard.py`` runs every
+    credited cell with it."""
 
     worker: DebugWorker
     seed: Path
@@ -468,25 +475,9 @@ class UndamagedTool:
         return self.worker.call_envelope(undamaged, tool, arguments, deadline_seconds)
 
 
-@pytest.mark.parametrize("case", ["F6/truncate/version", "F6/directory/record", "F6/empty/record"])
-def test_a_tool_the_damage_never_reaches_fails_o4_never_earning_a_pass(
-    case: str, kit: Kit, tmp_path: Path
-) -> None:
-    folder = tmp_path / "undamaged"
-    folder.mkdir()
-    cell = kit.cell(case, cell_tools(case), tmp_path / "cell", UndamagedTool(kit.worker, kit.seed, folder))
-    kind, family = case.split("/")[1:]
-
-    judged = cell.check(matrix_input(kind, family, 0, kit.lock), 1)
-
-    assert judged.failure is not None
-    assert judged.failure.oracle == "O4"
-    assert judged.results[OracleId.O4].outcome is Outcome.failed
-
-
 def test_the_random_rule_fails_a_pass_over_an_empty_part_and_a_finding_on_an_undamaged_one() -> None:
     damages = tuple(parse_damages({"damages": [{"kind": "empty", "file": MATRIX_FILE}]}, PART_FILES, "lock"))
-    rule = NamedNonPass(damages, RANDOM_CODES, SAVED)
+    rule = NamedNonPass(damages, RANDOM_CODES)
     other = next(file for file in PART_FILES if file != MATRIX_FILE)
     finding = {"code": "record.empty", "severity": "error", "path": MATRIX_FILE}
 
@@ -496,17 +487,36 @@ def test_the_random_rule_fails_a_pass_over_an_empty_part_and_a_finding_on_an_und
     assert rule.problem({"status": "error", "findings": [finding, {**finding, "path": other}]}) is not None
 
 
+@pytest.mark.parametrize(
+    "damages",
+    [
+        [{"kind": "truncate", "file": MATRIX_FILE, "offset": first_value_offset(SEED_PART)}],
+        [{"kind": "stale_lock", "file": "lock"}],
+    ],
+    ids=["truncate only", "stale lock only"],
+)
+def test_a_random_combination_an_undamaged_result_could_meet_is_unobserved_never_a_pass(
+    damages: list[dict[str, Any]],
+) -> None:
+    rule = NamedNonPass(tuple(parse_damages({"damages": damages}, PART_FILES, "lock")), RANDOM_CODES)
+
+    with pytest.raises(MalformedStateError, match="nothing whole to read"):
+        rule.problem({"status": "ok", "findings": [{"code": "machine.not_found"}]})
+
+
 # The oracles catch a tool that loses data (FR-036)
 
 
 @dataclass
 class FixtureTool:
     """The worker with one fault planted in each call: ``overwrite`` names a file the call writes over after the
-    real call."""
+    real call, and ``delete`` a glob of files it deletes after it."""
 
     worker: DebugWorker
     overwrite: str | None = None
+    delete: str | None = None
     calls: list[str] = field(default_factory=list)
+    deleted: list[str] = field(default_factory=list)
 
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
@@ -515,6 +525,9 @@ class FixtureTool:
         run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
         if self.overwrite is not None:
             (project / self.overwrite).write_text('id = "LMP-0001"\n', encoding="utf-8")
+        for path in sorted(project.glob(self.delete)) if self.delete is not None else ():
+            self.deleted.append(path.relative_to(project).as_posix())
+            path.unlink()
         return run, envelope
 
 
@@ -532,6 +545,24 @@ def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_p0_data_los
     assert judged.failure is not None
     assert (judged.failure.oracle, judged.failure.severity) == ("O5", "P0")
     assert judged.detail == f"the call changed {MATRIX_FILE}, which it must leave alone"
+
+
+LOCATION_REFS = ".git/refs/benchhand/*/wt/*/location"
+"""The seed's worktree location ref, which records where its project was opened (``project/store.py``)."""
+
+
+def test_a_refused_save_that_deletes_the_worktree_location_ref_fails_o5(kit: Kit, tmp_path: Path) -> None:
+    """The store's bookkeeping a refusal may leave is what it adds and its draft refs, never a ref that was there."""
+    fixture = FixtureTool(kit.worker, delete=LOCATION_REFS)
+    cell = kit.cell("F6/truncate/version", {"version": ("version.save",)}, tmp_path, fixture)
+
+    judged = cell.check(matrix_input("truncate", "version", 0, kit.lock), 1)
+
+    assert len(fixture.deleted) == 1, fixture.deleted
+    assert judged.results[OracleId.O4].outcome is Outcome.passed  # the real refusal, save.invalid
+    assert judged.failure is not None
+    assert judged.failure.oracle == "O5"
+    assert judged.detail == f"a error call changed {fixture.deleted[0]}"
 
 
 def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(

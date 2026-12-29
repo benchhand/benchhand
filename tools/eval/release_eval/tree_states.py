@@ -31,6 +31,7 @@ resolves outside is refused before anything changes (FR-048)."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,8 +66,13 @@ from release_eval.runner import resolve_in_scratch
 GIT_FOLDER = ".git"
 STORE_PATHS = (".git/objects", ".git/refs/benchhand", ".git/benchhand")
 """Where a v8 project's store lies in its repository: the objects, its own refs (drafts, versions, the worktree's
-head) and its store lock. A v8 write tool writes there by design, a failed save its draft included, so the refusal
-oracle reads the rest of the tree for them, as it reads the tree outside ``.benchhand/`` for the prototype's."""
+head) and its store lock. A v8 write tool adds to it by design, a failed save its draft included, so the refusal
+oracle leaves out what a write adds there and its draft bookkeeping (``store_bookkeeping``), and reads every path that
+was there before, as it reads the tree outside ``.benchhand/`` for the prototype's."""
+STORE_LOCKS = ".git/benchhand"
+DRAFT_REFS = re.compile(r"^\.git/refs/benchhand/[^/]+/(drafts(/.*)?|wt/[^/]+/head)$")
+"""A refused save's draft bookkeeping (``project/drafts.py``): it adds a draft under ``<P>/drafts/``, may prune old
+ones there, and moves ``<W>/head`` to the draft."""
 GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 GIT_DATE = "2026-01-01T00:00:00+00:00"
 """The author and committer date of every commit the harness makes, so a twin copy's commits get the same ids."""
@@ -90,6 +96,8 @@ CONTENT_DAMAGES = frozenset(
 )
 """The damages that leave a record file unreadable as it was: a call must leave the file alone, and no check over
 it may pass."""
+UNREADABLE_DAMAGES = CONTENT_DAMAGES - {DamageKind.truncate}
+"""The content damages that leave nothing whole to read: a truncation's prefix can be a whole file."""
 
 
 class GitState(StrEnum):
@@ -253,25 +261,32 @@ def damage_combinations(
     kinds: Collection[DamageKind] | None = None,
 ) -> st.SearchStrategy[Any]:
     """F6's random combinations: one family, and one to six damages, each on its own file: a content damage of
-    ``kinds`` (every drawable one by default) to one of ``files``, or a stale lock on ``lock_file``."""
+    ``kinds`` (every drawable one by default) to one of ``files``, or a stale lock on ``lock_file``. The first damage
+    always leaves its file with nothing whole to read (``UNREADABLE_DAMAGES``), so no combination can be met by the
+    result an undamaged copy gives."""
     offset = st.integers(0, OFFSET_LIMIT)
     content = sorted(drawable_content_damages() if kinds is None else set(kinds) & drawable_content_damages())
+    unreadable = sorted(set(content) & UNREADABLE_DAMAGES)
+    if not unreadable:
+        raise ValueError(f"no drawable damage of {content} leaves a file with nothing whole to read")
+
+    def content_damage(drawn: Collection[DamageKind]) -> st.SearchStrategy[dict[str, Any]]:
+        return st.fixed_dictionaries(
+            {"kind": st.sampled_from(sorted(drawn)), "file": st.sampled_from(sorted(files)), "offset": offset}
+        )
+
     damage = st.one_of(
-        st.fixed_dictionaries(
-            {"kind": st.sampled_from(content), "file": st.sampled_from(sorted(files)), "offset": offset}
-        ),
+        content_damage(content),
         st.fixed_dictionaries(
             {"kind": st.just(DamageKind.stale_lock), "file": st.just(lock_file), "offset": offset}
         ),
     )
+    others = st.lists(damage, max_size=len(DamageKind) - 1, unique_by=lambda item: item["file"])
     return st.fixed_dictionaries(
         {
             "family": st.sampled_from(sorted(families)),
-            "damages": st.lists(
-                damage,
-                min_size=1,
-                max_size=len(DamageKind),
-                unique_by=lambda item: item["file"],
+            "damages": st.tuples(content_damage(unreadable), others).map(
+                lambda drawn: [drawn[0], *(item for item in drawn[1] if item["file"] != drawn[0]["file"])]
             ),
         }
     )
@@ -477,21 +492,21 @@ class ExpectedOutcome:
 
 @dataclass(frozen=True)
 class NamedNonPass:
-    """The rule a call over a random combination of damages must meet, where no one literal result fits. When an
-    ``unreadable`` or ``empty`` damage left a file with nothing to read, the call doesn't pass: its status isn't
-    ``ok`` and an error finding of ``codes`` names a damaged file (a call may stop at the first it meets). Truncated
-    files alone may still pass, as a prefix can be a whole file. No finding names a file of ``record_folder`` that
-    isn't damaged. With no content damage the result is ``clean``, the undamaged seed's literal one."""
+    """The rule a call over a random combination of damages must meet, where no one literal result fits. An
+    ``unreadable``, ``empty`` or ``directory`` damage leaves a file with nothing whole to read, so the call doesn't
+    pass: its status isn't ``ok`` and an error finding of ``codes`` names a damaged file (a call may stop at the
+    first it meets). No finding names a file of ``record_folder`` that isn't damaged. A combination without such a
+    damage, truncations and a stale lock alone, can give what an undamaged copy gives, so its example is malformed:
+    unobserved, never credited (``damage_combinations`` draws none)."""
 
     damages: tuple[Damage, ...]
     codes: frozenset[str]
-    clean: ExpectedOutcome
     record_folder: str = "parts"
 
     def problem(self, envelope: Mapping[str, Any]) -> str | None:
         content = {damage.file: damage.kind for damage in self.damages if damage.kind in CONTENT_DAMAGES}
-        if not content:
-            return outcome_problem(self.clean, envelope)
+        if not any(kind in UNREADABLE_DAMAGES for kind in content.values()):
+            raise MalformedStateError("no damage leaves a part file with nothing whole to read")
         findings = envelope.get("findings")
         found = [item for item in findings if isinstance(item, Mapping)] if isinstance(findings, list) else []
         named = {
@@ -499,8 +514,7 @@ class NamedNonPass:
             for item in found
             if item.get("severity") == "error" and item.get("code") in self.codes
         }
-        required = any(kind is not DamageKind.truncate for kind in content.values())
-        if required and (envelope.get("status") == "ok" or not named & set(content)):
+        if envelope.get("status") == "ok" or not named & set(content):
             return f"no error names any of the damaged {', '.join(sorted(content))}: status {envelope.get('status')}"
         stray = [
             f"{item.get('code')} on {item.get('path')}"
@@ -566,13 +580,27 @@ def left_alone(before: Mapping[str, str], after: Mapping[str, str], kept: Collec
     return OracleResult(OracleId.O5, Outcome.passed)
 
 
-def without_store(snapshot: Mapping[str, str]) -> dict[str, str]:
-    """``snapshot`` without the v8 store's paths (``STORE_PATHS``)."""
-    return {
-        path: value
-        for path, value in snapshot.items()
-        if not any(path == store or path.startswith(f"{store}/") for store in STORE_PATHS)
-    }
+def _under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(f"{folder}/")
+
+
+def store_bookkeeping(
+    before: Mapping[str, str], after: Mapping[str, str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """``before`` and ``after`` without what a v8 write may do to its store (``STORE_PATHS``) by design: a path it
+    added there, its store lock, and a refused save's draft refs (``DRAFT_REFS``). Every other store path that was
+    there before stays, so a call that changes or deletes one, such as the worktree's location ref, changed it."""
+
+    def bookkeeping(path: str) -> bool:
+        in_store = any(_under(path, store) for store in STORE_PATHS)
+        return in_store and (
+            path not in before or _under(path, STORE_LOCKS) or DRAFT_REFS.match(path) is not None
+        )
+
+    return (
+        {path: value for path, value in before.items() if not bookkeeping(path)},
+        {path: value for path, value in after.items() if not bookkeeping(path)},
+    )
 
 
 def _unobserved(detail: str) -> Judged:
@@ -614,7 +642,7 @@ class TreeStateCell:
     """Further arguments, as JSON text, that a tool is also called with."""
     git_writers: Collection[str] = ()
     """The v8 tools that write their store in the repository (``STORE_PATHS``) by design: the refusal oracle reads
-    the tree around their call without it."""
+    the tree around their call without what they add there and their draft bookkeeping (``store_bookkeeping``)."""
 
     def check(self, value: Any, index: int) -> Judged:
         family = value.get("family") if isinstance(value, Mapping) else None
@@ -669,9 +697,7 @@ class TreeStateCell:
         results[OracleId.O4] = worst(
             never_passes(envelope, prepared), self._intended(value, tool, arguments, envelope)
         )
-        outside = (
-            (without_store(before), without_store(after)) if tool in self.git_writers else (before, after)
-        )
+        outside = store_bookkeeping(before, after) if tool in self.git_writers else (before, after)
         results[OracleId.O5] = worst(
             left_alone(before, after, prepared.kept),
             refusal_leaves_no_trace(envelope, TreeChange(*outside)),

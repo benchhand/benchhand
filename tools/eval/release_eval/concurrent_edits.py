@@ -80,15 +80,17 @@ class EditorSave:
     saved: bytes
 
 
-def save_problem(save: EditorSave, final: bytes | None, conflict: bool) -> str | None:
+def save_problem(save: EditorSave, final: bytes | None, conflict: bool, *, kept: bool = False) -> str | None:
     """What went wrong with a completed ``save`` once both finished, None when nothing did. ``final`` is the file's
-    bytes after both, None when it is gone; ``conflict`` says the call gave a conflict finding. The whole versions
-    of the file are the two the harness knows, its earlier bytes and the save: a call's own write of the file isn't
-    one, whatever it records."""
+    bytes after both, None when it is gone; ``conflict`` says the call gave a conflict finding, which excuses a lost
+    save unless the tool always ``kept`` it. The whole versions of the file are the two the harness knows, its
+    earlier bytes and the save: a call's own write of the file isn't one, whatever it records."""
     if final == save.saved:
         return None
     if final is not None and final != save.earlier:
         return f"{save.path} holds a mix of versions, neither the save nor its earlier bytes"
+    if conflict and kept:
+        return f"the completed save of {save.path} was lost, though the call's conflict finding keeps it"
     if conflict:
         return None
     return f"the completed save of {save.path} was lost with no conflict finding"
@@ -112,7 +114,7 @@ def edit_result(
     landed: Mapping[str, Any] | None,
     final: bytes | None,
     envelope: Mapping[str, Any] | None,
-    conflict_codes: Collection[str],
+    seed: WriteToolSeed,
 ) -> OracleResult | None:
     """The R10 invariants over one example as O4: None when they held, a failure at P0 when they broke, and
     unobserved when the save never landed or the envelope is missing."""
@@ -126,8 +128,8 @@ def edit_result(
             Outcome.incomplete,
             f"the editor's save landed outside the call ({landed['at']}): nothing interleaved",
         )
-    conflict = any(code in conflict_codes for code in _codes(envelope))
-    problem = save_problem(save, final, conflict)
+    conflict = any(code in seed.conflict_codes for code in _codes(envelope))
+    problem = save_problem(save, final, conflict, kept=seed.keeps_save)
     if problem is None:
         return None
     return OracleResult(OracleId.O4, Outcome.failed, problem, severity="P0")
@@ -143,6 +145,9 @@ class WriteToolSeed:
     save_path: str
     conflict_codes: frozenset[str]
     intended: Mapping[Ordering, Intended]
+    keeps_save: bool = False
+    """The tool keeps every completed save whole, conflict or not: its write refuses a file that changed since it
+    read it, and a save after its write replaces it. A lost save is then lost data even with a conflict finding."""
 
 
 def fresh_save(copies: ProjectCopies, path: str) -> EditorSave:
@@ -253,7 +258,7 @@ class EditCell:
         final: bytes | None,
         envelope: Mapping[str, Any] | None,
     ) -> OracleResult:
-        broken = edit_result(save, landed, final, envelope, self.seed.conflict_codes)
+        broken = edit_result(save, landed, final, envelope, self.seed)
         problem = self.seed.intended[ordering](None, envelope)
         intended = (
             OracleResult(OracleId.O4, Outcome.failed, problem)

@@ -9,10 +9,12 @@ session reaches the tool's write (``release_eval.coverage.F8_REACHING``): ``reco
 (``v8_seed_project``), through the debug entry on ``benchhand mcp``'s edge, runs the three scripted orderings of an
 editor's save of the file it edits, before its reads, at its write boundary (the one-path write's first fault
 point, after its reads) and after its write, each with its expected result; then random delays within the call
-(``release_eval.concurrent_edits``). Two stdio sessions initialise the v8 project at once while the editor saves; an
-example in which neither session wrote spends no budget. Every other F8 cell is retired, named not covered in the
-round's report (``coverage.uncovered``), and skipped by name: a tool still a stub names its bead, a tool behind a
-release flag that is off by default names the flag, and a tool in ``UNSEEDED`` says why no seed reaches its write.
+(``release_eval.concurrent_edits``). ``record.edit`` keeps every completed save whole, so a lost save fails even with a
+conflict finding. Two stdio sessions that initialise the v8 project at once are checked to read one project id, but
+their cell is retired: two inits one after the other give what two that overlap give. Every other F8 cell is retired,
+named not covered in the round's report (``coverage.uncovered``), and skipped by name: a tool still a stub names its
+bead, a tool behind a release flag that is off by default names the flag, and a tool in ``UNSEEDED`` says why no seed
+reaches its write.
 
 ``project.open``, ``release.approve`` and ``release.compose`` refuse on the prototype's seed before any write. Their
 scripted orderings stay as refusal cases (``REFUSALS``): each keeps the editor's save whole, and none is credited as
@@ -39,6 +41,7 @@ from release_eval.boundary import ProjectCopies
 from release_eval.budget import (
     CAP_SECONDS,
     BudgetCounter,
+    CellBudget,
     Deadline,
     ExampleSource,
     UncoveredCellError,
@@ -262,6 +265,7 @@ SEEDS = {
         save_path=EDIT_PATH,
         conflict_codes=frozenset({EDIT_CONFLICT}),
         intended={ordering: edit_result(ordering) for ordering in Ordering},
+        keeps_save=True,
     ),
 }
 """Each write tool's F8 fixture on the v8 seed: its arguments, the file the editor saves, its conflict finding and
@@ -278,10 +282,11 @@ TWO_SESSION_SEEDS = {
         intended={},
     ),
 }
-"""The two-session fixtures, which run on ``V8_PROJECT``, whose ``benchhand.toml`` has no project id: two sessions
+"""The two-session fixture, which runs on ``V8_PROJECT``, whose ``benchhand.toml`` has no project id: two sessions
 initialising the folder at once while the editor saves its ``requirements.toml``. ``intended`` is empty: the cell
-judges the editor's save, that a session wrote, and the oracles, not an ordering's result."""
-assert set(TWO_SESSION_SEEDS) == set(F8_REACHING["two_session"])
+judges the editor's save, that a session wrote, and the oracles, not an ordering's result. Its cell is retired
+(``coverage.uncovered``): two inits one after the other meet it as two that overlap."""
+assert not F8_REACHING["two_session"]
 WRITTEN = {"record.edit": [], "project.open": [], "release.approve": [], "release.compose": []}
 """The files each scripted tool writes through ``write_atomic`` on its seed, which the scripted orderings observe.
 ``record.edit``'s one-path write installs its file by a link, not ``write_atomic``, so none is listed."""
@@ -328,10 +333,12 @@ def skip_or_fail(tool: str, offered: list[str], kind: str) -> None:
 
 
 def require_seed(tool: str, offered: list[str], seeds: Mapping[str, WriteToolSeed] = SEEDS) -> WriteToolSeed:
-    """The tool's F8 seed of ``seeds``; otherwise skip its retired cell naming why, or fail."""
-    if tool in seeds:
+    """The tool's F8 seed of ``seeds`` when its cell is credited; otherwise skip its retired cell naming why, or
+    fail."""
+    kind = "two_session" if seeds is TWO_SESSION_SEEDS else "interleaving"
+    if tool in seeds and tool in F8_REACHING[kind]:
         return seeds[tool]
-    skip_or_fail(tool, offered, "two_session" if seeds is TWO_SESSION_SEEDS else "interleaving")
+    skip_or_fail(tool, offered, kind)
     raise AssertionError("unreachable")
 
 
@@ -533,6 +540,9 @@ def test_a_lost_save_with_a_conflict_finding_and_a_kept_save_pass() -> None:
     save = EditorSave("design/a.yaml", b"one\n", b"one\ntwo\n")
 
     assert save_problem(save, b"one\n", conflict=True) is None
+    assert save_problem(save, b"one\n", conflict=True, kept=True) == (
+        "the completed save of design/a.yaml was lost, though the call's conflict finding keeps it"
+    )
     assert save_problem(save, b"one\ntwo\n", conflict=False) is None
     assert save_problem(save, b"one\n", conflict=False) == (
         "the completed save of design/a.yaml was lost with no conflict finding"
@@ -829,7 +839,7 @@ def test_a_two_session_example_in_which_both_calls_refuse_spends_no_write_budget
         v8_copies,
         CallLimit("call", 5.0, None),
     )
-    budget = BudgetCounter().cell("F8/project.open/two_session", 3)
+    budget = CellBudget("F8/project.open/two_session", 3)  # retired, so no BudgetCounter gives it one
 
     judged = check.check({"delay": 0.0}, 1)
     budget.record(ExampleSource.generated, applicable_oracles(CaseKind.fuzz, "F8", 1), judged.results)
@@ -839,7 +849,9 @@ def test_a_two_session_example_in_which_both_calls_refuse_spends_no_write_budget
     assert (budget.counted, budget.incomplete) == (0, 1)
 
 
-@pytest.mark.parametrize("cell", ["F8/release.approve/two_session", "F8/project.open/interleaving"])
+@pytest.mark.parametrize(
+    "cell", ["F8/release.approve/two_session", "F8/project.open/interleaving", "F8/project.open/two_session"]
+)
 def test_a_retired_f08_cell_gets_no_budget(cell: str) -> None:
     with pytest.raises(UncoveredCellError, match=f"{cell} is not covered"):
         BudgetCounter().cell(cell, 1)

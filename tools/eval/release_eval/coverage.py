@@ -48,25 +48,31 @@ F6_REACHING: Mapping[str, tuple[str, ...]] = {
     "F6/empty/version": ("version.save",),
     "F6/directory/record": ("record.edit", "record.read"),
     "F6/directory/version": ("version.save",),
-    "F6/stale_lock/record": ("record.edit",),
-    "F6/stale_lock/version": ("version.save",),
 }
 """The F6 matrix cells a kept tool reaches on the v8 seed, each with the tools it runs: the content damages go to a
-part file, which ``record.edit`` and ``record.read`` take by path and ``version.save`` reads with the whole project,
-and the stale lock to the store lock, which both writes take. ``record.read`` is left out of a damage it reads back
-byte for byte (truncate, empty): it returns the file, checks nothing, and so has no non-pass to give."""
+part file, which ``record.edit`` and ``record.read`` take by path and ``version.save`` reads with the whole project.
+``record.read`` is left out of a damage it reads back byte for byte (truncate, empty): it returns the file, checks
+nothing, and so has no non-pass to give. Each cell's result differs from the one its tools give on an undamaged copy
+(``tests/fuzz/test_coverage_guard.py``)."""
 F6_RANDOM = "F6/random"
 F6_RANDOM_TOOLS = ("version.save",)
-"""The random combinations run ``version.save``, the one kept tool that reads every part file at once."""
-F7_REACHING: Mapping[str, tuple[str, ...]] = {"version": ("version.list", "version.save", "version.verify")}
-"""The F7 families a kept tool of reaches on the v8 seed, with those tools: each gives a result of its own in the
-states whose repository it can't use (``project.not_opened``, ``save.git_busy``, ``verify.no_project``)."""
+"""The random combinations run ``version.save``, the one kept tool that reads every part file at once. Each draws
+one damage that leaves a part file with nothing whole to read, so the save must name a damaged file
+(``tree_states.NamedNonPass``)."""
+F7_REACHING: Mapping[str, tuple[str, ...]] = {
+    "F7/stale_index_lock/version": ("version.save",),
+    "F7/no_repository/version": ("version.list", "version.save", "version.verify"),
+}
+"""The F7 cells whose git state a kept tool's result names, with those tools: ``version.save`` stops at the stale
+index lock (``save.git_busy``), and with no repository each says the project isn't opened there
+(``project.not_opened``, ``verify.no_project``). The readers give their clean result over an index lock, so that cell
+runs the save alone."""
 F8_REACHING: Mapping[str, tuple[str, ...]] = {
     "interleaving": ("record.edit",),
-    "two_session": ("project.open",),
+    "two_session": (),
 }
-"""The F8 cells whose write a competing save or session reaches: ``record.edit``'s one-path write on the v8 seed,
-which re-checks the file it read at its write boundary, and two sessions initialising the v8 project at once."""
+"""The F8 cells whose write a competing save reaches: ``record.edit``'s one-path write on the v8 seed, which re-checks
+the file it read at its write boundary. No two-session cell is credited (``_F8_REASON``)."""
 
 _F6_FAMILY_REASON = (
     "no kept tool of the {family} family is run here on a damaged part file or store lock of the v8 seed, and the "
@@ -76,6 +82,10 @@ _F6_KIND_REASON = {
     "half_written_temporary": (
         "no kept v8 tool is known to read a stray temporary file beside a part file, and the one-path write stages its "
         "goal in its own plan folder (project/onepath.py), so no result shows the damage reached a tool"
+    ),
+    "stale_lock": (
+        "a store lock whose holder was killed is free to take, so each write takes it and gives the pass it gives on "
+        "an undamaged copy: no result shows the tool took the planted lock"
     ),
 }
 _F7_REASON = {
@@ -88,6 +98,28 @@ _F7_REASON = {
     "serve": (
         "serve.start starts a serve inside the debug worker that outlives the call, so a cell's next fresh copy would "
         "be judged against the earlier serve; it isn't run until the cell can stop it"
+    ),
+}
+_F7_VERSION_REASON = {
+    "mid_merge": (
+        "version.save stops at the conflict markers in the part file (save.invalid) before it reads the merge, so the "
+        "same bytes with no merge in progress give the same result, and the readers give their clean one"
+    ),
+    "mid_rebase": (
+        "version.save stops at the conflict markers in the part file (save.invalid) before it reads the rebase, so "
+        "the same bytes with no rebase in progress give the same result, and the readers give their clean one"
+    ),
+    "detached_head": (
+        "version.save gives the tag-only save of an attached head, the same status and findings, and the readers "
+        "their clean result, so no result names the detached head"
+    ),
+    "shallow_clone": (
+        "the depth-1 clone leaves the project's refs behind, so each tool says the project isn't opened, as it would "
+        "in any clone without them, shallow or not"
+    ),
+    "untracked_design": (
+        "the new repository holds none of the project's refs, so each tool says the project isn't opened, as it would "
+        "with the parts tracked"
     ),
 }
 _F8_REASON = {
@@ -108,6 +140,11 @@ _F8_REASON = {
         "the v8 seed holds no saved version, so both sessions refuse before any write and the cell observes none"
     ),
     ("record.edit", "two_session"): "two sessions racing one edit aren't ported to a seed of their own yet",
+    ("project.open", "two_session"): (
+        "two inits that run one after the other give the same results, one id in benchhand.toml and the editor's "
+        "save kept, as two that overlap, so no example shows the sessions raced; the overlapping init is tested "
+        "in packages/benchhand-core/tests/project/test_open.py"
+    ),
 }
 _F8_UNSEEDED = (
     "no F8 seed reaches its write yet: tests/fuzz/test_f08_concurrent_edits.py UNSEEDED says why, or it is a stub "
@@ -143,12 +180,13 @@ def _f6() -> dict[str, str]:
 
 
 def _f7() -> dict[str, str]:
-    return {
-        f"F7/{state}/{family}": _F7_REASON[family]
-        for state in GIT_STATES
-        for family in GIT_FAMILIES
-        if family not in F7_REACHING
-    }
+    retired = {}
+    for state in GIT_STATES:
+        for family in GIT_FAMILIES:
+            cell = f"F7/{state}/{family}"
+            if cell not in F7_REACHING:
+                retired[cell] = _F7_VERSION_REASON[state] if family == "version" else _F7_REASON[family]
+    return retired
 
 
 def _f8() -> dict[str, str]:

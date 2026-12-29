@@ -7,13 +7,14 @@
 The matrix crosses every git state with every tool family that reads or writes git, with no random cell. Each
 copy of the v8 seed (``v8_seed_project``) gets its own ``.git``, built with real ``git`` with the inherited
 ``GIT_*`` variables cleared and discovery stopped at the copy's parent, and it is checked to be in its state by
-what git reports. A cell runs where a kept tool reaches git (``release_eval.coverage.F7_REACHING``): the ``version``
-family's readers and its save, through the debug entry on ``benchhand mcp``'s edge, judged on O1 to O5 and O7 with
-O6 on the sample and on the literal result each state gives, which in the states whose repository the project can't
-use is a repository-specific one (``project.not_opened``, ``save.git_busy``, ``verify.no_project``), never the
+what git reports. A cell runs where a kept tool's result names its git state (``release_eval.coverage.F7_REACHING``):
+``version.save`` over a stale index lock, and the ``version`` family with no repository, through the debug entry on
+``benchhand mcp``'s edge, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives,
+a repository-specific one (``save.git_busy``, ``project.not_opened``, ``verify.no_project``), never the
 prototype's ``project.old_layout``. A call that changes what its state is of the repository fails O5 at P0
-(``tree_states.git_kept``). The cells of the other families are retired, named not covered in the round's report
-(``coverage.uncovered``): the prototype's seed they ran on reached no git."""
+(``tree_states.git_kept``). Every other cell is retired, named not covered in the round's report
+(``coverage.uncovered``): the version family's results in the other states are those of their conflict bytes, their
+missing refs or an attached head, and the other families' seed reached no git."""
 
 from __future__ import annotations
 
@@ -48,8 +49,10 @@ from test_f06_tree_damage import MATRIX_FILE, SAVED, TreeContext, assert_clean, 
 pytestmark = pytest.mark.fuzz
 
 CROSSING = [f"F7/{state}/{family}" for state in GitState for family in GIT_FAMILIES]
-MATRIX_CASES = sorted(f"F7/{state}/{family}" for state in GitState for family in F7_REACHING)
-ARGUMENTS = {tool: json.dumps(seed_arguments(tool)) for tool in F7_REACHING["version"]}
+MATRIX_CASES = sorted(F7_REACHING)
+ARGUMENTS = {
+    tool: json.dumps(seed_arguments(tool)) for tool in ("version.list", "version.save", "version.verify")
+}
 UNUSABLE = frozenset({GitState.shallow_clone, GitState.untracked_design, GitState.no_repository})
 """The states whose repository holds no record of the project's open: a depth-1 clone doesn't fetch the project's
 refs, and a new repository or none has none, so each v8 tool answers that the project isn't opened here."""
@@ -86,7 +89,7 @@ def build_f07_run(
         states = GitStates(seed_project, copies.work.parent, MATRIX_FILE)
         family = case.split("/")[2]
         return context.cell(
-            case, {family: F7_REACHING[family]}, copies, states.prepare, f07_expected, MATRIX_BUDGET, deadline
+            case, {family: F7_REACHING[case]}, copies, states.prepare, f07_expected, MATRIX_BUDGET, deadline
         )
 
     return FuzzRun("F7", frozenset(MATRIX_CASES), make)
@@ -141,8 +144,22 @@ def test_the_f07_matrix_crosses_every_git_state_with_every_git_family_and_has_no
     retired = {cell for cell in uncovered() if cell.startswith("F7/")}
     assert set(MATRIX_CASES) | retired == set(CROSSING)
     assert set(MATRIX_CASES).isdisjoint(retired)
-    assert len(MATRIX_CASES) == 7
+    assert MATRIX_CASES == ["F7/no_repository/version", "F7/stale_index_lock/version"]
     assert ROUND_BUDGETS["F7", "matrix"] == 0
+
+
+@pytest.mark.parametrize(
+    ("state", "why"),
+    [
+        ("mid_merge", "before it reads the merge"),
+        ("mid_rebase", "before it reads the rebase"),
+        ("detached_head", "no result names the detached head"),
+        ("shallow_clone", "shallow or not"),
+        ("untracked_design", "with the parts tracked"),
+    ],
+)
+def test_a_version_cell_whose_result_doesn_t_name_its_git_state_is_retired(state: str, why: str) -> None:
+    assert why in uncovered()[f"F7/{state}/version"]
 
 
 @pytest.mark.parametrize("case", MATRIX_CASES)
