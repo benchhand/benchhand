@@ -1100,36 +1100,91 @@ class KernelInterferenceOccurrence(ContractModel):
     """
 
 
-class Pair(ContractModel):
+class KernelInterferenceFit(ContractModel):
+    """
+    A press fit of a pair, by its interface's id: the occurrence that holds the hole, `a` or `b` of the pair, and the features of the hole's part and of the shaft's part that the fit's ends name
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The interface's id, as the record has it
+    """
+    hole: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
     The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    hole_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
     """
-    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    shaft_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
     """
 
 
-class KernelInterferenceInput(ContractModel):
+class KernelFitFeatures(ContractModel):
+    """
+    The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, each filling its rectangle of angle and length, else the fit is unresolved
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    operation: Literal["interference"]
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
+    hole: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
-    The placed occurrences to check
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    pairs: Annotated[list[Pair] | None, Field(max_length=10000)] = None
+    hole_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
     """
-    The pairs to check, by occurrence; absent checks every pair
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
     """
+    shaft_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+
+
+class KernelSurfaceFit(ContractModel):
+    """
+    Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    resolved: bool
+    reason: Annotated[str | None, Field(max_length=4000, min_length=1)] = None
+    """
+    A message or a warning: 1 to 4,000 characters, as a $/log message
+    """
+
+
+class KernelSurfaceReading(ContractModel):
+    """
+    How one overlap component reads against a resolved press fit. `located` is true only when the component lies wholly over the bore's faces, in angle and along the axis, outside the bore's radius, and every face it has from the shaft's occurrence comes from the shaft's named feature. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    located: bool
+    depth_mm: Annotated[float | None, Field(ge=0.0)] = None
 
 
 class KernelInspectPartsInput(ContractModel):
@@ -1182,6 +1237,30 @@ class BRegion(ContractModel):
     )
     min: Annotated[list[float], Field(max_length=3, min_length=3)]
     max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class KernelSweepSurfaces(ContractModel):
+    """
+    A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    hole: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    hole_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    shaft_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    max_depth_mm: Annotated[float, Field(gt=0.0)]
 
 
 class KernelSweepFitKind(Enum):
@@ -1496,9 +1575,13 @@ class Component(ContractModel):
     """
     Axis-aligned bounds, in mm
     """
+    surfaces: Annotated[list[KernelSurfaceReading] | None, Field(max_length=64)] = None
+    """
+    The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0)
+    """
 
 
-class Pair2(ContractModel):
+class Pair(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1519,6 +1602,10 @@ class Pair2(ContractModel):
     """
     The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b)
     """
+    fits: Annotated[list[KernelSurfaceFit] | None, Field(max_length=64)] = None
+    """
+    Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0)
+    """
 
 
 class Values3(ContractModel):
@@ -1526,7 +1613,7 @@ class Values3(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    pairs: Annotated[list[Pair2], Field(max_length=10000)]
+    pairs: Annotated[list[Pair], Field(max_length=10000)]
     """
     Each requested pair, or each overlapping pair when the request named none; at most 10,000
     """
@@ -3770,6 +3857,46 @@ class KernelMeasureInput(ContractModel):
     """
 
 
+class Pair1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    fits: Annotated[list[KernelInterferenceFit] | None, Field(max_length=64)] = None
+    """
+    The press fits that name the pair and state their limits but no region, each with the features its two ends meet at (provider protocol 2.31.0; bead `bhn-5ecrd`). The kernel reads each component of the pair's overlap against each of them, as `KernelSurfaceReading`. Absent, none
+    """
+
+
+class KernelInterferenceInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["interference"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
+    """
+    The placed occurrences to check
+    """
+    pairs: Annotated[list[Pair1] | None, Field(max_length=10000)] = None
+    """
+    The pairs to check, by occurrence; absent checks every pair
+    """
+    features: KernelFileRef | None = None
+    """
+    A features.json (store/features FeaturesDocument) that holds the entry of each part a pair's `fits` name, with its sha256. Absent, no fit's features resolve
+    """
+
+
 class KernelWallThicknessInput(ContractModel):
     """
     The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in
@@ -3853,6 +3980,10 @@ class KernelSweepFit(ContractModel):
     b_region: BRegion | None = None
     """
     Axis-aligned bounds, in mm
+    """
+    surfaces: KernelSweepSurfaces | None = None
+    """
+    A press fit that states its limits and no region: its mating surfaces, and the most a component may reach beyond the bore's radius, half the largest shaft less the smallest hole (provider protocol 2.31.0). At each sample a component that lies on them within it is intended, as `interference` reads it (`KernelSurfaceReading`); it bounds no interval between samples
     """
 
 
@@ -4885,6 +5016,10 @@ class KernelJointSweepInput(ContractModel):
     fits: Annotated[list[KernelSweepFit] | None, Field(max_length=10000)] = None
     """
     The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence
+    """
+    features: KernelFileRef | None = None
+    """
+    A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve
     """
 
 

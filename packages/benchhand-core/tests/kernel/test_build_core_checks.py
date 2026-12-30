@@ -13,6 +13,7 @@ passes every pair with no overlap, unless a test gives components. The lamp's tw
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -406,6 +407,41 @@ def test_one_interference_request_names_every_pair_of_the_scene_and_each_gets_a_
     found = _results(done, "no_interference")
     assert list(found) == LAMP_PAIRS
     assert {_outcome(each) for each in found.values()} == {("pass", None)}
+
+
+PRESS_LIMITS = (
+    'b = { occ = "base-bushing", feature = "knurl" }\n'
+    'fit = { hole = "a", limits = { a = { size_mm = 5.0, lower_mm = 0.0, upper_mm = 0.012 }, '
+    "b = { size_mm = 5.6, lower_mm = -0.05, upper_mm = 0.05 } } }"
+)
+"""IF-001 as a press fit: base's seat holds the bushing's knurl, with limits on both sides and no region."""
+
+
+def test_a_press_fit_is_sent_with_its_features_and_a_file_of_both_parts_entries(tmp_path: Path) -> None:
+    project = world(tmp_path, lamp=True)
+    _edit(project.folder / "interfaces.toml", 'b = { occ = "base-bushing", feature = "knurl" }', PRESS_LIMITS)
+    version = saved(project.save("IF-001 states its limits")).version
+    kernel = MeasuringKernel(features=_features(**ALL_FEATURES))
+
+    done = _build(project, version, kernel)
+
+    ((_, _, request),) = kernel.interferences
+    asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert violations(REQUEST, asked) == []
+    fits = {f"{each['a']}+{each['b']}": each["fits"] for each in asked["pairs"] if "fits" in each}
+    assert fits == {
+        "base+base-bushing": [
+            {"id": "IF-001", "hole": "base", "hole_feature": "seat", "shaft_feature": "knurl"}
+        ]
+    }
+    path = Path(asked["features"]["path"])
+    assert path == done.job.folder / "interference" / "features.json"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == asked["features"]["sha256"]
+    document = json.loads(path.read_bytes())
+    assert {pn: sorted(entry["features"]) for pn, entry in document["parts"].items()} == {
+        "LMP-0001": ["seat"],
+        "LMP-0008": ["knurl"],
+    }
 
 
 def _overlapping(overlaps: dict[tuple[str, str], list[dict[str, Any]]]) -> MeasuringKernel:

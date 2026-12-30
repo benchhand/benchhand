@@ -1,0 +1,335 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A press fit that states its limits explains each overlap component on its mating surfaces (bead bhn-5ecrd, the
+lead's D18; provider protocol 2.31.0), through the real provider and the core's judgement.
+
+`task kernel-test -- build123d providers/kernel/tests/kernel/test_press_fit.py`. The scenes are synthetic, built
+like gate-test's crush ribs: a ring with a bore of radius 5 over z 0 to 10 (``RNG-0001``) and a collar
+(``COL-0001``), a journal of radius 4.9 with ribs that reach 0.3 mm into the bore, and for the shoulder cases a
+flange of radius 8 that sinks 0.2 mm into the ring's top. IF-012's limits give a hole of 10 to 10.015 and a shaft of
+10.55 to 10.65, so the most it explains is half of 10.65 less 10, 0.325 mm. The sweep tests need pin and python-fcl,
+which only the build123d environment holds."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+from typing import Any
+
+import pytest
+from test_inspect import IDENTITY, World
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d",
+    reason="the scenes are built with OCP, and the sweep needs pin and python-fcl",
+)
+
+RING, COLLAR = "RNG-0001", "COL-0001"
+LIMITS = {
+    "hole": "a",
+    "limits": {
+        "a": {"size_mm": 10.0, "lower_mm": 0.0, "upper_mm": 0.015},
+        "b": {"size_mm": 10.6, "lower_mm": -0.05, "upper_mm": 0.05},
+    },
+}
+SHALLOW, DEEP = 5.3, 5.5
+"""How far out a rib's top lies: 0.3 mm into the bore, within IF-012's 0.325, or 0.5 mm, past it."""
+BORE = {"kind": "bore", "source": "drawing_features", "locator": {"patches": [
+    {"support_type": "cylinder", "point_mm": [0.0, 5.0, 5.0], "normal": [0.0, -1.0, 0.0]}
+]}}  # fmt: skip
+
+
+def _cylinder(radius: float, z: float, height: float) -> Any:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), radius, height).Shape()
+
+
+def _turned(point: tuple[float, float, float], degrees: float) -> list[float]:
+    turn = math.radians(degrees)
+    x, y, z = point
+    return [x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn), z]
+
+
+def _rib(degrees: float, top: float, high: float, low: float = 1.0) -> Any:
+    """A rib 0.6 mm wide from radius 4.8 out to ``top``, from z ``low`` up to ``high``, turned ``degrees`` about z."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+
+    turn = gp_Trsf()
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(degrees))
+    rib = BRepPrimAPI_MakeBox(gp_Pnt(4.8, -0.3, low), top - 4.8, 0.6, high - low).Shape()
+    return BRepBuilderAPI_Transform(rib, turn, True).Shape()
+
+
+def _patches(degrees: float, top: float, high: float, low: float = 1.0) -> list[dict[str, Any]]:
+    """A witness on each face of the rib that lies in the ring: its top, its sides, its lower end and, when the
+    flange doesn't swallow it, its upper end."""
+    across = (5.0 + top) / 2
+    faces = [
+        ((top, 0.0, 5.0), (1.0, 0.0, 0.0)),
+        ((across, 0.3, 5.0), (0.0, 1.0, 0.0)),
+        ((across, -0.3, 5.0), (0.0, -1.0, 0.0)),
+        ((across, 0.0, low), (0.0, 0.0, -1.0)),
+    ]
+    if high < 9.8:
+        faces.append(((across, 0.0, high), (0.0, 0.0, 1.0)))
+    return [
+        {"support_type": "plane", "point_mm": _turned(point, degrees), "normal": _turned(normal, degrees)}
+        for point, normal in faces
+    ]
+
+
+def _collar(ribs: list[tuple[float, ...]], flange: bool) -> tuple[Any, dict[str, Any]]:
+    """The collar with ``ribs``, each ``(degrees, top, high)`` or ``(degrees, top, high, low)``, and its ``ribs``
+    feature."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+
+    shape = _cylinder(4.9, 0.0, 10.0)
+    for each in ribs:
+        shape = BRepAlgoAPI_Fuse(shape, _rib(*each)).Shape()
+    if flange:
+        shape = BRepAlgoAPI_Fuse(shape, _cylinder(8.0, 9.8, 1.2)).Shape()
+    patches = [patch for each in ribs for patch in _patches(*each)]
+    return shape, {"kind": "ribs", "source": "drawing_features", "locator": {"patches": patches}}
+
+
+def _ring(chamfer: float = 0.0) -> Any:
+    """The ring, with a chamfer of ``chamfer`` mm on its bore's lower edge when it is more than 0."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    ring = BRepAlgoAPI_Cut(_cylinder(10.0, 0.0, 10.0), _cylinder(5.0, -1.0, 12.0)).Shape()
+    if chamfer <= 0.0:
+        return ring
+    cut = BRepFilletAPI_MakeChamfer(ring)
+    edges = TopExp_Explorer(ring, TopAbs_EDGE)
+    while edges.More():
+        edge = (getattr(TopoDS, "Edge_s", None) or TopoDS.Edge)(edges.Current())
+        curve = BRepAdaptor_Curve(edge)
+        start = curve.Value(curve.FirstParameter())
+        if abs(start.Z()) < 1e-9 and abs(math.hypot(start.X(), start.Y()) - 5.0) < 1e-6:
+            cut.Add(chamfer, edge)
+        edges.Next()
+    return cut.Shape()
+
+
+def _scene(
+    world: World, collar: tuple[Any, dict[str, Any]], placement: list[float] = IDENTITY, ring: Any = None
+) -> dict[str, Any]:
+    """The geometry, the instances and the features file of a ring and ``collar``, a shape and its ribs feature
+    (:func:`_collar`), both at ``placement``."""
+    from benchhand_contracts.models.project.assembly_schema import ProjectRole
+    from benchhand_core.kernel.scene import Instance
+
+    shape, ribs_feature = collar
+    path = world.snapshot / "features.json"
+    document = {
+        "format": "benchhand.features/1",
+        "parts": {RING: {"features": {"bore": BORE}}, COLLAR: {"features": {"ribs": ribs_feature}}},
+    }
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return {
+        "geometry": [world.part(RING, _ring() if ring is None else ring), world.part(COLLAR, shape)],
+        "instances": [
+            Instance("collar", COLLAR, ProjectRole.product, tuple(placement)),
+            Instance("ring", RING, ProjectRole.product, tuple(placement)),
+        ],
+        "features": {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+    }
+
+
+def _interfaces(limits: bool = True) -> dict[str, Any]:
+    from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
+
+    value: dict[str, Any] = {
+        "kind": "fit",
+        "a": {"occ": "ring", "feature": "bore"},
+        "b": {"occ": "collar", "feature": "ribs"},
+        "fit": LIMITS if limits else {"hole": "a"},
+    }
+    return {"IF-012": ProjectInterface.model_validate(value)}
+
+
+def _judged(world: World, scene: dict[str, Any], interfaces: dict[str, Any]) -> Any:
+    """The core's ``no_interference`` result of the pair, from the provider's reply to the request a build sends."""
+    from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceOutput
+    from benchhand_core.checks.interference import interference_input, interference_results, surface_fits
+
+    pairs = [("collar", "ring")]
+    fits = surface_fits(scene["instances"], interfaces, pairs)
+    request = interference_input(scene["instances"], scene["geometry"], pairs, fits, scene["features"])
+    output = KernelInterferenceOutput.model_validate(world.inspect(request).result["output"])
+    (result,) = interference_results(pairs, output.values.pairs, scene["instances"], interfaces)
+    return result
+
+
+def _verdicts(result: Any) -> list[tuple[str, str | None]]:
+    return sorted((each["verdict"], each["interface"]) for each in result.report["components"])
+
+
+@pytest.mark.parametrize("joined", [False, True], ids=["apart", "joined"])
+def test_the_ribs_of_a_press_fit_are_intended_and_the_shoulder_beside_them_still_fails(
+    tmp_path: Any, joined: bool
+) -> None:
+    """D18's deciding case: four ribs and a flange that sinks into the ring. Joined, the first rib runs up into the
+    flange, so its overlap and the shoulder's are one component, which fails whole; the other ribs are still credited."""
+    world = World(tmp_path)
+    first = (0.0, SHALLOW, 10.5 if joined else 9.0)
+    ribs = [first, *((degrees, SHALLOW, 9.0) for degrees in (90.0, 180.0, 270.0))]
+
+    result = _judged(world, _scene(world, _collar(ribs, flange=True)), _interfaces())
+
+    assert (result.check, result.subject, result.status.value, result.reason) == (
+        "no_interference",
+        "collar+ring",
+        "fail",
+        None,
+    )
+    ribs_credited = 3 if joined else 4
+    assert _verdicts(result) == [("intended", "IF-012")] * ribs_credited + [("unintended", None)]
+    shoulder = max(result.report["components"], key=lambda each: each["volume_mm3"])
+    assert (shoulder["verdict"], shoulder["bbox"]["max"][0] > 7.9) == ("unintended", True)
+
+
+def test_a_rib_deeper_than_the_limits_allow_fails_and_the_others_are_credited(tmp_path: Any) -> None:
+    world = World(tmp_path)
+    ribs = [(0.0, DEEP, 9.0), *((degrees, SHALLOW, 9.0) for degrees in (90.0, 180.0, 270.0))]
+
+    result = _judged(world, _scene(world, _collar(ribs, flange=False)), _interfaces())
+
+    assert result.status.value == "fail"
+    deep = max(result.report["components"], key=lambda each: each["volume_mm3"])
+    assert (deep["verdict"], deep["bbox"]["max"][0] > 5.45) == ("unintended", True)
+    assert _verdicts(result) == [("intended", "IF-012")] * 3 + [("unintended", None)]
+    assert result.report["press_fits"] == [
+        {"interface": "IF-012", "max_depth_mm": pytest.approx(0.325), "resolved": True}
+    ]
+
+
+TILTED = [1.0, 0.0, 0.0, 7.0, 0.0, 0.8, -0.6, -3.0, 0.0, 0.6, 0.8, 2.0, 0.0, 0.0, 0.0, 1.0]
+"""A turn about x and a move: the bore's axis is no longer a world axis."""
+
+
+def test_the_ribs_read_the_same_with_the_pair_turned_and_moved(tmp_path: Any) -> None:
+    world = World(tmp_path)
+    ribs = [(0.0, DEEP, 9.0), *((degrees, SHALLOW, 9.0) for degrees in (90.0, 180.0, 270.0))]
+
+    result = _judged(world, _scene(world, _collar(ribs, flange=False), TILTED), _interfaces())
+
+    assert _verdicts(result) == [("intended", "IF-012")] * 3 + [("unintended", None)]
+
+
+def test_a_rib_that_runs_past_the_bore_onto_its_chamfer_is_not_credited_and_one_that_ends_at_the_edge_is(
+    tmp_path: Any,
+) -> None:
+    """The rib runs from below the ring up to z 9. Where the bore ends square, its overlap ends at the ring's lower
+    face, at the bore's edge. Where a 0.5 mm chamfer cuts the edge, the rib sinks into the chamfer too, beyond the
+    bore's face: the whole component is read, so none of it is credited."""
+
+    ribs = [(0.0, SHALLOW, 9.0, -1.0)]
+    found = {}
+    for name, ring in (("square", _ring()), ("chamfered", _ring(0.5))):
+        (tmp_path / name).mkdir()
+        world = World(tmp_path / name)
+        found[name] = _verdicts(
+            _judged(world, _scene(world, _collar(ribs, flange=False), ring=ring), _interfaces())
+        )
+
+    assert found == {"square": [("intended", "IF-012")], "chamfered": [("unintended", None)]}
+
+
+def test_a_rib_with_a_face_its_feature_doesnt_name_is_not_credited(tmp_path: Any) -> None:
+    """The second witness, on the first rib's side, is left out: that face of its overlap comes from no face the fit
+    names, so the rib is a collision, and the rib whose faces are all named is still credited."""
+    world = World(tmp_path)
+    ribs = [(0.0, SHALLOW, 9.0), (180.0, SHALLOW, 9.0)]
+
+    shape, feature = _collar(ribs, flange=False)
+    del feature["locator"]["patches"][1]
+
+    result = _judged(world, _scene(world, (shape, feature)), _interfaces())
+
+    assert result.status.value == "fail"
+    assert _verdicts(result) == [("intended", "IF-012"), ("unintended", None)]
+
+
+def test_a_fit_without_limits_still_accounts_for_its_largest_component_only(tmp_path: Any) -> None:
+    world = World(tmp_path)
+    ribs = [(degrees, SHALLOW, 9.0) for degrees in (0.0, 90.0, 180.0, 270.0)]
+
+    result = _judged(world, _scene(world, _collar(ribs, flange=False)), _interfaces(limits=False))
+
+    assert result.status.value == "fail"
+    assert _verdicts(result) == [("unintended", None)] * 3 + [("unlocalized", "IF-012")]
+    assert "press_fits" not in result.report
+
+
+def _sweep(world: World, scene: dict[str, Any], interfaces: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The subjects of a sweep that slides the collar off centre along x, 0 to 0.5 mm, by ``joint/side``."""
+    from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+    from benchhand_core.checks.sweep import sweep_input
+
+    joint = ProjectJoint.model_validate(
+        {
+            "type": "prismatic",
+            "parent": "ring",
+            "child": "collar",
+            "axis": [1.0, 0.0, 0.0],
+            "origin": [0.0, 0.0, 0.0],
+            "nominal": 0.0,
+            "range": [0.0, 0.5],
+        }
+    )
+    request = {
+        **sweep_input({"j-001": joint}, scene["instances"], interfaces, scene["geometry"]),
+        "features": scene["features"],
+    }
+    values = world.values(request)
+    return {f"{each['joint']}/{each['side']}": each for each in values["subjects"]}
+
+
+def test_in_a_sweep_the_engaged_ribs_are_left_out_and_the_collar_slipping_off_centre_collides(
+    tmp_path: Any,
+) -> None:
+    """At nominal the ribs sit in the bore and are intended, so the low side, which has no travel, passes with the
+    fit left out. Sliding off centre, the rib opposite sinks past 0.325 mm and the journal meets the bore: a collision
+    within the first 0.1 mm, not at nominal."""
+    world = World(tmp_path)
+    ribs = [(degrees, SHALLOW, 9.0) for degrees in (0.0, 90.0, 180.0, 270.0)]
+    scene = _scene(world, _collar(ribs, flange=False))
+
+    subjects = _sweep(world, scene, _interfaces())
+
+    row = {
+        "id": "IF-012",
+        "kind": "fit",
+        "a": "ring",
+        "b": "collar",
+        "surfaces": {
+            "hole": "ring",
+            "hole_feature": "bore",
+            "shaft_feature": "ribs",
+            "max_depth_mm": pytest.approx(0.325),
+        },
+    }
+    assert [each["left_out"] for each in subjects.values()] == [[row], [row]]
+    low, high = subjects["j-001/low"], subjects["j-001/high"]
+    assert (low["status"], low["measured"]) == ("pass", 0.0)
+    assert (high["status"], high["reason"], high["collision"]["a"], high["collision"]["b"]) == (
+        "fail",
+        "sweep.collision",
+        "collar",
+        "ring",
+    )
+    assert 0.0 < high["collision"]["pose"] < 0.1

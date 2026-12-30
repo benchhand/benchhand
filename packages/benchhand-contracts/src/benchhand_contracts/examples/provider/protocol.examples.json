@@ -6302,6 +6302,87 @@
               "b": "arm-upper"
             }
           ]
+        },
+        {
+          "operation": "interference",
+          "geometry": [
+            {
+              "pn": "GT-0002",
+              "step": {
+                "path": "/work/gate/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/gate/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "bearing",
+              "pn": "GT-0002",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "collar",
+              "pn": "GT-0002",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "pairs": [
+            {
+              "a": "bearing",
+              "b": "collar",
+              "fits": [
+                {
+                  "id": "IF-012",
+                  "hole": "bearing",
+                  "hole_feature": "bore",
+                  "shaft_feature": "crush_ribs"
+                }
+              ]
+            }
+          ],
+          "features": {
+            "path": "/work/gate/.benchhand/jobs/j1/interference/features.json",
+            "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+          }
         }
       ],
       "invalid": [
@@ -6525,6 +6606,498 @@
                 "b": "arm-upper"
               }
             ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "geometry": [
+              {
+                "pn": "GT-0002",
+                "step": {
+                  "path": "/work/gate/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/gate/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "bearing",
+                "pn": "GT-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "collar",
+                "pn": "GT-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "pairs": [
+              {
+                "a": "bearing",
+                "b": "collar",
+                "fits": [
+                  {
+                    "id": "IF-012",
+                    "hole": "bearing",
+                    "hole_feature": "bore",
+                    "shaft_feature": "crush_ribs"
+                  }
+                ]
+              }
+            ],
+            "features": {
+              "path": "/work/gate/.benchhand/jobs/j1/interference/features.json",
+              "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "interference",
+            "geometry": [
+              {
+                "pn": "GT-0002",
+                "step": {
+                  "path": "/work/gate/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/gate/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "bearing",
+                "pn": "GT-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "collar",
+                "pn": "GT-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "pairs": [
+              {
+                "a": "bearing",
+                "b": "collar",
+                "fits": [
+                  {
+                    "id": "IF-012",
+                    "hole": "bearing",
+                    "hole_feature": "bore",
+                    "shaft_feature": "crush_ribs"
+                  }
+                ]
+              }
+            ],
+            "features": {
+              "path": "/work/gate/.benchhand/jobs/j1/interference/features.json",
+              "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "geometry": [
+              {
+                "pn": "GT-0002",
+                "step": {
+                  "path": "/work/gate/.benchhand/objects/9f/9f86.step",
+                  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "glb": {
+                  "path": "/work/gate/.benchhand/objects/fd/fd61.glb",
+                  "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+                },
+                "source": "built"
+              }
+            ],
+            "occurrences": [
+              {
+                "occurrence": "bearing",
+                "pn": "GT-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "occurrence": "collar",
+                "pn": "GT-0002",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ],
+            "pairs": [
+              {
+                "a": "bearing",
+                "b": "collar",
+                "fits": [
+                  {
+                    "id": "IF-012",
+                    "hole": "bearing",
+                    "hole_feature": "bore",
+                    "shaft_feature": "crush_ribs"
+                  }
+                ]
+              }
+            ],
+            "features": {
+              "path": "/work/gate/.benchhand/jobs/j1/interference/features.json",
+              "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceFit",
+      "valid": [
+        {
+          "id": "IF-012",
+          "hole": "bearing",
+          "hole_feature": "bore",
+          "shaft_feature": "crush_ribs"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "hole": "bearing",
+            "hole_feature": "bore",
+            "shaft_feature": "crush_ribs"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-012",
+            "hole": "bearing",
+            "hole_feature": "bore",
+            "shaft_feature": "crush_ribs",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "hole": "bearing",
+            "hole_feature": "bore",
+            "shaft_feature": "crush_ribs"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelFitFeatures",
+      "valid": [
+        {
+          "hole": "collar",
+          "hole_feature": "journal_bore",
+          "shaft_feature": "crush_ribs"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/hole",
+          "instance": {
+            "hole_feature": "journal_bore",
+            "shaft_feature": "crush_ribs"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "hole": "collar",
+            "hole_feature": "journal_bore",
+            "shaft_feature": "crush_ribs",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/hole",
+          "instance": {
+            "hole": 12345,
+            "hole_feature": "journal_bore",
+            "shaft_feature": "crush_ribs"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSurfaceFit",
+      "valid": [
+        {
+          "id": "IF-012",
+          "resolved": true
+        },
+        {
+          "id": "IF-012",
+          "resolved": false,
+          "reason": "the bore's faces aren't coaxial cylinders of one radius"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "resolved": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-012",
+            "resolved": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "resolved": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "resolved": false,
+            "reason": "the bore's faces aren't coaxial cylinders of one radius"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-012",
+            "resolved": false,
+            "reason": "the bore's faces aren't coaxial cylinders of one radius",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "resolved": false,
+            "reason": "the bore's faces aren't coaxial cylinders of one radius"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSurfaceReading",
+      "valid": [
+        {
+          "id": "IF-012",
+          "located": true,
+          "depth_mm": 0.42
+        },
+        {
+          "id": "IF-012",
+          "located": false
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "located": true,
+            "depth_mm": 0.42
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-012",
+            "located": true,
+            "depth_mm": 0.42,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "located": true,
+            "depth_mm": 0.42
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "located": false
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-012",
+            "located": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "located": false
           }
         }
       ]
@@ -7519,6 +8092,18 @@
               4.5
             ]
           }
+        },
+        {
+          "id": "IF-011",
+          "kind": "fit",
+          "a": "bearing",
+          "b": "ring",
+          "surfaces": {
+            "hole": "ring",
+            "hole_feature": "seat",
+            "shaft_feature": "outer_race",
+            "max_depth_mm": 0.5065
+          }
         }
       ],
       "invalid": [
@@ -7589,6 +8174,103 @@
                 4.5
               ]
             }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "fit",
+            "a": "bearing",
+            "b": "ring",
+            "surfaces": {
+              "hole": "ring",
+              "hole_feature": "seat",
+              "shaft_feature": "outer_race",
+              "max_depth_mm": 0.5065
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-011",
+            "kind": "fit",
+            "a": "bearing",
+            "b": "ring",
+            "surfaces": {
+              "hole": "ring",
+              "hole_feature": "seat",
+              "shaft_feature": "outer_race",
+              "max_depth_mm": 0.5065
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "fit",
+            "a": "bearing",
+            "b": "ring",
+            "surfaces": {
+              "hole": "ring",
+              "hole_feature": "seat",
+              "shaft_feature": "outer_race",
+              "max_depth_mm": 0.5065
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSweepSurfaces",
+      "valid": [
+        {
+          "hole": "ring",
+          "hole_feature": "seat",
+          "shaft_feature": "outer_race",
+          "max_depth_mm": 0.5065
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/hole",
+          "instance": {
+            "hole_feature": "seat",
+            "shaft_feature": "outer_race",
+            "max_depth_mm": 0.5065
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "hole": "ring",
+            "hole_feature": "seat",
+            "shaft_feature": "outer_race",
+            "max_depth_mm": 0.5065,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/hole",
+          "instance": {
+            "hole": 12345,
+            "hole_feature": "seat",
+            "shaft_feature": "outer_race",
+            "max_depth_mm": 0.5065
           }
         }
       ]
@@ -10173,6 +10855,73 @@
               }
             ]
           }
+        },
+        {
+          "operation": "interference",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "pairs": [
+              {
+                "a": "bearing",
+                "b": "collar",
+                "overlap_mm3": 1.5,
+                "components": [
+                  {
+                    "volume_mm3": 0.75,
+                    "bbox": {
+                      "min": [
+                        3.9,
+                        -0.5,
+                        0
+                      ],
+                      "max": [
+                        4.4,
+                        0.5,
+                        7
+                      ]
+                    },
+                    "surfaces": [
+                      {
+                        "id": "IF-012",
+                        "located": true,
+                        "depth_mm": 0.4
+                      }
+                    ]
+                  },
+                  {
+                    "volume_mm3": 0.75,
+                    "bbox": {
+                      "min": [
+                        -4.4,
+                        -0.5,
+                        0
+                      ],
+                      "max": [
+                        -3.9,
+                        0.5,
+                        7
+                      ]
+                    },
+                    "surfaces": [
+                      {
+                        "id": "IF-012",
+                        "located": false
+                      }
+                    ]
+                  }
+                ],
+                "fits": [
+                  {
+                    "id": "IF-012",
+                    "resolved": true
+                  }
+                ]
+              }
+            ]
+          }
         }
       ],
       "invalid": [
@@ -10283,6 +11032,222 @@
                           120
                         ]
                       }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/operation",
+          "instance": {
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "pairs": [
+                {
+                  "a": "bearing",
+                  "b": "collar",
+                  "overlap_mm3": 1.5,
+                  "components": [
+                    {
+                      "volume_mm3": 0.75,
+                      "bbox": {
+                        "min": [
+                          3.9,
+                          -0.5,
+                          0
+                        ],
+                        "max": [
+                          4.4,
+                          0.5,
+                          7
+                        ]
+                      },
+                      "surfaces": [
+                        {
+                          "id": "IF-012",
+                          "located": true,
+                          "depth_mm": 0.4
+                        }
+                      ]
+                    },
+                    {
+                      "volume_mm3": 0.75,
+                      "bbox": {
+                        "min": [
+                          -4.4,
+                          -0.5,
+                          0
+                        ],
+                        "max": [
+                          -3.9,
+                          0.5,
+                          7
+                        ]
+                      },
+                      "surfaces": [
+                        {
+                          "id": "IF-012",
+                          "located": false
+                        }
+                      ]
+                    }
+                  ],
+                  "fits": [
+                    {
+                      "id": "IF-012",
+                      "resolved": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "operation": "interference",
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "pairs": [
+                {
+                  "a": "bearing",
+                  "b": "collar",
+                  "overlap_mm3": 1.5,
+                  "components": [
+                    {
+                      "volume_mm3": 0.75,
+                      "bbox": {
+                        "min": [
+                          3.9,
+                          -0.5,
+                          0
+                        ],
+                        "max": [
+                          4.4,
+                          0.5,
+                          7
+                        ]
+                      },
+                      "surfaces": [
+                        {
+                          "id": "IF-012",
+                          "located": true,
+                          "depth_mm": 0.4
+                        }
+                      ]
+                    },
+                    {
+                      "volume_mm3": 0.75,
+                      "bbox": {
+                        "min": [
+                          -4.4,
+                          -0.5,
+                          0
+                        ],
+                        "max": [
+                          -3.9,
+                          0.5,
+                          7
+                        ]
+                      },
+                      "surfaces": [
+                        {
+                          "id": "IF-012",
+                          "located": false
+                        }
+                      ]
+                    }
+                  ],
+                  "fits": [
+                    {
+                      "id": "IF-012",
+                      "resolved": true
+                    }
+                  ]
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/operation",
+          "instance": {
+            "operation": 12345,
+            "kernel": {
+              "name": "build123d",
+              "version": "0.9.1"
+            },
+            "values": {
+              "pairs": [
+                {
+                  "a": "bearing",
+                  "b": "collar",
+                  "overlap_mm3": 1.5,
+                  "components": [
+                    {
+                      "volume_mm3": 0.75,
+                      "bbox": {
+                        "min": [
+                          3.9,
+                          -0.5,
+                          0
+                        ],
+                        "max": [
+                          4.4,
+                          0.5,
+                          7
+                        ]
+                      },
+                      "surfaces": [
+                        {
+                          "id": "IF-012",
+                          "located": true,
+                          "depth_mm": 0.4
+                        }
+                      ]
+                    },
+                    {
+                      "volume_mm3": 0.75,
+                      "bbox": {
+                        "min": [
+                          -4.4,
+                          -0.5,
+                          0
+                        ],
+                        "max": [
+                          -3.9,
+                          0.5,
+                          7
+                        ]
+                      },
+                      "surfaces": [
+                        {
+                          "id": "IF-012",
+                          "located": false
+                        }
+                      ]
+                    }
+                  ],
+                  "fits": [
+                    {
+                      "id": "IF-012",
+                      "resolved": true
                     }
                   ]
                 }

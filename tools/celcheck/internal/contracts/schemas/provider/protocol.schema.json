@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.30.0",
+  "x-version": "2.31.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -3594,6 +3594,14 @@
               },
               "b": {
                 "$ref": "#/$defs/KernelInstancePath"
+              },
+              "fits": {
+                "description": "The press fits that name the pair and state their limits but no region, each with the features its two ends meet at (provider protocol 2.31.0; bead `bhn-5ecrd`). The kernel reads each component of the pair's overlap against each of them, as `KernelSurfaceReading`. Absent, none",
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "$ref": "#/$defs/KernelInterferenceFit"
+                }
               }
             },
             "required": [
@@ -3602,6 +3610,10 @@
             ],
             "additionalProperties": false
           }
+        },
+        "features": {
+          "description": "A features.json (store/features FeaturesDocument) that holds the entry of each part a pair's `fits` name, with its sha256. Absent, no fit's features resolve",
+          "$ref": "#/$defs/KernelFileRef"
         }
       },
       "required": [
@@ -3679,6 +3691,212 @@
               "b": "arm-upper"
             }
           ]
+        },
+        {
+          "operation": "interference",
+          "geometry": [
+            {
+              "pn": "GT-0002",
+              "step": {
+                "path": "/work/gate/.benchhand/objects/9f/9f86.step",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "glb": {
+                "path": "/work/gate/.benchhand/objects/fd/fd61.glb",
+                "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+              },
+              "source": "built"
+            }
+          ],
+          "occurrences": [
+            {
+              "occurrence": "bearing",
+              "pn": "GT-0002",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "occurrence": "collar",
+              "pn": "GT-0002",
+              "placement": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "pairs": [
+            {
+              "a": "bearing",
+              "b": "collar",
+              "fits": [
+                {
+                  "id": "IF-012",
+                  "hole": "bearing",
+                  "hole_feature": "bore",
+                  "shaft_feature": "crush_ribs"
+                }
+              ]
+            }
+          ],
+          "features": {
+            "path": "/work/gate/.benchhand/jobs/j1/interference/features.json",
+            "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+          }
+        }
+      ]
+    },
+    "KernelInterferenceFit": {
+      "description": "A press fit of a pair, by its interface's id: the occurrence that holds the hole, `a` or `b` of the pair, and the features of the hole's part and of the shaft's part that the fit's ends name",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The interface's id, as the record has it",
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "hole": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "hole_feature": {
+          "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "shaft_feature": {
+          "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        }
+      },
+      "required": [
+        "id",
+        "hole",
+        "hole_feature",
+        "shaft_feature"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "IF-012",
+          "hole": "bearing",
+          "hole_feature": "bore",
+          "shaft_feature": "crush_ribs"
+        }
+      ]
+    },
+    "KernelFitFeatures": {
+      "description": "The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, each filling its rectangle of angle and length, else the fit is unresolved",
+      "type": "object",
+      "properties": {
+        "hole": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "hole_feature": {
+          "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "shaft_feature": {
+          "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        }
+      },
+      "required": [
+        "hole",
+        "hole_feature",
+        "shaft_feature"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "hole": "collar",
+          "hole_feature": "journal_bore",
+          "shaft_feature": "crush_ribs"
+        }
+      ]
+    },
+    "KernelSurfaceFit": {
+      "description": "Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/KernelText"
+        }
+      },
+      "required": [
+        "id",
+        "resolved"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "IF-012",
+          "resolved": true
+        },
+        {
+          "id": "IF-012",
+          "resolved": false,
+          "reason": "the bore's faces aren't coaxial cylinders of one radius"
+        }
+      ]
+    },
+    "KernelSurfaceReading": {
+      "description": "How one overlap component reads against a resolved press fit. `located` is true only when the component lies wholly over the bore's faces, in angle and along the axis, outside the bore's radius, and every face it has from the shaft's occurrence comes from the shaft's named feature. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "located": {
+          "type": "boolean"
+        },
+        "depth_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "located"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "IF-012",
+          "located": true,
+          "depth_mm": 0.42
+        },
+        {
+          "id": "IF-012",
+          "located": false
         }
       ]
     },
@@ -3941,6 +4159,10 @@
           "items": {
             "$ref": "#/$defs/KernelSweepFit"
           }
+        },
+        "features": {
+          "description": "A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve",
+          "$ref": "#/$defs/KernelFileRef"
         }
       },
       "required": [
@@ -4228,6 +4450,10 @@
             "max"
           ],
           "additionalProperties": false
+        },
+        "surfaces": {
+          "description": "A press fit that states its limits and no region: its mating surfaces, and the most a component may reach beyond the bore's radius, half the largest shaft less the smallest hole (provider protocol 2.31.0). At each sample a component that lies on them within it is intended, as `interference` reads it (`KernelSurfaceReading`); it bounds no interval between samples",
+          "$ref": "#/$defs/KernelSweepSurfaces"
         }
       },
       "required": [
@@ -4255,6 +4481,52 @@
               4.5
             ]
           }
+        },
+        {
+          "id": "IF-011",
+          "kind": "fit",
+          "a": "bearing",
+          "b": "ring",
+          "surfaces": {
+            "hole": "ring",
+            "hole_feature": "seat",
+            "shaft_feature": "outer_race",
+            "max_depth_mm": 0.5065
+          }
+        }
+      ]
+    },
+    "KernelSweepSurfaces": {
+      "description": "A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm",
+      "type": "object",
+      "properties": {
+        "hole": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "hole_feature": {
+          "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "shaft_feature": {
+          "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "max_depth_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "hole",
+        "hole_feature",
+        "shaft_feature",
+        "max_depth_mm"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "hole": "ring",
+          "hole_feature": "seat",
+          "shaft_feature": "outer_race",
+          "max_depth_mm": 0.5065
         }
       ]
     },
@@ -5624,6 +5896,14 @@
                             "max"
                           ],
                           "additionalProperties": false
+                        },
+                        "surfaces": {
+                          "description": "The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0)",
+                          "type": "array",
+                          "maxItems": 64,
+                          "items": {
+                            "$ref": "#/$defs/KernelSurfaceReading"
+                          }
                         }
                       },
                       "required": [
@@ -5631,6 +5911,14 @@
                         "bbox"
                       ],
                       "additionalProperties": false
+                    }
+                  },
+                  "fits": {
+                    "description": "Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0)",
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "$ref": "#/$defs/KernelSurfaceFit"
                     }
                   }
                 },
@@ -5684,6 +5972,73 @@
                         120
                       ]
                     }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "operation": "interference",
+          "kernel": {
+            "name": "build123d",
+            "version": "0.9.1"
+          },
+          "values": {
+            "pairs": [
+              {
+                "a": "bearing",
+                "b": "collar",
+                "overlap_mm3": 1.5,
+                "components": [
+                  {
+                    "volume_mm3": 0.75,
+                    "bbox": {
+                      "min": [
+                        3.9,
+                        -0.5,
+                        0
+                      ],
+                      "max": [
+                        4.4,
+                        0.5,
+                        7
+                      ]
+                    },
+                    "surfaces": [
+                      {
+                        "id": "IF-012",
+                        "located": true,
+                        "depth_mm": 0.4
+                      }
+                    ]
+                  },
+                  {
+                    "volume_mm3": 0.75,
+                    "bbox": {
+                      "min": [
+                        -4.4,
+                        -0.5,
+                        0
+                      ],
+                      "max": [
+                        -3.9,
+                        0.5,
+                        7
+                      ]
+                    },
+                    "surfaces": [
+                      {
+                        "id": "IF-012",
+                        "located": false
+                      }
+                    ]
+                  }
+                ],
+                "fits": [
+                  {
+                    "id": "IF-012",
+                    "resolved": true
                   }
                 ]
               }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from benchhand_contracts.models.model.inspect_schema import Pair
 from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
 from benchhand_contracts.models.project.interfaces_schema import ProjectFit, ProjectInterface
@@ -287,3 +288,146 @@ def test_a_declared_fit_or_clearance_is_reported_as_declared_not_assessed_whatev
 
 def test_a_pair_subject_joins_its_two_instance_paths() -> None:
     assert subject_of(pair([], a="arm-l/ring", b="arm-r/ring")) == "arm-l/ring+arm-r/ring"
+
+
+LIMITS = {
+    "hole": "a",
+    "limits": {
+        "a": {"size_mm": 10.0, "lower_mm": 0.0, "upper_mm": 0.015},
+        "b": {"size_mm": 10.6, "lower_mm": -0.05, "upper_mm": 0.05},
+    },
+}
+"""A press fit's limits: the most it explains is half of 10.65 less 10, 0.325 mm."""
+RIBS = [component(2.0, [4.9, -0.3, 1], [5.3, 0.3, 9]), component(1.0, [-5.3, -0.3, 1], [-4.9, 0.3, 9])]
+
+
+def instances(base: str = "LMP-0001") -> list[Any]:
+    """The scene of base and pin, base being the part ``base``."""
+    from benchhand_contracts.models.project.assembly_schema import ProjectRole
+    from benchhand_core.kernel.scene import Instance
+
+    return [
+        Instance("base", base, ProjectRole.product, tuple(IDENTITY)),
+        Instance("pin", "LMP-0008", ProjectRole.product, tuple(IDENTITY)),
+    ]
+
+
+def reply(readings: list[list[dict[str, Any]]], fits: list[dict[str, Any]] | None) -> Any:
+    """The kernel's row of base and pin: RIBS, each with its readings, and the press fits it resolved."""
+    from benchhand_contracts.models.provider.protocol_schema import Pair as ReplyPair
+
+    components = [{**each, "surfaces": read} for each, read in zip(RIBS, readings, strict=True)]
+    row: dict[str, Any] = {"a": "base", "b": "pin", "overlap_mm3": 3.0, "components": components}
+    if fits is not None:
+        row["fits"] = fits
+    return ReplyPair.model_validate(row)
+
+
+def judged(interfaces: dict[str, ProjectInterface], row: Any) -> Any:
+    from benchhand_core.checks.interference import interference_results
+
+    (result,) = interference_results([("base", "pin")], [row], instances(), interfaces)
+    return result
+
+
+LOCATED = [[{"id": "IF-001", "located": True, "depth_mm": 0.3}]] * 2
+RESOLVED = [{"id": "IF-001", "resolved": True}]
+
+
+def test_a_press_fit_explains_every_component_the_kernel_locates_within_its_limits() -> None:
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(LOCATED, RESOLVED))
+    assert (result.status, result.reason) == (CheckResultStatus.pass_, None)
+    assert [(each["verdict"], each["interface"]) for each in result.report["components"]] == [
+        ("intended", "IF-001"),
+        ("intended", "IF-001"),
+    ]
+
+
+def test_readings_never_credit_a_fit_that_states_no_limits() -> None:
+    """The kernel's readings of IF-001 say both ribs lie on its surfaces, but the interface states no limits, so no
+    depth is explained: the fit keeps its one component, the largest, and the other fails."""
+    result = judged({"IF-001": fit(fit={"hole": "a"})}, reply(LOCATED, RESOLVED))
+    assert result.status is CheckResultStatus.fail
+    assert [(each["verdict"], each["interface"]) for each in result.report["components"]] == [
+        ("unlocalized", "IF-001"),
+        ("unintended", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "fits",
+    [None, [{"id": "IF-001", "resolved": False, "reason": "the bore's faces aren't of one radius"}]],
+    ids=["no-reading", "unresolved"],
+)
+def test_a_press_fit_the_kernel_did_not_resolve_keeps_todays_one_component(fits: Any) -> None:
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(LOCATED, fits))
+    assert [(each["verdict"], each["interface"]) for each in result.report["components"]] == [
+        ("unlocalized", "IF-001"),
+        ("unintended", None),
+    ]
+    assert result.report["press_fits"] == [
+        {"interface": "IF-001", "max_depth_mm": pytest.approx(0.325), "resolved": False}
+    ]
+
+
+@pytest.mark.parametrize(("depth", "verdict"), [(0.325, "intended"), (0.32500001, "unintended")])
+def test_a_located_component_is_credited_up_to_the_derived_depth_and_not_past_it(
+    depth: float, verdict: str
+) -> None:
+    readings = [[{"id": "IF-001", "located": True, "depth_mm": depth}], LOCATED[1]]
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(readings, RESOLVED))
+    assert result.report["components"][0]["verdict"] == verdict
+
+
+def test_a_component_the_kernel_does_not_locate_fails_beside_credited_ones() -> None:
+    readings = [[{"id": "IF-001", "located": False}], LOCATED[1]]
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(readings, RESOLVED))
+    assert result.status is CheckResultStatus.fail
+    assert [each["verdict"] for each in result.report["components"]] == ["unintended", "intended"]
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        (LIMITS, 0.325),
+        ({**LIMITS, "hole": "b"}, None),
+        ({"hole": "a", "limits": {"a": LIMITS["limits"]["a"]}}, None),
+        ({"hole": "a"}, None),
+    ],
+    ids=["press", "hole-larger", "one-side", "no-limits"],
+)
+def test_the_most_a_press_fit_explains_is_half_its_largest_shaft_less_its_smallest_hole(
+    limits: dict[str, Any], expected: float | None
+) -> None:
+    from benchhand_contracts.models.project.interfaces_schema import ProjectFit
+    from benchhand_core.checks.interference import max_penetration_mm
+
+    assert max_penetration_mm(ProjectFit.model_validate(limits)) == (
+        None if expected is None else pytest.approx(expected)
+    )
+
+
+def test_the_kernel_is_asked_to_read_a_press_fit_only_one_way_round() -> None:
+    """IF-001 names base's bore and the pin's shaft, so the pin holds no hole. An interface whose two ends both name
+    the pin's part number reads the pair both ways, says no hole, and is asked for nothing."""
+    from benchhand_core.checks.interference import surface_fits
+
+    both = ProjectInterface.model_validate(
+        {
+            "kind": "fit",
+            "a": {"occ": "LMP-0008", "feature": "bore"},
+            "b": {"occ": "LMP-0008", "feature": "shaft"},
+            "fit": LIMITS,
+        }
+    )
+    assert surface_fits(instances(), {"IF-001": fit(fit=LIMITS)}, [("base", "pin")]) == {
+        ("base", "pin"): [
+            {
+                "id": "IF-001",
+                "hole": "base",
+                "hole_feature": "bushing_bore",
+                "shaft_feature": "outer_diameter",
+            }
+        ]
+    }
+    assert surface_fits(instances("LMP-0008"), {"IF-002": both}, [("base", "pin")]) == {}

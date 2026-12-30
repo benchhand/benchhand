@@ -49,6 +49,7 @@ from benchhand_contracts.models.process.check_result_schema import (
 )
 from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectJointType
 from benchhand_contracts.models.project.interfaces_schema import (
+    ProjectFitEnd,
     ProjectInterface,
     ProjectInterfaceKind,
 )
@@ -63,6 +64,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 
 from benchhand_core.checks.expected import JOINT_FIXED, SWEEP_SIDES, sweep_subject
+from benchhand_core.checks.interference import max_penetration_mm
 from benchhand_core.kernel.scene import Instance
 
 __all__ = [
@@ -163,16 +165,41 @@ def _by_name(instances: Sequence[Instance]) -> dict[str, list[int]]:
 def _fits(
     ident: str, interface: ProjectInterface, instances: Sequence[Instance], named: Mapping[str, list[int]]
 ) -> Iterator[dict[str, Any]]:
-    """One entry for each pair of instance paths ``interface`` stands for, ``a`` before ``b``."""
+    """One entry for each pair of instance paths ``interface`` stands for, ``a`` before ``b``. A press fit, a ``fit``
+    with no region and limits on both sides, carries its mating surfaces and the most depth they explain
+    (:func:`benchhand_core.checks.interference.max_penetration_mm`), unless the pair also reads the other way round,
+    which says no hole."""
     regions = {
         f"{side}_region": {"min": list(end.region.min), "max": list(end.region.max)}
         for side, end in (("a", interface.a), ("b", interface.b))
         if end.region is not None
     }
-    for a in (instances[at] for at in named.get(interface.a.occ, ())):
-        for b in (instances[at] for at in named.get(interface.b.occ, ())):
-            if b.path != a.path:
-                yield {"id": ident, "kind": interface.kind.value, "a": a.path, "b": b.path, **regions}
+    depth = None
+    if interface.kind is ProjectInterfaceKind.fit and not regions:
+        depth = max_penetration_mm(interface.fit)
+    ends_a, ends_b = named.get(interface.a.occ, ()), named.get(interface.b.occ, ())
+    for at_a in ends_a:
+        for at_b in ends_b:
+            a, b = instances[at_a], instances[at_b]
+            if b.path == a.path:
+                continue
+            row = {"id": ident, "kind": interface.kind.value, "a": a.path, "b": b.path, **regions}
+            if depth is not None and interface.fit is not None and not (at_b in ends_a and at_a in ends_b):
+                row["surfaces"] = _surfaces(interface, a.path, b.path, depth)
+            yield row
+
+
+def _surfaces(interface: ProjectInterface, a: str, b: str, depth: float) -> dict[str, Any]:
+    """A press fit's ``KernelSweepSurfaces`` for the pair ``a`` and ``b``, its ends' instance paths."""
+    assert interface.fit is not None
+    hole_is_a = interface.fit.hole is ProjectFitEnd.a
+    hole, shaft = (interface.a, interface.b) if hole_is_a else (interface.b, interface.a)
+    return {
+        "hole": a if hole_is_a else b,
+        "hole_feature": hole.feature,
+        "shaft_feature": shaft.feature,
+        "max_depth_mm": depth,
+    }
 
 
 def not_run(

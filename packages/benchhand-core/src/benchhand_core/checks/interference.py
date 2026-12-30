@@ -21,6 +21,16 @@ each one against the ``fit`` interfaces that name the pair:
   interface may account for one component, the largest first, which is *unlocalized*, with
   ``interference.fit_unlocalized``. A component past that count is no fit's and is *unintended*: a fit is one
   overlap of the two features it names, and the interfaces name no position that could explain another.
+- A ``fit`` that states no region and states limits on both sides, a press fit, is read by its mating surfaces instead
+  (bead bhn-5ecrd, the lead's D18): the kernel reads each component against the two features its ends name
+  (``benchhand_kernel.fit_surface``), and the fit explains every component the kernel finds lying wholly over its
+  bore, outside the bore's radius, whose faces from the shaft's occurrence all come from the shaft's feature, with a
+  depth within :func:`max_penetration_mm`. Those are *intended*, however many. A component it doesn't explain is
+  *unintended* unless another fit explains it: such a fit has no one-component allowance, so a shoulder that collides
+  beside its ribs fails. When the kernel doesn't resolve the fit, or gives no reading of it, as a provider before
+  protocol 2.31.0 doesn't, nothing is credited by its surfaces and it keeps the allowance above. A fit whose ends name
+  the pair both ways round says no hole, so it is read as one without limits. A region, where stated, keeps its
+  meaning, and a fit with one is never read by its surfaces.
 - Every other component is *unintended*.
 
 The pair is ``fail`` when any component is unintended, else ``unknown`` when any is on a boundary or unlocalized,
@@ -44,6 +54,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -57,12 +68,15 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultStatus,
 )
 from benchhand_contracts.models.project.interfaces_schema import (
+    ProjectFit,
+    ProjectFitEnd,
     ProjectInterface,
     ProjectInterfaceEnd,
     ProjectInterfaceKind,
     ProjectRegion,
 )
-from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, Pair2
+from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput
+from benchhand_contracts.models.provider.protocol_schema import Pair as ReplyPair
 from pydantic import BaseModel
 
 from benchhand_core.kernel.scene import Instance
@@ -81,9 +95,11 @@ __all__ = [
     "interference_input",
     "interference_result",
     "interference_results",
+    "max_penetration_mm",
     "not_run",
     "scene_pairs",
     "subject_of",
+    "surface_fits",
 ]
 
 CHECK: Final = "no_interference"
@@ -125,10 +141,44 @@ class _Reading:
 
 @dataclass(frozen=True)
 class _Fit:
-    """A ``fit`` reading of the pair and the regions its ends state, each with the placement of its occurrence."""
+    """A ``fit`` reading of the pair and the regions its ends state, each with the placement of its occurrence, and
+    for a press fit read by its surfaces, the most depth it explains and the instance path of its hole."""
 
     interface: str
     regions: tuple[tuple[ProjectRegion, Sequence[float]], ...]
+    depth_mm: float | None = None
+    hole: str | None = None
+
+
+@dataclass(frozen=True)
+class _Measured:
+    """What the kernel read of a pair's press fits: the ids of those it resolved, and each component's readings by
+    id, as ``(located, depth_mm)``."""
+
+    resolved: frozenset[str] = frozenset()
+    readings: tuple[Mapping[str, tuple[bool, float | None]], ...] = ()
+
+    def explains(self, index: int, fit: _Fit) -> bool:
+        """Whether the kernel located component ``index`` on ``fit``'s surfaces within its depth."""
+        if fit.depth_mm is None or fit.interface not in self.resolved or index >= len(self.readings):
+            return False
+        located, depth = self.readings[index].get(fit.interface, (False, None))
+        return located and depth is not None and depth <= fit.depth_mm
+
+
+def max_penetration_mm(fit: ProjectFit | None) -> float | None:
+    """The most a press fit's overlap may reach past its bore's radius, from the limits it states for both sides: half
+    the largest shaft less the smallest hole. ISO 286 sizes and their limits are diameters, so that difference is the
+    diametral interference, and a component's penetration, which the kernel reads along the bore's radius, is held to
+    half of it, the radial convention. None for a fit without limits on both sides, or whose largest shaft isn't
+    larger than its smallest hole: its surfaces explain no overlap."""
+    if fit is None or fit.limits is None or fit.limits.a is None or fit.limits.b is None:
+        return None
+    hole, shaft = (
+        (fit.limits.a, fit.limits.b) if fit.hole is ProjectFitEnd.a else (fit.limits.b, fit.limits.a)
+    )
+    diametral = (shaft.size_mm + shaft.upper_mm) - (hole.size_mm + hole.lower_mm)
+    return diametral / 2 if math.isfinite(diametral) and diametral > 0 else None
 
 
 def subject_of(pair: Pair) -> str:
@@ -164,14 +214,23 @@ def _fits(
     pair: Pair,
     placed: Mapping[str, Placed],
 ) -> list[_Fit]:
-    """The ``fit`` readings among ``readings``, each with the regions its ends state."""
+    """The ``fit`` readings among ``readings``, each with the regions its ends state, and a press fit's depth and hole
+    when it states no region and its interface reads the pair one way only."""
     found = []
+    ways = Counter(each.interface for each in readings)
     for reading in readings:
-        if interfaces[reading.interface].kind is not ProjectInterfaceKind.fit:
+        interface = interfaces[reading.interface]
+        if interface.kind is not ProjectInterfaceKind.fit:
             continue
-        ends = zip(reading.ends, (pair.a, pair.b), strict=True)
+        ends = list(zip(reading.ends, (pair.a, pair.b), strict=True))
         regions = tuple((end.region, placed[path].placement) for end, path in ends if end.region is not None)
-        found.append(_Fit(reading.interface, regions))
+        depth = None if regions or ways[reading.interface] > 1 else max_penetration_mm(interface.fit)
+        if depth is None or interface.fit is None:
+            found.append(_Fit(reading.interface, regions))
+            continue
+        hole_end = interface.a if interface.fit.hole is ProjectFitEnd.a else interface.b
+        hole = next(path for end, path in ends if end is hole_end)
+        found.append(_Fit(reading.interface, regions, depth, hole))
     return found
 
 
@@ -218,15 +277,33 @@ def _located(component: Component, fits: Sequence[_Fit]) -> tuple[str, str | Non
     return (_UNINTENDED, None) if edge is None else (_BOUNDARY, edge)
 
 
-def _verdicts(components: Sequence[Component], fits: Sequence[_Fit]) -> list[tuple[str, str | None]]:
-    """Each component's verdict and the interface it is read against. Fits that state a region judge alone. With
-    none, each regionless fit interface may account for one component, the largest first, and no more."""
+def _verdicts(
+    components: Sequence[Component], fits: Sequence[_Fit], measured: _Measured
+) -> list[tuple[str, str | None]]:
+    """Each component's verdict and the interface it is read against. A press fit the kernel resolved explains each
+    component it located within its depth. Fits that state a region judge the rest alone. With none, each other
+    regionless fit interface may account for one component, the largest first, and no more."""
+    pressed = [each for each in fits if each.depth_mm is not None]
+    explained = [
+        next((fit.interface for fit in pressed if measured.explains(index, fit)), None)
+        for index in range(len(components))
+    ]
     localized = [each for each in fits if each.regions]
     if localized:
-        return [_located(component, localized) for component in components]
-    verdicts: list[tuple[str, str | None]] = [(_UNINTENDED, None)] * len(components)
-    largest = sorted(range(len(components)), key=lambda index: -components[index].volume_mm3)
-    for ident, index in zip(sorted({each.interface for each in fits}), largest, strict=False):
+        verdicts = [_located(component, localized) for component in components]
+        return [
+            (_INTENDED, ident) if ident is not None and kind != _INTENDED else (kind, by)
+            for (kind, by), ident in zip(verdicts, explained, strict=True)
+        ]
+    verdicts: list[tuple[str, str | None]] = [
+        (_UNINTENDED, None) if ident is None else (_INTENDED, ident) for ident in explained
+    ]
+    allowed = sorted(
+        {each.interface for each in fits if each.interface not in measured.resolved or each.depth_mm is None}
+    )
+    open_ = [index for index, ident in enumerate(explained) if ident is None]
+    largest = sorted(open_, key=lambda index: -components[index].volume_mm3)
+    for ident, index in zip(allowed, largest, strict=False):
         verdicts[index] = (_UNLOCALIZED, ident)
     return verdicts
 
@@ -287,7 +364,9 @@ def _unknown_message(pair: Pair, boundary: bool) -> str:
     )
 
 
-def _message(pair: Pair, status: CheckResultStatus, verdicts: Sequence[tuple[str, str | None]]) -> str:
+def _message(
+    pair: Pair, status: CheckResultStatus, verdicts: Sequence[tuple[str, str | None]], pressed: bool = False
+) -> str:
     count = len(verdicts)
     if status is CheckResultStatus.fail:
         loose = sum(kind == _UNINTENDED for kind, _ in verdicts)
@@ -299,6 +378,11 @@ def _message(pair: Pair, status: CheckResultStatus, verdicts: Sequence[tuple[str
     if not count:
         return f"{pair.a} and {pair.b} don't overlap."
     cited = ", ".join(sorted({ident for _, ident in verdicts if ident}))
+    if pressed:
+        return (
+            f"{pair.a} and {pair.b} overlap only where {cited} explains it: inside a fit's region, or on a press "
+            "fit's mating surfaces within its limits."
+        )
     return f"{pair.a} and {pair.b} overlap only inside the region of {cited}."
 
 
@@ -322,10 +406,13 @@ def _record(
 
 
 def interference_result(
-    pair: Pair, placed: Mapping[str, Placed], interfaces: Mapping[str, ProjectInterface]
+    pair: Pair,
+    placed: Mapping[str, Placed],
+    interfaces: Mapping[str, ProjectInterface],
+    measured: _Measured | None = None,
 ) -> CheckResult:
     """The ``no_interference`` result of ``pair``, whose two occurrences are in ``placed`` by instance path, judged
-    against ``interfaces`` by id."""
+    against ``interfaces`` by id, with what the kernel ``measured`` of its press fits, None when it read none."""
     readings = _readings(interfaces, pair, placed)
     declared = declared_not_assessed({each.interface: interfaces[each.interface] for each in readings})
     report: dict[str, Any] = {"overlap_mm3": pair.overlap_mm3, "declared_not_assessed": declared}
@@ -334,15 +421,29 @@ def interference_result(
         report["components"] = [_component(component) for component in pair.components]
         message = f"{problem}, so the pair can't be judged." + _note(declared)
         return _record(pair, CheckResultStatus.unknown, REPLY_INCONSISTENT, message, report)
-    verdicts = _verdicts(pair.components, _fits(readings, interfaces, pair, placed))
+    measured = measured or _Measured()
+    fits = _fits(readings, interfaces, pair, placed)
+    verdicts = _verdicts(pair.components, fits, measured)
     status = _outcome(verdicts)
+    pressed = {each.interface: each for each in fits if each.depth_mm is not None}
     report["components"] = [
         {**_component(component), "verdict": kind, "interface": ident}
         for component, (kind, ident) in zip(pair.components, verdicts, strict=True)
     ]
+    if pressed:
+        report["press_fits"] = [
+            {"interface": ident, "max_depth_mm": fit.depth_mm, "resolved": ident in measured.resolved}
+            for ident, fit in sorted(pressed.items())
+        ]
     boundary = any(kind == _BOUNDARY for kind, _ in verdicts)
     code = (FIT_BOUNDARY if boundary else FIT_UNLOCALIZED) if status is CheckResultStatus.unknown else None
-    return _record(pair, status, code, _message(pair, status, verdicts) + _note(declared), report)
+    by_surfaces = any(
+        measured.explains(index, pressed[ident])
+        for index, (kind, ident) in enumerate(verdicts)
+        if kind == _INTENDED and ident in pressed
+    )
+    message = _message(pair, status, verdicts, by_surfaces) + _note(declared)
+    return _record(pair, status, code, message, report)
 
 
 def scene_pairs(instances: Sequence[Instance]) -> list[tuple[str, str]]:
@@ -355,20 +456,64 @@ def scene_pairs(instances: Sequence[Instance]) -> list[tuple[str, str]]:
     return list(itertools.combinations((each.path for each in instances), 2))
 
 
+def surface_fits(
+    instances: Sequence[Instance],
+    interfaces: Mapping[str, ProjectInterface],
+    pairs: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """The press fits the kernel reads each of ``pairs`` against, by pair, as ``KernelInterferenceFit`` JSON: each
+    ``fit`` interface that names the pair one way round, states no region and states limits on both sides, with the
+    occurrence that holds its hole and the features its ends name. A pair with none isn't listed."""
+    placed = {each.path: Placed(each.pn, each.placement) for each in instances}
+    found: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for one, other in pairs:
+        pair = Pair.model_validate({"a": one, "b": other, "overlap_mm3": 0.0, "components": []})
+        readings = _readings(interfaces, pair, placed)
+        rows = []
+        for fit in _fits(readings, interfaces, pair, placed):
+            if fit.depth_mm is None or fit.hole is None:
+                continue
+            ends = next(each.ends for each in readings if each.interface == fit.interface)
+            hole, shaft = ends if fit.hole == one else (ends[1], ends[0])
+            rows.append(
+                {
+                    "id": fit.interface,
+                    "hole": fit.hole,
+                    "hole_feature": hole.feature,
+                    "shaft_feature": shaft.feature,
+                }
+            )
+        if rows:
+            found[(one, other)] = rows
+    return found
+
+
 def interference_input(
-    instances: Sequence[Instance], geometry: Sequence[Any], pairs: Sequence[tuple[str, str]]
+    instances: Sequence[Instance],
+    geometry: Sequence[Any],
+    pairs: Sequence[tuple[str, str]],
+    fits: Mapping[tuple[str, str], Sequence[Mapping[str, Any]]] | None = None,
+    features: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The kernel's ``interference`` request, as JSON, over the scene's ``instances`` and the ``geometry`` of the
-    version, naming each of ``pairs`` so that the reply holds a row for each, an overlap of none included. The caller
-    validates it against the contract."""
-    return {
+    version, naming each of ``pairs`` so that the reply holds a row for each, an overlap of none included, with each
+    pair's press ``fits`` (:func:`surface_fits`) and the ``features`` file, a ``KernelFileRef``, they're read from.
+    The caller validates it against the contract."""
+    fits = fits or {}
+    request: dict[str, Any] = {
         "operation": "interference",
         "geometry": list(geometry),
         "occurrences": [
             {"occurrence": each.path, "pn": each.pn, "placement": list(each.placement)} for each in instances
         ],
-        "pairs": [{"a": one, "b": other} for one, other in pairs],
+        "pairs": [
+            {"a": one, "b": other, **({"fits": list(fits[(one, other)])} if (one, other) in fits else {})}
+            for one, other in pairs
+        ],
     }
+    if features is not None:
+        request["features"] = dict(features)
+    return request
 
 
 def not_run(subjects: Sequence[str], why: str) -> list[CheckResult]:
@@ -394,7 +539,7 @@ def _unknown(subject: str, code: str, message: str) -> CheckResult:
 
 def interference_results(
     asked: Sequence[tuple[str, str]],
-    rows: Sequence[Pair2],
+    rows: Sequence[ReplyPair],
     instances: Sequence[Instance],
     interfaces: Mapping[str, ProjectInterface],
 ) -> list[CheckResult]:
@@ -402,7 +547,7 @@ def interference_results(
     ``interfaces``. A pair the reply holds no row for, or more than one, is ``interference.not_run``: nothing is
     credited for a pair the kernel didn't measure. A row for a pair that wasn't asked is not read."""
     placed = {each.path: Placed(each.pn, each.placement) for each in instances}
-    found: dict[frozenset[str], list[Pair2]] = {}
+    found: dict[frozenset[str], list[ReplyPair]] = {}
     for row in rows:
         found.setdefault(frozenset((row.a, row.b)), []).append(row)
     results = []
@@ -415,9 +560,22 @@ def interference_results(
             results.extend(not_run([f"{one}+{other}"], why))
             continue
         (row,) = measured
-        components = [each.model_dump(mode="json") for each in row.components]
+        components = [
+            {"volume_mm3": each.volume_mm3, "bbox": each.bbox.model_dump(mode="json")}
+            for each in row.components
+        ]
         pair = Pair.model_validate(
             {"a": one, "b": other, "overlap_mm3": row.overlap_mm3, "components": components}
         )
-        results.append(interference_result(pair, placed, interfaces))
+        results.append(interference_result(pair, placed, interfaces, _measured(row)))
     return results
+
+
+def _measured(row: ReplyPair) -> _Measured:
+    """What the kernel's row says of the pair's press fits: those it resolved, and each component's readings."""
+    resolved = frozenset(each.id for each in row.fits or [] if each.resolved)
+    readings = tuple(
+        {each.id: (each.located, each.depth_mm) for each in component.surfaces or []}
+        for component in row.components
+    )
+    return _Measured(resolved, readings)

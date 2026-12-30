@@ -165,6 +165,21 @@ def located(found: Mapping[str, Any], shape: Any) -> None:
             )
 
 
+def faces_of_feature(feature: Mapping[str, Any], shape: Any) -> list[int] | str:
+    """The B-rep indices of the faces of ``shape`` that carry ``feature``, a stored feature of the part, in B-rep
+    order: each patch's witness on exactly one face whose outward normal there is the patch's, as :func:`located`
+    checks them when the features are written. Or why it doesn't resolve, as text."""
+    patches = feature["locator"]["patches"]
+    on = measure.faces_at(shape, [patch["point_mm"] for patch in patches], WITNESS_TOLERANCE_MM)
+    faces = measure.faces_of(shape)
+    held: set[int] = set()
+    for index, (patch, found) in enumerate(zip(patches, on, strict=True)):
+        if len(found) != 1 or not _facing(patch, faces[found[0]]):
+            return f"patch {index} lies on {len(found)} faces of the part's STEP, not on one with its normal"
+        held.add(found[0])
+    return sorted(held)
+
+
 def write(path: Path, pn: str, features: Mapping[str, Any]) -> None:
     """Write part ``pn``'s ``FeaturesDocument`` to ``path`` as sorted, compact JSON, so the same features give the
     same bytes."""

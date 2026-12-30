@@ -176,11 +176,11 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -204,6 +204,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
+from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_contracts.validation import violations
 from pydantic import BaseModel, ValidationError
@@ -1940,13 +1941,16 @@ def _interference(
     (:func:`~benchhand_core.checks.interference.interference_results`); each subject is ``interference.not_run`` when
     there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
     reply."""
-    request = _interference_request(built, call)
+    request = _interference_request(built, call, interfaces)
     if isinstance(request, str):
         return interfering.not_run(subjects, request)
-    asked, body = request
+    asked, value = request
     folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
     if isinstance(folder, Finding):
         return interfering.not_run(subjects, folder.message)
+    body = _with_features(built, value, f"{INTERFERENCE_OUT}/features.json", KernelInterferenceInput)
+    if isinstance(body, str):
+        return interfering.not_run(subjects, body)
     reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
     if reply.output is None:
         why = f"{reply.provider} gave no interference" + (
@@ -1960,9 +1964,10 @@ def _interference(
 
 
 def _interference_request(
-    built: _Rows, call: BuildCall
-) -> tuple[list[tuple[str, str]], KernelInterferenceInput] | str:
-    """The pairs the scene holds and the interference request that names them, or why there is none."""
+    built: _Rows, call: BuildCall, interfaces: Mapping[str, ProjectInterface]
+) -> tuple[list[tuple[str, str]], dict[str, Any]] | str:
+    """The pairs the scene holds and the interference request that names them, with each pair's press fits
+    (:func:`~benchhand_core.checks.interference.surface_fits`) and no features file yet, or why there is none."""
     if built.assembly != "built" or built.scene is None:
         return "the build has no assembly built from every part, so it has no scene to check"
     if call.cancelled():
@@ -1973,13 +1978,67 @@ def _interference_request(
     pairs = interfering.scene_pairs(built.scene.instances)
     if not pairs:
         return "the scene has no pair, or more pairs than one request holds"
+    fits = interfering.surface_fits(built.scene.instances, interfaces, pairs)
+    return pairs, interfering.interference_input(built.scene.instances, geometry, pairs, fits)
+
+
+FEATURES_FORMAT = get_args(FeaturesDocument.model_fields["format"].annotation)[0]
+"""The ``format`` of a ``store/features`` document, as the generated contract states it."""
+
+
+def _with_features[Request: (KernelInterferenceInput, KernelJointSweepInput)](
+    built: _Rows, value: dict[str, Any], relative: str, model: type[Request]
+) -> Request | str:
+    """``value``, a request whose press fits name parts, validated against ``model`` with a features file that holds
+    each named part's verified entry, published at ``relative`` in the job; or why it breaks its contract or can't
+    be published. A part with no verified features document has no entry, so its fits don't resolve. A request that
+    names no press fit gets no file."""
+    document = _press_features(built, _press_parts(value))
+    if document is not None:
+        path = publish_in_job(built.job, relative, document)
+        if isinstance(path, Finding):
+            return path.message
+        value = {**value, "features": {"path": str(path), "sha256": hashlib.sha256(document).hexdigest()}}
     try:
-        asked = interfering.interference_input(built.scene.instances, geometry, pairs)
-        return pairs, KernelInterferenceInput.model_validate(asked)
+        return model.model_validate(value)
     except ValidationError as refusal:
         first = refusal.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+
+
+def _press_parts(value: Mapping[str, Any]) -> set[str]:
+    """The part numbers of the occurrences a request's press fits name: an interference pair's ``fits`` or a sweep
+    fit's ``surfaces``."""
+    pn = {each["occurrence"]: each["pn"] for each in value["occurrences"]}
+    named: set[str] = set()
+    for pair in value.get("pairs") or []:
+        if pair.get("fits"):
+            named.update((pn[pair["a"]], pn[pair["b"]]))
+    for fit in value.get("fits") or []:
+        if "surfaces" in fit:
+            named.update((pn[fit["a"]], pn[fit["b"]]))
+    return named
+
+
+def _press_features(built: _Rows, pns: Collection[str]) -> bytes | None:
+    """One ``store/features`` document of each of ``pns``' verified entries, as sorted JSON, or None when ``pns`` is
+    empty. A part whose document is missing or doesn't parse has no entry."""
+    if not pns:
+        return None
+    parts: dict[str, Any] = {}
+    for pn in sorted(pns):
+        data = _features_of(built, pn)
+        if data is None:
+            continue
+        try:
+            entry = FeaturesDocument.model_validate_json(data, strict=True).parts.get(pn)
+        except ValidationError:
+            continue
+        if entry is not None:
+            parts[pn] = entry.model_dump(mode="json", exclude_none=True, by_alias=True)
+    document = {"format": FEATURES_FORMAT, "parts": parts}
+    return (json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
 
 
 def _to_run(ran: ExpectedSet, check: str) -> bool:
@@ -2079,12 +2138,15 @@ def _sweep(
         return sweeping.not_run(joints, why)
     if call.cancelled():
         return sweeping.not_run(joints, "the build was cancelled before its sweep")
-    request = _sweep_request(built, built.scene, joints, interfaces)
-    if isinstance(request, str):
-        return sweeping.not_run(joints, request)
+    value = _sweep_request(built, built.scene, joints, interfaces)
+    if isinstance(value, str):
+        return sweeping.not_run(joints, value)
     folder = make_new_job_folder(built.job, SWEEP_OUT)
     if isinstance(folder, Finding):
         return sweeping.not_run(joints, folder.message, {"code": folder.code})
+    request = _with_features(built, value, f"{SWEEP_OUT}/features.json", KernelJointSweepInput)
+    if isinstance(request, str):
+        return sweeping.not_run(joints, request)
     built.inspected[sweeping.CHECK] = frozenset(each.pn for each in request.geometry)
     reply = kernel.sweep(built.job.folder / SWEEP_OUT, request)
     if reply.output is None:
@@ -2244,19 +2306,13 @@ def _sweep_request(
     scene: Built,
     joints: Mapping[str, ProjectJoint],
     interfaces: Mapping[str, ProjectInterface],
-) -> KernelJointSweepInput | str:
-    """The sweep's request with the verified geometry of each part the scene places, or why there is none."""
+) -> dict[str, Any] | str:
+    """The sweep's request with the verified geometry of each part the scene places and no features file yet, or why
+    there is none."""
     geometry = _geometry(built, scene)
     if isinstance(geometry, str):
         return geometry
-    try:
-        return KernelJointSweepInput.model_validate(
-            sweeping.sweep_input(joints, scene.instances, interfaces, geometry)
-        )
-    except ValidationError as refusal:
-        first = refusal.errors()[0]
-        where = ".".join(str(part) for part in first["loc"])
-        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+    return sweeping.sweep_input(joints, scene.instances, interfaces, geometry)
 
 
 def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[PlannedOutput, ...]:

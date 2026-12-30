@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import hashlib
 import itertools
 import json
@@ -80,7 +81,7 @@ from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, measure, mount, reach, skins, step, supports, sweep
+from benchhand_kernel import collision, fit_surface, measure, mount, reach, skins, step, supports, sweep
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -433,7 +434,7 @@ def _pairs(request: KernelInterferenceInput, names: Sequence[str]) -> Iterable[t
     if request.pairs is None:
         return itertools.combinations(names, 2)
     pairs = [(each.a, each.b) for each in request.pairs]
-    for one, other in pairs:
+    for (one, other), each in zip(pairs, request.pairs, strict=True):
         for name in (one, other):
             if name not in names:
                 raise Refusal(
@@ -441,18 +442,111 @@ def _pairs(request: KernelInterferenceInput, names: Sequence[str]) -> Iterable[t
                 )
         if one == other:
             raise Refusal(QUERY_INVALID, f"a pair names the occurrence {one} twice")
+        _check_fits(one, other, each.fits or [])
     return pairs
 
 
-def _row(one: str, other: str, components: Sequence[measure.Component]) -> dict[str, Any]:
-    return {
+def _check_fits(one: str, other: str, fits: Sequence[Any]) -> None:
+    """Refuse a pair's press fits when one names a hole outside the pair, or two share an id."""
+    for fit in fits:
+        if fit.hole not in (one, other):
+            raise Refusal(
+                QUERY_INVALID, f"the fit {fit.id} of {one} and {other} holds its hole in {fit.hole}"
+            )
+    if len({fit.id for fit in fits}) != len(fits):
+        raise Refusal(QUERY_INVALID, f"the pair {one} and {other} names a fit twice")
+
+
+def _row(
+    one: str,
+    other: str,
+    components: Sequence[measure.Component],
+    measured: tuple[list[dict[str, Any]], list[list[dict[str, Any]]]] | None = None,
+) -> dict[str, Any]:
+    """A pair's row; ``measured`` holds its press fits, resolved or not, and each component's readings of them."""
+    rows = [{"volume_mm3": each.volume_mm3, "bbox": _bounds_value(each.bounds)} for each in components]
+    row: dict[str, Any] = {
         "a": one,
         "b": other,
         "overlap_mm3": sum(each.volume_mm3 for each in components),
-        "components": [
-            {"volume_mm3": each.volume_mm3, "bbox": _bounds_value(each.bounds)} for each in components
-        ],
+        "components": rows,
     }
+    if measured is not None:
+        fits, readings = measured
+        row["fits"] = fits
+        for entry, read in zip(rows, readings, strict=True):
+            if read:
+                entry["surfaces"] = read
+    return row
+
+
+class _Surfaces:
+    """The press fits of an interference request, each resolved once by the parts and features it names, from the
+    request's features file, read once for each part (:mod:`benchhand_kernel.fit_surface`)."""
+
+    def __init__(self, request: KernelInterferenceInput, parts: Parts, work: Work) -> None:
+        self._ref = request.features
+        self._parts = parts
+        self._root = work.root
+        self._features: dict[str, dict[str, Any]] = {}
+        self._resolved: dict[tuple[str, str, str, str], fit_surface.Surfaces | str] = {}
+
+    def _of(self, pn: str) -> dict[str, Any]:
+        if self._ref is None:
+            return {}
+        if pn not in self._features:
+            self._features[pn] = read_features(self._ref, pn, self._root)
+        return self._features[pn]
+
+    def resolve(
+        self, hole_pn: str, hole_feature: str, shaft_pn: str, shaft_feature: str
+    ) -> fit_surface.Surfaces | str:
+        """The fit's surfaces, or why they don't resolve."""
+        key = (hole_pn, hole_feature, shaft_pn, shaft_feature)
+        if key not in self._resolved:
+            if self._ref is None:
+                self._resolved[key] = "the request names no features file"
+                return self._resolved[key]
+            hole, shaft = self._of(hole_pn).get(hole_feature), self._of(shaft_pn).get(shaft_feature)
+            try:
+                self._resolved[key] = fit_surface.resolve(
+                    self._parts.shape(hole_pn), hole, self._parts.shape(shaft_pn), shaft
+                )
+            except (fit_surface.Unresolved, measure.MeasureError) as failure:
+                self._resolved[key] = str(failure)
+        return self._resolved[key]
+
+
+def _readings(
+    scene: _Scene, surfaces: _Surfaces, pair: tuple[str, str], fits: Sequence[Any], found: measure.Overlap
+) -> tuple[list[dict[str, Any]], list[list[dict[str, Any]]]]:
+    """Each press fit of ``pair``, resolved or with why not, and each component's reading of the resolved ones, in
+    the request's order. A fit a component can't be read against is unresolved for the pair: nothing is credited on
+    a reading that failed."""
+    rows, readings = [], [[] for _ in found.components]
+    for fit in fits:
+        shaft = pair[1] if fit.hole == pair[0] else pair[0]
+        resolved = surfaces.resolve(
+            scene.leaves[fit.hole].pn, fit.hole_feature, scene.leaves[shaft].pn, fit.shaft_feature
+        )
+        if isinstance(resolved, str):
+            rows.append({"id": fit.id, "resolved": False, "reason": resolved})
+            continue
+        try:
+            read = [
+                fit_surface.read(each, found, scene.shape(shaft), resolved, scene.leaves[fit.hole].placement)
+                for each in found.components
+            ]
+        except measure.MeasureError as failure:
+            rows.append({"id": fit.id, "resolved": False, "reason": f"a component can't be read: {failure}"})
+            continue
+        rows.append({"id": fit.id, "resolved": True})
+        for entry, each in zip(readings, read, strict=True):
+            value: dict[str, Any] = {"id": fit.id, "located": each.located}
+            if each.depth_mm is not None:
+                value["depth_mm"] = max(each.depth_mm, 0.0)
+            entry.append(value)
+    return rows, readings
 
 
 class _Scene:
@@ -498,31 +592,36 @@ class _Scene:
         one, other = (self.leaves[name] for name in pair)
         return self._model.mesh_distance((one.pn, one.placement), (other.pn, other.placement))
 
-    def components(self, pair: tuple[str, str]) -> list[measure.Component]:
+    def components(self, pair: tuple[str, str]) -> measure.Overlap:
         one, other = pair
-        components = measure.overlap_components(self.shape(one), self.shape(other))
+        found = measure.overlap(self.shape(one), self.shape(other))
+        components = found.components
         if len(components) > MAX_COMPONENTS:
             raise Refusal(
                 QUERY_INVALID,
                 f"{one} and {other} overlap in {len(components)} components, more than the {MAX_COMPONENTS} a pair lists",
             )
-        return components
+        return found
 
 
 def op_interference(request: KernelInterferenceInput, work: Work) -> Outcome:
     """Each pair's overlap components, listed in the request's order, so the result is the same with FCL as without
     it. Only the pairs whose boxes meet are held, checked nearest first by the collision model, and only the rows a
-    result reports are kept: every listed pair's, and of the implicit pairs those that overlap."""
+    result reports are kept: every listed pair's, and of the implicit pairs those that overlap. A listed pair that
+    overlaps has each of its press fits read against each component (:mod:`benchhand_kernel.fit_surface`)."""
     scene = _Scene(request, work)
+    surfaces = _Surfaces(request, scene.parts, work)
     listed = request.pairs is not None
     meeting = [
         (index, pair) for index, pair in enumerate(_pairs(request, list(scene.leaves))) if scene.meet(pair)
     ]
     found: dict[int, dict[str, Any]] = {}
     for index, pair in collision.nearest_first(meeting, lambda each: scene.apart(each[1])):
-        components = scene.components(pair)
-        if components or listed:
-            found[index] = _row(*pair, components)
+        overlap = scene.components(pair)
+        fits = request.pairs[index].fits if request.pairs is not None else None
+        measured = _readings(scene, surfaces, pair, fits, overlap) if fits and overlap.components else None
+        if overlap.components or listed:
+            found[index] = _row(*pair, overlap.components, measured)
     if request.pairs is None:
         rows = [found[index] for index in sorted(found)]
     else:
@@ -541,8 +640,10 @@ def op_joint_sweep(request: KernelJointSweepInput, work: Work) -> Outcome:
     if not sweep.AVAILABLE:
         raise Refusal(QUERY_INVALID, NO_SWEEP)
     parts = Parts(request.geometry, work)
+    ref = request.features
+    features_of = None if ref is None else functools.cache(lambda pn: read_features(ref, pn, work.root))
     try:
-        return Outcome(sweep.joint_sweep(request, parts.shape))
+        return Outcome(sweep.joint_sweep(request, parts.shape, features_of))
     except sweep.SweepError as failure:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
