@@ -498,9 +498,12 @@ def test_a_walk_past_the_ref_limit_reads_as_unreadable_and_tells_the_build_once_
 ) -> None:
     """The walk of the repository's refs is cut at :data:`~events.MOST_REFS_WALKED`: a poll past it reads no refs,
     keeps the last state and tells nothing, rather than a part of them; the build attached meanwhile is told by the
-    first poll the walk fits (bead bhn-asfud)."""
+    first poll the walk fits (bead bhn-asfud). The host's own poller never wakes during the test (its period is
+    set past the run), so the only polls are the two this test makes: one of its ticks between the attach and the
+    cut would tell the build before the walk is cut (bead bhn-r33is)."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp", version="0.1.0")).version
+    monkeypatch.setattr(events, "POLL_S", 3600.0)
     with _serving(project) as host:
         listener = _listen(host.port)
         assert attach(project.open(), _build(project, version))
@@ -522,6 +525,9 @@ def test_a_poll_looks_at_the_first_new_refs_only_and_the_rest_are_told_by_the_po
     project = world(tmp_path, lamp=True)
     commits = {version: _save_again(project, version) for version in ("0.1.0", "0.2.0", "0.3.0")}
     monkeypatch.setattr(events, "MOST_NEW_REFS", 1, raising=False)
+    monkeypatch.setattr(
+        events, "POLL_S", 3600.0
+    )  # only the four polls below run: a tick of the host's would take a ref first (bhn-r33is)
     told = []
     with _serving(project) as host:
         for version, commit in commits.items():
@@ -708,6 +714,9 @@ def test_tags_of_other_projects_never_cross_the_tag_limit_so_the_build_is_follow
     saved(project.save("the lamp", version="0.1.0"))
     monkeypatch.setattr(events, "MOST_TAGS_WALKED", 2, raising=False)
     _unrelated_tags(project, 5)
+    monkeypatch.setattr(
+        events, "POLL_S", 3600.0
+    )  # only this test's polls run, so the attachment and the end share one (bhn-r33is)
     writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
     try:
         with _serving(project) as host:
@@ -726,6 +735,7 @@ def test_tags_of_other_projects_never_cross_the_tag_limit_so_the_build_is_follow
             )
             host.events.poll()
             _, attached = listener.until("build.attached")
+            listener.until("build.finished")
             degraded = host.events.degraded
             listener.close()
     finally:
