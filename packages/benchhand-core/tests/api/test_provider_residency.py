@@ -1279,19 +1279,39 @@ def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_
     future = connection.call(HookRequest("kernel", "build", params))
     seen: dict[str, Any] = {}
     returned = threading.Event()
+    close_started = threading.Event()
+    finish_close = managed._finish_close  # noqa: SLF001 - the close this provider's hand-off runs
+    joins: list[tuple[threading.Thread, threading.Thread]] = []
+    join = threading.Thread.join
+
+    def record_finish_close() -> None:
+        seen["close_thread"] = threading.current_thread()
+        close_started.set()
+        finish_close()
+
+    def spy_join(self: threading.Thread, timeout: float | None = None) -> None:
+        joins.append((threading.current_thread(), self))
+        join(self, timeout)
 
     def close_from_the_future(_: Any) -> None:
+        seen["callback_thread"] = threading.current_thread()
         managed.close()
         # the provider holds its shutdown until the test releases it, after this callback has returned
         seen["running"] = alive(starter.processes[0])
-        seen["threads"] = [thread.name for thread in threading.enumerate()]
         returned.set()
 
+    monkeypatch.setattr(managed, "_finish_close", record_finish_close)
+    monkeypatch.setattr(threading.Thread, "join", spy_join)
     future.add_done_callback(close_from_the_future)
     starter.release("held")
-    assert returned.wait(WAIT_SECONDS)
+    assert returned.wait(WAIT_SECONDS), "raw Future callback did not return before shutdown was released"
+    monkeypatch.setattr(threading.Thread, "join", join)
     starter.release("shutdown")
     assert seen["running"], "the provider was gone before the callback returned"
-    assert "provider-host-close" in seen["threads"]
+    assert close_started.wait(WAIT_SECONDS)
+    worker = seen["close_thread"]
+    assert worker is not seen["callback_thread"], "the callback ran the close itself"
+    assert worker.name == "provider-host-close"
+    assert (seen["callback_thread"], worker) not in joins, "the callback joined the close's worker"
     assert wait_until(lambda: not alive(starter.processes[0]), WAIT_SECONDS)
     assert starter.processes[0].wait(0) == 0
