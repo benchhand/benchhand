@@ -76,6 +76,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
@@ -284,7 +285,8 @@ class ProviderHost:
     and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
     builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
     a ``uv`` provider isn't started. ``uv_missing`` says the host has no builder because it has no uv on ``PATH``, so
-    those refusals say how to get uv. ``input_roots`` are the folders of the named roots the call's context names, which
+    those refusals say how to get uv. ``cache_refusal`` is the finding of a ``BENCHHAND_CACHE_DIR`` that names no
+    cache, the reason a host with uv has no builder, which a caller such as setup reports rather than build nothing. ``input_roots`` are the folders of the named roots the call's context names, which
     place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
 
     def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
@@ -300,6 +302,7 @@ class ProviderHost:
         input_roots: InputRoots | None = None,
         uv_missing: bool = False,
         cli_limits: Mapping[str, int] | None = None,
+        cache_refusal: Finding | None = None,
     ) -> None:
         from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
 
@@ -307,6 +310,7 @@ class ProviderHost:
         self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
         self._uv_missing = uv_missing and builder is None
+        self._cache_refusal = None if builder is not None else cache_refusal
         self._loaded = loaded
         self._project_root = project_root
         self._warmer = warmer
@@ -450,6 +454,12 @@ class ProviderHost:
     def project_root(self) -> Path:
         """The folder a provider runs in, which a tool puts in a request's ``projectRoot``."""
         return self._project_root
+
+    @property
+    def cache_refusal(self) -> Finding | None:
+        """Why a host with uv has no environment builder: the finding of a ``BENCHHAND_CACHE_DIR`` that names no
+        cache (``cache.dir_not_absolute``), or None."""
+        return None if self._cache_refusal is None else self._cache_refusal.model_copy(deep=True)
 
     @property
     def environment_cache(self) -> Path | None:
@@ -1064,6 +1074,20 @@ def _installed_locked(
     )
 
 
+def _release_pins(provider: DiscoveredProvider) -> tuple[str, ...]:
+    """Benchhand's own distributions the lock of ``provider`` pins, when it is a provider ``INSTALLED_PROVIDERS``
+    names at the manifest its installed distribution ships: the sync takes them only as wheels (bhn-l1veq)."""
+    from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        INSTALLED_PROVIDERS,
+        installed_manifest,
+    )
+
+    entry = INSTALLED_PROVIDERS.get(provider.name)
+    if entry is None or provider.path != installed_manifest(entry):
+        return ()
+    return tuple(sorted(entry.pins))
+
+
 def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
     """What the start of a ``uv`` provider builds its environment from, with ``lock`` the text of its lock."""
     environment = provider.manifest.environment
@@ -1073,6 +1097,7 @@ def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
         tuple(getattr(environment, "dependencies", ())),
         lock,
         tuple(getattr(environment, "files", None) or ()),
+        _release_pins(provider),
     )
 
 

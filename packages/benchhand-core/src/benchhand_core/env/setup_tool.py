@@ -73,6 +73,8 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         root = call.context.project_root
         if root is None:
             return _no_project()
+        if (refusal := _cache_refusal(inputs)) is not None:
+            return refusal
         planner = SetupPlanner(
             (*installed_sources(), *_provider_sources(inputs, call.report)),
             inputs.home,
@@ -101,6 +103,22 @@ def _provider_sources(inputs: RunInputs, report: ToolReport) -> tuple[StepSource
         )
 
     return (ProviderEnvironmentSource(host, warm, cache),)
+
+
+def _cache_refusal(inputs: RunInputs) -> Envelope | None:
+    """The refusal of a run whose host has ``uv`` but no environment builder, as ``BENCHHAND_CACHE_DIR`` names no
+    cache: setup can't build the selected providers' environments, so it refuses with the cache's own finding
+    rather than plan without them and report nothing to set up (PR #1572 review)."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost) or (finding := host.cache_refusal) is None:
+        return None
+    again = EnvelopeNextAction(
+        tool=_TOOL,
+        arguments={},
+        reason="Set BENCHHAND_CACHE_DIR to an absolute path, or unset it, then run benchhand setup again.",
+        needs_user=True,
+    )
+    return _refused(finding, None, again)
 
 
 _GONE = "a managed file setup compared was removed after it was read"

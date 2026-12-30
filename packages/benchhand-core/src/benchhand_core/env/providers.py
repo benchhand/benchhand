@@ -144,6 +144,10 @@ _LOCK_FIX = (
     "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
     "benchhand doctor again."
 )
+_LOCK_SETUP_FIX = (
+    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
+    "benchhand setup again."
+)
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
 _SETTINGS_LABEL = "providers.manifests "
@@ -619,7 +623,10 @@ class ProviderEnvironmentSource:
     The plan raises, and a step fails without starting a warm-up, when the host's input check refuses the session's
     discovery; a step that ran fails the same way when the check refuses it after the wait for the warm-up, whether
     the warm-up ended or not, rather than report an environment the settings no longer name or a generic build
-    failure."""
+    failure. A finished environment counts, in the plan and after a step's warm-up, only while the provider's lock
+    still holds the bytes its manifest's sha256 names (``check_locks``), which the build and any cached marker's key
+    came from: a lock edited or removed meanwhile fails the step with the lock's finding and plans the build again
+    (PR #1572 review, ADR-0026)."""
 
     name = "provider.environments"
 
@@ -650,8 +657,10 @@ class ProviderEnvironmentSource:
                 or entry.warm_gap is not None
             ):
                 continue
-            if state.availability in _FINISHED or state.warm_up == "running":
+            if state.warm_up == "running":
                 continue
+            if state.availability in _FINISHED and self._host.check_locks((entry.name,)) is None:
+                continue  # a finished environment counts only while its lock holds the bytes it was built from
             steps.append(self._step(entry, segments[entry.name], context))
         return steps
 
@@ -674,9 +683,13 @@ class ProviderEnvironmentSource:
         name = self._runnable(step)
         if name is None:
             return StepFailed(_ENVIRONMENT_FAILED, _RESTART_FIX)
+        if (failure := self._host.check_locks((name,))) is not None:
+            return StepFailed(failure.code, _LOCK_SETUP_FIX)
         warmed = self._warm(name, self._wait_s)
         if (failure := self._host.check_inputs()) is not None:
             return StepFailed(failure.code, _RESTART_FIX)
+        if (failure := self._host.check_locks((name,))) is not None:
+            return StepFailed(failure.code, _LOCK_SETUP_FIX)  # the build's bytes are no longer the lock's
         if not warmed:
             return StepFailed(_ENVIRONMENT_FAILED, _failed_fix(name))
         return self._outcome(name, context)

@@ -764,3 +764,20 @@ def test_setup_plans_a_step_for_a_provider_environment_and_its_apply_builds_it_a
         inputs[("user-config", f"beta/{PROVIDER_LOCK}")] == hashlib.sha256(uv_provider.encode()).hexdigest()
     )
     assert ("user-config", "beta/benchhand-provider.toml") in inputs
+
+
+@pytest.mark.parametrize("edge_environ", [{"BENCHHAND_CACHE_DIR": "relative"}])
+def test_setup_with_a_cache_folder_that_names_no_cache_fails_with_the_caches_finding_not_nothing_to_set_up(
+    project: Path, make_edge: MakeEdge, uv_provider: str
+) -> None:
+    """With uv present, a relative BENCHHAND_CACHE_DIR leaves the host no builder. Setup can't build the selected
+    provider's environment then, so it fails with the cache's own finding rather than plan nothing and exit
+    successfully (PR #1572 review, P0)."""
+    assert UV_PROGRAM is not None
+    for args in (["setup", "--json"], ["setup", "--yes", "--json"]):
+        result = CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+        envelope = json.loads(result.stdout)
+        assert result.exit_code != 0, result.output
+        assert envelope["status"] == "refused"
+        assert [finding["code"] for finding in envelope["findings"]] == ["cache.dir_not_absolute"]
+        assert not Path("relative").exists()

@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import dataclasses
 import errno
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-from api.wheel_support import FakeUv
+from api.wheel_support import FakeUv, lock_for
 from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep
 from benchhand_core.env.providers import ProviderEnvironmentSource, warm_provider
 from benchhand_core.env.setup import (
@@ -974,6 +975,51 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
 
     assert outcome == StepFailed(CHANGED, RESTART_FIX)
     assert live.requested == ["beta"]
+
+
+# --- PR #1572 r1 P0: a lock changed during the warm-up is never credited, and the next preview plans the build -----
+
+LOCK_SETUP_FIX = (
+    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
+    "benchhand setup again."
+)
+LOCK_EDITS = pytest.mark.parametrize(
+    "edit",
+    [lambda lock: lock.write_text(lock.read_text() + "# edited\n"), lambda lock: lock.unlink()],
+    ids=["lock edited", "lock removed"],
+)
+
+
+@LOCK_EDITS
+def test_environment_step_a_lock_changed_during_the_warm_up_is_never_reported_done(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit: Any
+) -> None:
+    """The warm-up builds from the lock bytes it opened; the user changes the lock while it builds. The build ends
+    ready, but setup fails the step with the lock's finding, and the next preview plans the build again rather than
+    an empty plan, as the next launch would refuse the current lock."""
+    text = lock_for(wheels, "1.0")
+    locked = f'{UV_ENVIRONMENT}\n\n[environment.lock]\npath = "requirements.txt"\nsha256 = "{hashlib.sha256(text.encode()).hexdigest()}"'
+    live = session(tmp_path, wheels, fake_uv, {"beta": locked})
+    lock = live.user / "beta" / "requirements.txt"
+    lock.write_text(text)
+    context = SetupContext(machine.root.resolve(), machine.home)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
+
+    def warm_then_edit(name: str, wait_s: float) -> bool:
+        ended = warm(name, wait_s)
+        edit(lock)
+        return ended
+
+    source = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache)
+    (planned,) = source.plan(context)
+    outcome = source.run(planned, context)
+
+    assert outcome == StepFailed("infra.provider.environment_failed", LOCK_SETUP_FIX)
+    assert live.warmer.state("beta").availability == "ready"  # the opened bytes did build
+    again = SetupPlanner([source], machine.home).plan(machine.root)
+    assert again.refusal is None
+    assert states(again) == {"provider.environment.beta": "planned"}
+    live.host.close()
 
 
 # --- r1 P2: a step that reuses another provider's warm-up still warms its own --------------------------------------

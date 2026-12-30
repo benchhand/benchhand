@@ -1043,6 +1043,7 @@ def _provider_host(
         input_roots=roots,
         uv_missing=host.uv is None,
         cli_limits=cli,
+        cache_refusal=_cache_refusal(host),
     )
 
 
@@ -1200,6 +1201,18 @@ def _authority(
         ]
         authority += listing or [(None, "the benchhand.toml that lists it")]
     return authority
+
+
+def _cache_refusal(host: Host) -> Finding | None:
+    """The finding of a ``BENCHHAND_CACHE_DIR`` that can't name the cache, when the host has ``uv``: the reason
+    ``_builder`` gives the host none, which setup reports rather than plan no provider step (PR #1572 review)."""
+    if host.uv is None:
+        return None
+    try:
+        cache_root(host.environ)
+    except CacheDirRefused as refused:
+        return refused.finding
+    return None
 
 
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:

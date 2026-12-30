@@ -8,8 +8,11 @@ the wheels the real ``uv build`` makes from this checkout for the shipped lock."
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import shutil
+import sys
+import tarfile
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -38,10 +41,12 @@ from benchhand_core.freecad.workspace import (
 from benchhand_core.providers.discovery import DiscoveredProvider, Source
 from benchhand_core.providers.environments.builder import (
     DEFAULT_INDEX,
+    BuildRequest,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
 )
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from benchhand_core.providers.environments.store import MARKER_FILE
 from benchhand_core.providers.host import _installed_locked
 from benchhand_core.providers.manifests import load_manifest
 from repo_support import CHECKOUT
@@ -504,12 +509,98 @@ def test_a_placeholder_uvs_configured_index_has_no_wheel_of_is_refused_with_the_
         uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
     assert refused.value.message.startswith(
         f"the lock pins benchhand-contracts {RC}, benchhand-kernel {RC}, benchhand-provider {RC}, benchhand-sdk "
-        f"{RC} at the unpublished placeholder, and uv's configured index didn't give their hashes (uv pip compile "
-        "exited 1); nothing was installed\n"
+        f"{RC} at the unpublished placeholder, and uv's configured index didn't give the hashes of their wheels (uv "
+        "pip compile exited 1); nothing was installed\n"
     )
     assert "benchhand-sdk" in refused.value.message.split("\n", 1)[1]  # uv's own reason follows
     assert refused.value.fix == workspace.INDEX_FIX
     assert refused.value.state == "finished"
+
+
+def source_archive(files: Path, dist: str, version: str) -> Path:
+    """A valid source archive of ``dist`` at ``version`` in ``files``, which builds offline: its build backend is in
+    the archive itself, so uv could build and install it from source with no other package."""
+    base = f"{dist.replace('-', '_')}-{version}"
+    module = dist.replace("-", "_")
+    wheel = f"{module}-{version}-py3-none-any.whl"
+    info = f"{module}-{version}.dist-info"
+    metadata = f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n"
+    backend = (
+        "import zipfile\n"
+        f"def get_requires_for_build_wheel(config=None):\n    return []\n"
+        f"def build_wheel(folder, config=None, metadata=None):\n"
+        f"    with zipfile.ZipFile(folder + '/{wheel}', 'w') as w:\n"
+        f"        w.writestr('{module}/__init__.py', 'BUILT_FROM_SOURCE = True\\n')\n"
+        f"        w.writestr('{info}/METADATA', {metadata!r})\n"
+        f"        w.writestr('{info}/WHEEL', 'Wheel-Version: 1.0\\nGenerator: t\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n"
+        f"        w.writestr('{info}/RECORD', '')\n"
+        f"    return '{wheel}'\n"
+    )
+    members = {
+        "pyproject.toml": (
+            f'[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n\n'
+            f'[project]\nname = "{dist}"\nversion = "{version}"\n'
+        ),
+        "backend.py": backend,
+        "PKG-INFO": metadata,
+    }
+    archive = files / f"{base}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for name, text in members.items():
+            data = text.encode()
+            member = tarfile.TarInfo(f"{base}/{name}")
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+    return archive
+
+
+def serve_only_the_source_archive(index: Path, dist: str) -> str:
+    """``index``'s page of ``dist`` with only a hashed source archive of it at ``RC``, and no wheel; its sha256."""
+    (index / "files" / f"{dist.replace('-', '_')}-{RC}-py3-none-any.whl").unlink()
+    archive = source_archive(index / "files", dist, RC)
+    digest = sha(archive.read_bytes())
+    (index / "simple" / dist / "index.html").write_text(
+        f'<html><body><a href="{archive.as_uri()}#sha256={digest}">{archive.name}</a></body></html>\n'
+    )
+    return digest
+
+
+def test_a_placeholder_the_index_holds_only_as_a_source_archive_is_refused_and_nothing_is_built(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    """An index with all four pins, but only a valid, hashed source archive of benchhand-sdk at the pinned version:
+    no wheel hash is admitted for it, so no environment is built from its source (PR #1572 review, P0)."""
+    assert UV is not None
+    index_of(configured_index)
+    serve_only_the_source_archive(configured_index, "benchhand-sdk")
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert "didn't give the hashes of their wheels" in refused.value.message
+    assert "benchhand-sdk" in refused.value.message.split("\n", 1)[1]
+    assert refused.value.fix == workspace.INDEX_FIX
+    assert not list((tmp_path / "cache").glob(f"envs/*/{MARKER_FILE}"))
+
+
+def test_the_sync_never_builds_benchhands_own_pins_from_source(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    """A lock whose benchhand-sdk pin holds a source archive's sha256, as a lock could if anything let one through:
+    the sync takes benchhand's own pins only as wheels, so it fails and leaves no finished environment."""
+    assert UV is not None
+    digests = index_of(configured_index)
+    digests["benchhand-sdk"] = serve_only_the_source_archive(configured_index, "benchhand-sdk")
+    lock = "".join(f"{name}=={RC} --hash=sha256:{digests[name]}\n" for name in sorted(KERNEL_PINS))
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    python = f"=={sys.version_info.major}.{sys.version_info.minor}.*"
+    request = BuildRequest("kernel-build123d", python, (), lock, only_binary=tuple(sorted(KERNEL_PINS)))
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        builder.build(request)
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert "benchhand-sdk" in refused.value.message
+    assert not list((tmp_path / "cache").glob(f"envs/*/{MARKER_FILE}"))
 
 
 def test_a_configured_index_that_lists_no_sha256_is_refused_not_trusted_unhashed(
