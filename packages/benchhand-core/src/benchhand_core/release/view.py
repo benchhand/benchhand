@@ -34,10 +34,10 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.release.view_schema import ReleaseResult, ReleaseView
-from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
 
+from benchhand_core.checks.result_contract import first_breach
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
 from benchhand_core.kernel.build_evidence import unbound_part, unbound_rows
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
@@ -198,12 +198,18 @@ def _pin(store: Store, opened: Opened, version: str) -> Pinned:
     return Pinned(tag, commit, manifest, tree, build, hashlib.sha256(receipt).hexdigest())
 
 
-def _results(data: bytes, what: str, version: str) -> list[CheckResult]:
+def _results(data: bytes, what: str, version: str, *, document: bool = False) -> list[CheckResult]:
+    """The check results of a ``checks.json``: a bare array on the save path, or (``document``) the
+    ``store/checks`` document of a build that ``attached_build`` has already validated. Each is held
+    to the published ``process/check-result`` schema first: the generated model leaves its ``if`` and
+    ``dependentRequired`` out, so a result with a ``limit`` and no ``measured`` value passes the model alone."""
     try:
-        document = json.loads(data)
-        listed = document if isinstance(document, list) else BuildChecks.model_validate(document).checks
+        parsed = json.loads(data)
+        listed = parsed["checks"] if document and isinstance(parsed, dict) else parsed
+        if not isinstance(listed, list) or first_breach(listed) is not None:
+            raise ValueError(what)
         return [CheckResult.model_validate(each) for each in listed]
-    except (ValueError, ValidationError):
+    except (KeyError, ValueError, ValidationError):
         raise _stop(
             RECORD_UNREADABLE, f"{version}: its {what} can't be read as check results", version
         ) from None
@@ -269,7 +275,9 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
     repo, version = store.repo, pinned.tag.version
     save = _results(_blob(repo, pinned.tree, CHECKS_FILE, "save checks", version), "save checks", version)
     build_tree = repo[pinned.build.commit].peel(pygit2.Tree)
-    build = _results(_blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version)
+    build = _results(
+        _blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, document=True
+    )
     expected = [(row["check"], row["subject"]) for row in pinned.build.receipt.get("expected", [])]
     return ReleaseFacts(
         save_results=save,
