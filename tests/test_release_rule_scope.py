@@ -46,5 +46,6 @@ def test_the_checkout_rule_scans_each_of_its_three_workflows_under_either_extens
     assert set(rule("release-checkout-takes-the-events-commit")["files"]) == expected
 
 
-def test_the_rule_that_binds_release_yml_too_has_no_exemption() -> None:
-    assert "ignores" not in rule("release-no-release-write")
+@pytest.mark.parametrize("name", ("release-no-release-write", "release-checkout-takes-the-events-commit"))
+def test_the_rules_that_bind_release_yml_too_have_no_exemption(name: str) -> None:
+    assert "ignores" not in rule(name)

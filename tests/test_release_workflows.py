@@ -269,6 +269,9 @@ def schemas_check(
 import fnmatch, json, os, pathlib, shutil, sys
 args = sys.argv[1:]
 pathlib.Path({str(tmp_path / "args")!r}).write_text(json.dumps(args))
+# This fake models only GH_REPO; -R and --repo would name another repository, so they fail.
+if any(a in ("-R", "--repo") or a.startswith(("-R=", "--repo=")) for a in args):
+    sys.exit("the repository flags are not modelled")
 # Like `gh release download`: the assets are those of the release in GH_REPO, and only the files that match a
 # --pattern come down; a download that matches nothing fails.
 if os.environ.get("GH_REPO") != {RUN_REPO!r}:
@@ -289,7 +292,8 @@ for file in wanted:
         "github.token": "token",
         "github.repository": RUN_REPO,
     }
-    env = {k: fill(v, context) for k, v in job["env"].items()} | {
+    # The step's env wins over the job's, as on GitHub: that is the repository `gh` uses.
+    env = {k: fill(v, context) for k, v in (job.get("env", {}) | check.get("env", {})).items()} | {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
     }
     done = subprocess.run(

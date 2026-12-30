@@ -88,7 +88,7 @@ on:
 
 permissions: {}
 
-# One run per tag; a release run is never cancelled.
+# One run per tag: a run in progress is never cancelled, but a queued run is replaced by a newer one.
 concurrency:
   group: release-${{ github.ref }}-${{ inputs.tag }}
   cancel-in-progress: false
