@@ -225,7 +225,10 @@ class CellBudget:
     ``counted`` inputs rather than short of its budget (lead ruling on bhn-ma9cz). A cap hit or any other early
     stop leaves it False."""
     capped: bool = False
-    """The cell's wall-clock cap ended its generation before its count (FR-028)."""
+    """The cell's wall-clock cap, or the target's halt, ended its generation before its count (FR-028)."""
+    halted: bool = False
+    """The target's halt ended the cell: an oracle result of the target stopped it, here or in a sibling cell. A
+    halt isn't a cap, so a halted cell is never ``finished``."""
     replayed: int = 0
     replay_incomplete: int = 0
     """Corpus replays with an applicable oracle left unobserved: each fails the cell, and none counts."""
@@ -265,6 +268,15 @@ class CellBudget:
         """The cell ran its whole budget, or every distinct input when its input space ran out first; a cell its
         cap stopped is neither."""
         return self.unspent == 0 or (self.exhausted and not self.capped)
+
+    @property
+    def finished(self) -> bool:
+        """The cell ran as far as it can without a test failing: it spent its budget, or its own wall-clock cap
+        ended it. A cap on a loaded host is no failure of the code under test, so pytest doesn't fail on it; the
+        round plugin records such a cell ``incomplete`` (``round_plugin.assert_finished``), and the shortfall stays
+        in ``report``, which the round's budget check fails. A target halt takes precedence over a cap: a cell
+        the halt stopped, or one that stops short for any other reason, isn't finished."""
+        return self.spent or (self.capped and not self.halted)
 
     @property
     def passed(self) -> bool:

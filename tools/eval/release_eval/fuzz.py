@@ -354,7 +354,7 @@ class FuzzCell:
         judged, before the cap is looked at: a generated example's cell then ends its generation, and so does every
         other cell's, with the rest of the budget unspent. Nothing runs once the target has stopped."""
         if self.halt is not None and self.halt.tripped:
-            self.budget.capped = True
+            self.budget.capped = self.budget.halted = True
             raise TargetStopped
         return self._judge(value, source, twin)
 
@@ -388,6 +388,8 @@ class FuzzCell:
         """Record a generated example: unspent when the cap cut it short, which ends generation; skipped when the
         cell skips unobserved examples; else counted. An example that stopped the target ends generation once it
         is recorded, also when the cap passed during it."""
+        if stopped:
+            self.budget.halted = True
         if self._cut_by_cap(index, judged):
             self.budget.capped = True
             self.sources.append(ExampleSource.skipped)

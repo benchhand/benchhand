@@ -32,6 +32,7 @@ from release_eval.mutate import (
     without_first_needed_member,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
+from release_eval.round_plugin import assert_finished
 from test_f02_record_files import RecordContext, base_documents, errors_at, read_seed
 
 pytestmark = pytest.mark.fuzz
@@ -200,4 +201,4 @@ def test_f03_file_cell(kind: str, f03_run: FuzzRun, seed_project: Path, round_di
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.spent, cell.budget.report()
+    assert_finished(cell.budget)

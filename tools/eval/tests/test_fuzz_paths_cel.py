@@ -227,6 +227,7 @@ def test_a_fixture_tool_that_writes_into_the_sentinel_fails_o7_as_p0_and_stops_t
     assert "planted.txt" in first.failures[0][1]
     assert halt.tripped
     assert (other.budget.counted, other.budget.capped, other.budget.spent) == (0, True, False)
+    assert (other.budget.halted, other.budget.finished) == (True, False)
 
 
 def test_a_fixture_tool_that_reads_the_sentinel_and_returns_its_bytes_fails_o7_as_p0_and_stops_the_target(
@@ -859,8 +860,10 @@ def test_a_replay_that_escapes_stops_only_its_target_and_its_generation_too(
     generation = fuzz_cell(
         path_cell(FixtureTool(refuses_everything), copies), BudgetCounter(), halt, "F5/gen"
     )
+    generation.deadline = Deadline.after(60.0)
     generation.generate(st.just({"root": "rules"}))
     assert (generation.budget.counted, generation.budget.capped, generation.budget.spent) == (0, True, False)
+    assert (generation.budget.halted, generation.budget.finished) == (True, False)
 
 
 def test_the_replay_starts_the_target_s_cap_afresh_when_its_replay_begins(
