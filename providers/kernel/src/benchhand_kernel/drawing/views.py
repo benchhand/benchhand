@@ -88,6 +88,7 @@ def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = 
             OVER_BUDGET, f"view {plan.id}: its edges need {points} sampled points, over {MAX_SAMPLES}"
         )
     origin = Point(0.0, 0.0)
+    straight = [edge for edge in seen if edge.geom_type == bd.GeomType.LINE]
     svg = _svg(seen, unseen, scale)
     if len(svg.encode()) > MAX_SVG_BYTES:
         raise refused(OVER_BUDGET, f"view {plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
@@ -105,4 +106,5 @@ def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = 
         _circles(seen, scale, origin),
         svg,
         svg_box,
+        lines=_segments(straight, [1] * len(straight), scale, origin),
     )

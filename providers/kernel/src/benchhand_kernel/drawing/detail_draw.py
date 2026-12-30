@@ -42,11 +42,12 @@ from benchhand_kernel.drawing.detail import (
     shows,
     text_of,
 )
+from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM
 from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, UNSUPPORTED, refused
-from benchhand_kernel.drawing.geometry import Box, Point
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment
 from benchhand_kernel.drawing.layout import LEADER_ANGLES, along_view, leader_direction
 from benchhand_kernel.drawing.plan import View
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, Vector, cross, dot
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, cross, dot
 from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
 
 RIM_INSET_MM = (
@@ -57,6 +58,9 @@ RAY_MET_MM = 1e-6  # a ray that runs through more material than this is blocked
 ON_FACE_MM = 1e-4  # a point this near a face of the part is on it
 ON_RIM_MM = 1e-3  # the face of a feature's cylinder is tested this far back from its rim
 MAX_RIM_PROBES = 2400  # the probes of the part one sheet makes: 100 leader targets, each seen along two views
+MAX_CORNER_PROBES = (
+    2400  # the plane corners one sheet probes: 100 planes, each with 12 corners seen in two views
+)
 
 
 def _across(direction: Vector) -> tuple[Vector, Vector]:
@@ -220,6 +224,144 @@ def with_rims(
             ):
                 rims[key].add((feature.id, angle))
     return {key: replace(view, rims=frozenset(rims[key])) for key, view in views.items()}
+
+
+def _edge_on(views: dict[str, View], features: dict[str, Feature]) -> Iterator[tuple[str, PlaneFeature]]:
+    """Each plane feature, by the key of each view that sees it edge-on."""
+    planes = [f for f in features.values() if isinstance(f, PlaneFeature)]
+    for key, view in views.items():
+        for plane in planes:
+            if abs(dot(plane.normal, view.plan.direction)) <= 1e-9:
+                yield key, plane
+
+
+def corner_budget(views: dict[str, View], features: dict[str, Feature]) -> None:
+    """The corners the sheet's plane-edge tests probe on the part within ``MAX_CORNER_PROBES``, before any is probed:
+    each projected corner (``_nearest``) of each plane feature in each view that sees it edge-on. Each takes a
+    boolean of the part and a distance from its faces (``_drawn_corners``), and the views are drawn again at each
+    scale the sheet tries, so they are bounded like the rim tests (``rim_budget``) (PR #1537 delta review 2, P2)."""
+    probes = sum(len(_nearest(views[key], plane)) for key, plane in _edge_on(views, features))
+    if probes > MAX_CORNER_PROBES:
+        message = f"the sheet's plane-edge tests probe {probes} corners of the part; a sheet probes {MAX_CORNER_PROBES}"
+        raise refused(UNSUPPORTED, message)
+
+
+def with_plane_edges(
+    shape: bd.Shape, views: dict[str, View], features: dict[str, Feature]
+) -> dict[str, View]:
+    """Each view with its planes' own drawn corners (``View.edges``), for each plane feature the view sees edge-on
+    (``_drawn_corners``). The sheet bounds them first (``corner_budget``)."""
+    faces = list(shape.faces())  # the STEP's faces, in the order ``resolve`` numbered them
+    part = (shape, _boxes(shape), faces)
+    edges: dict[str, list[tuple[str, tuple[Point, ...]]]] = {key: [] for key in views}
+    for key, plane in _edge_on(views, features):
+        edges[key].append((plane.id, _drawn_corners(part, views[key], plane)))
+    return {key: replace(view, edges=tuple(edges[key])) for key, view in views.items()}
+
+
+def _nearest(view: View, plane: PlaneFeature) -> list[tuple[Point, Vector]]:
+    """Each point of the sheet the plane's corners project to, with the corner nearest the viewer among them."""
+    direction = view.plan.direction
+    nearest: list[tuple[Point, Vector]] = []
+    for corner in plane.vertices:
+        point = view.to_sheet(corner)
+        at = next((i for i, (p, _) in enumerate(nearest) if (p - point).length() <= ON_GEOMETRY_MM), None)
+        if at is None:
+            nearest.append((point, corner))
+        elif dot(corner, direction) > dot(nearest[at][1], direction):
+            nearest[at] = (nearest[at][0], corner)
+    return nearest
+
+
+_Part = tuple[bd.Shape, list[tuple[bd.Face, bd.BoundBox]], list[bd.Face]]
+"""The part, its faces with their boxes, and a list of faces: the STEP's, or a plane's own."""
+
+
+def _drawn_corners(part: _Part, view: View, plane: PlaneFeature) -> tuple[Point, ...]:
+    """The plane's projected corners the view draws as its own: each where no material lies between the plane's own
+    corner nearest the viewer that projects there and the viewer, within the attachment tolerance of the corner on the
+    plane's outward side (``_attachment_clear``), and no other face of the part touches the plane's strip ahead of the
+    corner (``_coincident_ahead``), so its own edge is the visible stroke there; or, behind material, where the view
+    draws a hidden stroke on it and no visible one, so its own hidden edge is the only stroke there. A
+    visible stroke over a hidden corner is another face's, as a foreground step's edge over a floor's projection is
+    (PR #1537 review r1, P0), and so is one a hair above it (PR #1537 delta review, P0) or one exactly level with it,
+    as a coplanar foreground pad's, whose contact has no volume (PR #1537 delta review 2, P0)."""
+    shape, boxes, faces = part
+    direction = view.plan.direction
+    own = [faces[number] for number in plane.faces if 0 <= number < len(faces)]
+    band = ON_GEOMETRY_MM / view.scale
+    return tuple(
+        p
+        for p, corner in _nearest(view, plane)
+        if (
+            _attachment_clear(shape, corner, (plane.normal, direction), band)
+            and not _coincident_ahead((shape, boxes, own), corner, (plane.normal, direction), band)
+        )
+        or (_on_any(p, view.hidden) and not _on_any(p, view.visible))
+    )
+
+
+def _attachment_clear(shape: bd.Shape, corner: Vector, axes: tuple[Vector, Vector], band: float) -> bool:
+    """Whether no material of the part lies between ``corner`` and the viewer within ``band`` of it: in the box from
+    the corner toward the viewer along ``direction``, ``band`` deep along the plane's outward ``normal`` (``axes``)
+    and ``band`` either side square to both. A stroke the reconciliation would attach to lies within ``band`` of the
+    corner on the sheet, so material there could draw it instead of the plane's own edge: a pad 5e-5 mm above the
+    plane in front of it hides the corner and paints its own edge there. Material on the plane's inward side, below
+    the plane, hides none of it; a face that only touches the box, with no volume in it, is
+    ``_coincident_ahead``'s to refuse."""
+    normal, direction = axes
+    across = cross(direction, normal)
+    reach = 2 * shape.bounding_box().diagonal + 1.0
+    origin = bd.Vector(*corner) - bd.Vector(*across) * band
+    box = bd.Solid.make_box(2 * band, reach, band, bd.Plane(origin, x_dir=across, z_dir=normal))
+    met = shape.intersect(box)
+    volume = sum(solid.volume for solid in met.solids()) if met is not None else 0.0
+    return volume <= 2 * band * RAY_MET_MM * RAY_MET_MM
+
+
+def _coincident_ahead(
+    part: _Part,
+    corner: Vector,
+    axes: tuple[Vector, Vector],
+    band: float,
+) -> bool:
+    """Whether a face of the part other than the plane's own faces and their neighbours comes within ``band`` of the
+    strip of the plane ahead of ``corner``: from the corner toward the viewer along ``direction``, ``band`` either
+    side square to it (``axes``). Such a face meets the plane's level in front of the corner, or passes within the
+    attachment tolerance of it, even where it holds no volume on the plane's outward side, as a foreground pad whose
+    top is coplanar with the plane does: its edge may be the stroke the view draws over the corner, so the corner is
+    ambiguous and isn't the plane's own (PR #1537 delta review 2, P0). Zero volume is no proof the corner is clear.
+    The plane's own faces, and the faces that share a corner with them, as the side face, chamfer or round its edge
+    runs into, or a face that meets it only at the corner, meet the strip only at the plane's own boundary. A plane whose faces are unknown has no own faces, so a
+    corner of it with any face beside it is ambiguous."""
+    shape, boxes, own = part
+    normal, direction = axes
+    across = bd.Vector(*cross(direction, normal)) * band
+    start = bd.Vector(*corner)
+    ahead = bd.Vector(*direction) * (2 * shape.bounding_box().diagonal + 1.0)
+    strip = bd.Face(
+        bd.Wire.make_polygon([start - across, start + across, start + across + ahead, start - across + ahead])
+    )
+    reach = strip.bounding_box()
+    own_vertices = [vertex for face in own for vertex in face.vertices()]
+    for face, box in boxes:
+        if face in own or not _boxes_meet(box, reach, band) or face.distance_to(strip) > band:
+            continue
+        if not any(vertex.is_same(mine) for vertex in face.vertices() for mine in own_vertices):
+            return True
+    return False
+
+
+def _boxes_meet(first: bd.BoundBox, second: bd.BoundBox, margin: float) -> bool:
+    return all(
+        getattr(first.min, a) - margin <= getattr(second.max, a)
+        and getattr(second.min, a) - margin <= getattr(first.max, a)
+        for a in "XYZ"
+    )
+
+
+def _on_any(point: Point, segments: tuple[Segment, ...]) -> bool:
+    return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in segments)
 
 
 @dataclass(frozen=True)

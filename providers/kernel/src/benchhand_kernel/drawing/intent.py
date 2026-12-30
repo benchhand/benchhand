@@ -38,7 +38,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing import detail
 from benchhand_kernel.drawing.annotations import centre_id
 from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
-from benchhand_kernel.drawing.fits import FIT_DIAMETER
+from benchhand_kernel.drawing.fits import FIT_DIAMETER, sized_by
 
 FEATURE_FIELDS = (
     "location",
@@ -74,24 +74,15 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
-SIZE_OPERATIONS = {"diameter", "radius", "plane_separation", "thickness", "width", "length"}
-"""The dimensions that give a feature's size; an axis_distance locates a feature and gives none."""
-
-
-def sized_features(drawing: ProjectPartDrawing) -> set[str]:
-    """Every feature a size dimension of the table names."""
-    return {
-        name
-        for dimension in drawing.dimensions or ()
-        if _value(dimension.operation) in SIZE_OPERATIONS
-        for name in dimension.features
-    }
+def sized_features(drawing: ProjectPartDrawing, axes: Collection[str] = ()) -> set[str]:
+    """Every feature a size dimension of the table gives the size of, with ``axes`` the part's bores and shafts
+    (``fits.sized_by``)."""
+    return {name for dimension in drawing.dimensions or () for name in sized_by(dimension, axes)}
 
 
 def _features(
-    drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool, model_defined: Collection[str]
+    drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool, sized: Collection[str]
 ) -> Iterator[str]:
-    sized = sized_features(drawing) | set(model_defined)
     for name, intent in (drawing.features or {}).items():
         yield from _size_messages(name, intent, name in sized, name in fitted, fit_diameters)
         if intent.presentation is not None and _value(intent.presentation) != "auto":
@@ -114,7 +105,7 @@ def _size_messages(name: str, intent: Any, sized: bool, fitted: bool, fit_diamet
     elif size is not None and not sized and fitted and not fit_diameters:
         yield (
             f"feature {name}: size {size}: no [drawing] dimension gives its size, and the host doesn't offer "
-            f"{FIT_DIAMETER}, so the sheet adds no diameter to carry its fit; give it a size dimension"
+            f"{FIT_DIAMETER}, so the sheet adds no diameter to carry its fit; give it a diameter dimension"
         )
     elif size is not None and not sized:
         yield (
@@ -213,14 +204,17 @@ def refuse_unhonoured(
     defaults: ProjectProductDrawing,
     fitted: Collection[str] = (),
     fit_diameters: bool = False,
-    model_defined: Collection[str] = (),
+    sized: Collection[str] | None = None,
 ) -> None:
     """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour, with
     ``fitted`` the features the request's fits name, ``fit_diameters`` whether the host negotiated
-    ``fit-diameter`` and ``model_defined`` the general sizes the model defines (``general.model_defined``), and a ``drawing.table_invalid`` one for a view id that two views share, which no sheet could
-    honour."""
+    ``fit-diameter`` and ``sized`` the features something sizes: those a size dimension of the table sizes
+    (:func:`sized_features`, with the part's bores and shafts, ``fits.axis_features``) and the general sizes the
+    model defines (``general.model_defined``), :func:`sized_features` of the table alone when not given; and a
+    ``drawing.table_invalid`` one for a view id that two views share, which no sheet could honour."""
+    sized = sized_features(drawing) if sized is None else set(sized)
     findings = [
-        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters, model_defined)),
+        *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters, sized)),
         *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
         *(
             Finding(UNSUPPORTED, m)

@@ -43,7 +43,7 @@ from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # n
 from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
-from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
+from benchhand_kernel.drawing.resolved import AxisFeature, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
 from OCP.BOPAlgo import BOPAlgo_Builder  # noqa: E402
@@ -314,6 +314,7 @@ def test_a_bore_split_into_two_cylinder_faces_is_one_axis(shapes: dict[str, Any]
         ((360.0, -3.1, 40.0), (360.0, 2.5, 40.0)),
         face=6,
         faces=(6, 13),
+        rims=((360.0, -3.1, 40.0), (360.0, 2.5, 40.0)),
     )
 
 
@@ -327,8 +328,12 @@ def test_the_seat_s_two_faces_joined_at_a_circle_are_one_whole_wall(shapes: dict
 
 
 def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str, Any]) -> None:
-    """LMP-0004's insert hole: its cylinder and its floor, square to the axis at 63.7 mm, the end of the axis."""
-    hole = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"insert_hole"})["insert_hole"]
+    """LMP-0004's insert hole: its cylinder and its floor, square to the axis at 63.7 mm, the end of the axis. Both
+    ends of its wall are whole circles, and its floor is resolved as a plane of its own, for a thickness from it."""
+    resolved = resolve_features(shapes["LMP-0004"], _entry("LMP-0004"), {"insert_hole"})
+    hole, floor = resolved["insert_hole"], resolved["insert_hole.floor"]
+    assert isinstance(floor, PlaneFeature)
+    assert (floor.faces, floor.normal, floor.point) == ((117,), (0.0, 0.0, -1.0), (0.0, 0.0, 63.7))
     assert hole == AxisFeature(
         "insert_hole",
         (430.0, 0.0, 50.0),
@@ -337,6 +342,7 @@ def test_a_blind_bore_is_its_cylinder_with_the_floor_at_its_end(shapes: dict[str
         ((430.0, 0.0, 50.0), (430.0, 0.0, 63.7)),
         face=116,
         faces=(116,),
+        rims=((430.0, 0.0, 50.0), (430.0, 0.0, 63.7)),
     )
 
 
@@ -758,6 +764,7 @@ def test_the_floor_that_caps_a_blind_bore_is_its_floor() -> None:
         ((-10.0, 0.0, 0.0), (-10.0, 0.0, 5.0)),
         face=6,
         faces=(6,),
+        rims=((-10.0, 0.0, 0.0), (-10.0, 0.0, 5.0)),
     )
 
 
@@ -1174,3 +1181,87 @@ def test_the_base_plate_s_fitted_seat_gets_its_diameter_with_its_fit(shapes: dic
     sheet = _fitted(shapes, "LMP-0001", _interface_sized(BASE_PLATE, "seat"))
     assert check_sheet(sheet) == []
     assert _painted_values(sheet, "seat_diameter") == ["\u23007.77 \u00b10.04"]
+
+
+LENGTH_PLATE: dict[str, Any] = SECTION_PLATE | {
+    "features": {name: spec for name, spec in SECTION_PLATE["features"].items() if name != "seat"},
+    "dimensions": copy.deepcopy(REFERENCE_BLOCKS["LMP-0001"]["dimensions"]),
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},
+}
+"""``SECTION_PLATE`` with all three of the block's dimensions, the cavity's wall height among them (batch D), and no
+size on the seat, which batch F's case holds."""
+
+
+def test_the_base_plate_s_cavity_wall_height_is_its_outer_wall_s_length_in_the_section(
+    shapes: dict[str, Any],
+) -> None:
+    """The cavity's outer wall is a whole ⌀100 bore from the bed face to the flanks, each end a whole circle square
+    to its axis, so its length is 4. Only the section through the seat's axis proves its wall, so the 4 stands there.
+    Its lower extension line leaves the far end of the bed face's outline, which runs on from the wall's end, so no
+    painted line lies on the outline. The sheet passes every check (bead bhn-hdcaj.36, batch D)."""
+    sheet = _compose(shapes, "LMP-0001", LENGTH_PLATE)
+    assert check_sheet(sheet) == []
+    held = {"cavity_wall_height": ["4"], "plate_thickness": ["16"], "cavity_roof_thickness": ["4"]}
+    assert {d.id: (d.view, _painted_values(sheet, d.id)) for d in sheet.dimensions if d.id in held} == {
+        name: ("section_profile", texts) for name, texts in held.items()
+    }
+
+
+D_HEAD: dict[str, Any] = HEAD | {
+    "datum_features": {"A": {"feature": "knuckle_seating_face", "role": "plane"}},
+    "coordinate_frame": HEAD["coordinate_frame"]
+    | {"origin": {"intersection": ["A", "seat"]}, "y": {"normal_to": "A"}},
+    "dimensions": [
+        d for d in copy.deepcopy(REFERENCE_BLOCKS["LMP-0004"]["dimensions"]) if d["id"] != "cable_entry_depth"
+    ],
+    "features": HEAD["features"] | {"insert_hole": {"size": "interface"}},
+    "sheet": {"sizes": ["A2"], "scale": "1:2"},  # where auto puts it
+}
+"""``HEAD`` with datum A, the block's dimensions but the cable entry's depth, and the block's interface size of the
+insert hole (batch D)."""
+
+
+def test_the_head_s_locations_cap_depth_and_floor_thickness_are_drawn_with_their_tolerances(
+    shapes: dict[str, Any],
+) -> None:
+    """With no datum frame, the counterbore floor and the knuckle's far face are located from datum A, the frame's
+    origin plane parallel to them, with their stated tolerances. The cap's inner wall runs 30.231 between its whole
+    end circles, and the insert hole's floor lies 2.3 below the cap top. The insert hole's fit is its diameter's, so
+    it follows no thickness from its floor: the thickness gives the hole no size, so the sheet adds the hole's
+    diameter to carry IF-005's limits. The sheet passes every check (bead bhn-hdcaj.36, batch D; PR #1537 review r1,
+    P0)."""
+    sheet = _fitted(shapes, "LMP-0004", D_HEAD)
+    assert check_sheet(sheet) == []
+    painted = {d: _painted_values(sheet, d) for d in ("counterbore_depth", "knuckle_width")}
+    painted |= {d: _painted_values(sheet, d) for d in ("cap_inner_depth", "insert_floor_thickness")}
+    assert painted == {
+        "counterbore_depth": ["1 +0.1/0"],
+        "knuckle_width": ["7 +0.2/0"],
+        "cap_inner_depth": ["30.231"],
+        "insert_floor_thickness": ["2.3"],
+    }
+    assert _painted_values(sheet, "insert_hole_diameter") == ["\u230011.95 \u00b10.05 unconfirmed"]
+    views = {d.id: d.view for d in sheet.dimensions}
+    assert {d: views[d] for d in painted} == {
+        "counterbore_depth": "plan",
+        "knuckle_width": "plan",
+        "cap_inner_depth": "section_mid",
+        "insert_floor_thickness": "section_mid",  # the side view sees the floor edge-on, but hidden in the cap
+    }
+
+
+def test_the_cable_entry_s_depth_between_ends_no_plane_squares_is_unsupported(shapes: dict[str, Any]) -> None:
+    """The cable entry's wall ends at the neck's curved surface below and runs into the cable run above, so no end
+    of it is a whole circle square to its axis: its length is no one value, and it stays ``drawing.unsupported``."""
+    table = D_HEAD | {
+        "dimensions": [{"id": "cable_entry_depth", "operation": "length", "features": ["cable_entry"]}]
+    }
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", table)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "dimension cable_entry_depth: length: cable_entry's wall doesn't end in a whole circle square to its "
+            "axis at each end, so no one length lies between its ends",
+        )
+    ]

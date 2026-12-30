@@ -336,9 +336,7 @@ def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
     stated, held = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
     dimensions = (part.drawing.dimensions if part.drawing is not None else None) or []
     for dimension in dimensions:
-        if _operation(dimension) not in fits.SIZE_OPERATIONS:
-            continue
-        for feature in dimension.features:
+        for feature in fits.sized_by(dimension):
             if feature in held:
                 interface, why = held[feature]
                 message = (
@@ -376,7 +374,7 @@ def _fit_on_unsized(
             )
         else:
             continue
-        message = f"{pn}: the sheet isn't drawn: {feature} has no size dimension of the table, and {why}"
+        message = f"{pn}: the sheet isn't drawn: {feature} has no diameter dimension of the table, and {why}"
         report = {"interface": interface, "feature": feature}
         return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message, report)
     return None
@@ -480,11 +478,12 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
     if sheet is None:
         _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
         return
-    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features)
+    axes = fits.axis_features(source.features or b"", pn)
+    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features, axes=axes)
     if mismatch is not None:
         _refused(run, pn, (_invalid(reply.provider, pn, mismatch),))
         return
-    run.painted[pn] = _painted_fits(sheet, asked, reply.annotations)[1]
+    run.painted[pn] = _painted_fits(sheet, asked, reply.annotations, axes)[1]
     try:
         pdf = sheets.paint(sheet)
     except SheetRefusedError as refusal:
@@ -530,9 +529,12 @@ def _mismatch(
     asked: KernelDrawSheetInput,
     annotations: Mapping[str, Any] | None,
     features: Collection[str],
+    *,
+    axes: Collection[str] = (),
 ) -> str | None:
     """Why the returned ``sheet`` isn't the one asked for: another part, revision or date in its title block, or a
-    diameter added for a fit that the provider sent without negotiating ``fit-diameter`` (``features``)."""
+    diameter added for a fit that the provider sent without negotiating ``fit-diameter`` (``features``). ``axes``
+    are the part's bore and shaft features (``fits.axis_features``)."""
     fields = {
         each.get("key"): each.get("value") for each in sheet.get("fields") or [] if isinstance(each, Mapping)
     }
@@ -546,14 +548,16 @@ def _mismatch(
     for key, value in wanted.items():
         if fields.get(key) != value:
             return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
-    return _added_unnegotiated(asked, features) or _fit_unpainted(sheet, asked, annotations)
+    return _added_unnegotiated(asked, features, axes) or _fit_unpainted(sheet, asked, annotations, axes)
 
 
-def _added_unnegotiated(asked: KernelDrawSheetInput, features: Collection[str]) -> str | None:
+def _added_unnegotiated(
+    asked: KernelDrawSheetInput, features: Collection[str], axes: Collection[str]
+) -> str | None:
     """Why the reply can't be credited with the diameters the request's fits make the kernel add, or None: the
     provider didn't negotiate ``fit-diameter``, so the host doesn't read a diameter it adds as the host's own
     protocol says (a binding the reply gets right isn't enough; PR #1527 delta review, P2)."""
-    added = [each.id for each in _added_requests(asked.drawing, _requested_fits(asked))]
+    added = [each.id for each in _added_requests(asked.drawing, _requested_fits(asked), axes)]
     if not added or FIT_DIAMETER in features:
         return None
     return (
@@ -563,31 +567,37 @@ def _added_unnegotiated(asked: KernelDrawSheetInput, features: Collection[str]) 
 
 
 def _fit_unpainted(
-    sheet: Mapping[str, Any], asked: KernelDrawSheetInput, annotations: Mapping[str, Any] | None
+    sheet: Mapping[str, Any],
+    asked: KernelDrawSheetInput,
+    annotations: Mapping[str, Any] | None,
+    axes: Collection[str] = (),
 ) -> str | None:
     """Why the sheet doesn't paint each fit the request sent exactly after each size dimension on its feature, or
     None when it does: each such size paints one value, its size followed by the fit and nothing else, and a fit on
     a size no sheet draws a fit after, such as a radius, is a refusal, never a sheet. So a provider that drew no fit,
     another class or other limits is never credited with the request's. A diameter the kernel adds to carry a fit is
     credited only on the feature the reply's ``annotations`` model says it measures (:func:`_added_unbound`)."""
-    return _painted_fits(sheet, asked, annotations)[0]
+    return _painted_fits(sheet, asked, annotations, axes)[0]
 
 
 def _painted_fits(
-    sheet: Mapping[str, Any], asked: KernelDrawSheetInput, annotations: Mapping[str, Any] | None
+    sheet: Mapping[str, Any],
+    asked: KernelDrawSheetInput,
+    annotations: Mapping[str, Any] | None,
+    axes: Collection[str] = (),
 ) -> tuple[str | None, dict[tuple[str, str], str]]:
     """Why the sheet doesn't paint the request's fits (:func:`_fit_unpainted`), or None, with the value each fit
     is painted in, by its interface and feature (one interface's two ends are two fits), once checked."""
     named = _requested_fits(asked)
     values = _painted_values(sheet)
     painted: dict[tuple[str, str], str] = {}
-    extra = _added_requests(asked.drawing, named)
+    extra = _added_requests(asked.drawing, named, axes)
     added = {each.id for each in extra}
     dimensions = [*(asked.drawing.dimensions or ()), *extra]
     ids = Counter(each.id for each in dimensions)
     for dimension in dimensions:
-        found = [fit for feature in dimension.features for fit in named.get(feature, ())]
-        if not found or _operation(dimension) not in fits.SIZE_OPERATIONS:
+        found = [fit for feature in fits.sized_by(dimension, axes) for fit in named.get(feature, ())]
+        if not found:
             continue
         if ids[dimension.id] > 1:
             # Painted values are found by owner id, so two dimensions of one id would share one callout.
@@ -601,7 +611,32 @@ def _painted_fits(
         if why is not None:
             return why, {}
         painted |= {(fit.interface, fit.feature): values[dimension.id][0] for fit in found}
-    return None, painted
+    carried = {feature for dimension in dimensions for feature in fits.sized_by(dimension, axes)}
+    why = _fit_uncarried(asked.drawing, named, carried)
+    return (why, {}) if why is not None else (None, painted)
+
+
+def _fit_uncarried(
+    drawing: ProjectPartDrawing, named: Mapping[str, Any], carried: Collection[str]
+) -> str | None:
+    """Why a fit the request sends on a feature its table names only by a size that carries no fit is painted
+    nowhere, or None: a ``length`` of the feature between its ends, or a ``thickness`` from its floor, whose fit
+    follows the feature's diameter, and no dimension of the request or diameter the kernel adds sizes it
+    (``carried``). A provider that paints the length or the thickness bare is never credited with the fit (PR #1537
+    delta review, P0)."""
+    for dimension in drawing.dimensions or ():
+        for feature in dimension.features:
+            if (
+                feature in named
+                and feature not in carried
+                and _operation(dimension) in ("length", "thickness")
+            ):
+                interfaces = ", ".join(sorted({fit.interface for fit in named[feature]}))
+                return (
+                    f"a sheet for the fit {interfaces} on {feature}, which the request names only by its "
+                    f"{_operation(dimension)} {dimension.id}, and no diameter carries the fit"
+                )
+    return None
 
 
 def _added_unbound(
@@ -628,11 +663,13 @@ def _added_unbound(
     return None
 
 
-def _added_requests(drawing: ProjectPartDrawing, named: Collection[str]) -> list[DimensionRequest]:
+def _added_requests(
+    drawing: ProjectPartDrawing, named: Collection[str], axes: Collection[str]
+) -> list[DimensionRequest]:
     """The diameters the drawing provider adds that carry a fit of ``named``, as the dimensions it adds them as."""
     return [
         DimensionRequest.model_validate({"id": added, "operation": "diameter", "features": [feature]})
-        for feature, added in fits.added_diameters(drawing, named).items()
+        for feature, added in fits.added_diameters(drawing, named, axes).items()
     ]
 
 

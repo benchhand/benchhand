@@ -34,6 +34,9 @@ class PlaneFeature:
     thousandth of a nanoradian apart round alike. None when unknown; ``normal`` stands in."""
     exact_point: Vector | None = field(default=None, kw_only=True)
     """A point on the plane, the centre of its first face, unrounded; None when unknown, and ``point`` stands in."""
+    floor_of: str | None = field(default=None, kw_only=True)
+    """For a blind bore's floor (``floor_id``), the bore's id. The floor lies inside the part, so a view of the whole
+    part draws it hidden at most: only a section's trace of it is its edge (``layout.edge_on``)."""
 
     @property
     def analytic(self) -> tuple[Vector, Vector]:
@@ -56,6 +59,25 @@ class AxisFeature:
     faces: tuple[int, ...] = field(default=(), kw_only=True)
     """The indices of the feature's cylinder faces in the STEP's faces, in that order: more than one when a seam
     splits its cylinder. Empty when unknown."""
+    rims: tuple[Vector, Vector] | None = field(default=None, kw_only=True)
+    """The centres of the two whole circles of its cylinder, square to its axis, that end its wall, lower first along
+    ``direction``; None unless each end is one. Each end's rim is a closed cycle of the faces' own trim edges there,
+    every one an arc of the cylinder's circle at that station read from its analytic definition, each vertex of them
+    ending exactly two (``resolve._rim``). A cylinder face bounded by two such rims is the band between them, so
+    nothing of it lies beyond either, and its length is the distance between them. A notch through a rim, however
+    narrow, an end trimmed at a slant or by another curved face leaves no closed cycle there."""
+
+    @property
+    def square_ends(self) -> bool:
+        """Whether each end of its wall is a whole circle square to its axis (``rims``)."""
+        return self.rims is not None
+
+
+def floor_id(name: str) -> str:
+    """The id under which ``resolve.resolve_features`` gives the floor of blind bore ``name`` as a plane feature of
+    its own, for a thickness from it. A ``[drawing]`` id holds no dot (``semantic_id``), so it names no other
+    feature."""
+    return f"{name}.floor"
 
 
 Feature = PlaneFeature | AxisFeature

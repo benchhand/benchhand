@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `drawing/annotations.schema.json` 0.5.0 lets `AnnotationDimension.operation` be `location` (bead `bhn-hdcaj.36`, batch D): the distance of one plane feature from the coordinate frame's origin plane parallel to it, which a part sheet draws as a linear dimension between the two planes. Its `features` list the record's one plane. Migration note: none: an annotation model that 0.4.0 accepted still validates, and a consumer that matches on the operation meets one more value.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `drawing/annotations.schema.json` 0.4.0 lets `AnnotationDimension.operation` be `depth` (design-v8.8 §M6.4c, bead `bhn-bn3w.9.13`): a depth between two parallel planes, measured along their normal, which a part sheet draws in an orthographic or section view that sees both planes edge-on. Migration note: none: an annotation model that 0.3.0 accepted still validates.
@@ -47,7 +53,7 @@ namespace Drawing.Annotations;
 /** Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingAnnotations")
 @id("https://benchhand.dev/contracts/drawing/annotations.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model DrawingAnnotations {
   format: "benchhand.annotations/1";
@@ -82,9 +88,10 @@ model AnnotationDimension {
     | "axis_distance"
     | "diameter"
     | "radius"
-    | "depth";
+    | "depth"
+    | "location";
 
-  /** The features it measures: one or two, or for a radius with count every feature whose radius it states */
+  /** The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor */
   @minItems(1)
   @maxItems(1024)
   features: Drawing.Sheet.SheetSlug[];

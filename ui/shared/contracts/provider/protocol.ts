@@ -4166,9 +4166,18 @@ export interface AnnotationDimension {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius" | "depth";
+  operation:
+    | "plane_separation"
+    | "thickness"
+    | "width"
+    | "length"
+    | "axis_distance"
+    | "diameter"
+    | "radius"
+    | "depth"
+    | "location";
   /**
-   * The features it measures: one or two, or for a radius with count every feature whose radius it states
+   * The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor
    *
    * @minItems 1
    * @maxItems 1024

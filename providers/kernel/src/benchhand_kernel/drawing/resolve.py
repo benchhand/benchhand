@@ -15,7 +15,10 @@ no material across it within a bore's radius or beyond a shaft's, and no such na
 touches. The web between two bores drilled from opposite ends, a web with an orifice, a collar, a peg, or a shaft
 buried through a wall keeps the faces apart and refuses the feature (``_bridged``).
 It may hold plane faces too, when each is a floor square to its axis at one of its ends and
-has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
+has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). Its floors at one end are
+also resolved as a plane feature of their own, ``<id>.floor`` (``floor_id``), for a thickness from them, and its
+axis records whether each end is a whole circle square to it (``AxisFeature.square_ends``), for a length between its
+ends (bhn-hdcaj.36, batch D). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
 whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id;
 for a feature a groove interrupts, each of its edge-connected sets must, between its own ends. Faces joined end to end
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from itertools import pairwise
 from typing import Any
 
@@ -47,11 +51,21 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.gp import gp_Ax3, gp_Trsf
+from OCP.TopAbs import TopAbs_IN
 from OCP.TopExp import TopExp
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
-from benchhand_kernel.drawing.resolved import PARALLEL_SIN, AxisFeature, Feature, PlaneFeature, Vector, sine
+from benchhand_kernel.drawing.resolved import (
+    PARALLEL_SIN,
+    AxisFeature,
+    Feature,
+    PlaneFeature,
+    Vector,
+    floor_id,
+    sine,
+)
 
 WITNESS_MM = 1e-5
 """How far a witness point may be from the face it names, in the STEP this operation reads: the features writer
@@ -498,16 +512,57 @@ def _axis(name: str, faces: list[bd.Face], numbers: list[int], context: _Context
     )
     start, end = (_vector(origin + direction * t) for t in (along[0], along[-1]))
     return AxisFeature(
-        name, start, _vector(direction), round(radius, 9), (start, end), face=held[0], faces=held
+        name,
+        start,
+        _vector(direction),
+        round(radius, 9),
+        (start, end),
+        face=held[0],
+        faces=held,
+        rims=_rims(cylinders, (origin, direction), radius),
     )
 
 
-def _feature(context: _Context, name: str) -> Feature:
-    _, faces, features = context
-    entry = features.get(name)
-    if entry is None:
-        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    return _of_faces(name, context, _faces(name, faces, entry["locator"]["patches"]))
+def _floor(name: str, faces: list[bd.Face], numbers: list[int], feature: AxisFeature) -> PlaneFeature | None:
+    """The bore's floor as a plane feature of its own (``floor_id``), when it is one proven blind-bore closure
+    (``_closure``); None otherwise, or when the feature holds no plane face."""
+    planes = [
+        (n, face) for n, face in zip(numbers, faces, strict=True) if face.geom_type == bd.GeomType.PLANE
+    ]
+    cylinders = [face for face in faces if face.geom_type == bd.GeomType.CYLINDER]
+    if len(planes) != 1 or not _closure(name, planes[0][1], cylinders, feature):
+        return None
+    (number, face) = planes[0]
+    try:
+        floor = _plane(floor_id(name), [face], [number])
+    except _Unresolved:
+        return None
+    return replace(floor, floor_of=name)
+
+
+def _closure(name: str, face: bd.Face, cylinders: list[bd.Face], feature: AxisFeature) -> bool:
+    """Whether the plane ``face`` closes the feature as a blind bore's floor: the feature is a bore, not a shaft
+    (``_bore``), so a shaft's end cap never counts; the face's outer boundary is the bore's whole rim at its station,
+    a closed cycle of the wall's own trim edges (``_rim_edges``), every edge of it one of the rim's and every rim edge
+    in it; it has no inner boundary, so no hole runs on through it, as one does through a counterbore's shoulder; and
+    its outward normal points into the bore, toward the far end of the axis, its mouth."""
+    axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
+    try:
+        if not _bore(name, cylinders, axis):
+            return False
+    except _Unresolved:
+        return False
+    at = _axial(face.center(), axis)[0]
+    edges = _unique([edge for wall in cylinders for edge in wall.edges()])
+    rim = _rim_edges(edges, axis, feature.radius, at)
+    boundary = face.outer_wire().edges()
+    if rim is None or face.inner_wires() or len(boundary) != len(rim):
+        return False
+    if not all(any(edge.is_same(other) for other in rim) for edge in boundary):
+        return False
+    stations = [_axial(bd.Vector(*end), axis)[0] for end in feature.ends]
+    mouth = max(stations, key=lambda station: abs(station - at)) - at
+    return face.normal_at().dot(axis[1]) * mouth > 0
 
 
 def _of_faces(name: str, context: _Context, numbers: list[int]) -> Feature:
@@ -638,24 +693,105 @@ def _whole_circle(edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: floa
     """Whether the edge is one closed circle of the cylinder at ``at`` along its axis: its start and end are one
     vertex, and its curve is an analytic circle about the axis, at ``radius``, over its full turn. Several arcs that
     sum to a turn are none (PR #1528 review r1, P0); the circle's own definition is read, no point of it sampled."""
-    if edge.geom_type != bd.GeomType.CIRCLE:
+    curve = _circle_at(edge, axis, radius, at)
+    if curve is None:
         return False
     first, last = TopExp.FirstVertex_s(edge.wrapped, True), TopExp.LastVertex_s(edge.wrapped, True)
     if not first.IsSame(last):
         return False
+    return abs(curve.LastParameter() - curve.FirstParameter() - 2 * math.pi) <= TURN_PARAM
+
+
+def _circle_at(
+    edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: float, at: float
+) -> BRepAdaptor_Curve | None:
+    """The edge's curve when it is an arc of the cylinder's circle at ``at`` along its axis: an analytic circle
+    about the axis, at ``radius``, square to it and centred at ``at``, read from its own definition; None otherwise."""
+    if edge.geom_type != bd.GeomType.CIRCLE:
+        return None
     curve = BRepAdaptor_Curve(edge.wrapped)
-    if abs(curve.LastParameter() - curve.FirstParameter() - 2 * math.pi) > TURN_PARAM:
-        return False
     circle = curve.Circle()
     centre, direction = circle.Location(), circle.Axis().Direction()
     along, off = _axial(bd.Vector(centre.X(), centre.Y(), centre.Z()), axis)
     turned = axis[1].cross(bd.Vector(direction.X(), direction.Y(), direction.Z())).length
-    return (
+    square = (
         abs(circle.Radius() - radius) <= AXIS_MM
         and abs(along - at) <= AXIS_MM
         and off.length <= AXIS_MM
         and turned <= PARALLEL_SIN
     )
+    return curve if square else None
+
+
+def _rims(
+    cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float
+) -> tuple[Vector, Vector] | None:
+    """``AxisFeature.rims``: the centres of the rims at the two ends of the faces' exact extent along the axis
+    (``_extent``), lower first, or None unless each end is one (``_rim_edges``)."""
+    extents = [_extent(face, axis) for face in cylinders]
+    edges = _unique([edge for face in cylinders for edge in face.edges()])
+    low = _rim_edges(edges, axis, radius, min(e[0] for e in extents))
+    high = _rim_edges(edges, axis, radius, max(e[1] for e in extents))
+    if low is None or high is None:
+        return None
+    return _rim_centre(low[0]), _rim_centre(high[0])
+
+
+def _unique(edges: list[bd.Edge]) -> list[bd.Edge]:
+    """The edges, each B-rep edge once."""
+    found: list[bd.Edge] = []
+    for edge in edges:
+        if not any(edge.is_same(other) for other in found):
+            found.append(edge)
+    return found
+
+
+def _rim_edges(
+    edges: list[bd.Edge], axis: tuple[bd.Vector, bd.Vector], radius: float, at: float
+) -> list[bd.Edge] | None:
+    """The rim at ``at``: the trim ``edges`` that are arcs of the cylinder's circle there (``_circle_at``), when they
+    close one cycle (``_closed_cycle``); None otherwise. No sum of their arcs is read: a notch, however narrow,
+    leaves two vertices that end one arc each."""
+    rim = [edge for edge in edges if _circle_at(edge, axis, radius, at) is not None]
+    return rim if rim and _closed_cycle(rim) else None
+
+
+def _rim_centre(edge: bd.Edge) -> Vector:
+    centre = BRepAdaptor_Curve(edge.wrapped).Circle().Location()
+    return _vector(bd.Vector(centre.X(), centre.Y(), centre.Z()))
+
+
+def _closed_cycle(edges: list[bd.Edge]) -> bool:
+    """Whether the edges are one closed cycle: each vertex of them, by B-rep identity, ends exactly two of them (a
+    closed circle's one vertex ends it twice), and shared vertices join them all."""
+    vertices: list[Any] = []
+    degree: list[int] = []
+    joined: list[set[int]] = []
+    for edge in edges:
+        ends = [TopExp.FirstVertex_s(edge.wrapped), TopExp.LastVertex_s(edge.wrapped)]
+        if any(end.IsNull() for end in ends):
+            return False
+        held = set()
+        for end in ends:
+            index = next((i for i, v in enumerate(vertices) if v.IsSame(end)), None)
+            if index is None:
+                vertices.append(end)
+                degree.append(0)
+                index = len(vertices) - 1
+            degree[index] += 1
+            held.add(index)
+        joined.append(held)
+    if any(d != 2 for d in degree):
+        return False
+    reached, queue = set(joined[0]), [0]
+    left = set(range(1, len(edges)))
+    while queue:
+        queue.pop()
+        for other in sorted(o for o in left if joined[o] & reached):
+            left.discard(other)
+            reached |= joined[other]
+            queue.append(other)
+    return not left
 
 
 def _whole_ring(
@@ -734,11 +870,102 @@ def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
     if findings:
         raise DrawingRefused(findings)
     context = (shape, list(shape.faces()), features)
+    floors: dict[str, Feature] = {}
     for name in sorted(ids):
         try:
-            resolved[name] = _feature(context, name)
+            resolved[name], floor = _with_floor(context, name)
         except _Unresolved as failure:
             findings.append(Finding(failure.code, str(failure)))
+            continue
+        if floor is not None:
+            floors[floor.id] = floor
     if findings:
         raise DrawingRefused(findings)
-    return resolved
+    return resolved | floors
+
+
+def _with_floor(context: _Context, name: str) -> tuple[Feature, PlaneFeature | None]:
+    """The feature ``name`` resolves to, and its floor when it is an axis feature with one (``_floor``)."""
+    _, faces, features = context
+    entry = features.get(name)
+    if entry is None:
+        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
+    numbers = _faces(name, faces, entry["locator"]["patches"])
+    feature = _of_faces(name, context, numbers)
+    if not isinstance(feature, AxisFeature):
+        return feature, None
+    return feature, _floor(name, [faces[n] for n in numbers], numbers, feature)
+
+
+FILLED_MM = 1e-6  # the axis from a floor to its opposite plane is filled when no more than this of it is air
+
+
+def _on_axis(axis: AxisFeature, plane: PlaneFeature) -> float | None:
+    """Where the axis meets the plane, as a distance along it from its point; None when it runs along the plane."""
+    normal, point = plane.analytic
+    across = sum(d * n for d, n in zip(axis.direction, normal, strict=True))
+    if abs(across) <= PARALLEL_SIN:
+        return None
+    return sum((q - p) * n for p, q, n in zip(axis.point, point, normal, strict=True)) / across
+
+
+def _filled(shape: bd.Shape, axis: AxisFeature, span: tuple[float, float]) -> bool:
+    """Whether the part's material fills the axis between the two distances of ``span`` along it."""
+    ends = [bd.Vector(*axis.point) + bd.Vector(*axis.direction) * t for t in span]
+    met = shape.intersect(bd.Edge.make_line(*ends))
+    inside = sum(edge.length for edge in met.edges()) if met is not None else 0.0
+    return inside >= abs(span[1] - span[0]) - FILLED_MM
+
+
+def _meets_own_face(shape: bd.Shape, axis: AxisFeature, at: float, plane: PlaneFeature) -> bool:
+    """Whether the point ``at`` along the axis lies inside one of the plane's own faces, as trimmed: the face
+    classifier puts it in the face, not on its boundary within ``FILLED_MM`` nor outside it. A plane whose faces are
+    unknown has none it can lie in."""
+    faces = list(shape.faces())
+    point = (bd.Vector(*axis.point) + bd.Vector(*axis.direction) * at).to_pnt()
+    return any(
+        BRepClass_FaceClassifier(faces[number].wrapped, point, FILLED_MM).State() == TopAbs_IN
+        for number in plane.faces
+        if 0 <= number < len(faces)
+    )
+
+
+def _floor_gap(shape: bd.Shape, dimension: Any, features: Mapping[str, Feature]) -> str | None:
+    """Why no material path joins the floor a thickness is measured from to its other plane, or None: the
+    dimension is no thickness from one floor (``floor_of``), or the part's material fills the bore's axis from the
+    floor to where it meets the other plane, and the axis meets it there inside one of the plane's own faces
+    (``_meets_own_face``), not on the plane beyond them."""
+    names = tuple(dimension.features)
+    floors = [n for n in names if getattr(features[n], "floor_of", None)]
+    if dimension.operation != "thickness" or len(names) != 2 or len(floors) != 1:
+        return None
+    floor, (other,) = features[floors[0]], (n for n in names if n != floors[0])
+    opposite = features[other]
+    assert isinstance(floor, PlaneFeature) and isinstance(opposite, PlaneFeature) and floor.floor_of
+    axis = features[floor.floor_of]
+    assert isinstance(axis, AxisFeature)
+    start, end = _on_axis(axis, floor), _on_axis(axis, opposite)
+    if start is None or end is None or not _filled(shape, axis, (start, end)):
+        gap = abs(end - start) if start is not None and end is not None else 0.0
+        return (
+            f"dimension {dimension.id}: thickness: along {axis.id}'s axis, material doesn't fill the {gap:g} mm "
+            f"from its floor to {other}'s plane, so no thickness of the floor lies between them"
+        )
+    if not _meets_own_face(shape, axis, end, opposite):
+        return (
+            f"dimension {dimension.id}: thickness: {axis.id}'s axis meets {other}'s plane off {other}'s own faces, "
+            "so no thickness of the floor lies between them"
+        )
+    return None
+
+
+def refuse_floor_gaps(shape: bd.Shape, dimensions: Sequence[Any], features: Mapping[str, Feature]) -> None:
+    """``DrawingRefused`` with ``drawing.unsupported`` for each thickness measured from a blind bore's floor to a
+    plane that no material path joins it to (``_floor_gap``): along the bore's axis, the part's material must fill the
+    whole way from the floor to where the axis meets the other plane, and meet it inside one of that plane's own
+    faces. A plane that only faces away from the floor beyond it, across a relief cut under the floor, bounds no
+    thickness of it (PR #1537 delta review, P0), nor one whose faces the axis misses, running on through a boss under
+    the plane (PR #1537 delta review 2, P0)."""
+    gaps = [m for dimension in dimensions if (m := _floor_gap(shape, dimension, features)) is not None]
+    if gaps:
+        raise DrawingRefused([Finding(UNSUPPORTED, m) for m in gaps])

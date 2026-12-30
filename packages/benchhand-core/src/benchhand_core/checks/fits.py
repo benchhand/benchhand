@@ -28,6 +28,7 @@ to carry the fit because no size dimension gives the feature's size (:func:`adde
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ __all__ = [
     "SIZE_OPERATIONS",
     "SideFit",
     "added_diameters",
+    "axis_features",
     "deviations",
     "limit_subject",
     "fitted_sizes",
@@ -55,6 +57,7 @@ __all__ = [
     "part_fits",
     "side_class",
     "side_designation",
+    "sized_by",
     "sized_features",
     "table_sized",
     "unsized_features",
@@ -63,7 +66,7 @@ __all__ = [
 LIMIT_CHECK = "drawing.limit_source"
 SIZE_OPERATIONS = frozenset({"diameter", "radius", "width", "thickness", "length", "plane_separation"})
 """The dimension operations that state a size, the ones a fit's text follows (design-v8.7 §10): the drawing
-provider's own set (``benchhand_kernel.drawing.intent.SIZE_OPERATIONS``)."""
+provider's own set (``benchhand_kernel.drawing.fits.SIZE_OPERATIONS``)."""
 _DESIGNATION = re.compile(
     r"(?:(?P<nominal>\d+(?:\.\d+)?)\s+)?(?P<classes>[A-Za-z]{1,2}\d{1,2}(?:/[A-Za-z]{1,2}\d{1,2})?)"
 )
@@ -195,26 +198,61 @@ def sized_features(part: PartFile) -> set[str]:
     return table_sized(part.drawing)
 
 
-def table_sized(drawing: ProjectPartDrawing | None) -> set[str]:
-    """Each feature a size dimension of the ``[drawing]`` table names."""
+def table_sized(drawing: ProjectPartDrawing | None, axes: Collection[str] = ()) -> set[str]:
+    """Each feature a size dimension of the ``[drawing]`` table gives the size of (:func:`sized_by`)."""
     dimensions = (drawing.dimensions if drawing is not None else None) or []
-    return {
-        feature
-        for dimension in dimensions
-        if str(getattr(dimension.operation, "value", dimension.operation)) in SIZE_OPERATIONS
-        for feature in dimension.features
-    }
+    return {feature for dimension in dimensions for feature in sized_by(dimension, axes)}
 
 
-def unsized_features(drawing: ProjectPartDrawing | None) -> list[str]:
+def sized_by(dimension: Any, axes: Collection[str] = ()) -> tuple[str, ...]:
+    """The features a dimension gives the size of, which a fit on them follows: every feature a size dimension
+    names, except that a ``length`` of one bore or shaft, between its ends, sizes none, and a ``thickness`` of two
+    features sizes neither of ``axes``, the bore it is measured from the floor of (:func:`axis_features`). Either's
+    fit follows its diameter. With no ``axes``, as before a build, a thickness sizes both: the feature is fitted
+    either way, by it or by the diameter the provider adds. The drawing provider holds the same rule
+    (``benchhand_kernel.drawing.fits.sized_by``), so the sizes it adds a diameter for and the callouts it paints a
+    fit after are the ones the build checks (PR #1537 review r1, P0)."""
+    operation = str(getattr(dimension.operation, "value", dimension.operation))
+    features = tuple(dimension.features)
+    if operation not in SIZE_OPERATIONS or (operation == "length" and len(features) == 1):
+        return ()
+    if operation == "thickness" and len(features) == 2:
+        return tuple(feature for feature in features if feature not in axes)
+    return features
+
+
+def axis_features(document: bytes, pn: str) -> frozenset[str]:
+    """The features of part ``pn`` in a ``features.json`` document that are axes, a bore or a shaft: those whose
+    locator holds a cylinder patch, as the drawing provider resolves a feature with a cylinder face to its axis.
+    Empty when the document holds no such entry."""
+    try:
+        entry = json.loads(document)["parts"][pn]["features"]
+    except (ValueError, KeyError, TypeError):
+        return frozenset()
+    if not isinstance(entry, Mapping):
+        return frozenset()
+    return frozenset(
+        name
+        for name, feature in entry.items()
+        if isinstance(feature, Mapping)
+        and any(
+            isinstance(patch, Mapping) and patch.get("support_type") == "cylinder"
+            for patch in (feature.get("locator") or {}).get("patches") or ()
+        )
+    )
+
+
+def unsized_features(drawing: ProjectPartDrawing | None, axes: Collection[str] = ()) -> list[str]:
     """Each feature of the table with a ``size``, ``general`` or ``interface``, that no size dimension of it gives,
     in id order."""
     intents = (drawing.features if drawing is not None else None) or {}
-    sized = table_sized(drawing)
+    sized = table_sized(drawing, axes)
     return [name for name in sorted(intents) if intents[name].size is not None and name not in sized]
 
 
-def added_diameters(drawing: ProjectPartDrawing | None, fitted: Collection[str]) -> dict[str, str]:
+def added_diameters(
+    drawing: ProjectPartDrawing | None, fitted: Collection[str], axes: Collection[str] = ()
+) -> dict[str, str]:
     """The diameter the drawing provider adds to carry a fit, by feature: ``<feature>_diameter`` for each feature of
     :func:`unsized_features` that a fit of ``fitted`` names, when no dimension of the table takes that id (bead
     bhn-hdcaj.36, D2). The provider adds it only on a whole bore or shaft and refuses the sheet otherwise, so a sheet
@@ -222,7 +260,7 @@ def added_diameters(drawing: ProjectPartDrawing | None, fitted: Collection[str])
     taken = {dimension.id for dimension in (drawing.dimensions if drawing is not None else None) or ()}
     return {
         name: f"{name}_diameter"
-        for name in unsized_features(drawing)
+        for name in unsized_features(drawing, axes)
         if name in fitted and f"{name}_diameter" not in taken
     }
 

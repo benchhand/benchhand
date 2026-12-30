@@ -55,7 +55,7 @@ from benchhand_kernel.drawing.findings import (
     DrawingRefused,
     refused,
 )
-from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit
+from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit, axis_features
 from benchhand_kernel.drawing.frame import frame_names, resolve_frame
 from benchhand_kernel.drawing.general import (
     MODEL_NOTE,
@@ -65,7 +65,7 @@ from benchhand_kernel.drawing.general import (
     with_general_sizes,
 )
 from benchhand_kernel.drawing.geometry import Box, Point
-from benchhand_kernel.drawing.intent import refuse_unhonoured
+from benchhand_kernel.drawing.intent import refuse_unhonoured, sized_features
 from benchhand_kernel.drawing.layout import (
     FRAME_LINE_MM,
     NARROW_MM,
@@ -87,7 +87,12 @@ from benchhand_kernel.drawing.primitives import (
     line,
     text_at,
 )
-from benchhand_kernel.drawing.resolve import refuse_unlocated, resolve_centres, resolve_features
+from benchhand_kernel.drawing.resolve import (
+    refuse_floor_gaps,
+    refuse_unlocated,
+    resolve_centres,
+    resolve_features,
+)
 from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
@@ -571,11 +576,14 @@ def _layout(part: _Part, scale_text: str) -> _Layout:
     placed = _placed_views(shape, part.plans, scale)
     targets = leader_targets(annotations)
     detail_draw.rim_budget(drawing, placed, features, targets)  # before the part is probed
+    detail_draw.corner_budget(placed, features)
     drawn, sections = _drawn(part, placed, scale)
     _svg_budget(
         [*placed.values(), *drawn, *(section.view for section in sections)]
     )  # before any annotation is placed
-    local = detail_draw.with_rims(shape, placed, features, targets)
+    local = detail_draw.with_plane_edges(
+        shape, detail_draw.with_rims(shape, placed, features, targets), features
+    )
     every, details, arranged, chosen, painted = _laid_out(annotations, features, local, drawn, sections)
     extent = _extent(every.values(), painted)
     around = section_extent(arranged, ()) if arranged else None
@@ -704,7 +712,8 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     _budget(drawing)
     fitted = frozenset(fit.feature for fit in fits)
     model = model_defined(shape, features_entry, drawing, defaults, fitted)
-    refuse_unhonoured(drawing, defaults, fitted, asked.fit_diameters, model)
+    sized = sized_features(drawing, axis_features(features_entry)) | model
+    refuse_unhonoured(drawing, defaults, fitted, asked.fit_diameters, sized)
     refuse_repeated_model_note(drawing, model)
     refuse_unlocated(shape, features_entry, set(model))  # covered by the note only once its witnesses hold
     scale_text, sizes = _sheet_intent(drawing, defaults)
@@ -718,6 +727,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         annotations_from_record(drawing, features, fits), model_defined=tuple(sorted(model))
     )
     prove_axis_datums(shape, features_entry, annotations.datums, features)
+    refuse_floor_gaps(shape, annotations.dimensions, features)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}

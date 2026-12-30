@@ -44,6 +44,7 @@ from benchhand_kernel.drawing.layout import (
     LEADER_OPERATIONS,
     Layout,
     Place,
+    axis_length,
     carries,
     edge_on,
     lay_out,
@@ -72,12 +73,18 @@ def _between_planes(dimension: Dimension, features: dict[str, Feature]) -> bool:
     return all(isinstance(features[name], PlaneFeature) for name in dimension.features)
 
 
+def _section_held(dimension: Dimension, features: dict[str, Feature]) -> bool:
+    """Whether a section may hold the dimension: between planes, on their own traces, or a length of a bore or shaft
+    on its own wall, from end to end (``layout.length_ends``)."""
+    return _between_planes(dimension, features) or axis_length(dimension, features) is not None
+
+
 def _refuse_section_only(moved: Sequence[Dimension], features: dict[str, Feature]) -> None:
     """``drawing.unsupported`` for the first of ``moved``, the dimensions only a section view holds, that isn't
-    between planes alone: a plane's own trace in the section is its edge there, but no rule yet proves that the
-    circle or line a section draws at an axis is the named axis feature's own."""
+    between planes alone or a length on its feature's own wall: a plane's own trace in the section is its edge there,
+    but no rule yet proves that the circle or line a section draws at an axis is the named axis feature's own."""
     for dimension in moved:
-        if not _between_planes(dimension, features):
+        if not _section_held(dimension, features):
             message = (
                 f"dimension {dimension.id}: {dimension.operation}: only a section view sees it, and a section holds "
                 "sizes between planes only: it can't yet prove that a circle it draws is the named feature's own rim"
@@ -243,20 +250,43 @@ def place_in_sections(
 def refuse_undrawn_depth(
     annotations: Annotations, views: Sequence[View], features: dict[str, Feature]
 ) -> None:
-    """``drawing.unsupported`` for the first ``depth`` whose planes' own edges no drawn view draws, though a view
-    looks along them: a section draws only the part's kept side, so a plane its cut doesn't meet has no edge there,
-    even where another face's edge lies on the same line of the sheet."""
+    """``drawing.unsupported`` for the first ``depth``, ``location`` or thickness from a blind bore's floor whose
+    planes' own edges no drawn view draws, though a view may look along them: a section draws only the part's kept
+    side, so a plane its cut doesn't meet has no edge there, and a view of the whole part draws a plane's corner only
+    where no material hides it (``View.edges``), even where another face's edge lies on the same line of the sheet.
+    So too for a ``length`` of a bore or shaft whose own wall, from end to end, no section proves
+    (``layout.length_ends``). A dimension some view holds but no placement fits stays ``drawing.layout_unplaced``."""
     for dimension in annotations.dimensions:
-        if dimension.operation != "depth" or not _linear(dimension):
+        if not _linear(dimension) or not _proof_needed(dimension, features):
             continue
         if any(carries(view, dimension, features) for view in views):
             continue
+        axis = axis_length(dimension, features)
+        if axis is not None:
+            message = (
+                f"dimension {dimension.id}: length: no view of the sheet proves {axis.id}'s own wall from one end of "
+                "its axis to the other: only a section whose cutting plane holds the axis records the wall, and the "
+                "sheet draws no hidden edge as its end"
+            )
+            raise refused(UNSUPPORTED, message)
         message = (
-            f"dimension {dimension.id}: depth: no view of the sheet draws the edges of "
+            f"dimension {dimension.id}: {dimension.operation}: no view of the sheet draws the edges of "
             f"{' and '.join(dimension.features)}: a section draws a plane's edge only where its cut meets the "
-            "plane's own faces, and the sheet draws no auxiliary view yet"
+            "plane's own faces, a view of the whole part only where no material hides it, and the sheet draws no "
+            "auxiliary view yet"
         )
         raise refused(UNSUPPORTED, message)
+
+
+def _proof_needed(dimension: Dimension, features: dict[str, Feature]) -> bool:
+    """Whether a dimension no view holds is ``drawing.unsupported`` rather than unplaced: a depth, a location, a
+    length of a bore or shaft, or a thickness from a blind bore's floor (``PlaneFeature.floor_of``)."""
+    if dimension.operation in {"depth", "location"} or axis_length(dimension, features) is not None:
+        return True
+    return any(
+        isinstance(plane := features[name], PlaneFeature) and plane.floor_of is not None
+        for name in dimension.features
+    )
 
 
 def refuse_unshown_depths(

@@ -268,8 +268,8 @@ def test_a_depth_of_a_twin_pocket_the_section_discards_draws_no_sheet(twins: Bui
         (
             "drawing.unsupported",
             "dimension pocket_depth: depth: no view of the sheet draws the edges of ramp_face and twin_floor: a "
-            "section draws a plane's edge only where its cut meets the plane's own faces, and the sheet draws no "
-            "auxiliary view yet",
+            "section draws a plane's edge only where its cut meets the plane's own faces, a view of the whole part "
+            "only where no material hides it, and the sheet draws no auxiliary view yet",
         )
     ]
 
@@ -375,8 +375,8 @@ def test_a_pad_s_front_the_cut_only_touches_from_the_removed_side_has_no_edge_in
         (
             "drawing.unsupported",
             "dimension pad_depth: depth: no view of the sheet draws the edges of rail_rear and a_front: a section "
-            "draws a plane's edge only where its cut meets the plane's own faces, and the sheet draws no auxiliary "
-            "view yet",
+            "draws a plane's edge only where its cut meets the plane's own faces, a view of the whole part only "
+            "where no material hides it, and the sheet draws no auxiliary view yet",
         )
     ]
 

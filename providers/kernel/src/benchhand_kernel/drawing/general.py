@@ -40,6 +40,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
+from benchhand_kernel.drawing.fits import axis_features
 from benchhand_kernel.drawing.intent import sized_features
 from benchhand_kernel.drawing.resolve import _not_one_solid, resolve_whole_axes
 
@@ -71,10 +72,12 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
-def _unsized(drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool) -> set[str]:
-    """The features that no size dimension of the table names, whose added id is free, and that :func:`_addable`
-    admits."""
-    sized = sized_features(drawing)
+def _unsized(
+    drawing: ProjectPartDrawing, fitted: Collection[str], fit_diameters: bool, axes: Collection[str]
+) -> set[str]:
+    """The features that no size dimension of the table sizes (``fits.sized_by``, with ``axes`` the part's bores and
+    shafts), whose added id is free, and that :func:`_addable` admits."""
+    sized = sized_features(drawing, axes)
     taken = {dimension.id for dimension in drawing.dimensions or ()}
     return {
         name
@@ -106,7 +109,8 @@ def with_general_sizes(
     with no fit of ``fitted`` (the features the request's fits name), or, with ``fit_diameters``, of ``size =
     "general"`` or ``size = "interface"`` with one, that resolves on ``shape`` to a whole bore or shaft, in feature id
     order; ``drawing`` itself when there is none."""
-    axes = resolve_whole_axes(shape, features_entry, _unsized(drawing, fitted, fit_diameters))
+    unsized = _unsized(drawing, fitted, fit_diameters, axis_features(features_entry))
+    axes = resolve_whole_axes(shape, features_entry, unsized)
     if not axes:
         return drawing
     added = [
@@ -126,14 +130,14 @@ def model_defined(
     fitted: Collection[str] = (),
 ) -> frozenset[str]:
     """The features of ``drawing``, after :func:`with_general_sizes`, that the 3D model defines under the title
-    block's general tolerance: each of ``size = "general"`` that no size dimension names, that no fit of ``fitted``
-    names, and that is no whole bore or shaft (one whose added diameter the table's id blocks is one, and keeps the
+    block's general tolerance: each of ``size = "general"`` that no size dimension sizes (``fits.sized_by``), that no
+    fit of ``fitted`` names, and that is no whole bore or shaft (one whose added diameter the table's id blocks is one, and keeps the
     refusal). None unless the product's definition is ``model_and_drawing`` and ``shape`` is one valid closed solid,
     which every other drawing check also reads. A locator that matches no face is no whole axis either, so it is among
     them: the caller refuses it (``resolve.refuse_unlocated``) before the note may cover it."""
     if _value(defaults.definition) != MODEL_DEFINITION or _not_one_solid(shape) is not None:
         return frozenset()
-    sized = sized_features(drawing)
+    sized = sized_features(drawing, axis_features(features_entry))
     general = {
         name
         for name, intent in (drawing.features or {}).items()

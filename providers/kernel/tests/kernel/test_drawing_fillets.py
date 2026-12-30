@@ -507,3 +507,34 @@ def test_a_centre_from_two_parallel_datum_planes_is_refused(brk_0001: Built) -> 
             "dimension groove_radius: centre: datums A and D are parallel planes, so they don't fix the centre",
         )
     ]
+
+
+def test_the_end_face_s_rear_half_behind_its_coplanar_front_half_gives_no_length_in_the_front_view(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """The notch splits the base's end face into two coplanar halves, one behind the other in the front view, their
+    corners projecting alike. ``base_end_face`` names the front half, whose edge the front view draws, so the front
+    view alone holds ``length``. Named by its witness on the rear half instead, the end face's corners lie behind the
+    front half, which touches the plane ahead of them with no volume: that coincident contact is no proof the stroke
+    is the rear half's, so the front view draws no edge of it and places no ``length`` (PR #1537 delta review 2,
+    P0)."""
+    table = {
+        key: value
+        for key, value in TABLE.items()
+        if key not in {"geometric_tolerances", "features", "datum_features"}
+    } | {
+        "views": [view for view in TABLE["views"] if view["id"] == "front"],
+        "dimensions": [d for d in TABLE["dimensions"] if d["id"] == "length"],
+    }
+    assert checks.check_sheet(_compose(brk_0001, table)) == []
+    features = json.loads(brk_0001.features.read_text(encoding="utf-8"))
+    end = features["parts"]["BRK-0001"]["features"]["base_end_face"]["locator"]["patches"][0]
+    assert end["point_mm"][1] < 0  # the front half
+    end["point_mm"][1] = -end["point_mm"][1]
+    rear = tmp_path / "features.json"
+    rear.write_text(json.dumps(features), encoding="utf-8")
+    with pytest.raises(DrawingRefused) as refused:
+        _compose(Built(brk_0001.step, rear), table)
+    assert [(f.code, f.message) for f in refused.value.findings] == [
+        ("drawing.layout_unplaced", "dimension length: no placement on its views passes the overlap lint")
+    ]

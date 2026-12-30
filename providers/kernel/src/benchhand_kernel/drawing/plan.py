@@ -178,6 +178,16 @@ class View:
     """For a section, which draws only the part's kept side: each named plane's own drawn edge, its faces' trace on
     the cutting plane as sheet segments, and only for a plane the cut meets. None for a view of the whole part, where
     a plane seen edge-on is drawn along its projected corners."""
+    edges: tuple[tuple[str, tuple[Point, ...]], ...] | None = field(default=None, kw_only=True)
+    """For a view of the whole part: each named plane's own drawn corners where the view sees it edge-on, the
+    projected corners at which a ray on the part toward the viewer, from the plane's own corner nearest the viewer
+    there, meets no material (``detail_draw.with_plane_edges``). A stroke the view draws over a hidden corner is
+    another face's, as a foreground step's edge over a floor's projection is, so it never stands for the plane's.
+    None when unprobed, where a plane seen edge-on is drawn along its projected corners."""
+    lines: tuple[Segment, ...] = field(default=(), kw_only=True)
+    """The view's visible straight edges of the part, each as the one exact sheet segment between its ends, never a
+    sampled chord of a curved edge: only such an edge may serve as part of an extension line
+    (``layout.outline_reach``). Empty when not drawn by ``views.draw_view``."""
     walls: tuple[tuple[str, tuple[Segment, ...]], ...] = field(default=(), kw_only=True)
     """For a section whose cutting plane holds an axis feature's axis: the feature's own wall in the cut, the edges
     in the cutting plane of the kept faces that descend, by the split's own history, from the feature's own cylinder
@@ -190,6 +200,13 @@ class View:
         if self.traces is None:
             return None
         return next((segments for name, segments in self.traces if name == feature), ())
+
+    def edge(self, feature: str) -> tuple[Point, ...] | None:
+        """The plane's own drawn corners in a view of the whole part (``edges``), empty when the view draws none of
+        them; None when unprobed."""
+        if self.edges is None:
+            return None
+        return next((points for name, points in self.edges if name == feature), ())
 
     def wall(self, feature: str) -> tuple[Segment, ...]:
         """The axis feature's own wall in a section (``walls``), empty when the section proves none."""
@@ -223,5 +240,9 @@ class View:
             traces=None
             if self.traces is None
             else tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.traces),
+            lines=tuple(shift(s) for s in self.lines),
             walls=tuple((name, tuple(shift(s) for s in segments)) for name, segments in self.walls),
+            edges=None
+            if self.edges is None
+            else tuple((name, tuple(p + by for p in points)) for name, points in self.edges),
         )

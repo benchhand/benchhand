@@ -40,7 +40,16 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
-from benchhand_kernel.drawing.annotations import RUNOUT, Datum, Dimension, ToleranceFrame, centre_id, centred
+from benchhand_kernel.drawing.annotations import (
+    RUNOUT,
+    Datum,
+    Dimension,
+    ToleranceFrame,
+    centre_id,
+    centred,
+    measured_features,
+    stated_tolerance,
+)
 from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
@@ -55,10 +64,11 @@ from benchhand_kernel.drawing.extension import (
     on_drawn_circle,
     on_view,
 )
-from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
+from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
 from benchhand_kernel.drawing.general import MODEL_NOTE, is_model_note
 from benchhand_kernel.drawing.geometry import (
+    JOIN_GAP_MM,
     Box,
     Point,
     Segment,
@@ -71,10 +81,13 @@ from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
     CENTRE_OVERSHOOT_MM,
     FRAME_HEIGHT_MM,
+    OUTWARD,
     along_view,
+    axis_length,
     centre_lines,
     edge_on,
     keeps_axis,
+    length_walls,
     on_own_rim,
     plane_edge,
     sees_rim,
@@ -499,14 +512,14 @@ def _across_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
     return False
 
 
-def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> str | None:
+def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str], stated: str = "") -> str | None:
     measured = next((d for d in sheet.model.dimensions if d.id == request_id), None)
     if measured is None:
         return "the annotation model holds no such dimension"
     values = _owned(sheet.annotations, request_id, Text, "value")
-    if [t.text for t in values] != [measured.text]:
-        texts = [t.text for t in values]
-        return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
+    wrong = _value_findings(values, measured, stated)
+    if wrong is not None:
+        return wrong
     across = _painted_across(sheet, request_id, measured)
     drawn_as = (
         "distance" if measured.detail or across else measured.operation
@@ -521,20 +534,88 @@ def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> st
         return f"the sheet paints no shoulder under its value {measured.text}"
     if across and not _across_reaches(sheet, request_id, sheet.features[features[0]]):
         return f"its painted extension lines don't leave {features[0]}'s own wall in a section"
-    if not across and not _on_its_features(sheet, request_id, features, measured):
+    return None if across else _reaches(sheet, request_id, features, measured)
+
+
+def _value_findings(values: Sequence[Text], measured: Dimension, stated: str) -> str | None:
+    """What the painted ``values`` lack: the model's one value, and after it the tolerance the record ``stated``."""
+    if [t.text for t in values] != [measured.text]:
+        texts = [t.text for t in values]
+        return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
+    if stated and not measured.text.endswith(f" {stated}"):
+        return f"the sheet paints {measured.text} without its stated tolerance {stated}"
+    return None
+
+
+def _reaches(sheet: Sheet, request_id: str, features: Sequence[str], measured: Dimension) -> str | None:
+    """What a dimension drawn on extension lines or a leader doesn't reach of its features, or None: a length of a
+    bore or shaft the ends of its own wall in a section (``_length_reaches``), any other its features
+    (``_on_its_features``)."""
+    axis = axis_length(measured, sheet.features)
+    if axis is not None:
+        if not _length_reaches(sheet, request_id, axis):
+            return f"its painted extension lines don't leave the ends of {axis.id}'s own wall in a section"
+        return None
+    if not _on_its_features(sheet, request_id, features, measured):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
 
 
-def _requested(sheet: Sheet) -> list[tuple[str, tuple[str, ...]]]:
-    """Each dimension the record asks for, by id with its features: every ``[drawing]`` dimension, and for a radius
-    with ``centre`` each coordinate of its arc's centre, from the datum's plane to the arc."""
+def _length_reaches(sheet: Sheet, owner: str, feature: AxisFeature) -> bool:
+    """Whether a length of a bore or shaft stands on its own wall in one section: two painted extension lines, each
+    leaving one end of one side of the feature's own wall there (``length_walls``), the extension gap beyond it, or
+    beyond the far end of the outline that runs on from it, and running square to the axis, away from it, on the
+    wall end's own line, the two on two different ends."""
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
+    for view in sheet.drawn_views:
+        for side, walls, reach in length_walls(view, feature):
+            outward = OUTWARD[side]
+            met = [
+                {i for i, e in enumerate(extensions) if _leaves_end(e, (wall, far), outward, view.scale)}
+                for wall, far in zip(walls, reach, strict=True)
+            ]
+            if all(met) and len(met[0] | met[1]) >= 2:
+                return True
+    return False
+
+
+def _leaves_end(extension: Segment, end: tuple[Point, Point], outward: Point, scale: float) -> bool:
+    """Whether ``extension`` starts the extension gap along ``outward`` from where the wall end's extension line
+    leaves, the end itself or the far end of the outline that runs on from it (``outline_reach``), both of ``end``,
+    and runs that way on the wall end's own line, the line through the end itself along ``outward``. Both its ends
+    lie on that line to model-space precision (``JOIN_GAP_MM`` times the view's ``scale``), as the placer paints it,
+    not merely within the sampled edges' 0.01 mm: a line slid 0.008 mm sideways leaves no end of the wall (PR #1537
+    delta review, P0). The outline may lie that precision off the line too, and the line is the wall end's, not the
+    outline's far end's, so the precision is spent once: an outline 0.75 of it off and an extension line another 0.75
+    of it beyond leave no end of the wall (PR #1537 delta review 2, P0)."""
+    wall, far = end
+    start = far + outward.scaled(EXTENSION_GAP_MM)
+    run = extension.b - extension.a
+    along = run.x * outward.x + run.y * outward.y
+    line = Segment(wall, wall + outward)
+    return (
+        (extension.a - start).length() <= EXTENSION_TOLERANCE_MM
+        and along > 0
+        and all(distance_to_line(p, line) <= JOIN_GAP_MM * scale for p in (extension.a, extension.b))
+    )
+
+
+def _requested(sheet: Sheet) -> list[tuple[str, tuple[str, ...], str]]:
+    """Each dimension the record asks for, by id with the features its painted lines must reach and the tolerance
+    it states: every ``[drawing]`` dimension, measured between its features as ``measured_features`` gives them (a
+    location from its origin plane, a thickness from a bore's floor), and for a radius with ``centre`` each
+    coordinate of its arc's centre, from the datum's plane to the arc."""
     declared = {label: datum.feature for label, datum in (sheet.record.datum_features or {}).items()}
     requested = []
     for request in sheet.record.dimensions or ():
-        requested.append((request.id, tuple(request.features)))
+        try:
+            features = measured_features(request, sheet.record, sheet.features)
+            stated = stated_tolerance(request)
+        except DrawingRefused:  # the annotation model refused it too, so it holds no such dimension
+            features, stated = tuple(request.features), ""
+        requested.append((request.id, features, stated))
         requested += [
-            (centre_id(request.id, label), (declared[label], request.features[0]))
+            (centre_id(request.id, label), (declared[label], request.features[0]), "")
             for label in request.centre or ()
         ]
     return requested
@@ -542,8 +623,8 @@ def _requested(sheet: Sheet) -> list[tuple[str, tuple[str, ...]]]:
 
 def _dimension_findings(sheet: Sheet) -> list[Finding]:
     findings = []
-    for request_id, features in _requested(sheet):
-        missing = _one_dimension(sheet, request_id, features)
+    for request_id, features, stated in _requested(sheet):
+        missing = _one_dimension(sheet, request_id, features, stated)
         if missing is not None:
             findings.append(Finding(CHARACTERISTIC_MISSING, f"dimension {request_id}: {missing}"))
     return findings
@@ -763,7 +844,9 @@ def _section_centre_findings(sheet: Sheet, feature: AxisFeature, painted: set[st
     """A section's centre lines of the feature: none where its kept side doesn't prove the feature's own wall, and
     all of them in a section that holds the feature's diameter across the outline."""
     across = {
-        d.view for d in sheet.dimensions if d.features == (feature.id,) and d.dimension_line is not None
+        d.view
+        for d in sheet.dimensions
+        if d.operation == "diameter" and d.features == (feature.id,) and d.dimension_line is not None
     }
     findings = []
     for section in sheet.sections:
