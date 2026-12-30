@@ -244,10 +244,8 @@ jobs:
         run: |
           set -euo pipefail
           # The constant check-published builds with, so an unchanged own project builds the same bytes; never the commit time.
-          SOURCE_DATE_EPOCH="$(python3 -c 'from release_gate.published import SOURCE_DATE_EPOCH; print(SOURCE_DATE_EPOCH)')"
-          case "${SOURCE_DATE_EPOCH}" in
-            '' | *[!0-9]*) echo "SOURCE_DATE_EPOCH is '${SOURCE_DATE_EPOCH}', not all digits" >&2; exit 1 ;;
-          esac
+          # Python checks the exact string, as the preflight passes it: command substitution would strip a trailing newline.
+          SOURCE_DATE_EPOCH="$(python3 -c 'import sys; from release_gate.published import SOURCE_DATE_EPOCH as e; sys.exit(f"SOURCE_DATE_EPOCH is {e!r}, not all digits") if not (isinstance(e, str) and e.isascii() and e.isdigit()) else print(e)')"
           export SOURCE_DATE_EPOCH
           python3 -m release_gate stamp "${VERSION}"
           # No UV_PYTHON: each project's .python-version decides, as in check-published. The log shows which interpreter.

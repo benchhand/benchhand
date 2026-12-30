@@ -1129,6 +1129,17 @@ for folder in folders:
 """
 
 
+# Stands in for `python3` in the build step: records the SOURCE_DATE_EPOCH `release_gate stamp` starts with (it builds
+# wheels itself, to hash them) and then runs the real interpreter.
+FAKE_PYTHON3 = """\
+import json, os, pathlib, sys
+if sys.argv[1:4] == ["-m", "release_gate", "stamp"]:
+    with (pathlib.Path(__file__).parent / "stamp-epochs").open("a") as log:
+        log.write(json.dumps(os.environ.get("SOURCE_DATE_EPOCH")) + "\\n")
+os.execv(__REAL__, [__REAL__, *sys.argv[1:]])
+"""
+
+
 def built_tree(tmp_path: Path, without: str | None = None) -> Path:
     """write_tree's tree with a copy of tools/release in it, so every release_gate command of the build step works
     on that tree (its default root) and never on this checkout."""
@@ -1148,6 +1159,9 @@ def run_build(
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV}", encoding="utf-8")
     (bin_dir / "uv").chmod(0o755)
+    fake_python3 = FAKE_PYTHON3.replace("__REAL__", repr(sys.executable))
+    (bin_dir / "python3").write_text(f"#!{sys.executable}\n{fake_python3}", encoding="utf-8")
+    (bin_dir / "python3").chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "VERSION": version}
     env.pop("SOURCE_DATE_EPOCH", None)
     env["PYTHONPATH"] = build["env"]["PYTHONPATH"]
@@ -1256,9 +1270,10 @@ def test_the_build_sets_up_the_uv_the_pin_step_read_and_reads_it_first() -> None
     assert [item.get("id") for item in build].index("uv-pin") < setup
 
 
-def uv_epochs(tmp_path: Path) -> list[str | None]:
-    """The SOURCE_DATE_EPOCH each `uv build` of run_build saw, in call order."""
-    log = tmp_path / "uv-bin" / "uv-epochs"
+def uv_epochs(tmp_path: Path, log_name: str = "uv-epochs") -> list[str | None]:
+    """The SOURCE_DATE_EPOCH each `uv build` of run_build saw, in call order (log_name `stamp-epochs`: the one
+    `release_gate stamp` started with)."""
+    log = tmp_path / "uv-bin" / log_name
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
 
@@ -1269,17 +1284,19 @@ def test_every_uv_build_sees_the_epoch_check_published_builds_with(tmp_path: Pat
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(calls) > 1  # the workspace and each own project
     assert uv_epochs(tmp_path) == [SOURCE_DATE_EPOCH] * len(calls)
+    # `stamp` builds wheels of its own, so it needs the epoch too.
+    assert uv_epochs(tmp_path, "stamp-epochs") == [SOURCE_DATE_EPOCH]
 
 
-@pytest.mark.parametrize("epoch", ["", "now", "1580601600.5", "-1", "15806 01600"])
+@pytest.mark.parametrize(
+    "epoch", ["", "now", "1580601600.5", "-1", "15806 01600", "1580601600\n", "\n", "²"], ids=repr
+)
 def test_a_build_whose_epoch_is_not_all_digits_fails_before_any_uv_build(epoch: str, tmp_path: Path) -> None:
     tree = built_tree(tmp_path)
     published = tree / "tools" / "release" / "release_gate" / "published.py"
-    text = published.read_text(encoding="utf-8")
-    assert f'SOURCE_DATE_EPOCH = "{SOURCE_DATE_EPOCH}"' in text
+    # The last assignment in the module wins, whatever spelling the constant's own line has.
     published.write_text(
-        text.replace(f'SOURCE_DATE_EPOCH = "{SOURCE_DATE_EPOCH}"', f'SOURCE_DATE_EPOCH = "{epoch}"'),
-        encoding="utf-8",
+        published.read_text(encoding="utf-8") + f"\nSOURCE_DATE_EPOCH = {epoch!r}\n", encoding="utf-8"
     )
     done, calls = run_build(tree, tmp_path)
     assert done.returncode != 0, done.stdout
