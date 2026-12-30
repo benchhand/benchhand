@@ -18,7 +18,8 @@ It may hold plane faces too, when each is a floor square to its axis at one of i
 has an edge of its cylinder as its outer boundary, as a blind bore's floor does (M4.15b). Its floors at one end are
 also resolved as a plane feature of their own, ``<id>.floor`` (``floor_id``), for a thickness from them, and its
 axis records whether each end is a whole circle square to it (``AxisFeature.square_ends``), for a length between its
-ends (bhn-hdcaj.36, batch D). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
+ends (bhn-hdcaj.36, batch D). For a length on a full-diameter basis (the lead's ruling D10, batch D2) its ``rims`` are
+instead the two complete circumferences that bound the one band of its wall no trim crosses (``_full_diameter``). A feature a ``coordinate_frame`` or a view is only ``toward`` is taken as the centre of the box round the
 faces its witnesses lie on, whatever they are (``resolve_centres``). ``resolve_whole_axes`` finds the axis features
 whose cylinder faces each go once round the axis, for the diameters ``general`` adds, and leaves out any other id;
 for a feature a groove interrupts, each of its edge-connected sets must, between its own ends. Faces joined end to end
@@ -333,9 +334,10 @@ other kind with a face between an axis feature's cylinder faces is a feature of 
 apart (D5)."""
 
 
-def _extent(face: bd.Face, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
-    """How far along the axis the face reaches at each end, from its exact geometry: the face moved into the axis's
-    own frame and boxed by its analytic bounds (``BRepBndLib.AddOptimal``, no triangulation, no tolerance)."""
+def _extent(face: bd.Face | bd.Edge, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
+    """How far along the axis the face, or an edge, reaches at each end, from its exact geometry: the shape moved into
+    the axis's own frame and boxed by its analytic bounds (``BRepBndLib.AddOptimal``, no triangulation, no
+    tolerance)."""
     origin, direction = axis
     frame = gp_Trsf()
     frame.SetTransformation(gp_Ax3(origin.to_pnt(), direction.to_dir()))
@@ -862,18 +864,28 @@ def resolve_centres(shape: bd.Shape, features: Mapping[str, Any], ids: set[str])
     return centres
 
 
-def resolve_features(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, Feature]:
+def resolve_features(
+    shape: bd.Shape,
+    features: Mapping[str, Any],
+    ids: set[str],
+    full_diameter: Mapping[str, str] | None = None,
+) -> dict[str, Feature]:
     """Each id in ``ids`` resolved on ``shape`` through ``features``, the part's entry of ``features.json`` by
-    feature id. ``DrawingRefused`` lists every id that can't be."""
+    feature id, with ``full_diameter`` the features a length on a full-diameter basis measures, by that length's id
+    (``intent.full_diameter_lengths``): their ``rims`` are that interval's (``_full_diameter``). ``DrawingRefused``
+    lists every id that can't be."""
     resolved: dict[str, Feature] = {}
     findings = _solid_findings(shape, ids)
     if findings:
         raise DrawingRefused(findings)
     context = (shape, list(shape.faces()), features)
     floors: dict[str, Feature] = {}
+    based = full_diameter or {}
     for name in sorted(ids):
         try:
             resolved[name], floor = _with_floor(context, name)
+            if name in based:
+                resolved[name] = _full_diameter(based[name], context[1], resolved[name])
         except _Unresolved as failure:
             findings.append(Finding(failure.code, str(failure)))
             continue
@@ -898,6 +910,76 @@ def _with_floor(context: _Context, name: str) -> tuple[Feature, PlaneFeature | N
 
 
 FILLED_MM = 1e-6  # the axis from a floor to its opposite plane is filled when no more than this of it is air
+
+HELD_ANGLES = (0.5, 2.5, 4.5)
+"""The angles round the axis, in radians, at which the middle of a full-diameter interval is tested to lie on the
+feature's own wall: no trim crosses the band, so it is all wall or none."""
+
+
+def _trims(cylinders: list[bd.Face]) -> list[bd.Edge]:
+    """The edges that bound the feature's wall: every edge of its cylinder faces, each B-rep edge once, but those
+    that join the wall to itself, a face's seam or an edge two of its faces share (``_closes``)."""
+    edges = [edge for face in cylinders for edge in face.edges() if not _closes(edge, face, cylinders)]
+    return _unique(edges)
+
+
+def _bare_spans(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The intervals along the axis, between the lowest and the highest of ``ranges``, that none of them covers and
+    that are longer than ``AXIS_MM``."""
+    ordered = sorted(ranges)
+    spans, reach = [], ordered[0][1]
+    for low, high in ordered[1:]:
+        if low - reach > AXIS_MM:
+            spans.append((reach, low))
+        reach = max(reach, high)
+    return spans
+
+
+def _held(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float, at: float) -> bool:
+    """Whether the circle of the cylinder at ``at`` along its axis lies on the feature's faces: at each of
+    ``HELD_ANGLES`` the face classifier puts its point inside one of them. A point it puts on a face's boundary is no
+    proof, so a probe that falls on a seam refuses rather than credits."""
+    origin, direction = axis
+    square = min(
+        (bd.Vector(1, 0, 0), bd.Vector(0, 1, 0), bd.Vector(0, 0, 1)), key=lambda v: abs(v.dot(direction))
+    )
+    across = direction.cross(square).normalized()
+    other = direction.cross(across)
+    for angle in HELD_ANGLES:
+        point = origin + direction * at + (across * math.cos(angle) + other * math.sin(angle)) * radius
+        states = [BRepClass_FaceClassifier(f.wrapped, point.to_pnt(), AXIS_MM).State() for f in cylinders]
+        if TopAbs_IN not in states:
+            return False
+    return True
+
+
+def _full_diameter(dimension: str, faces: list[bd.Face], feature: Feature) -> Feature:
+    """The axis feature with ``rims`` the two complete circumferences that bound the axial interval over which its
+    wall keeps its full diameter, for the length ``dimension`` on that basis (the lead's ruling D10): from the first
+    complete circumference past one end to the last before the other. Each trim of the wall (``_trims``) covers an
+    interval along the axis, from its exact geometry (``_extent``); the one interval none covers, between them, is the
+    band no trim crosses, so it is wall all round or none, and its middle must lie on the faces (``_held``). No trim
+    gap, or more than one, is ``drawing.unsupported``: a window, a groove or a side hole would leave several, and no
+    one of them is the length. A plane feature is left as it is, for the length's own refusal."""
+    if not isinstance(feature, AxisFeature):
+        return feature
+    cylinders = [faces[number] for number in feature.faces]
+    axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
+    trims = _trims(cylinders)
+    spans = _bare_spans([_extent(edge, axis) for edge in trims]) if trims else []
+    prefix = f"dimension {dimension}: length: basis full_diameter: {feature.id}'s wall"
+    if len(spans) > 1:
+        message = f"{prefix} keeps its full diameter over {len(spans)} intervals between its trims, so no one is its length"
+        raise _Unresolved(UNSUPPORTED, message)
+    if not spans or not _held(cylinders, axis, feature.radius, sum(spans[0]) / 2):
+        message = (
+            f"{prefix} keeps its full diameter over no interval between its trims, so it has no such length"
+        )
+        raise _Unresolved(UNSUPPORTED, message)
+    origin, direction = axis
+    low, high = spans[0]
+    stations = (_vector(origin + direction * low), _vector(origin + direction * high))
+    return replace(feature, rims=stations, full_diameter=True)
 
 
 def _on_axis(axis: AxisFeature, plane: PlaneFeature) -> float | None:

@@ -17,6 +17,103 @@
         }
       ],
       "invalid": []
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/record/drawing.schema.json#/$defs/dimension_request",
+      "valid": [
+        {
+          "id": "cap_inner_depth",
+          "operation": "length",
+          "features": [
+            "cap_inner_wall"
+          ]
+        },
+        {
+          "id": "cable_entry_depth",
+          "operation": "length",
+          "features": [
+            "cable_entry"
+          ],
+          "basis": "full_diameter"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "operation": "length",
+            "features": [
+              "cap_inner_wall"
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "cap_inner_depth",
+            "operation": "length",
+            "features": [
+              "cap_inner_wall"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "operation": "length",
+            "features": [
+              "cap_inner_wall"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "operation": "length",
+            "features": [
+              "cable_entry"
+            ],
+            "basis": "full_diameter"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "cable_entry_depth",
+            "operation": "length",
+            "features": [
+              "cable_entry"
+            ],
+            "basis": "full_diameter",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "operation": "length",
+            "features": [
+              "cable_entry"
+            ],
+            "basis": "full_diameter"
+          }
+        }
+      ]
     }
   ]
 }

@@ -65,7 +65,7 @@ from benchhand_kernel.drawing.general import (
     with_general_sizes,
 )
 from benchhand_kernel.drawing.geometry import Box, Point
-from benchhand_kernel.drawing.intent import refuse_unhonoured, sized_features
+from benchhand_kernel.drawing.intent import full_diameter_lengths, refuse_unhonoured, sized_features
 from benchhand_kernel.drawing.layout import (
     FRAME_LINE_MM,
     NARROW_MM,
@@ -720,7 +720,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
     framed, centred = frame_names(drawing)
     named = named_features(drawing, model) | framed
-    features = resolve_features(shape, features_entry, named)
+    features = resolve_features(shape, features_entry, named, full_diameter_lengths(drawing))
     centres = resolve_centres(shape, features_entry, centred)
     frame = resolve_frame(drawing, features, centres)
     annotations = replace(
