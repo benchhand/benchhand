@@ -10,12 +10,102 @@ import type { ServeCheckCounts } from "./adapter/contract";
 
 export const copy = {
   product: "benchhand",
+  /** The document title of the workbench, as index.html has it. */
+  docTitle: "benchhand · companion",
   skip: "Skip to the model",
   theme: { label: "Dark theme" },
 
   band: {
     stage: "Stage",
     stageTip: "Where the flow stands. It is advice: no stage blocks the next.",
+  },
+
+  phases: {
+    label: "Where the design stands",
+    titles: {
+      brief: "Brief",
+      design: "Design",
+      develop: "Develop and verify",
+      issue: "Issue a revision",
+      make: "Make and test",
+    },
+    current: "Current stage",
+    noStage: "No stage",
+    openTip: (title: string) => `Open the ${title.toLowerCase()} page`,
+    flow: "Flow",
+    flowTip: "Open the flow: its stages, its transitions and what is unmet",
+  },
+
+  unmet: {
+    /** The count of conditions out of the current stage that are unmet. Conditions are advice, so the words never
+     * say the next stage is closed. */
+    status: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"} unmet`,
+    title: (stage: string) => `Unmet on the way out of ${stage}`,
+    note: "Advice only: the flow can move on with these unmet.",
+    to: (stage: string) => `To ${stage}`,
+    next: "Next",
+    result: { fail: "Not met", unknown: "Not known" },
+  },
+
+  page: {
+    back: "Workbench",
+    backTip: "Back to the workbench (Escape)",
+    docTitle: (title: string) => `${title} · benchhand`,
+    of: (v: string) => `As saved in ${v}`,
+    noVersion: "The record holds no saved version yet.",
+  },
+
+  brief: {
+    spec: "spec.md",
+    noSpec: (v: string) => `${v} holds no spec.md`,
+    requirements: (n: number) => `Requirements · ${n}`,
+    none: (v: string) => `${v} holds no requirement`,
+    cols: { id: "Requirement", text: "Text", priority: "Priority", credit: "Credit" },
+    priority: { must: "Must", should: "Should", may: "May" },
+    credit: {
+      credited: "Credited",
+      not_credited: "Not credited",
+      unknown: "Not verified",
+      waived: "Waived",
+    },
+    noBuild: (v: string) => `${v} has no kept build, so no requirement is credited.`,
+  },
+
+  design: {
+    decisions: (n: number) => `Decisions · ${n}`,
+    none: (v: string) => `${v} holds no decision`,
+    cols: { id: "Decision", title: "Title", status: "Status", approval: "Approval", date: "Date" },
+    status: { proposed: "Proposed", accepted: "Accepted", rejected: "Rejected" },
+    approved: (status: string, by: string, at: string) => `${status} by ${by} on ${at}`,
+    noApproval: "No approval",
+    approvalNote: "An approval is what the decision file states; the record's checks decide whether it holds.",
+  },
+
+  develop: {
+    heading: (n: number) => `Versions · ${n}`,
+    caption: "Each saved version, newest first, with the tally of its kept build's checks",
+    version: "Version",
+    cols: {
+      pass: "Passed",
+      fail: "Failed",
+      warn: "Warning",
+      unknown: "Not verified",
+      not_applicable: "Not applicable",
+    },
+    noBuild: "No kept build",
+    open: (v: string) => `Show ${v} in the workbench`,
+  },
+
+  flow: {
+    title: "Flow",
+    stages: (n: number) => `Stages · ${n}`,
+    transitions: (n: number) => `Transitions · ${n}`,
+    current: "Current",
+    edge: (from: string, to: string) => `${from} → ${to}`,
+    conditions: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"}`,
+    unmet: (n: number) => `Unmet · ${n}`,
+    noneUnmet: (stage: string) => `No condition out of ${stage} is unmet.`,
+    met: "Met",
   },
 
   live: {
@@ -169,6 +259,7 @@ export const copy = {
     pass: "Passed",
     nodata: "No result",
     na: "Not applicable",
+    waived: "Waived",
   },
 
   parts: {

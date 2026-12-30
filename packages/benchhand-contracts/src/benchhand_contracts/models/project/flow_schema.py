@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
+from enum import StrEnum
 
 
 class FlowFileMilestone(ContractModel):
@@ -23,9 +24,21 @@ class FlowFileMilestone(ContractModel):
     ]
 
 
+class FlowStagePhase(StrEnum):
+    """
+    The phase a stage belongs to: one of the five the companion's band groups the stages under, in order (design-v8.8-m6 §M6.2, O31 (b)). brief is the brief, design choosing a design, develop developing and verifying it, issue issuing a revision and make making and testing it
+    """
+
+    brief = "brief"
+    design = "design"
+    develop = "develop"
+    issue = "issue"
+    make = "make"
+
+
 class FlowFileStage(ContractModel):
     """
-    One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
+    One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5). phase is the stage's phase, which the companion's band shows it under (design-v8.8-m6 §M6.2)
     """
 
     model_config = ConfigDict(
@@ -37,6 +50,10 @@ class FlowFileStage(ContractModel):
     A stage id or rule-list name
     """
     title: Annotated[str, Field(min_length=1)]
+    phase: FlowStagePhase
+    """
+    The phase the stage belongs to
+    """
     guides: dict[str, str]
     """
     The guides flow.guide serves at this stage, by audience, each a path in the flow's guides

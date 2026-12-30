@@ -1,0 +1,36 @@
+{
+  "version": "0.3.0",
+  "decisions": [
+    {
+      "path": "decisions/DR-001-hinge.md",
+      "decision": {
+        "id": "DR-001",
+        "title": "A printed living hinge for the head",
+        "status": "proposed",
+        "date": "2026-12-22",
+        "affects": [
+          "LMP-0004"
+        ]
+      },
+      "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+    },
+    {
+      "path": "decisions/DR-002-base.md",
+      "decision": {
+        "id": "DR-002",
+        "title": "A weighted round base",
+        "status": "accepted",
+        "date": "2026-12-20",
+        "approval": {
+          "by": "owner",
+          "channel": "chat",
+          "quote": "Yes, the round base",
+          "at": "2026-12-20T10:00:00Z",
+          "status": "accepted",
+          "decision_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "body": "The base is round and weighted.\n"
+    }
+  ]
+}

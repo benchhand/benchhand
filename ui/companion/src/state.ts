@@ -29,6 +29,8 @@ function store(key: string, on: boolean): void {
 
 export type Tab = "changes" | "checks" | "parts" | "files";
 export type Mode = "single" | "overlay" | "side";
+/** A page that replaces the workbench under the band: a phase's page, or the flow view. */
+export type Page = "brief" | "design" | "develop" | "flow";
 /** The live band's state: `open` only while the event stream is connected, so a page with no stream never says it
  * is live. */
 export type Connection = "connecting" | "open" | "closed";
@@ -45,6 +47,7 @@ export interface State {
   noCompare: boolean; // the owner chose No comparison: moving between versions keeps it off
   mode: Mode;
   tab: Tab;
+  page: Page | null; // the page shown in place of the workbench, or null for the workbench
   selected: string[]; // part numbers, in the order they were selected
   hidden: string[]; // part numbers left out of the model
   selectColour: boolean; // paint selected parts in the selection colour
@@ -68,6 +71,7 @@ export const state: State = {
   noCompare: false,
   mode: "single",
   tab: "changes",
+  page: null,
   selected: [],
   hidden: readHidden(),
   selectColour: stored(SELECT_KEY),
@@ -103,6 +107,8 @@ function writeQuery(): void {
   else q.delete("mode");
   if (state.tab !== "changes") q.set("tab", state.tab);
   else q.delete("tab");
+  if (state.page) q.set("page", state.page);
+  else q.delete("page");
   if (url.href !== location.href) history.replaceState(null, "", url);
 }
 
@@ -112,7 +118,7 @@ export function set(patch: Patch): void {
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
   if ("hidden" in patch) writeHash();
-  if (["version", "base", "noCompare", "mode", "tab"].some((k) => k in patch)) writeQuery();
+  if (["version", "base", "noCompare", "mode", "tab", "page"].some((k) => k in patch)) writeQuery();
   for (const fn of listeners) fn(state, patch);
 }
 export function subscribe(fn: Listener): () => void {
@@ -142,7 +148,7 @@ export function withVisibility(pns: string[], show: boolean): string[] {
   return [...next];
 }
 
-/** The view the query asks for: `?version=`, `?compare=none` or `?compare=0.1.0`, `?mode=` and `?tab=`. A value that
+/** The view the query asks for: `?version=`, `?compare=none` or `?compare=0.1.0`, `?mode=`, `?tab=` and `?page=`. A value that
  * isn't one of the page's is left out, never guessed. */
 export interface AskedView {
   version?: string;
@@ -150,9 +156,11 @@ export interface AskedView {
   base?: string;
   mode?: Mode;
   tab?: Tab;
+  page?: Page;
 }
 const MODES: readonly Mode[] = ["single", "overlay", "side"];
 const TAB_NAMES: readonly Tab[] = ["changes", "checks", "parts", "files"];
+const PAGES: readonly Page[] = ["brief", "design", "develop", "flow"];
 export function readCompare(search: string = location.search): AskedView {
   const q = new URLSearchParams(search);
   const out: AskedView = {};
@@ -165,5 +173,7 @@ export function readCompare(search: string = location.search): AskedView {
   if (mode) out.mode = mode;
   const tab = TAB_NAMES.find((t) => t === q.get("tab"));
   if (tab) out.tab = tab;
+  const page = PAGES.find((x) => x === q.get("page"));
+  if (page) out.page = page;
   return out;
 }

@@ -188,6 +188,42 @@ def test_at_ground_the_guide_names_no_condition_and_fidelity_f0(
     assert _unmet(guided) == []
 
 
+@pytest.mark.parametrize(
+    ("stage", "phase"),
+    [("specify", "brief"), ("layout", "design"), ("parts", "develop"), ("release", "issue")],
+)
+def test_the_live_guide_names_the_phase_the_shipped_flow_gives_the_current_stage(
+    run: tuple[Inputs, Any], tmp_path: Path, stage: str, phase: str
+) -> None:
+    guided = _whole(_opened(run, tmp_path, stage), GUIDE, {})
+
+    assert guided["status"] == "ok", guided
+    assert (guided["payload"]["stage"], guided["payload"]["phase"]) == (stage, phase)
+
+
+def test_reference_guidance_for_another_stage_names_no_phase(run: tuple[Inputs, Any], tmp_path: Path) -> None:
+    guided = _whole(_opened(run, tmp_path, "specify"), GUIDE, {"stage": "parts"})
+
+    assert guided["status"] == "ok", guided
+    assert guided["payload"]["reference"] is True
+    assert "phase" not in guided["payload"]
+
+
+def test_the_live_guide_names_the_phase_a_project_s_own_flow_gives_its_stage(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    project = _opened(run, tmp_path, "prototype")
+    (project.folder / "flow.toml").write_text(
+        '[[stages]]\nid = "prototype"\ntitle = "Prototype"\nphase = "make"\nguides = {}\noutputs = []\n',
+        encoding="utf-8",
+    )
+
+    guided = _whole(project, GUIDE, {})
+
+    assert guided["status"] == "ok", guided
+    assert (guided["payload"]["flow_stage"], guided["payload"]["phase"]) == ("prototype", "make")
+
+
 # --- flow.advance -----------------------------------------------------------------------------------------------
 
 
@@ -460,7 +496,8 @@ def test_a_stage_that_isnt_earlier_is_not_earlier_and_nothing_is_written(
 
 def _stages(*ids: str) -> str:
     return "".join(
-        f'\n[[stages]]\nid = "{each}"\ntitle = "{each[:20]}"\nguides = {{}}\noutputs = []\n' for each in ids
+        f'\n[[stages]]\nid = "{each}"\ntitle = "{each[:20]}"\nphase = "develop"\nguides = {{}}\noutputs = []\n'
+        for each in ids
     )
 
 

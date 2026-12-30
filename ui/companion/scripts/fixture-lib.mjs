@@ -192,6 +192,7 @@ const countsOf = (rows) => {
  * - `VERSIONS`: `n`, `parts` and `model` (a kept build, so a model and check rows);
  * - `PARAMS`: by part, each parameter's value, or a list of its value in each version;
  * - `checkRows(n)`, `project`, `flow`, `messageOf(n)`;
+ * - `requirements` and `decisions`: the rows of the newest version's `/api/requirements` and `/api/decisions`;
  * - `entityChanges`: whether a compare lists the parameter changes as entity changes, as the real server does;
  * - `partFiles`: whether each version has a `parts/<PN>` body for each of its parts;
  * - `noStep`: `{ n, pn }`, a build that holds no STEP for a part, so its compare of that part is unknown.
@@ -323,6 +324,13 @@ export async function generate(spec, root) {
   await json("api/project.json", spec.project);
   await json("api/versions.json", { versions, previous: labelOf(VERSIONS.length) });
   await json("api/flow.json", spec.flow);
+  const newest = VERSIONS.at(-1);
+  await json("api/requirements.json", {
+    version: labelOf(newest.n),
+    build_commit: newest.model ? hash(newest.n, "c") : null,
+    requirements: spec.requirements,
+  });
+  await json("api/decisions.json", { version: labelOf(newest.n), decisions: spec.decisions });
   await json("api/parts/index.json", partsIndex(VERSIONS.length));
   for (const v of VERSIONS) {
     await json(`api/parts/index@${labelOf(v.n)}.json`, partsIndex(v.n));

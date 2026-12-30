@@ -37,12 +37,14 @@ TWO_STAGES = """\
 [[stages]]
 id = "one"
 title = "One"
+phase = "develop"
 guides = {}
 outputs = []
 
 [[stages]]
 id = "two"
 title = "Two"
+phase = "develop"
 guides = {}
 outputs = []
 
@@ -104,7 +106,7 @@ def test_a_transition_to_an_unknown_stage_gives_one_finding_and_the_rest_is_stil
     assert (unknown.file, unknown.pointer, unknown.line, unknown.column) == (
         "flow.toml",
         "/transitions/0/to",
-        15,
+        17,
         1,
     )
     assert unknown.caret == "^"
@@ -117,7 +119,7 @@ def test_a_duplicate_stage_id_gives_one_finding_naming_the_first_line(cel: HostF
     text = TWO_STAGES.replace('id = "two"', 'id = "one"')
     load = _load(cel, text)
     duplicate = _only(load, findings.DUPLICATE_STAGE)
-    assert (duplicate.pointer, duplicate.line, duplicate.column) == ("/stages/1/id", 8, 1)
+    assert (duplicate.pointer, duplicate.line, duplicate.column) == ("/stages/1/id", 9, 1)
     assert duplicate.message == "another stage has this id, at line 2"
     assert duplicate.caret == "^"
     # The transition from "one" to "two" is still checked against the stages: "two" is gone.
@@ -133,7 +135,7 @@ def test_a_condition_that_doesnt_compile_gives_one_finding_at_its_character(cel:
     assert (issue.file, issue.pointer, issue.line, issue.column) == (
         "flow.toml",
         "/transitions/0/when/0/cel",
-        18,
+        20,
         34,
     )
     assert issue.excerpt == "       record.requirements.size( > 0"
@@ -146,7 +148,7 @@ def test_a_condition_that_reads_a_field_the_scope_lacks_gives_one_finding_with_a
 ) -> None:
     load = _load(cel, TWO_STAGES + CONDITION.replace("record.requirements", "record.nope"))
     issue = _only(load, findings.EXPRESSION)
-    assert (issue.pointer, issue.line, issue.column) == ("/transitions/0/when/0/cel", 18, 14)
+    assert (issue.pointer, issue.line, issue.column) == ("/transitions/0/when/0/cel", 20, 14)
     assert issue.excerpt == "       record.nope.size() > 0"
     assert issue.caret == " " * 13 + "^"
 
@@ -156,7 +158,7 @@ def test_a_condition_that_gives_another_type_than_bool_gives_not_bool(cel: HostF
         cel, TWO_STAGES + CONDITION.replace("record.requirements.size() > 0", "record.requirements.size()")
     )
     issue = _only(load, findings.NOT_BOOLEAN)
-    assert (issue.pointer, issue.line, issue.column) == ("/transitions/0/when/0/cel", 18, 8)
+    assert (issue.pointer, issue.line, issue.column) == ("/transitions/0/when/0/cel", 20, 8)
 
 
 def test_no_finding_quotes_a_literal_of_the_condition(cel: HostFlowCel) -> None:
@@ -175,14 +177,14 @@ def test_the_caret_follows_an_escape_and_a_multiline_string(cel: HostFlowCel) ->
         '"record.requirements.size() > 0"', '"record.requirements.size() > \\"x\\" + nope"'
     )
     issue = _only(_load(cel, TWO_STAGES + escaped), findings.EXPRESSION)
-    assert (issue.line, issue.column) == (18, 35)
+    assert (issue.line, issue.column) == (20, 35)
     assert issue.caret == " " * 34 + "^"
     multiline = CONDITION.replace(
         'cel = "record.requirements.size() > 0"',
         'cel = """\nrecord.requirements.size() > 0\n  && record.nope"""',
     )
     issue = _only(_load(cel, TWO_STAGES + multiline), findings.EXPRESSION)
-    assert (issue.line, issue.column) == (20, 12)
+    assert (issue.line, issue.column) == (22, 12)
     assert issue.excerpt == "  && record.nope"
     assert issue.caret == " " * 11 + "^"
 
@@ -194,7 +196,7 @@ def test_a_rules_entry_whose_file_is_missing_gives_one_finding(cel: HostFlowCel)
         + '\n[rules.rigor]\npath = "rules/rigor.cel.toml"\n'
     )
     issue = _only(_load(cel, text), findings.RULE_FILE_MISSING)
-    assert (issue.pointer, issue.line, issue.column) == ("/rules/rigor/path", 21, 1)
+    assert (issue.pointer, issue.line, issue.column) == ("/rules/rigor/path", 23, 1)
     assert issue.caret == "^"
 
 
@@ -232,6 +234,43 @@ def test_a_value_that_breaks_the_contract_gives_one_finding_and_the_rest_is_chec
     assert (contract.pointer, contract.line) == ("/stages/0", 1)
     assert "lacks title" in contract.message
     assert _only(load, findings.EXPRESSION).pointer == "/transitions/0/when/0/cel"
+
+
+def test_every_shipped_stage_has_its_phase_and_none_sits_outside_the_five(cel: HostFlowCel) -> None:
+    load = _load(cel, '[save]\nchecks = ["schema"]\n')
+    assert load.flow is not None and load.flow.shipped is True
+    phases = {stage.id: stage.phase.value for stage in load.flow.flow.stages or ()}
+    assert phases == {
+        "ground": "brief",
+        "intent": "brief",
+        "specify": "brief",
+        "concept": "design",
+        "layout": "design",
+        "parts": "develop",
+        "detail": "develop",
+        "bom": "develop",
+        "analysis": "develop",
+        "critique": "develop",
+        "reconcile": "develop",
+        "design_freeze": "issue",
+        "release": "issue",
+    }
+
+
+@pytest.mark.parametrize(
+    ("replacement", "pointer", "words"),
+    [("", "/stages/0", "lacks phase"), ('phase = "prototype"\n', "/stages/0/phase", "breaks its contract")],
+    ids=["none", "outside-the-five"],
+)
+def test_a_stage_with_no_phase_or_one_outside_the_five_is_refused_by_the_contract(
+    cel: HostFlowCel, replacement: str, pointer: str, words: str
+) -> None:
+    text = TWO_STAGES.replace('phase = "develop"\n', replacement, 1)
+    load = _load(cel, text)
+    contract = _only(load, findings.CONTRACT)
+    assert load.flow is None
+    assert (contract.pointer, contract.line) == (pointer, 1 if pointer == "/stages/0" else 4)
+    assert words in contract.message
 
 
 def test_text_that_isnt_toml_gives_one_finding_at_its_position_and_nothing_else(cel: HostFlowCel) -> None:
@@ -305,7 +344,7 @@ def test_a_finding_carries_its_position_into_the_blocking_finding(cel: HostFlowC
         findings.TRANSITION_UNKNOWN_STAGE,
         "flow.toml",
         "/transitions/0/to",
-        15,
+        17,
         1,
     )
     assert finding.severity.value == "error"

@@ -2,13 +2,17 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The band at the top of every screen: the project, the stage the flow is at, the live status and the Follow latest
-// toggle. Always on screen. The five phases with their stages, and what blocks the next stage, are M6.2c's.
+// The band at the top of every screen: the project, the stage the flow is at, how many conditions out of it are unmet
+// with a popover of each and its next action, the live status and the Follow latest toggle, and below them the five
+// phases with the stages of each (design-v8.8-m6 §M6.2, O31 (b)). Always on screen. A condition is advice (O3): an
+// unmet one closes nothing, and the band never says the next stage is blocked. A phase with a page of its own is the
+// link to it, and the flow view opens from the band too.
 
 import { copy } from "./copy";
 import { announce, byId, fill, h, icon, keepFocus, term } from "./dom";
+import { CONDITION_UNMET, currentStage, type Phase, phasesOf, stageTitle, unmet } from "./flow";
 import { projectName, type RecordModel } from "./record";
-import { set, state, subscribe } from "./state";
+import { type Page, set, state, subscribe } from "./state";
 import { show } from "./timeline";
 
 let rec: RecordModel | null = null;
@@ -17,9 +21,8 @@ const model = (): RecordModel => {
   return rec;
 };
 
-/** The title of the stage the flow is at, from the flow's own stage list. */
-const stageTitle = (flow: RecordModel["flow"]): string =>
-  flow.stages.find((s) => s.id === flow.current)?.title ?? flow.current;
+/** Whether the popover of unmet conditions is open. */
+let unmetOpen = false;
 
 function stage() {
   const { flow } = model();
@@ -28,7 +31,138 @@ function stage() {
     {},
     term(h("span.muted", {}, copy.band.stage), copy.band.stageTip, "stage"),
     " ",
-    h("span.stage-title", {}, stageTitle(flow)),
+    h("span.stage-title", {}, stageTitle(flow, flow.current)),
+  );
+}
+
+function closeUnmet(refocus: boolean): void {
+  unmetOpen = false;
+  drawBand();
+  if (refocus) document.querySelector<HTMLElement>('[data-key="unmet-toggle"]')?.focus();
+}
+
+/** "N conditions unmet", which opens a popover of each condition out of the current stage that fails or is unknown:
+ * its code, the stage it leads to, its message and its next action, as flow.guide gave them. Nothing shows when every
+ * condition is met. */
+function unmetItem() {
+  const { flow } = model();
+  const list = unmet(flow);
+  if (!list.length) return null;
+  const u = copy.unmet;
+  const pop = h(
+    "div.unmet-pop",
+    { id: "unmet-pop", role: "dialog", "aria-labelledby": "unmet-pop-title", hidden: !unmetOpen },
+    h("p.unmet-pop-title", { id: "unmet-pop-title" }, u.title(stageTitle(flow, flow.current))),
+    h("p.muted.unmet-note", {}, u.note),
+    h(
+      "ul.unmet-lines",
+      {},
+      list.map((c) =>
+        h(
+          "li.unmet-line",
+          { "data-code": CONDITION_UNMET, "data-pointer": c.pointer, "data-result": c.result },
+          h(
+            "p.unmet-head",
+            {},
+            h("span.code", {}, CONDITION_UNMET),
+            h("span.muted", {}, u.to(stageTitle(flow, c.to))),
+            h("span.unmet-result", {}, u.result[c.result === "fail" ? "fail" : "unknown"]),
+          ),
+          h("p.unmet-message", {}, c.message),
+          c.reason ? h("p.muted.unmet-reason", {}, c.reason) : null,
+          h("p.unmet-next", {}, h("span.muted", {}, u.next), " ", h("code.unmet-next-action", {}, c.next)),
+        ),
+      ),
+    ),
+  );
+  return h(
+    "div.unmet-item",
+    {
+      onKeydown: (e) => {
+        if (e.key === "Escape" && unmetOpen) {
+          e.stopPropagation();
+          closeUnmet(true);
+        }
+      },
+    },
+    h(
+      "button.btn.unmet-status",
+      {
+        type: "button",
+        "data-key": "unmet-toggle",
+        "aria-expanded": String(unmetOpen),
+        "aria-controls": "unmet-pop",
+        "aria-haspopup": "dialog",
+        onClick: () => {
+          unmetOpen = !unmetOpen;
+          drawBand();
+        },
+      },
+      icon("circle-help"),
+      h("span", {}, u.status(list.length)),
+    ),
+    pop,
+  );
+}
+
+/** A control that opens a page in place of the workbench, and marks the one open. */
+function pageLink(page: Page, label: string, tip: string, ...children: (HTMLElement | string)[]) {
+  return h(
+    "button.phase-open",
+    {
+      type: "button",
+      "data-key": `page:${page}`,
+      "aria-current": state.page === page ? "page" : null,
+      title: tip,
+      "aria-label": label,
+      onClick: () => set({ page: state.page === page ? null : page }),
+    },
+    ...children,
+  );
+}
+
+/** The phases with a page of their own, and the page each opens. */
+const PAGE_OF: Partial<Record<Phase, Page>> = { brief: "brief", design: "design", develop: "develop" };
+
+/** The five phases, each with the stages of the flow that belong to it in flow order, the current one marked. */
+function phases() {
+  const { flow } = model();
+  const at = currentStage(flow);
+  const p = copy.phases;
+  return h(
+    "div.phases-row",
+    {},
+    h(
+      "ol.phases",
+      { "aria-label": p.label },
+      phasesOf(flow).map(({ phase, stages }) => {
+        const title = p.titles[phase];
+        const page = PAGE_OF[phase];
+        const here = at?.phase === phase;
+        return h(
+          `li.phase${here ? ".is-current" : ""}`,
+          { "data-phase": phase, "aria-current": here ? "step" : null },
+          page
+            ? pageLink(page, title, p.openTip(title), h("span.phase-title", {}, title))
+            : h("span.phase-title", {}, title),
+          stages.length
+            ? h(
+                "ol.phase-stages",
+                {},
+                stages.map((s) =>
+                  h(
+                    `li.phase-stage${s.id === flow.current ? ".is-current" : ""}`,
+                    { "data-stage": s.id, "aria-current": s.id === flow.current ? "step" : null },
+                    s.title,
+                    s.id === flow.current ? h("span.visually-hidden", {}, ` · ${p.current}`) : null,
+                  ),
+                ),
+              )
+            : h("p.muted.phase-empty", {}, p.noStage),
+        );
+      }),
+    ),
+    pageLink("flow", p.flow, p.flowTip, icon("layers-2"), h("span", {}, p.flow)),
   );
 }
 
@@ -118,8 +252,10 @@ export function drawBand(): void {
         {},
         h("p.brand", {}, h("span.product", {}, copy.product), h("span.project", {}, projectName(model().project))),
         stage(),
+        unmetItem(),
         h("div.band-end", {}, live(), themeSwitch()),
       ),
+      phases(),
     ),
   );
 }
@@ -128,10 +264,20 @@ export function initBand(record: RecordModel): void {
   rec = record;
   subscribe((_s, patch) => {
     if (
-      ["connection", "degraded", "pending", "ready", "versions", "follow", "version", "stale"].some((k) => k in patch)
+      ["connection", "degraded", "pending", "ready", "versions", "follow", "version", "stale", "page"].some(
+        (k) => k in patch,
+      )
     )
       drawBand();
     if (patch.ready) announce(copy.live.released(patch.ready));
   });
   drawBand();
+  // A press outside the popover of unmet conditions closes it.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (unmetOpen && !(e.target instanceof Element && e.target.closest(".unmet-item"))) closeUnmet(false);
+    },
+    true,
+  );
 }

@@ -18,7 +18,7 @@
 // With no argument it replaces ui/companion/fixtures. `tests/unit/fixtures.test.ts` writes it to a scratch directory and
 // compares, so a fixture changed by hand, or a script changed without a rerun, fails.
 
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate, mm, row } from "./fixture-lib.mjs";
@@ -146,14 +146,15 @@ const project = {
 const flow = {
   current: "develop",
   stages: [
-    { id: "concept", title: "Concept", guides: { lead: "guides/concept.md" }, outputs: [] },
+    { id: "concept", title: "Concept", phase: "design", guides: { lead: "guides/concept.md" }, outputs: [] },
     {
       id: "develop",
       title: "Develop and verify",
+      phase: "develop",
       guides: { lead: "guides/develop.md" },
       outputs: ["parts/*/part.toml"],
     },
-    { id: "release", title: "Release", guides: { lead: "guides/release.md" }, outputs: [] },
+    { id: "release", title: "Release", phase: "issue", guides: { lead: "guides/release.md" }, outputs: [] },
   ],
   transitions: [
     { from: "concept", to: "develop" },
@@ -180,6 +181,27 @@ const flow = {
     },
   ],
 };
+
+// The latch's newest version, 0.6.0: one requirement its build measured and none credited, and one decision.
+const latchRequirements = [
+  {
+    id: "REQ-001",
+    requirement: { text: "The latch holds the cover shut", priority: "must" },
+    pairs: [],
+    outcome: {
+      credit: "unknown",
+      reason: "requirement.not_evaluated",
+      message: "requirements_met has not evaluated REQ-001 for this build",
+    },
+  },
+];
+const latchDecisions = [
+  {
+    path: "decisions/DR-001-hook.md",
+    decision: { id: "DR-001", title: "A sprung hook", status: "proposed", date: "2026-12-01" },
+    body: "## Options\n\n- A sprung hook\n- A magnet\n",
+  },
+];
 
 // ---- The lamp ----
 
@@ -231,6 +253,139 @@ const LAMP_PARAMS = {
   "LMP-0001": { base_t: 12, boss_r: 14 },
   "LMP-0004": { cap_wall: [3, 3.25, 3.25], cap_r: 17, knuckle_r: 9 },
 };
+
+/** The mass check of the lamp head that the requirements below pair with. */
+const headMass = {
+  milestone: "build",
+  check: "mass_target",
+  subject: "LMP-0004",
+  status: "pass",
+  basis: "generic",
+  measured: { quantity: "mass", value: 60, unit: "g" },
+  message: "60 g, within 10 % of the 60 g target",
+};
+/** The lamp's newest version, 0.3.0: a requirement in each of the four credits requirements_met gives. */
+const lampRequirements = [
+  {
+    id: "REQ-004",
+    requirement: {
+      text: "The base holds a 0.8 kg load at its pivot",
+      priority: "must",
+      quantity: "safety_factor",
+      limit: { min: 2, unit: "dimensionless" },
+    },
+    pairs: [
+      {
+        check: "fea.strength",
+        subject: "LMP-0001",
+        result: {
+          milestone: "build",
+          check: "fea.strength",
+          subject: "LMP-0001",
+          status: "unknown",
+          reason: "fea.not_converged",
+          message: "the solve did not converge",
+        },
+      },
+    ],
+    outcome: {
+      credit: "waived",
+      evaluation: {
+        milestone: "release",
+        check: "requirements_met",
+        subject: "REQ-004",
+        status: "unknown",
+        reason: "fea.not_converged",
+        message: "safety factor not measured: the solve did not converge",
+      },
+      waiver_reason: "a bench test of the base held 2 kg",
+    },
+  },
+  {
+    id: "REQ-007",
+    requirement: {
+      text: "The head weighs at most 65 g",
+      priority: "must",
+      quantity: "mass",
+      limit: { max: 65, unit: "g" },
+    },
+    pairs: [{ check: "mass_target", subject: "LMP-0004", result: headMass }],
+    outcome: {
+      credit: "credited",
+      evaluation: {
+        milestone: "release",
+        check: "requirements_met",
+        subject: "REQ-007",
+        status: "pass",
+        measured: { quantity: "mass", value: 60, unit: "g" },
+        message: "measured, met: 60 g against at most 65 g",
+      },
+    },
+  },
+  {
+    id: "REQ-101",
+    requirement: {
+      text: "The head weighs at most 50 g",
+      priority: "must",
+      quantity: "mass",
+      limit: { max: 50, unit: "g" },
+    },
+    pairs: [{ check: "mass_target", subject: "LMP-0004", result: headMass }],
+    outcome: {
+      credit: "not_credited",
+      evaluation: {
+        milestone: "release",
+        check: "requirements_met",
+        subject: "REQ-101",
+        status: "fail",
+        measured: { quantity: "mass", value: 60, unit: "g" },
+        message: "measured, not met: 60 g against at most 50 g",
+      },
+    },
+  },
+  {
+    id: "REQ-102",
+    requirement: { text: "The lamp stands on a 10 degree slope", priority: "should", status: "met" },
+    pairs: [],
+    outcome: {
+      credit: "unknown",
+      reason: "requirement.not_evaluated",
+      message: "requirements_met has not evaluated REQ-102 for this build",
+    },
+  },
+];
+/** Two decisions of the lamp: one proposed, and one whose file states an approval. */
+const lampDecisions = [
+  {
+    path: "decisions/DR-001-hinge.md",
+    decision: {
+      id: "DR-001",
+      title: "A printed living hinge for the head",
+      status: "proposed",
+      date: "2026-12-22",
+      affects: ["LMP-0004"],
+    },
+    body: "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+  },
+  {
+    path: "decisions/DR-002-base.md",
+    decision: {
+      id: "DR-002",
+      title: "A weighted round base",
+      status: "accepted",
+      date: "2026-12-20",
+      approval: {
+        by: "owner",
+        channel: "chat",
+        quote: "Yes, the round base",
+        at: "2026-12-20T10:00:00Z",
+        status: "accepted",
+        decision_sha256: "a".repeat(64),
+      },
+    },
+    body: "The base is round and weighted.\n",
+  },
+];
 
 /** The checks of each lamp build, as the lamp's own checks word them: a sampled wall is never a pass. 0.2.0's thicker
  * cap leaves the head's thinnest wall nearer its limit, and 0.3.0 changed no part. The mass check carries a typed
@@ -288,7 +443,11 @@ const lamp = {
     units: "mm",
     identity: { title: "Lamp arm" },
   },
-  flow,
+  // The real body of `GET /api/flow` on a copy of lamp-fdm at `specify` with its requirements.toml emptied, as
+  // packages/benchhand-core/tests/preview/test_companion_fixtures.py reads it from the host, which compares the two.
+  flow: JSON.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), "lamp-flow.json"), "utf8")),
+  requirements: lampRequirements,
+  decisions: lampDecisions,
 };
 
 // ---- Write ----
@@ -306,6 +465,8 @@ await generate(
     entityChanges: false,
     project,
     flow,
+    requirements: latchRequirements,
+    decisions: latchDecisions,
   },
   root,
 );

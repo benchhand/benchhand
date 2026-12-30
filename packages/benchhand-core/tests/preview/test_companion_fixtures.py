@@ -12,13 +12,17 @@ exactly when it has a kept build."""
 
 from __future__ import annotations
 
+import http.client
 import json
+import threading
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from project.save_support import world
 from repo_support import CHECKOUT
 
 ROOT = CHECKOUT / "ui" / "companion" / "fixtures"
@@ -51,7 +55,17 @@ CASES = [(project, name) for project in PROJECTS for name in _names(project)]
 @pytest.mark.parametrize("project", PROJECTS)
 def test_the_fixtures_cover_every_route_the_page_reads(project: str) -> None:
     heads = {name.split("/")[0] for name in _names(project)}
-    assert heads >= {"project", "versions", "flow", "parts", "files", "checks", "diff"}
+    assert heads >= {
+        "project",
+        "versions",
+        "flow",
+        "parts",
+        "files",
+        "checks",
+        "diff",
+        "requirements",
+        "decisions",
+    }
 
 
 @pytest.mark.parametrize(("project", "name"), CASES)
@@ -145,3 +159,45 @@ def test_the_lamp_names_lmp_0004_changed_in_0_2_0_alone_and_unknown_where_a_buil
 def test_every_part_file_of_the_lamp_holds_the_parameters_its_compare_reports() -> None:
     first, second = (_read("lamp", f"parts/LMP-0004@{v}")["part"]["parameters"] for v in ("0.1.0", "0.2.0"))
     assert {k: (first[k], second[k]) for k in first if first[k] != second[k]} == {"cap_wall": (3, 3.25)}
+
+
+@pytest.mark.enable_socket
+def test_the_lamp_s_flow_is_the_body_the_host_serves_for_lamp_fdm_at_specify_with_requirements_emptied(
+    tmp_path: Path,
+) -> None:
+    """The flow the page's tests read for the lamp is the real ``GET /api/flow`` of a lamp-fdm copy at ``specify``
+    whose requirements.toml is emptied: the shipped flow with each stage's phase, and both conditions out of
+    ``specify`` unknown with their message and next action (bead bhn-bn3w.9.7). The browser tests of the band's
+    popover and the flow view read this body, so the fixture can't drift from its producer."""
+    project = world(tmp_path, lamp=True)
+    (project.folder / "requirements.toml").write_bytes(b"")
+    with (project.folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
+        settings.write('\n[flow]\nstage = "specify"\n')
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    thread = threading.Thread(target=host.serve, daemon=True)
+    thread.start()
+    try:
+        connection = http.client.HTTPConnection(
+            LOOPBACK, int(host.url.rsplit(":", 1)[1].rstrip("/")), timeout=30
+        )
+        connection.request("GET", "/api/flow")
+        response = connection.getresponse()
+        body = json.loads(response.read())
+        connection.close()
+    finally:
+        host.stop()
+        thread.join(10)
+
+    assert response.status == 200  # noqa: PLR2004
+    assert body == _read("lamp", "flow")
+    assert (
+        body["current"],
+        [(each["message"], each["next"], each["result"]) for each in body["conditions"]],
+    ) == (
+        "specify",
+        [
+            ("no requirement is written yet", "record.edit(requirements.toml)", "unknown"),
+            ("no interface is written yet", "record.edit(interfaces.toml)", "unknown"),
+        ],
+    )

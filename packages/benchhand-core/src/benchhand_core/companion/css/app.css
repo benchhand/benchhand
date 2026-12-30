@@ -153,6 +153,7 @@ code { font-family: inherit; font-size: inherit; }
 .status-pass { color: var(--color-pass); }
 .status-nodata { color: var(--color-nodata); font-weight: var(--weight-regular); }
 .status-na { color: var(--color-nodata); font-weight: var(--weight-regular); }
+.status-waived { color: var(--color-waived); }
 
 /* A term with its definition. */
 .term { position: relative; display: inline-flex; }
@@ -236,6 +237,64 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .live-replaying { background: transparent; border: 2px dashed var(--color-accent); animation: pulse 0.8s ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) { .live-busy, .live-replaying { animation: none; } }
 .live-build { color: var(--color-ink-muted); }
+
+/* The five phases, each with its stages (design-v8.8-m6 M6.2). */
+.phases-row { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
+.phases { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); flex: 1; min-width: 0; }
+.phase { display: grid; gap: var(--space-1); align-content: start; padding: var(--space-1) var(--space-2); border-top: 3px solid var(--color-line); min-width: 0; }
+.phase.is-current { border-top-color: var(--color-accent); }
+.phase-title { font-weight: var(--weight-bold); font-size: var(--text-sm); }
+.phase-open {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--size-step); padding: 0;
+  border: 0; background: transparent; color: var(--color-ink); cursor: pointer; font: inherit; text-align: left;
+}
+.phase-open:hover .phase-title, .phase-open[aria-current="page"] .phase-title { text-decoration: underline; }
+.phases-row > .phase-open { border: var(--line-1) solid var(--color-line-strong); border-radius: var(--radius-2); padding: 0 var(--space-3); min-height: var(--size-target); font-size: var(--text-sm); flex: none; }
+.phase-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.phase-stage { font-size: var(--text-xs); padding: 0 var(--space-1); border: var(--line-1) solid var(--color-line); border-radius: var(--radius-1); color: var(--color-ink-muted); }
+.phase-stage.is-current { border-color: var(--color-accent); color: var(--color-ink); font-weight: var(--weight-bold); }
+.phase-empty { font-size: var(--text-xs); margin: 0; }
+
+/* The conditions out of the current stage that are unmet: advice, never a closed gate (O3). */
+.unmet-item { position: relative; }
+.unmet-status { color: var(--color-warn); }
+.unmet-pop {
+  position: absolute; top: calc(100% + var(--space-1)); left: 0; z-index: 25; width: min(28rem, calc(100vw - var(--space-4)));
+  padding: var(--space-3); background: var(--color-surface); border: var(--line-1) solid var(--color-line-strong);
+  border-radius: var(--radius-2); box-shadow: var(--shadow-float); display: grid; gap: var(--space-2);
+}
+.unmet-pop[hidden] { display: none; }
+.unmet-pop p { margin: 0; }
+.unmet-pop-title { font-weight: var(--weight-bold); }
+.unmet-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.unmet-line { display: grid; gap: var(--space-1); padding-top: var(--space-2); border-top: var(--line-1) solid var(--color-line); font-size: var(--text-sm); }
+.unmet-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.unmet-result { color: var(--color-warn); font-weight: var(--weight-medium); }
+.unmet-line .code { font-family: var(--font-data); font-size: var(--text-xs); }
+
+/* A page in place of the workbench. */
+.workbench[hidden], .page[hidden] { display: none; }
+.page { overflow: auto; padding: var(--space-4); min-height: 0; }
+.page-head { display: flex; align-items: center; gap: var(--space-3); }
+.page-title { margin: 0; font-size: var(--text-xl); }
+.page-body { display: grid; gap: var(--space-4); max-width: 72rem; }
+.page-heading { margin: 0 0 var(--space-2); font-size: var(--text-lg); }
+.page-of { margin: 0; }
+.spec-text { white-space: pre-wrap; font-family: inherit; margin: 0; max-width: 48rem; }
+.credit-why { margin: var(--space-1) 0 0; font-size: var(--text-xs); }
+.iteration-open { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: transparent; color: var(--color-ink); cursor: pointer; font: inherit; padding: 0; min-height: var(--size-step); }
+.data .num, .data .end { text-align: right; }
+.flow-stage-list, .flow-edge-list, .flow-unmet-list, .flow-conditions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.flow-stage { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-1) var(--space-2); border-left: 3px solid var(--color-line); }
+.flow-stage.is-current { border-left-color: var(--color-accent); font-weight: var(--weight-bold); }
+.flow-current { color: var(--color-accent); font-size: var(--text-xs); }
+.flow-edge { padding: var(--space-1) var(--space-2); border-left: 3px solid var(--color-line); display: grid; gap: var(--space-1); }
+.flow-edge.is-out { border-left-color: var(--color-accent); }
+.flow-conditions { padding-left: var(--space-3); font-size: var(--text-sm); }
+.flow-unmet { color: var(--color-warn); font-weight: var(--weight-medium); }
+.flow-met { color: var(--color-ink-muted); font-weight: var(--weight-medium); }
+.flow-unmet-line { display: grid; gap: var(--space-1); padding: var(--space-2) 0; border-top: var(--line-1) solid var(--color-line); }
+.flow-unmet-line p { margin: 0; }
 
 /* The model. */
 .viewer-col { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }

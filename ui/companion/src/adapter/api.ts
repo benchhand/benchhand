@@ -10,22 +10,26 @@
 import type {
   ServeChecks,
   ServeCompare,
+  ServeDecisions,
   ServeFiles,
   ServeFlow,
   ServePart,
   ServePartsIndex,
   ServeProject,
+  ServeRequirements,
   ServeVersions,
 } from "./contract";
 import {
   checksBody,
   compareBody,
+  decisionsBody,
   filesBody,
   flowBody,
   type Parser,
   partBody,
   partsIndexBody,
   projectBody,
+  requirementsBody,
   ShapeError,
   versionsBody,
 } from "./parse";
@@ -99,6 +103,23 @@ export const getFiles = async (version: string): Promise<ServeFiles> => {
   const body = await get(route, filesBody);
   return about(body, `api/${route}`, body.version, version);
 };
+/** Each requirement of a saved version, with its pairs' results and its requirements_met outcome. */
+export const getRequirements = async (version: string): Promise<ServeRequirements> => {
+  const route = `requirements?version=${segment(version)}`;
+  const body = await get(route, requirementsBody);
+  return about(body, `api/${route}`, body.version, version);
+};
+/** Each decision of a saved version, with its status and approval as the file states them. */
+export const getDecisions = async (version: string): Promise<ServeDecisions> => {
+  const route = `decisions?version=${segment(version)}`;
+  const body = await get(route, decisionsBody);
+  return about(body, `api/${route}`, body.version, version);
+};
+/** One file of a version's tree as text: the file route's bytes, decoded as UTF-8, within the body cap. A file that
+ * isn't UTF-8 is an error, never text with replacement characters. */
+export const getText = async (version: string, path: string): Promise<string> =>
+  new TextDecoder("utf-8", { fatal: true }).decode(await fetchRecord(fileUrl(version, path), LIMITS.json));
+
 /** The compare of two saved versions, `from` the older. */
 export const getCompare = async (from: string, to: string): Promise<ServeCompare> => {
   const route = `diff/${segment(from)}-${segment(to)}`;

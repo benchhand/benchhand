@@ -13,6 +13,7 @@ import { copy } from "./copy";
 import { announce, bindTermEscape, byId, errorState, fill, h } from "./dom";
 import { connect, onConnection, onEvent } from "./events";
 import { initLayout } from "./layout";
+import { initPages } from "./pages";
 import { initPanel, redrawPanel } from "./panel";
 import {
   adoptRecord,
@@ -160,12 +161,14 @@ async function boot(): Promise<void> {
     base,
     mode: base ? (asked.mode ?? "single") : "single",
     tab: asked.tab ?? "changes",
+    page: asked.page ?? null,
   });
   onConnection((c) => set({ connection: c }));
   initBand(rec);
   initViewer(rec);
   initTimeline(rec, () => void reread(rec));
   initPanel(rec);
+  initPages(rec);
   initLayout();
   await drawViewer(true);
   onModelShown((label) => {
