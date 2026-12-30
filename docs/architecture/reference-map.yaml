@@ -768,15 +768,11 @@ entries:
     note: "the result envelope"
     basis: inferred
   - path: skills/cad-record/scripts/evidence.py
-    home: packages/benchhand-core/src/benchhand_core/record/evidence/
-    phase: 1
-    status: partial
-    note: >-
-      Ported: the assessment of one built version and its acceptance digest.
-      Left out: the stage gates and the selection gate (Phase 2); release
-      policy, stamped packets and version acceptance (Phase 4); producer
-      orchestration and the CLI, which go to the tool that runs the checks, not
-      yet named.
+    status: dropped
+    reason: >-
+      M5.7 slice (e), design-v8.7 §13; its port, record/evidence/, went in
+      M5.7e (bead bhn-dvcjf.7)
+    basis: inferred
   - path: skills/cad-record/scripts/evidence_paths.py
     status: dropped
     reason: >-

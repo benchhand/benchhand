@@ -22,14 +22,14 @@ Each diagram follows one area of the prototype at `412b5d9`. A prototype file is
 | cad-model | 29 | 26 | 0 | 0 | 0 | 3 |
 | cad-motion | 21 | 21 | 0 | 0 | 0 | 0 |
 | cad-recheck | 2 | 2 | 0 | 0 | 0 | 0 |
-| cad-record | 36 | 22 | 0 | 7 | 1 | 6 |
+| cad-record | 36 | 22 | 0 | 6 | 1 | 7 |
 | cad-render | 7 | 7 | 0 | 0 | 0 | 0 |
 | cad-review-dfm | 1 | 1 | 0 | 0 | 0 | 0 |
 | cad-review-mech | 1 | 1 | 0 | 0 | 0 | 0 |
 | cad-viewer | 10 | 10 | 0 | 0 | 0 | 0 |
 | agents and harness | 14 | 10 | 0 | 0 | 0 | 4 |
 | examples | 1 | 1 | 0 | 0 | 0 | 0 |
-| **all** | **205** | 181 | 0 | 9 | 1 | 14 |
+| **all** | **205** | 181 | 0 | 8 | 1 | 15 |
 
 Partly ported:
 
@@ -37,7 +37,6 @@ Partly ported:
 - `skills/cad-flow/scripts/process_lifecycle.py`: Ported: the process identity and the supervision of a process group. Left out: the scoped run claims (`claim_run`, `RunGuard`) and the stray-run report (`strays`) that the build, FEA and sweep scripts use; Phase 4 owns them, with the tools that run those jobs.
 - `skills/cad-record/scripts/assembly_data.py`: Ported: the occurrence inventory and placements, and the validator's use of `joint_tree` (two parents and a cycle as `assembly.joint_tree`, a self joint as `assembly.joint_reference`). Left out: the drawing item resolver (`drawing_item`) for the drawing tools, and the motion tools' ordered joint tree, both Phase 4.
 - `skills/cad-record/scripts/assembly_operations.py`: Ported: the normalizer, the sequence, the order checks and the access plan (spec 006 B3). Left out here: check_joints, whose port is record/evidence/joints.py (Phase 2).
-- `skills/cad-record/scripts/evidence.py`: Ported: the assessment of one built version and its acceptance digest. Left out: the stage gates and the selection gate (Phase 2); release policy, stamped packets and version acceptance (Phase 4); producer orchestration and the CLI, which go to the tool that runs the checks, not yet named.
 - `skills/cad-record/scripts/flow_profile_gate.py`: Ported: the profile findings and the conflicts with the record (spec 005, research R1 and R12). The FEA-off conflict with an authored FEA case lists design/analysis/cases/ and parses no case.yaml, so every case that no interface cites as its stack-up case counts. Left out: the stage from which a finding blocks, which spec 001's flow rules place (005-M10). The bare-word check (`unquoted`) is gone: the record reader judges a value by its field's contract.
 - `skills/cad-record/scripts/schema_registry.py`: Ported: the document and `$ref` validators over the published schemas. Left out: the validator with one extra keyword (`keyword_validator`), which reads the x-plausible value warnings; no phase names those warnings.
 - `skills/cad-record/scripts/validate.py`: Ported: the contract and cross-document rules of the record. Left out: the motion-case check (`check_motion_cases`) and the release-readiness check (`check_release_readiness`), which go with the motion and release tools in Phase 4.
@@ -824,7 +823,7 @@ flowchart LR
         h8["benchhand-core/tools/record_write_decision.py"]
         h9["benchhand-core/record/rules/interfaces.py"]
         h10["benchhand-core/flow/envelope.py"]
-        h11["benchhand-core/record/evidence/"]
+        h11["dropped: M5.7 slice (e), design-v8.7 §13; its port, record/evidence/, went in M5.7e (bead bhn-dvcjf.7)"]
         h12["flow/checks-by-iteration.celpolicy"]
         h13["benchhand-core/record/profile/cases.py"]
         h14["benchhand-core/record/profile/check.py"]
@@ -840,8 +839,9 @@ flowchart LR
         h24["benchhand-core/middleware/cache.py"]
         h25["benchhand-core/record/validate.py"]
         h26["dropped: replaced by the strict reader in record/formats.py (`parse_yaml`), which refuses a duplicate or non-text key and keeps dates as text; the prototype's libyaml fast path isn't carried over"]
-        h27["benchhand-core/record/ignore.py"]
-        h28["contracts/record/"]
+        h27["benchhand-core/record/evidence/"]
+        h28["benchhand-core/record/ignore.py"]
+        h29["contracts/record/"]
     end
     p0 -->|"P2"| h0
     p0 -->|"P2"| h1
@@ -854,7 +854,7 @@ flowchart LR
     p7 -->|"P2"| h8
     p8 -->|"P2"| h9
     p9 -->|"P2"| h10
-    p10 -->|"P1"| h11
+    p10 -. dropped .-> h11
     p11 -. dropped .-> h6
     p12 -->|"P2"| h12
     p13 -->|"P2"| h13
@@ -876,12 +876,12 @@ flowchart LR
     p27 -->|"P1"| h25
     p28 -. dropped .-> h26
     p29 -->|"P4"| h4
-    p30 -->|"phase open"| h11
+    p30 -->|"phase open"| h27
     p31 -->|"P3"| h7
     p32 -->|"P1"| h17
-    p32 -->|"P1"| h27
+    p32 -->|"P1"| h28
     p33 -->|"P2"| h1
-    p34 -->|"P1"| h28
+    p34 -->|"P1"| h29
     p35 -->|"P3"| h21
     class p0 planned
     class p1 partial
@@ -893,7 +893,7 @@ flowchart LR
     class p7 planned
     class p8 planned
     class p9 planned
-    class p10 partial
+    class p10 dropped
     class p11 dropped
     class p12 planned
     class p13 partial
@@ -930,7 +930,7 @@ flowchart LR
     class h8 home
     class h9 home
     class h10 home
-    class h11 home
+    class h11 dropped
     class h12 home
     class h13 home
     class h14 home
@@ -948,6 +948,7 @@ flowchart LR
     class h26 dropped
     class h27 home
     class h28 home
+    class h29 home
     classDef ported fill:#d8f3dc,stroke:#2d6a4f
     classDef partial fill:#f1faf3,stroke:#2d6a4f,stroke-width:2px,stroke-dasharray: 6 3
     classDef inprogress fill:#fff3bf,stroke:#b08900
