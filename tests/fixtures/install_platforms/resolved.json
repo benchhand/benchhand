@@ -1,0 +1,66 @@
+{
+  "uv": "0.14.0",
+  "requirements_sha256": "e2ad3569145e616e3e4a6a946943fa45ffb0c947127f7bb49b0c32c53da9ef43",
+  "resolves": {
+    "x86_64-manylinux_2_17": {
+      "3.12": "cel-expr-python",
+      "3.13": "cel-expr-python",
+      "3.14": "cel-expr-python",
+      "3.15": "cel-expr-python"
+    },
+    "x86_64-manylinux_2_28": {
+      "3.12": null,
+      "3.13": null,
+      "3.14": null,
+      "3.15": "cel-expr-python"
+    },
+    "aarch64-manylinux_2_17": {
+      "3.12": "cel-expr-python",
+      "3.13": "cel-expr-python",
+      "3.14": "cel-expr-python",
+      "3.15": "cel-expr-python"
+    },
+    "aarch64-manylinux_2_28": {
+      "3.12": null,
+      "3.13": null,
+      "3.14": null,
+      "3.15": "cel-expr-python"
+    },
+    "aarch64-apple-darwin": {
+      "3.12": null,
+      "3.13": null,
+      "3.14": null,
+      "3.15": "cel-expr-python"
+    },
+    "x86_64-pc-windows-msvc": {
+      "3.12": null,
+      "3.13": null,
+      "3.14": null,
+      "3.15": "cel-expr-python"
+    },
+    "x86_64-unknown-linux-musl": {
+      "3.12": "cel-expr-python",
+      "3.13": "cel-expr-python",
+      "3.14": "cel-expr-python",
+      "3.15": "cel-expr-python"
+    },
+    "aarch64-unknown-linux-musl": {
+      "3.12": "cel-expr-python",
+      "3.13": "cel-expr-python",
+      "3.14": "cel-expr-python",
+      "3.15": "cel-expr-python"
+    },
+    "x86_64-apple-darwin": {
+      "3.12": "cryptography",
+      "3.13": "cryptography",
+      "3.14": "cryptography",
+      "3.15": "cel-expr-python"
+    },
+    "aarch64-pc-windows-msvc": {
+      "3.12": "cel-expr-python",
+      "3.13": "cel-expr-python",
+      "3.14": "cel-expr-python",
+      "3.15": "cel-expr-python"
+    }
+  }
+}
