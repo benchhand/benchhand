@@ -466,7 +466,7 @@ def test_a_direct_url_marker_starts_at_the_first_semicolon_after_whitespace() ->
         "token-cut",
         "at-in-password",
         "at-in-query",
-        "unparseable-host",
+        "unparsable-host",
         "path",
     ],
 )

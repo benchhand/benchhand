@@ -841,7 +841,8 @@ def test_setup_with_real_uv_never_credits_a_build_whose_lock_changed_during_it_a
     assert [(step["id"], step["state"]) for step in envelope["payload"]["steps"]] == [
         ("provider.environment.beta", "failed")
     ]
-    assert len(list((cache_root({}) / "envs").glob("*/benchhand-environment.json"))) == 1  # the opened bytes built
+    built = list((cache_root({}) / "envs").glob("*/benchhand-environment.json"))
+    assert len(built) == 1  # the opened bytes built
     again = json.loads(setup(["setup", "--json"]).stdout)
     assert [(step["id"], step["state"]) for step in again["payload"]["steps"]] == [
         ("provider.environment.beta", "planned")
