@@ -61,7 +61,8 @@ permissions:
 # green nightly, and in a `workflow_call` run on a push, which no workflow makes since #1458 (release.yml runs no tests).
 # The shared plan action decides it (the first steps of `changes`). An unlabelled pull
 # request and a merge group run the shards without coverage and the fuzz targets' fixed cases (a pull request: the corpus replay alone), and skip `provider-conformance`.
-# A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
+# A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it. release.yml
+# publishes a candidate only with a green dispatch run of this workflow at its commit.
 # `changes` plans the run: one boolean per gated job, the steps of `lint` it selects, the shard count and the heavy tier. `check`, the job the `main`
 # ruleset requires, runs the shared ci-gate as a step (ci-workflows v3.0.0, docs/ci-gate.md#composite-action): it fails
 # unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
@@ -145,10 +146,10 @@ jobs:
           # uv the wheel tests run) and the licence the packages ship; every file under packages/ and providers/ (their
           # sources and package data are the wheels' contents, and their wheel tests live beside them); tools/ (the
           # release tools, and the modules the wheel tests import through pytest's pythonpath); the prototype's examples
-          # and the provider guide the acceptance tests read; the wheel tests of tests/ with the helpers and fixtures they
+          # and the provider guide the acceptance tests read; the wheel tests of tests/ with their `heavy` list and the helpers and fixtures they
           # use; and the files that define how the job runs. tests/test_ci_runner_routing.py fails when a file carrying
           # the `wheel` marker, or a tests/ module one imports, falls outside it.
-          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|celcheck_install|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
+          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|heavy-tests\.txt|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|celcheck_install|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
           # The files that define how `verapdf` and `kernel-lock` run, so a change to either check selects both (bead
           # bhn-6e8x6): this workflow, the Taskfile, the setup action, and the root manifest and lock.
           PR_CHECKS: ^(\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+|pyproject\.toml|uv\.lock)$

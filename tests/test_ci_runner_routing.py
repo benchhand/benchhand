@@ -218,6 +218,8 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
         (("tests/test_release_dist.py",), True),
         (("tests/_rc_wheels.py",), True),
         (("tests/taskfile_support.py",), True),
+        # The list that decides which wheel tests carry `heavy`, so which ones the job runs.
+        (("tests/heavy-tests.txt",), True),
         (("tests/fixtures/lamp-fdm/project.toml",), True),
         (("tools/release/release_gate/gate.py",), True),
         (("tools/ci/freecad_real.py",), True),

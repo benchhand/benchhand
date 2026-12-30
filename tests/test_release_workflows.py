@@ -823,6 +823,50 @@ def test_a_tag_run_needs_a_green_merge_queue_run_of_ci_at_the_tagged_commit(
         assert f"::error::no successful ci.yml merge_group run was found for {RUN_SHA}" in done.stdout
 
 
+# A candidate also needs a heavy run of ci.yml at its commit, as the merge queue leaves out the heavy tier. The fake
+# API answers every query of ci.yml's runs with the same list, so each step has to judge the runs itself.
+def ci_run(event: str, conclusion: str, sha: str = RUN_SHA) -> dict:
+    return {"event": event, "conclusion": conclusion, "head_sha": sha}
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    ("other_runs", "passes"),
+    [
+        ([ci_run("workflow_dispatch", "success")], True),
+        ([], False),
+        ([ci_run("workflow_dispatch", "failure")], False),
+        ([ci_run("workflow_dispatch", "success", "b" * 40)], False),
+        # A nightly run of an unchanged main succeeds without the heavy tier.
+        ([ci_run("schedule", "success")], False),
+    ],
+    ids=["heavy-present", "heavy-absent", "heavy-failed", "heavy-on-another-sha", "nightly-only"],
+)
+def test_a_candidate_needs_a_green_heavy_run_of_ci_at_the_tagged_commit(
+    other_runs: list[dict], passes: bool, tmp_path: Path
+) -> None:
+    runs = [ci_run("merge_group", "success"), *other_runs]
+    route = f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs*"
+    answer = {"total_count": len(runs), "workflow_runs": runs}
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {route: answer}, "after": {}})
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "GH_TOKEN": "token",
+        "TAG": RUN_TAG,
+    }
+    refusals = []
+    for step in steps(JOBS["validate"]):
+        if "actions/workflows/ci.yml/runs" in step.get("run", ""):
+            done = run_step(step["run"], env, tmp_path)
+            if done.returncode != 0:
+                refusals.append(done.stdout)
+    assert (not refusals) == passes, refusals
+    if not passes:
+        assert f"dispatch ci.yml on {RUN_TAG} and re-run" in refusals[0]
+
+
 # --- the draft release-please made is adopted; the job never creates a release ---
 
 

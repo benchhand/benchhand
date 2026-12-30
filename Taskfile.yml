@@ -765,7 +765,8 @@ tasks:
       - uv run pytest --timeout=0 -m wheel -n 4 --dist loadgroup --durations=25
 
   # `test-wheel` without the `heavy` tests (tests/heavy-tests.txt): the `wheels` job on a run without the heavy tier,
-  # which is a pull request without `ci:heavy`, a merge group, or a nightly run of an unchanged `main`.
+  # which is a pull request without `ci:heavy`, a merge group, or a nightly for which `nightly-since` reports
+  # `changed=false`.
   test-wheel-no-heavy:
     desc: The wheel tests without the heavy ones, 4 at once.
     cmds:
