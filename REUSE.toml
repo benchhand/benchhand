@@ -265,6 +265,14 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "Apache-2.0"
 
+# pi-user-journeys (@srobroek/pi-user-journeys, journey-init): the format spec and its index and lint helper, copied
+# byte for byte into journeys/ as journey-init installs them
+[[annotations]]
+path = ["journeys/FORMAT.md", "journeys/journeys.py"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "Apache-2.0"
+
 # cel-spec's cel/expr/checked.proto and cel/expr/syntax.proto, vendored byte for byte from cel-expr/cel-spec
 # (github.com/cel-expr/cel-spec, formerly google/cel-spec) at tag v0.25.1, commit
 # 7f3c4c513b42d471d0be9439bf5bde38f45f8404, the version of cel.dev/expr that tools/celcheck/go.mod pins. The

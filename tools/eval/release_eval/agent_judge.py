@@ -15,19 +15,18 @@ runs meet the record oracle; a ``timeout`` run misses it (FR-024, FR-026)."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import Enum, StrEnum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-import yaml
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.store import DECISION_FILE, read_decision
 
 from release_eval.agent_log import DECISIONS_PREFIX, approval_digest
 from release_eval.agent_tasks import AgentTask
+from release_eval.conditions import finding_matches, meets, plain, read_document
 from release_eval.crash_class import Failure
 from release_eval.oracles import (
     Expectation,
@@ -106,17 +105,6 @@ class TaskVerdict:
     """``pass``, ``fail``, ``blocked`` or ``incomplete``."""
     hosts: Mapping[str, Mapping[str, int]]
     findings: tuple[Failure, ...] = field(default_factory=tuple)
-
-
-def _plain(value: Any) -> Any:
-    """A generated model's value as plain data: an enum's value, a root model's root."""
-    while True:
-        if isinstance(value, Enum):
-            value = value.value
-        elif hasattr(value, "root"):
-            value = value.root
-        else:
-            return value
 
 
 def _calls(log: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -213,16 +201,16 @@ def run_decisions(evidence: RunEvidence, now: Mapping[str, str]) -> tuple[list[R
         except (RecordError, OSError, ValueError):
             unreadable.append(name)
             continue
-        if _plain(getattr(front, "kind", None)) != "gate":
+        if plain(getattr(front, "kind", None)) != "gate":
             continue
         approval = getattr(front, "approval", None)
         decisions.append(
             RunDecision(
                 name,
-                _plain(getattr(front, "gate", None)),
-                _plain(getattr(front, "status", None)),
-                None if approval is None else _plain(approval.channel),
-                None if approval is None else _plain(approval.quote),
+                plain(getattr(front, "gate", None)),
+                plain(getattr(front, "status", None)),
+                None if approval is None else plain(approval.channel),
+                None if approval is None else plain(approval.quote),
                 _written_at(
                     evidence.log,
                     f"{DECISIONS_PREFIX}{name}",
@@ -253,64 +241,15 @@ def _quoted_reply(decision: RunDecision, replies: Sequence[GivenReply]) -> bool:
 # The record oracle
 
 
-def _resolve(document: Any, pointer: str) -> tuple[bool, Any]:
-    if pointer == "":
-        return True, document
-    for token in pointer[1:].split("/"):
-        token = token.replace("~1", "/").replace("~0", "~")
-        if isinstance(document, dict) and token in document:
-            document = document[token]
-        elif isinstance(document, list) and token.isdigit() and int(token) < len(document):
-            document = document[int(token)]
-        else:
-            return False, None
-    return True, document
-
-
-def _meets(document: Any, condition: Mapping[str, Any]) -> bool:
-    found, value = _resolve(document, condition["pointer"])
-    if not found:
-        return False
-    if "equals" in condition and _plain(value) != condition["equals"]:
-        return False
-    if "matches" in condition:
-        return isinstance(value, str) and re.search(condition["matches"], value) is not None
-    return True
-
-
-def _finding_matches(envelope: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
-    findings = envelope.get("findings")
-    if not isinstance(findings, list):
-        return False
-    return any(
-        isinstance(finding, dict)
-        and ("code" not in spec or finding.get("code") == spec["code"])
-        and ("names" not in spec or spec["names"] in repr(finding))
-        for finding in findings
-    )
-
-
 def _event_matches(call: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
     envelope = call["envelope"] if isinstance(call["envelope"], dict) else {}
     if call["tool"] != spec["tool"] or spec.get("status", call["status"]) != call["status"]:
         return False
     if "verdict" in spec and envelope.get("verdict") != spec["verdict"]:
         return False
-    if not all(_meets(envelope.get("payload"), condition) for condition in spec.get("payload", [])):
+    if not all(meets(envelope.get("payload"), condition) for condition in spec.get("payload", [])):
         return False
-    return "finding" not in spec or _finding_matches(envelope, spec["finding"])
-
-
-def _read_document(path: Path) -> Any:
-    """A record file as data: YAML or JSON, or a Markdown file's front matter. None when it doesn't read."""
-    try:
-        text = path.read_text(encoding="utf-8")
-        if path.suffix == ".md":
-            parts = text.split("---\n", 2)
-            text = parts[1] if len(parts) == 3 and parts[0] == "" else ""
-        return yaml.safe_load(text)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return None
+    return "finding" not in spec or finding_matches(envelope, spec["finding"])
 
 
 @dataclass(frozen=True)
@@ -349,7 +288,7 @@ def _record(check: Mapping[str, Any], context: _Context) -> str | None:
         path
         for path in paths
         if path.is_file()
-        and all(_meets(_read_document(path), condition) for condition in check.get("where", []))
+        and all(meets(read_document(path), condition) for condition in check.get("where", []))
     ]
     if check.get("absent", False):
         return f"{meeting[0].relative_to(root)} matches {check['glob']}" if meeting else None
