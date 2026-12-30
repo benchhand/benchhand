@@ -362,11 +362,11 @@ def test_a_settings_edit_before_the_write_is_not_adopted_and_stays_refused_until
     tmp_path: Path, site: Path
 ) -> None:
     """PR #1611 review r1 (P2): an editor changes ``benchhand.toml`` after the host read it and before the move reads
-    it. The move starts from bytes the host never held, so its write isn't the one change and the host takes
-    nothing."""
+    it, with a note that changes no setting. The move starts from bytes the host never held, so its write isn't the
+    one change and the host takes nothing."""
     host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
     project = tmp_path / "project" / "benchhand.toml"
-    project.write_text(project.read_text() + "\n[freecad]\naddon_fetch_timeout_s = 5\n")
+    project.write_text(project.read_text() + "\n# a note an editor added\n")
     start = sha_of(project)
     project.write_text(f'[project]\nid = "{WRITTEN_ID}"\n\n' + project.read_text())
 

@@ -594,8 +594,8 @@ def test_a_provider_manifest_changed_after_flow_advance_still_refuses_the_build(
 def test_a_settings_edit_before_flow_advance_is_not_taken_and_the_build_stays_refused(
     world: World, served: list[Served], bound: str
 ) -> None:
-    """PR #1611 review r1 (P2): an editor lists a provider setting in the project's ``benchhand.toml`` after the
-    server started and before ``flow.advance`` reads the file. The move installs its stage on top of those bytes, so
+    """PR #1611 review r1 (P2): an editor adds a note to the project's ``benchhand.toml``, which changes no setting,
+    after the server started and before ``flow.advance`` reads the file. The move installs its stage on top of those bytes, so
     the file it started from isn't the one the host read, and the host takes nothing: the build in the same
     session fails with ``infra.provider.manifest_changed``, as for an edit after the move.
 
@@ -605,7 +605,7 @@ def test_a_settings_edit_before_flow_advance_is_not_taken_and_the_build_stays_re
     _initialised(world, served)
     server = _bound_server(world, served, bound)
     with (world.lamp / "benchhand.toml").open("a", encoding="utf-8") as settings:
-        settings.write("\n[freecad]\naddon_fetch_timeout_s = 5\n")
+        settings.write("\n# a note an editor added\n")
     _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
     version = _save(server)
 
