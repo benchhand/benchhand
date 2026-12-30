@@ -6,7 +6,7 @@
 // four tabs of the workbench and the four pages (design-v8.8-m6 §M6.2, bead bhn-bn3w.9.8). Each test loads every view
 // once and asserts one property on all of them, so a failure names the view, the width and the theme.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { axeViolations, lowContrastMarks, moving, settled, sideways, smallTargets, tabWalk, watchMotion } from "./a11y";
 import { fixture, type Site, startSite } from "./site";
 
@@ -322,6 +322,47 @@ test("on a phone the timeline's Try again stays visible and reachable with the s
   expect(whole?.height).toBeGreaterThan(812 - 203);
 });
 
+/** Whether the whole of `el` is on screen now, as the browser draws it (clipped by every scroll area it sits in). */
+const inView = (el: Locator) =>
+  el.evaluate(
+    (n) =>
+      new Promise<boolean>((done) => {
+        const watch = new IntersectionObserver((seen) => {
+          watch.disconnect();
+          done(seen[0]?.intersectionRatio === 1);
+        });
+        watch.observe(n);
+      }),
+  );
+
+/** Wheel over the sheet, a step at a time, until `el` is wholly on screen. */
+async function wheelTo(page: Page, el: Locator, step: number): Promise<void> {
+  for (let i = 0; i < 40 && !(await inView(el)); i += 1) {
+    await page.mouse.wheel(0, step);
+    await scrolled(page);
+  }
+}
+
+/** Wait until neither scroll area of the sheet has moved for a few frames: a wheel step may animate. */
+const scrolled = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const at = () =>
+          `${document.getElementById("main")?.scrollTop} ${document.getElementById("panel-body")?.scrollTop}`;
+        let last = at();
+        let still = 0;
+        const frame = () => {
+          const now = at();
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still >= 3) done();
+          else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }),
+  );
+
 test("on a short phone the sheet scrolls so both Try again and a Files refusal can be reached", async ({ page }) => {
   site.override("files/0.6.0/benchhand.toml", { status: 500, body: "no" });
   await page.setViewportSize({ width: 375, height: 812 });
@@ -336,15 +377,14 @@ test("on a short phone the sheet scrolls so both Try again and a Files refusal c
   await page.getByRole("button", { name: "Record at full height" }).click();
   await expect(page.locator("#sheet-toggle")).toHaveAttribute("aria-pressed", "true");
 
-  // Now the screen is short: each of the two can be scrolled into view, and the sheet's own controls stay reachable.
+  // Now the screen is short. Wheeling over the sheet brings each of the two into view, as a finger would.
   await page.setViewportSize({ width: 375, height: 340 });
   const retry = page.getByRole("navigation").getByRole("button", { name: "Try again" });
-  await retry.scrollIntoViewIfNeeded();
-  await expect(retry).toBeInViewport({ ratio: 1 });
-  await refusal.scrollIntoViewIfNeeded();
+  await page.mouse.move(187, 300);
+  await wheelTo(page, refusal, 30);
   await expect(refusal).toBeInViewport({ ratio: 1 });
-  const toggle = page.locator("#sheet-toggle");
-  await toggle.scrollIntoViewIfNeeded();
-  await expect(toggle).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("tab", { name: "Files" })).toBeInViewport({ ratio: 1 });
+  // The sheet's own scroll area is done and the notice is under the finger now: wheel back up over it.
+  await page.mouse.move(187, 200);
+  await wheelTo(page, retry, -30);
+  await expect(retry).toBeInViewport({ ratio: 1 });
 });

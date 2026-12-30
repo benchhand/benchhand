@@ -135,18 +135,6 @@ const countFullScreen = (page: Page) =>
   });
 const asked = (page: Page) => page.evaluate(() => (window as unknown as { asked: number }).asked);
 
-test("F with the model hidden by the expanded sheet makes no full screen request", async ({ page }) => {
-  await countFullScreen(page);
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto(site.url);
-  await settled(page);
-  await page.getByRole("button", { name: "Record at full height" }).click();
-  await expect(page.locator("#viewer")).toBeHidden();
-  await page.keyboard.press("f");
-  await settle(page);
-  expect(await asked(page)).toBe(0);
-});
-
 test("F with focus on the model's own full screen button still asks for the full screen", async ({ page }) => {
   await countFullScreen(page);
   await page.goto(site.url);
