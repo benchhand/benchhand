@@ -121,6 +121,8 @@ FAILED_RESULTS = {
 # The version of each registered payload contract that isn't at 0.2.0: the 2026-12-21 $id move bumped it
 # (docs/contract/versioning.md, Version bumps).
 VERSION_OF = {"record/change-impact.schema.json": "0.3.0"}
+# selection/assess and flow/impact 0.2.1 say the tools are unavailable until their bodies are built (bhn-1frvd).
+INPUT_VERSION_OF = {"selection.assess": "0.2.1", "flow.impact": "0.2.1"}
 
 
 def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versions() -> None:
@@ -131,7 +133,10 @@ def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versio
     for name in REGISTERED:
         input_contract, payload_contract = CONTRACT_OF[name]
         entry = entries[name]
-        assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}, name
+        assert entry["input"] == {
+            "id": CONTRACTS + input_contract,
+            "version": INPUT_VERSION_OF.get(name, "0.2.0"),
+        }, name
         version = VERSION_OF.get(payload_contract, "0.2.0")
         assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": version}, name
         assert (entry["input_schema"], entry["output_schema"]) == (
