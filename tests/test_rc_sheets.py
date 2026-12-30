@@ -488,3 +488,17 @@ def test_a_round_keeps_its_entry_and_what_it_requires_and_takes_out_the_rest(
     (stated,) = [each for each in block("LMP-0004")["geometric_tolerances"] if each["id"] == "form_profile"]
     assert form == stated
     assert {"neck_transition", "shade_profile"} <= set(table["features"])
+
+
+def test_with_nothing_listed_the_acceptance_builds_the_verbatim_blocks_alone(
+    form_profile_listed: int,
+) -> None:
+    """With no entry left, the stripped blocks would be the verbatim ones, which a second save refuses as no change:
+    the acceptance builds the verbatim blocks alone, and each sheet must draw and paint all of its block."""
+    import _rc_sheets
+
+    held = versions({pn: block(pn) for pn in SHEETS})
+    assert {"verbatim", "stripped"} <= set(held)
+    _rc_sheets.KNOWN_UNSUPPORTED = ()  # the fixture's monkeypatch restores it
+
+    assert set(versions({pn: block(pn) for pn in SHEETS})) == {"verbatim"}

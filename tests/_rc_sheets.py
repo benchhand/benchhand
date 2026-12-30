@@ -212,14 +212,16 @@ Tables = dict[str, dict[str, Any] | None]
 
 
 def versions(reference: Mapping[str, Mapping[str, Any]]) -> dict[str, Tables]:
-    """The blocks of every version the acceptance builds, by its name: `verbatim`, `stripped`, and `round-<n>`, each
+    """The blocks of every version the acceptance builds, by its name: `verbatim`, `stripped` while the list holds an
+    entry, and `round-<n>`, each
     sheet's block with every entry but its n-th, and what that one requires, taken out, its prerequisites made
     drawable where a rule can (`drawable`)."""
     every = {pn: [entry.item for entry in known(pn)] for pn in SHEETS}
-    planned: dict[str, Tables] = {
-        "verbatim": {pn: dict(reference[pn]) for pn in SHEETS},
-        "stripped": {pn: strip(reference[pn], every[pn]) for pn in SHEETS},
-    }
+    planned: dict[str, Tables] = {"verbatim": {pn: dict(reference[pn]) for pn in SHEETS}}
+    if any(
+        every.values()
+    ):  # with nothing listed the stripped blocks are the verbatim ones, which a save refuses
+        planned["stripped"] = {pn: strip(reference[pn], every[pn]) for pn in SHEETS}
     for n in range(max(len(known(pn)) for pn in SHEETS)):
         tables: Tables = {}
         for pn in SHEETS:
