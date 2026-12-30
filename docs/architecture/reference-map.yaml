@@ -534,15 +534,10 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-model/scripts/cadmodel/record.py
-    home: packages/benchhand-core/src/benchhand_core/record/evidence/reader.py
-    phase: 1
-    status: partial
-    note: >-
-      Ported: reading a written version snapshot (`read_snapshot`). Left out:
-      capturing and writing the snapshot a version is built from (`snapshot`,
-      `write_snapshot`, `read_folder`), which the Phase 2 version service owns.
-      Its loaders of sibling modules are dropped: service boundaries replace
-      them.
+    status: dropped
+    reason: >-
+      its port, the sealed snapshot reader of record/evidence/, went in M5.7e
+      (bead bhn-dvcjf.7); a v8 version is a git commit (project/committed.py)
     basis: inferred
   - path: skills/cad-model/scripts/cadmodel/runner.py
     home:
@@ -745,16 +740,10 @@ entries:
     reason: "generated from contracts/ (ADR-0017)"
     basis: inferred
   - path: skills/cad-record/scripts/check_packet.py
-    home:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/packets.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py
-    phase: 1
-    status: partial
-    note: >-
-      Ported: the seal and binding checks of a published packet (reader.py),
-      and whether a sealed packet counts and what its outcomes show
-      (packets.py). Left out: building and publishing a packet (`build`,
-      `emit`), which the check producers do (Phase 4).
+    status: dropped
+    reason: >-
+      its port, record/evidence/, went in M5.7e (bead bhn-dvcjf.7); the save
+      checks (M2.7) and the build checks (M3.2) replace it
     basis: inferred
   - path: skills/cad-record/scripts/cli.py
     home: packages/benchhand/src/benchhand/cli/
@@ -762,10 +751,10 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-record/scripts/decision_records.py
-    home: packages/benchhand-core/src/benchhand_core/flow/decisions.py
+    home: packages/benchhand-core/src/benchhand_core/tools/record_write_decision.py
     phase: 2
     status: planned
-    note: "decision records are in Phase 2"
+    note: "decision records are in Phase 2; record.write_decision (M2.12) writes them"
   - path: skills/cad-record/scripts/design_rules.py
     home: packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py
     phase: 2
@@ -779,21 +768,16 @@ entries:
     note: "the result envelope"
     basis: inferred
   - path: skills/cad-record/scripts/evidence.py
-    home: packages/benchhand-core/src/benchhand_core/record/evidence/
-    phase: 1
-    status: partial
-    note: >-
-      Ported: the assessment of one built version and its acceptance digest.
-      Left out: the stage gates and the selection gate (Phase 2); release
-      policy, stamped packets and version acceptance (Phase 4); producer
-      orchestration and the CLI, which go to the tool that runs the checks, not
-      yet named.
+    status: dropped
+    reason: >-
+      M5.7 slice (e), design-v8.7 §13; its port, record/evidence/, went in
+      M5.7e (bead bhn-dvcjf.7)
+    basis: inferred
   - path: skills/cad-record/scripts/evidence_paths.py
-    home:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/paths.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/path_judge.py
-    phase: 1
-    status: ported
+    status: dropped
+    reason: >-
+      its port, record/evidence/, went in M5.7e (bead bhn-dvcjf.7); the save
+      checks (M2.7) and the build checks (M3.2) replace it
     basis: inferred
   - path: skills/cad-record/scripts/fail_fast.py
     home: flow/checks-by-iteration.celpolicy
@@ -823,18 +807,10 @@ entries:
     note: "the documentation set"
     basis: inferred
   - path: skills/cad-record/scripts/guidelines.py
-    home:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/guidelines.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/guideline_files.py
-    phase: 1
-    status: partial
-    note: >-
-      Ported: discovery, validation and applicability of the guideline sets, and
-      their digests. Phase 4 owns limit resolution and its trace
-      (`resolve_guidelines`, `write_trace`), and the calibration flag and packet
-      keys; the process checks and stack-up use them. Phase 2 owns the
-      shipped-set copies a version build makes (`snapshot_files`). Phase 3 owns
-      the pin warnings that machine_profile.py reports.
+    status: dropped
+    reason: >-
+      its port, record/evidence/, went in M5.7e (bead bhn-dvcjf.7); the save
+      checks (M2.7) and the build checks (M3.2) replace it
     basis: inferred
   - path: skills/cad-record/scripts/impact.py
     home: packages/benchhand-core/src/benchhand_core/flow/impact.py
@@ -854,20 +830,10 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-record/scripts/manufacturing_intent.py
-    home:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/obligations.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/use_case.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/joints.py
-    phase: 1
-    status: partial
-    note: >-
-      Ported: the expected obligations, the use-case assessment and joint
-      property resolution; the record contracts and the record store do its
-      schema and unit checks. Left out: route and capability resolution for the
-      process checks (`part_route`, `capability_limit`, Phase 4); the use-case
-      question templates (`use_case_questions`, `blank_use_case`), for the
-      record.* tools (Phase 3); the x-plausible value warnings validate.py
-      reports (`plausibility_problems`), which no phase names.
+    status: dropped
+    reason: >-
+      its port, record/evidence/, went in M5.7e (bead bhn-dvcjf.7); the save
+      checks (M2.7) and the build checks (M3.2) replace it
     basis: inferred
   - path: skills/cad-record/scripts/prune.py
     home: packages/benchhand-core/src/benchhand_core/record/versions/prune.py
@@ -950,7 +916,6 @@ entries:
     home:
       - packages/benchhand-core/src/benchhand_core/record/documents.py
       - packages/benchhand-core/src/benchhand_core/record/ignore.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py
     phase: 1
     status: partial
     note: >-

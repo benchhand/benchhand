@@ -37,8 +37,7 @@ A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "
 <bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
 ``before`` the call; ``during`` it, after its reads, just before its first ``write_atomic`` or at the first named
 fault point of a write it crosses (``benchhand_core.project.faults``: the one-path write of ``record.edit`` crosses
-``plan.synced`` before it checks and installs its file), or at its return when it writes nothing; ``recheck``, just before a write session's re-check of the files it read, the last point
-at which a changed file is refused; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
+``plan.synced`` before it checks and installs its file), or at its return when it writes nothing; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
 ``stage`` the save is also staged in Git, so it changes what a tool that reads the index sees. The reply then holds
 ``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote, and
 ``"call_seconds"``, how long the call itself took in the worker. A random save's timer is armed at the call's entry,
@@ -230,24 +229,6 @@ def _watched_writes(
             setattr(module, _WRITE_ATOMIC_NAME, _WRITE_ATOMIC)
 
 
-@contextmanager
-def _before_recheck(before_recheck: Callable[[], None]) -> Iterator[None]:
-    """The write boundary's re-check of the files its session read runs ``before_recheck`` first."""
-    from benchhand_core.flow.boundary import WriteSession  # noqa: PLC0415 - imported where it is patched
-
-    original = WriteSession._refuse_changed
-
-    def watched(session: WriteSession) -> None:
-        before_recheck()
-        original(session)
-
-    WriteSession._refuse_changed = watched  # type: ignore[method-assign]
-    try:
-        yield
-    finally:
-        WriteSession._refuse_changed = original  # type: ignore[method-assign]
-
-
 AFTER_RETURN = "timer after return"
 BEFORE_CALL = "timer before call"
 GIT_SECONDS = 30.0
@@ -291,10 +272,8 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
     if ordering == "before":
         editor_save("before")
     hook = (lambda: editor_save("write")) if ordering == "during" else (lambda: None)
-    recheck = (lambda: editor_save("recheck")) if ordering == "recheck" else (lambda: None)
     with (
         _watched_writes(project, landed["written"], hook),
-        _before_recheck(recheck),
         fault_hook(lambda _point: hook()),
     ):
         started = time.monotonic()
@@ -302,7 +281,7 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
             timer.start()
         envelope = call()
         ended = time.monotonic()
-    if ordering in ("during", "recheck"):
+    if ordering == "during":
         editor_save("return")
     if ordering == "random":
         timer.join()

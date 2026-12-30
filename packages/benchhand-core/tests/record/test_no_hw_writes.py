@@ -5,26 +5,18 @@
 """No record service write touches hw/ (spec 003, FR-001, FR-002; US1 scenario 2).
 
 The project holds a prototype record under hw/ beside its converted record under design/. Every record service
-writer, and the policy service's change through the flow write boundary, lands under design/ (the flow lock it
-takes is under .benchhand/), and leaves every byte under hw/ as it was.
+writer lands under design/ and leaves every byte under hw/ as it was.
 """
 
 from __future__ import annotations
 
-import datetime
 import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.record.policy_schema import Rigor
-from benchhand_core.flow.boundary import WriteBoundary
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.policy import PolicyService, RigorChange
 from benchhand_core.record import documents, store
-from flow.conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
-from flow.legacy_loader import load_flow
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW
@@ -86,19 +78,6 @@ def _save_decision(root: Path) -> None:
     store.save_decision(root, decision)
 
 
-def _set_policy(root: Path) -> None:
-    """The policy service's change, through the flow write boundary: design/policy.yaml and its decision."""
-    load = load_flow(
-        flow_source(PROTOTYPE_FLOW), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW)
-    )
-    assert load.flow is not None, load.issues
-    service = PolicyService(WriteBoundary(root, RecordStoreDecisionWriter()), load.flow.flow)
-    outcome = service.set(
-        RigorChange(Rigor.regulated, "We ship to a regulated market."), today=datetime.date(2026, 12, 4)
-    )
-    assert outcome.findings == ()
-
-
 # Each writer and the files it must change, written with the literal zone names so a layout constant that moved
 # would fail here rather than move the expectation with it.
 WRITERS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
@@ -106,7 +85,6 @@ WRITERS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
     "save_document": (_save_document, (r"design/product\.yaml",)),
     "save_document_text": (_save_document_text, (r"design/requirements\.yaml",)),
     "save_decision": (_save_decision, (r"design/decisions/DR-001-[^/]+\.md",)),
-    "policy_set": (_set_policy, (r"design/policy\.yaml", r"design/decisions/DR-\d{3}-[^/]+\.md")),
 }
 
 

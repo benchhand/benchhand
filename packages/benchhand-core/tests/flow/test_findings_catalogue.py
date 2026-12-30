@@ -73,9 +73,6 @@ from repo_support import PACKAGES
 
 SOURCE = Path(benchhand_core.__file__).parent
 CATALOGUE = SOURCE / "flow" / "findings.py"
-LEGACY_LOADER = Path(__file__).parent / "legacy_loader.py"
-"""The old YAML loader, test support for the gate machinery until M5.7e: it emits the `flow.load.*` codes of the
-YAML flow, so the scans read it as they read a source."""
 CATALOGUE_MODULE = "benchhand_core.flow.findings"
 FLOW_MODULES = "benchhand_core.flow"
 FINDING_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
@@ -126,7 +123,7 @@ EXCLUDED: dict[str, str] = {
     ),
 }
 
-EMITTERS = (SOURCE / "flow", SOURCE / "gateflow", SOURCE / "tools" / "flow_migrate.py", LEGACY_LOADER)
+EMITTERS = (SOURCE / "flow",)
 
 # Interpolated expressions a message may hold, per `module:function`, each with why its value is no record value,
 # host path, CEL literal, engine text or raw OS error text. A module is its path under `benchhand_core/`.
@@ -140,23 +137,6 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
             "it fails or is unknown (design-v8.7 section 5, Flow graph): the flow's text, no record value or engine text"
         ),
     },
-    "flow/decision_request.py:_declared": {
-        "step.gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
-        "edge": "the `from` and `to` Stage members of the recorded transition",
-    },
-    "flow/decision_request.py:_voided": {
-        "void.id": "a decision id, which the decision contract's pattern `^DR-[0-9]{3}$` bounds",
-        "provisional.id": "a decision id, which the decision contract's pattern `^DR-[0-9]{3}$` bounds",
-    },
-    "flow/decision_writer.py:_edge_undeclared": {
-        "gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
-        "start": "the `from` Stage member of the decision's transition",
-        "end": "the `to` Stage member of the decision's transition",
-    },
-    "flow/decision_writer.py:_check_recheck": {
-        "scope.from_.value": "a Stage member, the recheck decision's recorded threshold",
-        "scope.to.value": "a Stage member, the recheck decision's lowered threshold",
-    },
     "flow/loader.py:_contract_issues": {
         "lacks": "built from the name of a property the contract requires, not instance data"
     },
@@ -165,62 +145,8 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     "flow/loader.py:_check_lists": {
         "milestone": "`save`, `build` or `release`, a fixed key of the check lists"
     },
-    "gateflow/bounds.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
-    "benchhand-core/tests/flow/legacy_loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
-    "benchhand-core/tests/flow/legacy_loader.py:_checker_issue": {"slot.value": "a ScopeSlot member"},
-    "benchhand-core/tests/flow/legacy_loader.py:_commitment_gates": {
-        "kind": _KIND,
-        "expected": "a gate id of COMMITMENT_GATES, which the code fixes",
-    },
-    # OPEN (PR body): contract-derived, not an enum this code defines. `rule` is the contract schema location of a
-    # violation and `lacks` is built from the name of a property the contract requires; neither is instance data.
-    "benchhand-core/tests/flow/legacy_loader.py:_contract_issues": {
-        "rule": "OPEN: the contract's schema location",
-        "lacks": "OPEN: built from the contract's required property name",
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_contributed_list": {"kind.value": _RULE_LIST_KIND},
-    "benchhand-core/tests/flow/legacy_loader.py:_contributed_lists": {"kind.value": _RULE_LIST_KIND},
-    "benchhand-core/tests/flow/legacy_loader.py:_edge_binding_issues": {
-        "kind": _KIND,
-        "stage.value": "a Stage member",
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_gate_binding_issues": {
-        "kind": _KIND,
-        "binding.gate_kind": "a gate kind of COMMITMENT_BINDINGS",
-        "binding.stage.value": "a Stage member of COMMITMENT_BINDINGS",
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_gate_ids": {"line": "a line number"},
-    "benchhand-core/tests/flow/legacy_loader.py:_last_choice": {
-        "kind.value": _RULE_LIST_KIND,
-        "value": "the no-match text of a rule-list kind, from _NO_MATCH_TEXT",
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_off_edge_issues": {"kind": _KIND},
-    "benchhand-core/tests/flow/legacy_loader.py:_phases": {"line": "a line number"},
-    "benchhand-core/tests/flow/legacy_loader.py:_reserved_root": {
-        "kind.value": _RULE_LIST_KIND,
-        "PROVIDER_ROOT": "the fixed name of the provider root",
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_rule_lists": {"kind.value": _RULE_LIST_KIND},
-    "flow/merge.py:_failed": {"_list_name(kind, origin)": _LIST},
-    "flow/merge.py:_fidelity": {
-        "_list_name(kind, origin)": _LIST,
-        "domain": "the fidelities F0 to F3 joined, from FIDELITIES",
-    },
-    "flow/merge.py:_list_name": {"kind.value": _RULE_LIST_KIND},
-    "flow/merge.py:_wrong_type": {"_list_name(kind, origin)": _LIST},
-    "flow/obligations.py:_out_of_scope": {
-        "obligation.family": "the check family of an obligation, a dotted rule name of the contract's grammar",
-        "known": "a service class of the record's table or `unknown`, a closed set",
-    },
-    "flow/sealed_bundles.py:_notice": {
-        "service_class": "a service class of the record's table, a closed set: a row is out of scope only for a known one",
-        "outcome": "a ResultOutcome member's value or the fixed word not_assessed, a closed set",
-    },
-    "flow/policy.py:_read_refusal": {
-        "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
-    },
     "flow/records.py:<module>": {
         "RECORD_VERSION": "the record format version this release reads, a constant of the record store"
     },
@@ -245,111 +171,8 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/loader.py:_check_lists": {
         "CHECK_UNKNOWN_ID": "`check.unknown_id` of the check registry's namespace (C-01), registered in codes/check_registry.py"
     },
-    "benchhand-core/tests/flow/legacy_loader.py:_checker_issue": {
-        "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
-        "PRESENCE_HAS_ON_REQUIRED": "spec 002's `cel.presence.has_on_required` (FR-031), the CEL host's code, outside the flow catalogue",
-        "PRESENCE_DYNAMIC_RECEIVER": "spec 002's `cel.presence.dynamic_receiver` (FR-031), the CEL host's code, outside the flow catalogue",
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_contributed_issue": {
-        "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
-        "PRESENCE_HAS_ON_REQUIRED": "spec 002's `cel.presence.has_on_required` (FR-031), the CEL host's code, outside the flow catalogue",
-        "PRESENCE_DYNAMIC_RECEIVER": "spec 002's `cel.presence.dynamic_receiver` (FR-031), the CEL host's code, outside the flow catalogue",
-    },
-    "flow/decision_writer.py:_digest_missing": {
-        "'decision.evidence_digest_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_writer.py:_transition_missing": {
-        "'decision.transition_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_writer.py:_edge_undeclared": {
-        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_writer.py:_check_gate_fields": {
-        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_writer.py:_check_recheck": {
-        "'decision.recheck_not_lower'": "a `decision.*` code of the lead ruling 12-18 (spec 013 FR-043), outside the flow catalogue"
-    },
-    "flow/decision_request.py:_approval_missing": {
-        "'decision.approval_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_request_channel": {
-        "'decision.request_channel'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_request_blank": {
-        "'decision.request_blank'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_void_unmatched": {
-        "'decision.void_unmatched'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_undeclared": {
-        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_ambiguous": {
-        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_edges_ambiguous": {
-        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_approval_given": {
-        "'approval.provisional_approval_given'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_version_missing": {
-        "'approval.provisional_version_missing'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_checks_unknown": {
-        "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_evidence_unknown": {
-        "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_check_to_run": {
-        "'approval.provisional_check'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_voided": {
-        "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_stale": {
-        "'approval.view_stale'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/freeze_check.py:_finding": {
-        "'approval.unconfirmed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_complete": {
-        "'approval.scope_incomplete'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_mismatched_path": {
-        "'approval.scope_version_mismatch'": "an `approval.*` code of spec 012 FR-024, outside the flow catalogue"
-    },
-    "flow/decision_request.py:_mismatch_findings": {
-        "'approval.scope_version_mismatch'": "an `approval.*` code of spec 012 FR-024, outside the flow catalogue"
-    },
-    "flow/approval_scope.py:unreadable_finding": {
-        "'approval.item_unreadable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/item_states.py:_selector_finding": {
-        "'approval.selector_failed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/transition_approval.py:_unavailable": {
-        "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/transition_approval.py:_sweep_unproved": {
-        "'approval.unproved_intervals'": "an `approval.*` code of spec 001 FR-016, outside the flow catalogue"
-    },
-    "flow/evidence_binding.py:_changed": {
-        "'approval.evidence_changed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
-    },
-    "flow/decisions.py:_fixed_findings": {
-        "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
-    },
-    "flow/decisions.py:_own_field_refusal": {
-        "'record.schema'": "a record-layer code: a rewrite's field the decision contract's update rule refuses; no flow code"
-    },
     "flow/files.py:FlowFileError.finding": {
         "self.code": "the code its constructor was given, OUTSIDE_ROOT or NOT_REGULAR, the keys of `_MESSAGES`"
-    },
-    "benchhand-core/tests/flow/legacy_loader.py:_unreadable": {
-        "error.code": "`record.unreadable`, spec 008's read-error code (FR-042); no flow code"
     },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
@@ -388,7 +211,7 @@ def _catalogue_constants(tree: ast.Module) -> dict[str, str]:
 def _sources() -> list[Path]:
     return sorted(
         path
-        for path in [*PACKAGES.glob("*/src/**/*.py"), LEGACY_LOADER]
+        for path in PACKAGES.glob("*/src/**/*.py")
         if "__pycache__" not in path.parts
         and path != CATALOGUE
         and path.relative_to(PACKAGES).as_posix() not in EXCLUDED
@@ -1040,7 +863,7 @@ def test_the_code_strings_are_distinct_and_the_summaries_cover_them() -> None:
     constants = _catalogue_constants(_parse(CATALOGUE))
     assert len(set(constants.values())) == len(constants)
     assert set(findings.SUMMARIES) == set(constants.values())
-    assert findings.summary(findings.NOT_YAML) == findings.SUMMARIES[findings.NOT_YAML]
+    assert findings.summary(findings.CONTRACT) == findings.SUMMARIES[findings.CONTRACT]
 
 
 # --- planted faults: each form the static check refuses, run through it ----------------------------------------

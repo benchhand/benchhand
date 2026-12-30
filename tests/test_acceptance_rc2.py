@@ -6,13 +6,14 @@
 installed wheels outside this checkout. The release gate runs it as `pytest -m rc2`.
 
 The project is a copy of the reference lamp-arm record converted to `design/` (the record_support.convert of the
-core's own tests, which lays the frozen conversion over the reference record). On it the installed wheels validate with no finding
-and assess evidence, commit a record write through the record transaction and roll one back, and take the
-project lock and create the state database on first use.
+core's own tests, which lays the frozen conversion over the reference record). On it the installed wheels validate with no finding,
+commit a record write through the record transaction and roll one back, and take the project lock and create the
+state database on first use. The evidence assessment the candidate also ran went with record/evidence/ in M5.7
+slice (e).
 
 Left out because main does not give the wheels a public way to do it: building and sealing a version (the seal
-service is open), so `assess()` gets a build that has no sealed record, and any command-line record operation
-beyond `benchhand version` (the record commands are behind flags).
+service is open), and any command-line record operation beyond `benchhand version` (the record commands are behind
+flags).
 
 The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's own.
 """
@@ -50,29 +51,18 @@ assert not benchhand_core.__file__.startswith(sys.argv[4]), benchhand_core.__fil
 convert(Path(sys.argv[2]), Path(sys.argv[3]))
 """
 
-# validate() finds nothing on the clean record, assess() returns an assessment of it, and validate() still
-# reports a broken document, so the empty list above is not the validator doing nothing.
-VALIDATE_AND_ASSESS = """
+# validate() finds nothing on the clean record and still reports a broken document, so the empty list above is not
+# the validator doing nothing.
+VALIDATE = """
 import sys
-from datetime import date
 from pathlib import Path
 
 import benchhand_core
-from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.built import BuiltVersion, NotComputed
-from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
 assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
 project = Path(sys.argv[2])
 assert validate(project) == []
-built = BuiltVersion("v1", "0" * 64, NotComputed("no sealed build"))
-assessment = assess(load_record(project), built, date(2026, 1, 1))
-assert assessment.version == "v1"
-assert assessment.build_staleness.value == "not_computed", assessment.build_staleness
-# The product-level export is owed, and no producer decides it, so its verdict is open and never a pass.
-by_id = {status["obligation"]["id"]: status for status in assessment.model_dump(mode="json", by_alias=True)["statuses"]}
-assert by_id["cad.product_exports@product"]["result"] == "unknown", by_id.get("cad.product_exports@product")
 (project / "design" / "product.yaml").write_text("product: [unclosed\\n", encoding="utf-8")
 codes = {finding.code for finding in validate(project)}
 assert "record.unreadable" in codes, codes
@@ -202,8 +192,8 @@ def project(converted: Path, tmp_path: Path) -> Path:
     return root
 
 
-def test_the_installed_wheels_validate_the_record_and_assess_its_evidence(venv: Path, project: Path) -> None:
-    assert ok(project, venv / "bin" / "python", "-c", VALIDATE_AND_ASSESS, ROOT, project).strip() == "ok"
+def test_the_installed_wheels_validate_the_record(venv: Path, project: Path) -> None:
+    assert ok(project, venv / "bin" / "python", "-c", VALIDATE, ROOT, project).strip() == "ok"
 
 
 def test_the_installed_wheels_commit_a_record_write_and_roll_one_back(venv: Path, project: Path) -> None:

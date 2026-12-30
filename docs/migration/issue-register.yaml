@@ -2186,17 +2186,15 @@ issues:
     prototype_paths:
       - skills/cad-record/scripts/evidence.py
       - skills/cad-record/scripts/manufacturing_intent.py
-    disposition: already-covered
-    pointer: packages/benchhand-core/src/benchhand_core/record/evidence/
+    disposition: not-applicable
+    reason: design-v8.7 §13 drops the evidence ledger and its service;
+      M5.7 slice (e) (bead bhn-dvcjf.7) deleted record/evidence/, so no
+      ledger credits an entry at any level.
     benchhand_next:
-      action: Found and fixed while porting the evidence service.
-        The ledger credits an entry only at its own level and for
-        its own subject, and the other gaps the bead lists are fixed
-        in the same port.
-      phase: 1
-    acceptance: Phase 1 evidence tests where a CAD-level ledger
-      entry leaves a physical obligation open, with one test for
-      each other gap the bead lists.
+      action: None; checks credit only what their own build measured
+        (process/check-result).
+      phase: null
+    acceptance: None needed.
   - id: IR-059
     title: A waiver limited to a change outlives that change.
     kind: false-pass

@@ -18,11 +18,8 @@ CODES: Mapping[str, str] = {
     "record.edit_unsupported": "record.edit changes only a project file with a contract: a decision goes through record.write_decision, and a file with no contract through the agent's own editor",
     "record.empty": "a project file has no bytes: it was emptied or never written",
     "record.error": "a record document can't be read or written, with no more specific code",
-    "record.evidence_anchor": "a record's evidence anchor doesn't match the evidence it names",
-    "record.evidence_anchor_unassessed": "a record's evidence anchor has no assessment to compare with",
     "record.list_capped": "record.list reached a bound of the call, more files than its payload holds, more folder entries than its walk looks at or more bytes than it reads, so it lists the files it reached and names what it left out",
     "record.missing": "a required record file is missing",
-    "record.no_parts": "the record has no part where its stage needs one",
     "record.path_outside": (
         "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
     ),
@@ -31,7 +28,6 @@ CODES: Mapping[str, str] = {
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
     "record.schema": "a record document breaks its contract at the pointer shown",
-    "record.service_class_downgrade": "the product's service class is lower than in the frozen version",
     "record.too_large": "a record document or folder is past a size limit",
     "record.transaction_open": "an update of the record is still open in another process",
     "record.transaction_recovered": "an interrupted update of the record was completed on this read",

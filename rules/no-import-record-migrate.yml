@@ -32,7 +32,7 @@ rule:
         kind: import_from_statement
         field: module_name
     # from benchhand_core[.x] import migrate [as m]: a submodule of the core or of one of its packages. Deeper, the name
-    # is a function (flow.migration.migrate), which stays importable.
+    # is a function, not a module, and this rule leaves it alone.
     - kind: import_from_statement
       all:
         - has:

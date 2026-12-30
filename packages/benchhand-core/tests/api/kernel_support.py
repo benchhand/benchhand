@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What the kernel tool tests share (spec 016): a lamp-arm project with a sealed version or a staged build whose STEP
+"""What the kernel tool tests share (spec 016): a lamp-arm project with a staged build whose STEP
 files hold their own volume, and a fake kernel provider behind the link of ``benchhand_core.kernel.link``.
 
 The fake answers as the real provider does for the request it is sent: the volume of a part is the number in its STEP
@@ -32,8 +32,6 @@ from benchhand_core.storage.hashing import snapshot as record_snapshot
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.staging import BuildWriter
 from flow.conftest import copy_lamp_arm
-from record.evidence.conftest import BUILD_DIGEST, seal, sha256
-from record.evidence.conftest import snapshot as seal_snapshot
 
 PARTS = ("LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004")
 VOLUMES = {"LMP-0001": 1000.0, "LMP-0002": 2000.0, "LMP-0003": 3000.0, "LMP-0004": 4000.0}
@@ -129,47 +127,8 @@ def lamp_arm(tmp_path: Path, factory: pytest.TempPathFactory) -> Path:
     return root
 
 
-def publish(
-    root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUMES, *, binaries: bool = False
-) -> Path:
-    """Seal ``label`` of the record at ``root`` under ``.benchhand/sealed/versions/``: the record snapshot, and each
-    made part's STEP, GLB and record under ``build/parts/``, which its manifest entry lists. With ``binaries`` the
-    manifest lists each STEP and GLB as a binary a clone may lack. Returns the folder."""
-    folder = root / ".benchhand" / "sealed" / "versions" / label
-    seal_snapshot(root / "design", root / ".benchhand" / "sealed", label)
-    parts: dict[str, dict[str, Any]] = {}
-    for model in sorted((root / "design" / "parts").glob("*/model.py")):
-        pn = model.parent.name
-        outputs = (
-            [f"parts/{pn}.{suffix}" for suffix in ("step", "glb", "build.json")] if pn in volumes else []
-        )
-        for output in outputs:
-            target = folder / "build" / output
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(
-                step_bytes(volumes[pn]) if output.endswith(".step") else f"{output}\n".encode()
-            )
-        parts[pn] = {"source_sha256": sha256(model), "rev": "X1", "outputs": outputs}
-    seal(
-        folder,
-        version=label,
-        kind="versions",
-        path=f".benchhand/sealed/versions/{label}",
-        build_digest=BUILD_DIGEST,
-        carried=[],
-        parts=parts,
-        **({"binaries": _binaries(parts)} if binaries else {}),
-    )
-    return folder
-
-
-def _binaries(parts: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    return sorted(
-        f"build/{output}"
-        for part in parts.values()
-        for output in part["outputs"]
-        if output.endswith((".step", ".glb"))
-    )
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> None:
@@ -386,7 +345,6 @@ __all__ = [
     "mesh_bytes",
     "move_occurrence",
     "package_of",
-    "publish",
     "record_snapshot",
     "set_colour",
     "set_density",

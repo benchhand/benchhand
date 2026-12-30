@@ -249,13 +249,6 @@ class AssemblyTooLargeError(RecordError):
         super().__init__(ASSEMBLY, refusal.message)
 
 
-def refuse_too_large(assembly: Mapping[str, Any]) -> None:
-    """AssemblyTooLargeError when the parsed assembly.yaml is past the size budget."""
-    refusal = too_large(assembly)
-    if refusal is not None:
-        raise AssemblyTooLargeError(refusal)
-
-
 def _explicit(
     assembly: Assembly, part_numbers: frozenset[str], findings: list[Finding]
 ) -> dict[str, Occurrence]:

@@ -13,11 +13,11 @@ opened file named by what its descriptor leads to), so no body's own report is t
 from __future__ import annotations
 
 import builtins
+import csv
 import hashlib
 import io
 import json
 import os
-import re
 import shutil
 import stat
 from collections.abc import Iterator, Mapping
@@ -27,6 +27,7 @@ from typing import Any
 
 import benchhand_core
 import pytest
+import yaml
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
@@ -45,14 +46,9 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.record.evidence import scope
-from benchhand_core.record.rules import stage_documents
-from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
-from benchhand_core.record.validate import validate
 from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
 from middleware.test_audit_step import entries_in
 from recheck_support import FLAGS_FILE
-from record.evidence.conftest import build
 from repo_support import CHECKOUT
 
 PACKAGE_ROOT = Path(benchhand_core.__file__).resolve().parent.parent
@@ -184,19 +180,7 @@ def observed(seen: list[Path], root: Path) -> set[tuple[str | None, str]]:
     return found
 
 
-@pytest.fixture(autouse=True)
-def table_read_again() -> None:
-    """The shipped service-class table is loaded once per process; read it again for each test, so its open shows."""
-    scope._loaded.cache_clear()  # noqa: SLF001 (the test needs the table's open to show)
-
-
 # --- the project ------------------------------------------------------------------------------------
-
-
-def sealed(root: Path) -> str:
-    """Seal v1 of the lamp-arm project as the fixtures do, no check carried."""
-    build(root)
-    return "v1"
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -246,7 +230,6 @@ def nested(depth: int) -> Any:
 def test_arguments_over_the_bound_are_refused_by_the_chain_before_the_body_runs_with_audit_and_stamp(
     lamp_arm: Path, opened: list[Path], tool: str, raw: bytes
 ) -> None:
-    sealed(lamp_arm)
     before = len(opened)
     result = call(lamp_arm, tool, raw=raw)
     assert result.status is EnvelopeStatus.error
@@ -272,7 +255,6 @@ def files_digest(root: Path, reports: dict[tuple[str | None, str], str]) -> dict
 def test_each_tool_reports_exactly_the_files_it_opens_with_the_digest_of_each(
     lamp_arm: Path, opened: list[Path], tool: str
 ) -> None:
-    sealed(lamp_arm)
     before = len(opened)
     result = call(lamp_arm, tool)
     assert result.status is EnvelopeStatus.ok
@@ -281,67 +263,28 @@ def test_each_tool_reports_exactly_the_files_it_opens_with_the_digest_of_each(
     assert stamped == files_digest(lamp_arm, stamped)
 
 
-def test_record_validate_reports_the_loaded_flow_under_the_package_root(lamp_arm: Path) -> None:
+def test_record_validate_reads_no_packaged_flow(lamp_arm: Path) -> None:
+    """The old layout's packaged flow went with the gate machinery (M5.7 slice (e)): the call reads the record only."""
     stamped = reported(call(lamp_arm, VALIDATE))
-    assert FLOW_FILE in stamped
+    assert FLOW_FILE not in stamped
+    assert not any(root == "package" for root, _path in stamped)
     assert (None, "design/product.yaml") in stamped
 
 
-def test_record_validate_attaches_the_provenance_entry_of_the_flow_and_the_record_to_its_result_and_audit(
+def test_record_validate_attaches_the_provenance_entry_of_the_record_to_its_result_and_audit(
     lamp_arm: Path,
 ) -> None:
-    """The call's result carries a provenance whose inputs hold the packaged flow and the record's product document,
-    each with the sha256 of the file as it stands, and the audit entry of the call holds that same provenance."""
-    flow = PACKAGE_ROOT / "benchhand_core" / "flow" / "data" / "flow.yaml"
+    """The call's result carries a provenance whose inputs hold the record's product document, with the sha256 of
+    the file as it stands, and the audit entry of the call holds that same provenance."""
     product = lamp_arm / "design" / "product.yaml"
 
     result = call(lamp_arm, VALIDATE)
 
     assert result.status is EnvelopeStatus.ok
     stamped = reported(result)
-    assert stamped[FLOW_FILE] == hashlib.sha256(flow.read_bytes()).hexdigest()
     assert stamped[(None, "design/product.yaml")] == hashlib.sha256(product.read_bytes()).hexdigest()
     (entry,) = entries_in(lamp_arm / AUDIT_PATH)
     assert (entry["tool"], entry["provenance"]) == (VALIDATE, wire(result)["provenance"])
-
-
-@pytest.mark.parametrize("tool", ALL_TOOLS)
-def test_a_packaged_file_outside_the_call_s_package_root_is_refused_by_the_report_and_never_stamped(
-    lamp_arm: Path, tmp_path: Path, tool: str
-) -> None:
-    """The edge names the folder of the `benchhand` package as its package root, and the packaged flow and the
-    service-class table lie in `benchhand_core`: the report refuses each, the stamp doesn't name them."""
-    sealed(lamp_arm)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    result = call(lamp_arm, tool, package_root=elsewhere)
-    assert codes(result) == ["chain.provenance.input_outside_roots"]
-    assert not any(root == "package" for root, _path in reported(result))
-    assert (None, "design/product.yaml") in reported(result)
-
-
-def packaged_copy(tmp_path: Path, package: str, file: str) -> Path:
-    """A copy of the packaged file `file` of `package` in a package folder of `tmp_path`, laid out as installed:
-    `<tmp>/installed/<package as a path>/<file>`. Returns the file."""
-    real = Path(benchhand_core.__file__).resolve().parent.parent / package.replace(".", "/") / file
-    copy = tmp_path / "installed" / package.replace(".", "/") / file
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(real.read_bytes())
-    return copy
-
-
-def test_a_packaged_flow_that_does_not_parse_is_reported_with_the_digest_of_the_bytes_read(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """bhn-f9nh r1, P3: the loader tells the flow's bytes before it parses them, so a flow that opens but isn't
-    YAML is in the stamp of the error it gives."""
-    flow = packaged_copy(tmp_path, "benchhand_core.flow", "data/flow.yaml")
-    flow.write_bytes(b"stages: [unclosed\n  - : :\n")
-    monkeypatch.setattr(stage_documents, "files", lambda _package: flow.parent.parent)
-    result = call(lamp_arm, VALIDATE, package_root=tmp_path / "installed")
-    assert reported(result)[FLOW_FILE] == hashlib.sha256(flow.read_bytes()).hexdigest()
-    assert result.status is EnvelopeStatus.error
-    assert codes(result) == ["flow.load.not_yaml"]
 
 
 def write_text(path: Path, text: str) -> str:
@@ -354,47 +297,93 @@ def write_text(path: Path, text: str) -> str:
 # --- the stage-output map and the read-only rule ------------------------------------------------------------
 
 
-def set_stage(root: Path, stage: str) -> None:
-    """The record's stage, `flow.stage` of product.yaml, set to `stage`."""
-    product = root / "design/product.yaml"
-    text, count = re.subn(
-        r"(?m)^  stage: \w+$", f"  stage: {stage}", product.read_text(encoding="utf-8"), count=1
-    )
-    assert count == 1
-    product.write_text(text, encoding="utf-8")
-
-
-def missing_bom(result: Envelope) -> list[str]:
-    return [
-        found.code
-        for found in result.findings
-        if found.path == "design/bom.csv" and found.code == "record.missing"
-    ]
-
-
-def test_record_validate_builds_its_stage_output_map_from_the_shipped_flow(lamp_arm: Path) -> None:
-    """The shipped flow has the layout stage produce bom.csv: a record before it isn't missing it, and from it on
-    is. With no map, validate reports the missing document at every stage."""
+def test_record_validate_names_a_missing_document_not_assessed_never_missing(lamp_arm: Path) -> None:
+    """No stage says whether a missing bom.csv is due since M5.7 slice (e): the verdict is not_assessed, with one
+    record.check_skipped naming it, never a record.missing failure or a pass."""
     (lamp_arm / "design/bom.csv").unlink()
-    set_stage(lamp_arm, "concept")
-    assert missing_bom(call(lamp_arm, VALIDATE)) == []
-    assert "record.missing" in [found.code for found in validate(lamp_arm) if found.path == "design/bom.csv"]
-    set_stage(lamp_arm, "layout")
-    assert missing_bom(call(lamp_arm, VALIDATE)) == ["record.missing"]
-
-
-def test_record_validate_gives_the_findings_of_validate_on_the_shipped_flow_s_map(lamp_arm: Path) -> None:
-    (lamp_arm / "design/bom.csv").unlink()
-    set_stage(lamp_arm, "layout")
-    expected = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
-    assert "record.missing" in [found.code for found in expected]
     result = call(lamp_arm, VALIDATE)
-    assert sorted(codes(result)) == sorted(found.code for found in expected)
-    assert result.verdict is Verdict.fail
+    assert "record.missing" not in codes(result)
+    skipped = [found for found in result.findings if found.message.startswith("stage-document check")]
+    assert [(found.code, found.path) for found in skipped] == [("record.check_skipped", "design/bom.csv")]
+    assert result.verdict is Verdict.not_assessed
+
+
+# --- the retired legacy checks: a claim they judged is never a pass ---------------------------------------
+
+
+FREEZE_DIGEST = "ab" * 32
+GATE_APPROVAL = {"channel": "chat", "by": "the user", "quote": "Yes, freeze the layout."}
+
+
+def plant_gate_decision(root: Path, **extra: Any) -> None:
+    """An approved gate decision DR-021 put in place by hand, as an editor or an earlier tool would leave it."""
+    front: dict[str, Any] = {
+        "id": "DR-021",
+        "kind": "gate",
+        "title": "Layout freeze of v3",
+        "date": "2026-12-11",
+        "status": "approved",
+        "gate": "layout_freeze",
+        "stage": "layout",
+        "version": "v3",
+        "approval": GATE_APPROVAL,
+    }
+    text = f"---\n{yaml.safe_dump(front | extra, sort_keys=False)}---\n\n# Layout freeze of v3\n"
+    write_text(root / "design/decisions/DR-021-layout-freeze.md", text)
+
+
+def skips(result: Envelope, prefix: str) -> list[tuple[str, str | None]]:
+    """The (code, path) of each `record.check_skipped` whose message starts with `prefix`."""
+    return [(found.code, found.path) for found in result.findings if found.message.startswith(prefix)]
+
+
+def test_a_pass_row_naming_evidence_is_not_assessed_never_a_pass(lamp_arm: Path) -> None:
+    """The evidence-file check went with the old record evidence: a pass row that names evidence, which the record
+    may not hold, is one named skip, since the row's own shape and coverage say nothing of the file."""
+    matrix = lamp_arm / "design/verification.csv"
+    with matrix.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream))
+    rows[1][3:5] = ["pass", "design/checks/absent.json"]
+    with matrix.open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream, lineterminator="\n").writerows(rows)
+    result = call(lamp_arm, VALIDATE)
+    assert skips(result, "evidence check not assessed") == [
+        ("record.check_skipped", "design/verification.csv")
+    ]
+    assert result.verdict is Verdict.not_assessed
+
+
+def test_a_freeze_anchoring_an_evidence_digest_under_an_approving_decision_is_not_assessed(
+    lamp_arm: Path,
+) -> None:
+    """The freeze-anchor check went with the old flow: a flow.frozen with an approving decision and an evidence
+    digest, whose version has no sealed build, is one named skip, never a pass."""
+    plant_gate_decision(lamp_arm)
+    product = lamp_arm / "design/product.yaml"
+    frozen = (
+        f'flow:\n  frozen:\n    version: v3\n    manifest_sha256: "{"cd" * 32}"\n'
+        f'    decision: DR-021\n    evidence_sha256: "{FREEZE_DIGEST}"\n'
+    )
+    product.write_text(product.read_text(encoding="utf-8").replace("flow:\n", frozen, 1), encoding="utf-8")
+    result = call(lamp_arm, VALIDATE)
+    assert skips(result, "freeze anchor check not assessed") == [
+        ("record.check_skipped", "design/product.yaml")
+    ]
+    assert result.verdict is Verdict.not_assessed
+
+
+def test_an_approved_decision_naming_a_gate_transition_is_not_assessed(lamp_arm: Path) -> None:
+    """The declared-edge check went with the old flow: the approved layout_freeze decision for parts to layout,
+    which the old check rejected as an undeclared transition, is one named skip, never a pass."""
+    plant_gate_decision(lamp_arm, transition={"from": "parts", "to": "layout"})
+    result = call(lamp_arm, VALIDATE)
+    assert skips(result, "gate transition check not assessed") == [
+        ("record.check_skipped", "design/decisions/DR-021-layout-freeze.md")
+    ]
+    assert result.verdict is Verdict.not_assessed
 
 
 def test_record_validate_leaves_the_record_folder_byte_identical(lamp_arm: Path) -> None:
-    sealed(lamp_arm)
     before = tree(lamp_arm)
     call(lamp_arm, VALIDATE)
     assert tree(lamp_arm) == before

@@ -13,7 +13,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | Phase | Capabilities | built | partial | planned | proposed | dropped | baseline | deferred |
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
-| P1 | 7 | 4 | 2 | 0 | 0 | 1 | 6 | 1 |
+| P1 | 7 | 4 | 1 | 0 | 0 | 2 | 5 | 2 |
 | P2 | 30 | 7 | 7 | 9 | 1 | 6 | 22 | 8 |
 | P3 | 11 | 1 | 2 | 7 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 4 | 2 | 18 | 8 | 0 | 24 | 8 |
@@ -21,7 +21,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | P6 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **100** | 17 | 16 | 47 | 12 | 8 | 74 | 26 |
+| **all** | **100** | 17 | 15 | 47 | 12 | 9 | 73 | 27 |
 
 MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
@@ -43,7 +43,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built
 | [record-store](#record-store) | Record store, typed reads and writes | core | `containers.md:store` | built | baseline | `packages/benchhand-core` | 3 | 0 |
 | [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | partial | baseline | `packages/benchhand-core` | 1 | 0 |
 | [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | dropped | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
-| [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | partial | baseline | `packages/benchhand-core` | 2 | 0 |
+| [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | dropped | deferred | `packages/benchhand-core` | 2 | 0 |
 | [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 0 |
 
 ### P2
@@ -188,7 +188,7 @@ flowchart LR
     record_store["Record store, typed reads and writes<br/>P1, built"]:::built
     record_validate["Record validation<br/>P1, partial"]:::partial
     record_migrate["Record migration<br/>P1, dropped"]:::dropped
-    evidence_assessment["Evidence assessment<br/>P1, partial"]:::partial
+    evidence_assessment["Evidence assessment<br/>P1, dropped"]:::dropped
     job_service["Job service<br/>P1, built"]:::built
   end
   subgraph phase_P2["P2"]
@@ -302,7 +302,7 @@ flowchart LR
   record_validate --> record_store
   record_migrate -.-> record_store
   record_migrate -.-> record_validate
-  evidence_assessment --> record_store
+  evidence_assessment -.-> record_store
   job_service --> contract_validation
   flow_engine -.-> record_store
   flow_engine -.-> cel_rule_pipeline
@@ -445,7 +445,7 @@ flowchart LR
   freecad_environment_pins --> provider_environments
   purchased_part_fidelity --> record_validate
   purchased_part_fidelity --> rule_lists
-  supplier_calibration --> evidence_assessment
+  supplier_calibration -.-> evidence_assessment
   supplier_calibration -.-> machine_profile
   product_identity --> record_store
   decision_manifest_hash -.-> decision_records
@@ -1310,15 +1310,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Evidence assessment.** Read a built version and assess what each expected check, requirement and part has shown: obligations, sealed packets, waivers, staleness from input fingerprints, and the acceptance digest a freeze binds. It reads and assesses; nothing writes evidence yet.
 
 - Layer and container: core, `containers.md:evidence`
-- Phase and status: P1, partial, baseline
+- Phase and status: P1, dropped, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: `record/evidence-assessment.schema.json`, `record/manufacturing-evidence.schema.json`, `record/manufacturing-check-result.schema.json`, `record/manufacturing-guideline.schema.json`, `record/bundle-manifest.schema.json`
 - MCP tools: `evidence.assess`, `evidence.digest`
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017, ADR-0019
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess`, `packages/benchhand-core/src/benchhand_core/record/evidence/reading/built.py#read_built_version`
-- Note: Left out: the stage and selection gates (Phase 2), release policy, stamped packets and version acceptance (Phase 4), and producer orchestration, which goes to check-orchestration (reference-map entry skills/cad-record/scripts/evidence.py). The owner decided on 2026-11-28 that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
+- Note: v8 deleted the code in M5.7e (bead bhn-dvcjf.7), with record/impact/ and record/selection/: the save checks (M2.7) and the build checks with their expected set (M3.2) replace it, and their tests carry its "unknown is not a pass" and required-output cases.
+- Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/evidence.py`, `skills/cad-record/scripts/evidence_paths.py`, `skills/cad-record/scripts/check_packet.py`, `skills/cad-record/scripts/guidelines.py`, `skills/cad-record/scripts/manufacturing_intent.py`, `skills/cad-record/assets/manufacturing/`, `skills/cad-model/scripts/cadmodel/record.py`
 - Open questions: [guideline-asset](#guideline-asset)
 
@@ -1619,7 +1619,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
-- Evidence: `contracts/record/part.tsp`, `contracts/record/assembly.tsp`, `packages/benchhand-core/src/benchhand_core/record/rules/roles.py`, `packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py`, `packages/benchhand-core/src/benchhand_core/record/evidence/obligations.py`, `packages/benchhand-core/tests/record/test_existing_parts.py`, `packages/benchhand-core/tests/record/test_assembly_roles.py`
+- Evidence: `contracts/record/part.tsp`, `contracts/record/assembly.tsp`, `packages/benchhand-core/src/benchhand_core/record/rules/roles.py`, `packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py`, `packages/benchhand-core/tests/record/test_existing_parts.py`, `packages/benchhand-core/tests/record/test_assembly_roles.py`
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### assembly-steps-and-coupons

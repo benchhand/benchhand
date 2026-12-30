@@ -40,7 +40,6 @@ FIXED: tuple[Fixed, ...] = (
     Fixed("assembly.MAX_SUBASSEMBLIES", "record.rules.assembly:MAX_SUBASSEMBLIES", "006", "entries"),
     Fixed("assembly.MAX_STEPS", "record.rules.assembly:MAX_STEPS", "006", "entries"),
     Fixed("assembly.MAX_RETAINED_BY_IDS", "record.rules.assembly:MAX_RETAINED_BY_IDS", "006", "entries"),
-    Fixed("impact.IMPACT_MAX_ENTRIES", "record.impact.limits:IMPACT_MAX_ENTRIES", "013", "entries"),
     Fixed("envelope.QUOTE_MAX_CHARS", "envelope.builder:QUOTE_MAX_CHARS", "008", "chars"),
     Fixed("jobs.RESULT_MAX_BYTES", "jobs.limits:RESULT_MAX_BYTES", "004", "bytes"),
     Fixed("jobs.JOB_HANDLE_MAX_BYTES", "jobs.limits:JOB_HANDLE_MAX_BYTES", "004", "bytes"),

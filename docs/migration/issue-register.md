@@ -23,19 +23,19 @@ The register follows the prototype at `412b5d9`. The ledger snapshot is from 202
 | port-fix | 121 |
 | design-input | 66 |
 | contract | 43 |
-| already-covered | 13 |
-| not-applicable | 4 |
+| already-covered | 12 |
+| not-applicable | 5 |
 | total | 247 |
 
 | Phase | Count |
 |---|---|
-| Phase 1 | 4 |
+| Phase 1 | 3 |
 | Phase 2 | 91 |
 | Phase 3 | 5 |
 | Phase 4 | 126 |
 | Phase 5 | 7 |
 | Phase 6 | 5 |
-| no phase | 9 |
+| no phase | 10 |
 | total | 247 |
 
 ### By area and disposition
@@ -52,7 +52,7 @@ The register follows the prototype at `412b5d9`. The ledger snapshot is from 202
 | cad-model | 18 | 12 | 3 | 1 | 1 |  | 35 |
 | cad-motion | 9 | 11 | 6 | 1 |  |  | 27 |
 | cad-recheck | 1 |  |  |  |  |  | 1 |
-| cad-record | 31 | 14 | 24 | 10 |  |  | 79 |
+| cad-record | 31 | 14 | 24 | 9 | 1 |  | 79 |
 | cad-render | 4 | 3 |  |  |  |  | 7 |
 | cad-viewer | 2 |  |  |  |  |  | 2 |
 

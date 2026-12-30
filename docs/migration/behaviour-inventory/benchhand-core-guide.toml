@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
-path = "packages/benchhand-core/tests/guide/test_guide_content.py"
-disposition = "port"
-bead = "M1.6"
-reason = "guide/ is kept (§13) and flow.guide serves the stage guides under O3 (c): port the fragments resolving, the examples validating, the start questions, the gate-section paths and the no-host-path rules; cases that name seals or removed profile fields retire"
-
-[[module]]
 path = "packages/benchhand-core/tests/guide/test_guide_service.py"
 disposition = "port"
 bead = "M1.6"

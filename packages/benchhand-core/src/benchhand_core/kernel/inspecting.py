@@ -97,7 +97,6 @@ from benchhand_core.kernel.trees import TreeRefusedError, assembly_tree
 from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion, SceneTree
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
-from benchhand_core.record.evidence.obligations import PROCESS_CHECKS
 from benchhand_core.record.finding import Severity
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -114,6 +113,30 @@ QUERY_INVALID = "kernel.query_invalid"
 _CHUNK = 1 << 20
 _INSPECT = "inspect"
 _TREE_MODEL = "interference"
+PROCESS_CHECK_KINDS = frozenset(
+    {
+        "fdm",
+        "resin",
+        "cnc",
+        "laser",
+        "waterjet",
+        "plasma",
+        "sheet_forming",
+        "casting",
+        "moulding",
+        "extrusion",
+        "drilling",
+        "reaming",
+        "tapping",
+        "finishing",
+        "coating",
+        "joining",
+        "inspection",
+        "purchased",
+    }
+)
+"""The processes with process checks: the route kinds of the record evidence's check table, kept here when M5.7
+slice (e) deleted it (manufacturing_intent.py:2578 PROCESS_CHECKS)."""
 """The model name of the tree an interference reads its leaves from: a fixed slug, as a staged build's job id isn't
 one, and only the leaves are sent."""
 
@@ -365,7 +388,7 @@ def _process_checks(version: ResolvedVersion, pn: str) -> dict[str, str] | None:
     checks (FR-038), else None. A part with no declared process (a staged part whose record moved) gets none."""
     found = version.declarations.get(pn)
     process = None if found is None else found.process
-    if process is None or process in PROCESS_CHECKS:
+    if process is None or process in PROCESS_CHECK_KINDS:
         return None
     reason = f"the process {process} of {pn} has no process checks, so none applies to it"
     return {"status": "not_applicable", "process": process, "reason": reason}

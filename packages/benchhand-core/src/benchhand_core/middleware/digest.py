@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The digests of spec 011 (research R5, FR-049): the sha256 of a JSON value in RFC 8785 (JCS) canonical JSON,
-the arguments digest, and the sha256 of a file read in chunks. Specs 002, 003 and 004 reuse these.
+the arguments digest, the sha256 of a file read in chunks, and the sorted-key JSON digest of the kernel's reuse keys.
+Specs 002, 003 and 004 reuse these.
 
 Every digest is 64 lowercase hex digits. A caller must pass only values inside the I-JSON domain of RFC 8785.
 A value outside it (a ``NaN``, an integer beyond ±2^53, a type JSON has no form for) raises
@@ -13,9 +14,11 @@ step (bead ``bhn-prte``) refuses such values, and lone surrogates, with the FR-0
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from io import BufferedIOBase, RawIOBase
 from pathlib import Path
+from typing import Any
 
 import rfc8785
 from pydantic import JsonValue
@@ -32,6 +35,17 @@ def canonical_json(value: JsonValue) -> bytes:
 def canonical_sha256(value: JsonValue) -> str:
     """The sha256 of the RFC 8785 bytes of ``value``."""
     return hashlib.sha256(canonical_json(value)).hexdigest()
+
+
+def sorted_json_sha256(value: Any) -> str:
+    """The sha256 of ``value`` as ``json.dumps`` writes it with sorted keys, no whitespace and no ASCII escapes, as
+    UTF-8; a value JSON has no form for is written as its ``str``, and NaN or Infinity raises ValueError. It isn't
+    RFC 8785: the kernel's reuse keys (``kernel.keys``) were formed with it before the record evidence it came from
+    was deleted (M5.7 slice (e)), so a stored key still matches."""
+    text = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def arguments_digest(arguments: Mapping[str, JsonValue], idempotency_key_field: str | None) -> str:

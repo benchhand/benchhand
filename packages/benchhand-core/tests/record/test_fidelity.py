@@ -19,7 +19,6 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.flow import merge
 from benchhand_core.record import documents, fidelity
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Part
@@ -296,9 +295,8 @@ def test_validate_gives_none_of_the_fidelity_findings(template: Path) -> None:
     assert not codes & FIDELITY_CODES
 
 
-def test_the_basis_has_three_values_and_the_stage_domain_stays_f0_to_f3() -> None:
+def test_the_basis_has_three_values() -> None:
     assert {basis.value for basis in fidelity.Basis} == {"F3-as-bought", "F3-envelope", "not cleared"}
-    assert merge.FIDELITIES == ("F0", "F1", "F2", "F3")
 
 
 # --- the basis is derived from the part: a settled match can't clear a part with no STEP -----------------------

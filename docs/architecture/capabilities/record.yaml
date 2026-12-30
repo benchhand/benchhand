@@ -119,18 +119,16 @@ capabilities:
     layer: core
     container: containers.md:evidence
     phase: 1
-    status: partial
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reading/built.py#read_built_version
-    note: 'Left out: the stage and selection gates (Phase 2), release
-      policy, stamped packets and version acceptance (Phase 4), and
-      producer orchestration, which goes to check-orchestration (reference-map
-      entry skills/cad-record/scripts/evidence.py).
-      The owner decided on 2026-11-28 that a freeze requires
-      evidence_sha256 and is refused when the assessment refuses
-      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).'
+    status: dropped
+    scope: deferred
+    note: 'v8 deleted the code in M5.7e (bead bhn-dvcjf.7), with
+      record/impact/ and record/selection/: the save checks (M2.7) and
+      the build checks with their expected set (M3.2) replace it, and
+      their tests carry its "unknown is not a pass" and required-output
+      cases.'
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:

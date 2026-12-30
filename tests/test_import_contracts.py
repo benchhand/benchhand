@@ -64,8 +64,6 @@ CLEAN = {
     "benchhand_core/storage/layout.py": "",
     "benchhand_core/storage/state.py": "",
     "benchhand_core/record/__init__.py": "",
-    "benchhand_core/record/evidence/__init__.py": "",
-    "benchhand_core/record/impact/__init__.py": "",
     # The record store's layers contract (bhn-7fnsg) names its modules, so the scratch workspace has them.
     "benchhand_core/record/store/__init__.py": "",
     "benchhand_core/record/store/writing.py": "",
