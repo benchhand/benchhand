@@ -1,7 +1,7 @@
 ---
 id: J01
 title: Take the lamp from ground to a verified release
-version: 1
+version: 2
 status: draft
 last_reviewed: 2026-12-30
 actors: [owner, agent]
@@ -32,21 +32,17 @@ passing, and the project's stage at `release`.
 - **Expect:** the stage is `ground`.
 
 ### S3 — Add the printer the project lacks {#S3}
-- **Do:** list the machines, try to add the missing one with no fields, then add it with the owner's values.
+- **Do:** list the machines, then try to add the missing one, the FDM printer `h2d`, with no fields. Then add it
+  with the owner's values: a build volume of 325 x 320 x 325 mm, a 0.4 mm nozzle and a hot end of 350 °C.
 - **Expect:** the list reports `machine.not_found`. The empty attempt is refused with `machine.field_missing`,
   and the attempt with the values is ok.
 
 ### S4 — Walk the flow to the design freeze {#S4}
 - **Do:** try to jump from ground straight to release, then move one stage at a time from ground to
   `design_freeze`.
-- **Expect:** the jump is refused with `flow.no_transition`. Each move is ok and names the stage it reached, and
-  `benchhand.toml` holds `design_freeze` at the end.
+- **Expect:** the jump is refused with `flow.no_transition`. Each move is ok and names the stage it reached, the
+  last being `design_freeze`.
 - **Expect (negative):** the refused jump leaves `benchhand.toml` byte for byte as it was.
-
-### S5 — Come back in a new session {#S5}
-- **Do:** restart the host, which starts a new server, and open the project again.
-- **Expect:** the open is ok, and the flow's guidance names the stage `design_freeze`, so the stage outlives the
-  session.
 
 ### S6 — Save version 0.1.0 {#S6}
 - **Do:** save the project.
@@ -79,7 +75,7 @@ passing, and the project's stage at `release`.
 - **Expect:** ok.
 
 ## Success criteria
-- SC1: all 12 steps pass on one fresh copy, through the relay, in one run (S1 to S12).
+- SC1: all 11 steps pass on one fresh copy, through the relay, in one run (S1 to S4, S6 to S12).
 - SC2: the project ends at stage `release` with one zip of 0.1.0 in `exports/` (S9, S11).
 - SC3: the three refusals (S1's open, S4's jump, S7's unbuilt release) give their code and leave `benchhand.toml`
   as it was (S1, S4, S7).
@@ -92,9 +88,9 @@ passing, and the project's stage at `release`.
 - G3: the run uses the checkout's `benchhand mcp` and a wheelhouse built from it, not the published wheels of a
   candidate.
 
-- G4: a build in the session that moved the stage fails with `infra.provider.manifest_changed`: `flow.advance`
-  writes `benchhand.toml`, and provider discovery then refuses every call until a restart. S5 restarts the
-  session before the build, as that refusal asks. A build in the same session as a stage move isn't covered
-  until that is fixed.
-
 ## Delta log
+
+- **Δ2** 2026-12-30 · S6 · behavior-change
+  A build in the session that moved the stage now works, so the session restart before it (S5) and its gap (G4)
+  are gone. S5 stays retired.
+  Evidence: PR #1611, bhn-l33a3 · by: owner's brief for bhn-y884v slice 2

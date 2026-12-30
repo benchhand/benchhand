@@ -82,11 +82,15 @@ class CheckResult:
 
 @dataclass(frozen=True)
 class RunEvidence:
-    """What a run left: its ordered log, the project copy after it, and the copy's snapshot before it."""
+    """What a run left: its ordered log, the project copy after it, and the copy's snapshot before it. ``log_sha256``
+    is the digest of the log's bytes the entries were read from, and ``foreign`` the rows of another run that the
+    read left out."""
 
     log: Sequence[Mapping[str, Any]]
     project: Path
     start: Mapping[str, str]
+    log_sha256: str | None = None
+    foreign: int = 0
 
 
 @dataclass(frozen=True)
@@ -368,10 +372,11 @@ NO_INVOCATION = "no host invocation ended in the log"
 NO_END = "the host invocation logged no end"
 
 
-def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, bool]) -> CheckResult:
+def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, tuple[bool, Any]]) -> CheckResult:
     """One host invocation's O1 result from its ``host_end`` and whether each relay it started logged its
     ``relay_end``. It passes only on proof: the host exited 0 with readable output, no traceback and no breach, and
-    every relay it started read its server's stderr to the end. A traceback or an ordinary nonzero exit fails it; a
+    every relay it started read its server's stderr to the end and saw its server exit 0, whatever the host's own exit
+    was. A traceback or an ordinary nonzero exit fails it; a
     signal with neither, like anything else short of proof, is incomplete. A stop at the time budget is marked so,
     and leaves the run's ``timeout`` status standing."""
     if end["breach"] == "deadline":
@@ -386,8 +391,13 @@ def _o1_invocation(end: Mapping[str, Any], relays: Mapping[str, bool]) -> CheckR
         return CheckResult(RunCheck.O1, Outcome.incomplete, f"a signal {-end['exit']} stopped the host")
     if end["exit"] != 0:
         return CheckResult(RunCheck.O1, Outcome.failed, f"the host exited {end['exit']}", "P1")
-    if not all(relays.values()):
+    if not all(ended for ended, _ in relays.values()):
         return CheckResult(RunCheck.O1, Outcome.incomplete, UNDRAINED)
+    bad = sorted({code for _, code in relays.values() if code != 0}, key=str)
+    if bad:
+        return CheckResult(
+            RunCheck.O1, Outcome.failed, f"the server exited {', '.join(map(str, bad))}, not 0", "P1"
+        )
     return CheckResult(RunCheck.O1, Outcome.passed)
 
 
@@ -395,16 +405,16 @@ def _o1_results(log: Sequence[Mapping[str, Any]]) -> list[CheckResult]:
     """A result per host invocation, an incomplete for one the log doesn't end, a later start included, and a
     failure per crash entry."""
     results: list[CheckResult] = []
-    relays: dict[str, bool] | None = None
+    relays: dict[str, tuple[bool, Any]] | None = None
     for item in log:
         if item["kind"] in ("launch", "resume"):
             if relays is not None:
                 results.append(CheckResult(RunCheck.O1, Outcome.incomplete, NO_END))
             relays = {}
         elif item["kind"] == "relay_start" and relays is not None:
-            relays[item["relay"]] = False
+            relays[item["relay"]] = (False, None)
         elif item["kind"] == "relay_end" and relays is not None and item["relay"] in relays:
-            relays[item["relay"]] = True
+            relays[item["relay"]] = (True, item.get("exit"))
         elif item["kind"] == "host_end" and relays is not None:
             results.append(_o1_invocation(item, relays))
             relays = None

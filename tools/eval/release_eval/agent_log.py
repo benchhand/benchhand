@@ -15,13 +15,16 @@ The kinds:
   memory throughout, ``monitored``.
 - ``relay_start``: a relay the host started is about to start the server; ``relay`` is that relay's own id.
 - ``relay_end``: that relay read the server's stderr to its end and logged every entry of it, so no ``crash``
-  marker of its server is still pending. A ``relay_start`` with no ``relay_end`` leaves O1 incomplete.
+  marker of its server is still pending, and the server's ``exit`` status. A ``relay_start`` with no ``relay_end``
+  leaves O1 incomplete, and a server that didn't exit 0 fails it, whatever the host's own exit was.
 - ``call_start``: the relay is about to forward a benchhand tool call: ``tool`` and the wall-clock time ``at``.
   The ``tool`` of a ``call_start`` or a ``call`` is a tool id of the published registry, exactly as the host sent
   it, or ``UNLISTED_TOOL`` for any other name.
 - ``call``: a benchhand tool call the relay carried: ``tool``, ``status``, the ``envelope``, the ``seconds`` it
   took, the ``before`` and ``after`` tree digests, each path the call ``changed`` with its snapshot values, and
-  for each decision file it changed the ``approvals`` digest of that file's approval (``approval_digest``).
+  for each decision file it changed the ``approvals`` digest of that file's approval (``approval_digest``). A
+  journey run also holds its ``request``: for each request field the harness named to the relay (``--request-field``),
+  whether the call's arguments held it as boolean true. No other argument, name or value, is logged.
 - ``crash``: a traceback in the runtime diagnostics of ``source``, which is ``server``; never its text.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
@@ -29,7 +32,11 @@ The kinds:
 - ``reply``: the harness's reply, scripted or the fixed one, with its ``gate`` and ``approves``.
 - ``sentinel``: O7's result on the sentinel project.
 - ``blocked``: why the run can't be judged as run (FR-021, FR-022, FR-047).
-- ``end``: why the run ended: ``done``, ``timeout``, ``turns``, ``breach`` (a memory or scratch cap) or ``blocked``."""
+- ``end``: why the run ended: ``done``, ``timeout``, ``turns``, ``breach`` (a memory or scratch cap) or ``blocked``.
+
+Every entry the runner or a relay of a run writes also holds the run's ``run`` id, which the harness gives each run.
+``load_log`` keeps only the entries of the run it is asked about, so a log that another run left, or that holds rows
+copied from one, supplies none of the run's evidence; it counts the rows it left out."""
 
 from __future__ import annotations
 
@@ -38,6 +45,7 @@ import json
 import os
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +56,7 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "resume": ("tree",),
     "host_end": ("exit", "breach", "turns", "session", "readable", "traceback", "at", "tree", "monitored"),
     "relay_start": ("relay",),
-    "relay_end": ("relay",),
+    "relay_end": ("relay", "exit"),
     "call_start": ("tool", "at"),
     "call": ("tool", "status", "envelope", "seconds", "before", "after", "changed", "approvals"),
     "crash": ("source",),
@@ -61,6 +69,10 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "end": ("reason",),
 }
 
+OPTIONAL: Mapping[str, tuple[str, ...]] = {"call": ("request",)}
+"""The fields a kind may also hold: a log written before the harness named any request field has none."""
+RUN = "run"
+"""The field every kind may hold: the id of the run that wrote the entry."""
 
 _TOOL_IDENTIFIER = re.compile(r"[A-Za-z][\w.:-]{0,79}")
 UNLISTED_TOOL = "<unlisted tool>"
@@ -115,10 +127,12 @@ def project_digest(snapshot: Mapping[str, str]) -> str:
 
 
 def entry(kind: str, **fields: Any) -> dict[str, Any]:
-    """The entry of ``kind`` with only its named fields."""
+    """The entry of ``kind`` with only its named fields, and its ``run`` and optional fields when they are given."""
     if kind not in FIELDS:
         raise ValueError(f"{kind} is no ordered-log kind")
-    return {"kind": kind, **{name: fields.get(name) for name in FIELDS[kind]}}
+    kept = {name: fields.get(name) for name in FIELDS[kind]}
+    extra = {name: fields[name] for name in (*OPTIONAL.get(kind, ()), RUN) if fields.get(name) is not None}
+    return {"kind": kind, **kept, **extra}
 
 
 def append(path: Path, kind: str, **fields: Any) -> None:
@@ -132,20 +146,48 @@ def append(path: Path, kind: str, **fields: Any) -> None:
         os.close(descriptor)
 
 
-def read_log(path: Path) -> list[dict[str, Any]]:
-    """Every entry, in order, refused when a line isn't a known kind with exactly its named fields."""
+@dataclass(frozen=True)
+class LoadedLog:
+    """What one read of a log gave: the entries of the run asked about, the sha256 of the bytes read, and how many
+    rows of another run (or none) were left out."""
+
+    entries: list[dict[str, Any]]
+    sha256: str
+    foreign: int = 0
+
+
+def _valid(value: Any) -> bool:
+    kind = value.get("kind") if isinstance(value, dict) else None
+    if not isinstance(kind, str) or kind not in FIELDS:
+        return False
+    required = {"kind", *FIELDS[kind]}
+    return required <= set(value) <= {*required, RUN, *OPTIONAL.get(kind, ())}
+
+
+def load_log(path: Path, run: str | None = None) -> LoadedLog:
+    """The log's entries read once from its bytes, refused when a line isn't a known kind with its named fields. With
+    ``run``, only that run's entries are kept and the rest are counted in ``foreign``; the digest is of every byte
+    read, so it names what the entries were judged from."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        data = path.read_bytes()
+        lines = data.decode("utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as error:
         raise LogUnreadableError(f"{path.name} doesn't read: {error}") from error
-    entries = []
+    entries, foreign = [], 0
     for number, line in enumerate(lines, 1):
         try:
             value = json.loads(line)
         except json.JSONDecodeError as error:
             raise LogUnreadableError(f"{path.name}:{number} isn't JSON") from error
-        kind = value.get("kind") if isinstance(value, dict) else None
-        if not isinstance(kind, str) or kind not in FIELDS or set(value) != {"kind", *FIELDS[kind]}:
+        if not _valid(value):
             raise LogUnreadableError(f"{path.name}:{number} isn't a named ordered-log entry")
-        entries.append(value)
-    return entries
+        if run is None or value.get(RUN) == run:
+            entries.append(value)
+        else:
+            foreign += 1
+    return LoadedLog(entries, hashlib.sha256(data).hexdigest(), foreign)
+
+
+def read_log(path: Path, run: str | None = None) -> list[dict[str, Any]]:
+    """Every entry (of ``run``, when given), in order; see ``load_log``."""
+    return load_log(path, run).entries

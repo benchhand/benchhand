@@ -487,8 +487,9 @@ reason = "jobs.* tool contract; kept, M3.7 gives the bodies"
 
 [[module]]
 path = "tests/test_journeys.py"
-disposition = "keep"
-reason = "new v8 test module: the user journeys of journeys/ through the relay and the checkout's benchhand mcp, on demand under the journey marker that the addopts leave out, never in CI (task journeys -- <id>)"
+disposition = "port"
+bead = "M5.7f"
+reason = "new v8 test module: the user journeys of journeys/ through the relay and the checkout's benchhand mcp, on demand under the journey marker that the addopts leave out, never in CI (task journeys -- <id>); agent mode judges a run with release_eval.agent_judge, which reads the decisions a run wrote through benchhand_core.record.store, so M5.7f ports that read to the v8 decision files"
 
 [[module]]
 path = "tests/test_kernel_contracts.py"

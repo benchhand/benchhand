@@ -1194,10 +1194,11 @@ tasks:
   # Run one user journey of journeys/ on demand, never in CI (docs/journeys.md): `task journeys -- J01`. It copies the
   # journey's project into .benchhand/journeys/<id>/<run>/, which git ignores, and makes each call of its steps.yaml
   # through the relay in front of the checkout's `benchhand mcp`, as pytest under the `journey` marker. The run's
-  # manifest.json holds each step's result and the sha256 of the relay log and of each tree digest. `--mode agent` is
-  # refused until a later slice builds it.
+  # manifest.json holds each step's result and the sha256 of the relay log and of each tree digest. `--mode agent --host
+  # <claude|codex|pi>` gives the journey's Do lines to an agent host instead, through the agent suite's runner, and
+  # judges the relay's log with the same oracles.
   journeys:
-    desc: 'Run one user journey on demand: `task journeys -- <id> [--mode scripted]`.'
+    desc: 'Run one user journey on demand: `task journeys -- <id> [--mode scripted | --mode agent --host <host>]`.'
     cmds:
       - PYTHONPATH=tools/eval uv run python -m release_eval.journeys run {{.CLI_ARGS}}
 

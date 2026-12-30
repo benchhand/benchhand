@@ -39,8 +39,8 @@ document, and the scripted user waives that check at the release gate.
 - kind: api
 - exclusive: false
 
-An agent drives the journey from its Do lines through the same relay. Not built yet: `task journeys -- <id>
---mode agent` refuses.
+An agent drives the journey from its Do lines through the same relay: `task journeys -- <id> --mode agent --host
+<claude|codex|pi>`. It uses the agent suite's runner and judges the relay's log with the steps' oracles (docs/journeys.md).
 
 ## Surface map
 

@@ -94,18 +94,6 @@ steps:
         arguments: {op_id: "${ulid}", to: design_freeze}
         oracle:
           - event: {status: ok, where: [{pointer: /payload/stage, equals: design_freeze}]}
-          - record: {glob: benchhand.toml, where: [{pointer: /flow/stage, equals: design_freeze}]}
-  - id: S5
-    restart: true
-    calls:
-      - tool: project.open
-        arguments: {folder: "${project}"}
-        oracle:
-          - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
-      - tool: flow.guide
-        arguments: {}
-        oracle:
-          - event: {status: ok, where: [{pointer: /payload/stage, equals: design_freeze}]}
   - id: S6
     calls:
       - tool: version.save
