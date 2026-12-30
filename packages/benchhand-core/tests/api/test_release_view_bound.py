@@ -403,10 +403,9 @@ def test_an_approval_after_a_refit_that_saved_every_chain_finding_is_recorded(si
     assert (approved["status"], _codes(approved)) == ("ok", []), approved
 
 
+@pytest.mark.usefixtures("late_notes")
 @pytest.mark.parametrize("late_notes", [FEW_LATE_NOTES], indirect=True)
-def test_an_approval_after_a_refit_that_kept_every_chain_finding_is_recorded(
-    assembly: Built, late_notes: None
-) -> None:
+def test_an_approval_after_a_refit_that_kept_every_chain_finding_is_recorded(assembly: Built) -> None:
     """The assembly's paged first part is cut again, but the fallback has room for every note the step added, so
     none is dropped: no part is lossy, and the approval of the digest is recorded."""
     expected = prepare(assembly.project.open(), assembly.version)
