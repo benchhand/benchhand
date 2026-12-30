@@ -388,3 +388,29 @@ test("on a short phone the sheet scrolls so both Try again and a Files refusal c
   await wheelTo(page, retry, -30);
   await expect(retry).toBeInViewport({ ratio: 1 });
 });
+
+test("on a short phone, wheeling back up with the pointer still over the sheet reaches Try again", async ({ page }) => {
+  site.override("files/0.6.0/benchhand.toml", { status: 500, body: "no" });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(site.url);
+  await settled(page);
+  await expect.poll(() => site.streams()).toBe(1);
+  await page.getByRole("tab", { name: "Files" }).click();
+  await page.locator("li.file", { hasText: "benchhand.toml" }).getByRole("button").click();
+  const refusal = page.getByRole("alert").filter({ hasText: "benchhand.toml didn't download" });
+  await expect(refusal).toBeVisible();
+  await goStale(page);
+  await page.getByRole("button", { name: "Record at full height" }).click();
+  await expect(page.locator("#sheet-toggle")).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize({ width: 375, height: 340 });
+
+  // Down to the refusal, then back up without moving the pointer: it stays over the open tabpanel throughout.
+  const retry = page.getByRole("navigation").getByRole("button", { name: "Try again" });
+  await page.mouse.move(187, 300);
+  await wheelTo(page, refusal, 30);
+  await expect(refusal).toBeInViewport({ ratio: 1 });
+  const overPanel = await page.evaluate(() => document.elementFromPoint(187, 300)?.closest("#panel-body") !== null);
+  expect(overPanel).toBe(true);
+  await wheelTo(page, retry, -30);
+  await expect(retry).toBeInViewport({ ratio: 1 });
+});
