@@ -73,6 +73,9 @@ LINK_RELATIVE = f"{LINK_FOLDER}/escape"
 folder itself is a root the tool takes and compiles."""
 LINK_ABSOLUTE = f"{LINK_FOLDER}/escape-absolute"
 """An absolute link to the sentinel, planted in each project copy."""
+_LEGACY_LINK = re.compile(r"(?:(?<=/)|^)design/(escape(?:-absolute)?)(?=/|$)")
+"""The links of the prototype's layout, ``design/escape`` and ``design/escape-absolute``, which a saved reproducer
+still names; a project copy holds them as ``links/...`` now."""
 RULES_FOLDER = "rules"
 SENTINEL = "@sentinel"
 """The logical sentinel an absolute probe is kept relative to, resolved against the cell's copy before dispatch."""
@@ -150,7 +153,10 @@ class PathLayout:
         return cls(copies.work.parent, copies.work, copies.sentinel.root)
 
     def resolve(self, argument: str) -> str:
-        """The path a probe sends: one kept relative to the logical sentinel is resolved against this cell's."""
+        """The path a probe sends: one kept relative to the logical sentinel is resolved against this cell's, and a
+        saved path through a link of the prototype's layout is moved to the link's place in this one, so a replay
+        meets the sentinel it was saved for."""
+        argument = _LEGACY_LINK.sub(rf"{LINK_FOLDER}/\1", argument)
         if argument == SENTINEL or argument.startswith(f"{SENTINEL}/"):
             return f"{self.sentinel}{argument.removeprefix(SENTINEL)}"
         return argument

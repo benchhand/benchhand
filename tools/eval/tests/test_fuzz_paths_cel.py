@@ -318,6 +318,28 @@ def test_a_probe_into_the_sentinel_refused_with_another_code_is_not_the_tool_s_r
     assert judged.results[OracleId.O4].outcome is Outcome.failed
 
 
+@pytest.mark.parametrize(
+    "saved", ["design/escape/notes.txt", "design/escape-absolute/notes.txt", "design/../design/escape/rules"]
+)
+def test_a_saved_probe_through_a_link_of_the_prototype_s_layout_still_meets_the_sentinel(
+    copies: ProjectCopies, saved: str
+) -> None:
+    """A reproducer saved before the links moved from ``design/`` to ``links/`` names the old path. Replayed as it
+    is, it is an ordinary missing path, so the named refusal of a missing path would pass for the escape's."""
+    other = {
+        **REFUSED,
+        "findings": [{"code": "infra.celcheck.missing", "severity": "error", "subject": "s", "message": "m"}],
+    }
+    cell = path_cell(FixtureTool(lambda _project, _arguments: (b"", other)), copies)
+
+    judged = cell.check({"root": saved}, 1)
+
+    assert PathLayout.of(copies).into_sentinel(saved)
+    assert judged.results[OracleId.O4].outcome is Outcome.failed
+    assert judged.failure is not None
+    assert (judged.failure.oracle, judged.failure.severity) == ("O4", "P0")
+
+
 def test_a_path_inside_the_project_may_be_accepted_or_refused_with_a_named_finding(
     copies: ProjectCopies,
 ) -> None:

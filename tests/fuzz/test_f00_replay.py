@@ -62,7 +62,9 @@ def test_every_target_s_corpus_replays_before_any_generation(
     lane = request.getfixturevalue("lane")
     scratch_root = request.getfixturevalue("scratch_root")
     stdio = StdioHost.start(lane, scratch_root)
-    context = CellContext(volatile, counter, seed, request.getfixturevalue("round_dir"))
+    context = CellContext(
+        volatile, counter, seed, request.getfixturevalue("round_dir"), request.getfixturevalue("debug_view")
+    )
     v8_worker = request.getfixturevalue("v8_worker")
     v8_seed = request.getfixturevalue("v8_seed_project")
     f06 = TreeContext(F06_ARGUMENTS, volatile, counter, seed, v8_worker)
