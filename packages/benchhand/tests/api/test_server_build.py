@@ -215,8 +215,9 @@ def served() -> Iterator[list[Served]]:
             each.end()
 
 
-def _serve(world: World, cwd: Path, started: list[Served]) -> Served:
-    server = Served(build_edge(None, world.host(cwd), server=True))
+def _serve(world: World, cwd: Path, started: list[Served], given: Path | None = None) -> Served:
+    """A server started in ``cwd``, with ``given`` as its ``--project`` value when there is one."""
+    server = Served(build_edge(given, world.host(cwd), server=True))
     started.append(server)
     return server
 
@@ -514,26 +515,37 @@ def _codes(envelope: dict[str, Any]) -> set[str]:
 
 
 def _bound_server(world: World, served: list[Served], bound: str) -> Served:
-    """A server on the initialised lamp: started in it, or started elsewhere and bound by ``project.open``."""
+    """A server on the initialised lamp: started in it, started elsewhere with ``--project`` naming it, or started
+    elsewhere and bound by ``project.open``."""
     if bound == "at_start":
         server = _serve(world, world.lamp, served)
         _ok(server.call("project.open", {}))
         return server
     work = world.tmp_path / "work"
     work.mkdir()
+    if bound == "by_project_flag":
+        server = _serve(world, work, served, given=world.lamp)
+        _ok(server.call("project.open", {}))
+        return server
     server = _serve(world, work, served)
     _ok(server.call("project.open", {"folder": str(world.lamp)}))
     return server
 
 
-@pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
+@pytest.mark.parametrize("bound", ["by_project_flag", "by_project_open"])
 def test_a_build_after_flow_advance_in_the_same_session_is_not_refused_as_a_changed_manifest(
     world: World, served: list[Served], bound: str
 ) -> None:
     """Bead bhn-l33a3 (journeys J01 S5, G4): ``flow.advance`` writes ``[flow] stage`` into ``benchhand.toml``, a
     settings file the provider host read. The host takes that write, which changes no provider input, so a build in
     the same session succeeds rather than failing with ``infra.provider.manifest_changed`` until a restart; and so
-    does one after ``flow.loop_back``. Over 1 s: a provider process."""
+    does one after ``flow.loop_back``; for a server started with ``--project`` (whose startup host is built from
+    the given folder, PR #1611 review r1, P2) and for one whose ``project.open`` binds the session. The variant
+    started in the project's folder with no ``--project`` runs through the cheaper refusal tests below.
+
+    Over 1 s: two builds through a provider process. PR-justified: it is the one run of the host taking the move's
+    write through ``benchhand mcp``'s wiring, which journey J01 S5 hit as a refused build until a restart, and the
+    nightly run is too late for a break that locks every user out of building after a stage move."""
     _initialised(world, served)
     server = _bound_server(world, served, bound)
     moved = _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
@@ -560,7 +572,11 @@ def test_a_provider_manifest_changed_after_flow_advance_still_refuses_the_build(
 ) -> None:
     """Bead bhn-l33a3: taking the stage move's write doesn't take a real provider change. The kernel's manifest is
     edited after ``flow.advance``, and the build in the same session fails with ``infra.provider.manifest_changed``,
-    as it does with no move. Over 1 s: a provider process may start."""
+    as it does with no move.
+
+    Over 1 s: a build job. PR-justified: it pins that the adoption takes only the move's write and no provider
+    input, which the positive test alone can't show, and the nightly run is too late for a break that builds on a
+    changed provider."""
     _initialised(world, served)
     server = _bound_server(world, served, bound)
     _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
@@ -574,13 +590,41 @@ def test_a_provider_manifest_changed_after_flow_advance_still_refuses_the_build(
     assert "infra.provider.manifest_changed" in _codes(built), built
 
 
+@pytest.mark.parametrize("bound", ["by_project_flag", "by_project_open"])
+def test_a_settings_edit_before_flow_advance_is_not_taken_and_the_build_stays_refused(
+    world: World, served: list[Served], bound: str
+) -> None:
+    """PR #1611 review r1 (P2): an editor adds a note to the project's ``benchhand.toml``, which changes no setting,
+    after the server started and before ``flow.advance`` reads the file. The move installs its stage on top of those bytes, so
+    the file it started from isn't the one the host read, and the host takes nothing: the build in the same
+    session fails with ``infra.provider.manifest_changed``, as for an edit after the move.
+
+    Over 1 s: a build job. PR-justified: it is the one run of the move's start digest against the host's snapshot,
+    which the edit after the move can't reach, and the nightly run is too late for a break that builds on settings
+    the host never read."""
+    _initialised(world, served)
+    server = _bound_server(world, served, bound)
+    with (world.lamp / "benchhand.toml").open("a", encoding="utf-8") as settings:
+        settings.write("\n# a note an editor added\n")
+    _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
+    version = _save(server)
+
+    built = _built(server, version)
+
+    assert built["status"] != "succeeded", built
+    assert "infra.provider.manifest_changed" in _codes(built), built
+
+
 @pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
 def test_a_settings_edit_after_flow_advance_is_not_taken_and_the_build_stays_refused(
     world: World, served: list[Served], bound: str
 ) -> None:
     """Bead bhn-l33a3: the host takes only the move's own write. An editor that then lists one more provider
     manifest in the project's ``benchhand.toml`` is a settings change the host never read, so the build in the same
-    session fails with ``infra.provider.manifest_changed``."""
+    session fails with ``infra.provider.manifest_changed``.
+
+    Over 1 s: a build job. PR-justified: it pins that an edit after the move's write isn't taken through the
+    shipped server's wiring, and the nightly run is too late for a break that builds on unread settings."""
     _initialised(world, served)
     server = _bound_server(world, served, bound)
     _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
@@ -722,13 +766,16 @@ def test_an_editor_save_between_the_moves_write_and_the_hosts_take_is_not_taken(
 ) -> None:
     """Bead bhn-l33a3: an editor saves ``benchhand.toml`` right after ``flow.advance`` wrote it and before the host
     is told. The file no longer holds the bytes the move installed, so the host takes nothing, and the build in the
-    same session fails with ``infra.provider.manifest_changed``."""
+    same session fails with ``infra.provider.manifest_changed``.
+
+    Over 1 s: a build job. PR-justified: it pins the edit-between-write-and-take window, which only the move's
+    own hook can open, and the nightly run is too late for a break that builds on unread settings."""
     real_write = stage_moves.write_one_path
 
     def write_then_edit(folder: Path, write: Any) -> Any:
         written = real_write(folder, write)
         with (folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
-            settings.write("\n[freecad]\naddon_fetch_timeout_s = 5\n")
+            settings.write("\n# a note an editor saved between the write and the take\n")
         return written
 
     _initialised(world, served)
