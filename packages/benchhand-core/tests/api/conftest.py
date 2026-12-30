@@ -35,7 +35,7 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from middleware.conftest import write_registry
 from middleware.recording import Log, spy_on_cut
 
-from .wheel_support import FIXTURES, FakeUv, make_wheel
+from .wheel_support import FIXTURES, FakeUv, make_wheel, simple_index
 
 READ, WRITE, JOB = "synthetic.read", "synthetic.write", "synthetic.job"
 TOOLS = (READ, WRITE, JOB)
@@ -109,14 +109,15 @@ def recording_chain(registry: ToolRegistry, steps: ChainSteps) -> Chain:
 
 @pytest.fixture
 def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A folder with the wheel of `synthpkg` 1.0, which is `uv`'s only source: offline, no index, no config."""
+    """A folder with the wheel of `synthpkg` 1.0, which a simple index of its own is `uv`'s only source of: offline,
+    no other index, no config. A test that adds a wheel calls `simple_index` again."""
     folder = tmp_path / "wheels"
     folder.mkdir()
     make_wheel(folder, "synthpkg", "1.0")
     for name in [name for name in os.environ if name.startswith("UV_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("UV_OFFLINE", "1")
-    monkeypatch.setenv("UV_FIND_LINKS", str(folder))
+    monkeypatch.setenv("UV_DEFAULT_INDEX", simple_index(folder, tmp_path / "index"))
     monkeypatch.setenv("UV_NO_CONFIG", "1")
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
     monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")

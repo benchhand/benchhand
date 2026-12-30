@@ -1774,6 +1774,10 @@ def test_doctor_environment_fix_of_a_provider_built_at_its_start_is_not_the_warm
     assert check.fix is not None
     assert "builds nothing for it" in check.fix
     assert not check.fix.startswith("Run benchhand doctor --warm")
+    assert check.reason == (
+        "The environment of this provider is built when it starts, under the FreeCAD found then, and the warm-up "
+        "builds nothing for it, so the host can't tell whether it is built yet."
+    )
 
 
 @pytest.mark.parametrize(

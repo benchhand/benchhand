@@ -1237,6 +1237,7 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     return EnvironmentBuilder(
         host.uv,
         cache,
+        environ=host.environ,
         wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
         build_timeout_s=value("providers.build_timeout_s"),
         lock_wait_s=value("providers.build_lock_wait_s"),

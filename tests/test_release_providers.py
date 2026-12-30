@@ -38,10 +38,14 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zipfile
 from base64 import urlsafe_b64encode
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -256,46 +260,94 @@ def test_an_installed_candidate_starts_each_kernel_provider_from_its_wheelhouse_
     _builds_a_box(candidate, project, env, cache, name)
 
 
+@pytest.mark.enable_socket  # the loopback index
 @pytest.mark.parametrize("name", sorted(BOXES))
 def test_a_tool_install_from_an_index_with_no_wheelhouse_takes_benchhands_own_pins_from_it_and_builds_a_part(
     candidate: Candidate, tmp_path: Path, name: str
 ) -> None:
-    """A stable install as a user makes it (bhn-l1veq): a clean home whose uv settings name an index that holds the
-    release's wheels, ``uv tool install benchhand`` from it, and no ``BENCHHAND_*`` variable; the only ``UV_*`` one
-    names the runner's Pythons, which a user's own uv has. The
-    kernel's lock pins benchhand's own four distributions at the placeholder; with no wheelhouse the host takes the
-    sha256s that index lists for their exact version, and the box builds. It builds the kernel's whole environment:
-    a ``wheel`` test, never a PR's fast tier."""
+    """A stable install as a user makes it (bhn-l1veq): a clean home whose ``UV_DEFAULT_INDEX`` names the one index
+    uv takes packages from, which holds the release's wheels and sends uv to PyPI for every other project, as a
+    company mirror does; ``uv tool install benchhand`` from it, and no ``BENCHHAND_*`` variable. The only other
+    ``UV_*`` one names the runner's Pythons, which a user's own uv has. The kernel's lock pins benchhand's own four
+    distributions at the placeholder; with no wheelhouse the host takes the sha256s that index lists for their exact
+    version, the sync takes every wheel from it, and the box builds. ``UV_DEFAULT_INDEX`` is the supported way to
+    name the index: a second source in uv's settings is refused (PR #1581 review). It builds the kernel's whole
+    environment: a ``wheel`` test, never a PR's fast tier."""
     assert UV is not None
     project, env, _ = user_of(candidate, tmp_path)
     env = {key: value for key, value in env.items() if not key.startswith(("BENCHHAND_", "UV_"))}
-    config = Path(env["XDG_CONFIG_HOME"]) / "uv" / "uv.toml"
-    config.parent.mkdir(parents=True)
-    index = _simple_index(candidate.dist, tmp_path / "index")
-    config.write_text(f'[[index]]\nurl = "{index.as_uri()}"\n', encoding="utf-8")
-    install = ("tool", "install", "--quiet", "--python", sys.executable, f"benchhand=={candidate.version}")
-    ok_in(tmp_path, env, UV, *install)
-    tool = Path(ok_in(tmp_path, env, UV, "tool", "dir").strip()) / "benchhand"
-    assert (Path(ok_in(tmp_path, env, UV, "tool", "dir", "--bin").strip()) / "benchhand").exists()
-    cache = Path(env["HOME"]) / ".cache" / "benchhand"
-    env["PATH"] = os.pathsep.join([str(Path(UV).parent), "/usr/bin", "/bin"])
-    env["UV_PYTHON_INSTALL_DIR"] = _rc_candidate.python_dir()  # the runner's Pythons, which a user's uv has
-    _builds_a_box(dataclasses.replace(candidate, venv=tool), project, env, cache, name)
-
-
-def _simple_index(dist: Path, root: Path) -> Path:
-    """A simple index (PEP 503) at ``root`` of each wheel in ``dist``, linked with its sha256 as an index lists it."""
-    projects: dict[str, list[Path]] = {}
-    for wheel in sorted(dist.glob("*.whl")):
-        projects.setdefault(wheel.name.split("-")[0].replace("_", "-").lower(), []).append(wheel)
-    for project, wheels in projects.items():
-        links = "".join(
-            f'<a href="{wheel.as_uri()}#sha256={hashlib.sha256(wheel.read_bytes()).hexdigest()}">{wheel.name}</a>\n'
-            for wheel in wheels
+    with _index_over_pypi(candidate.dist) as index:
+        env["UV_DEFAULT_INDEX"] = index
+        install = (
+            "tool",
+            "install",
+            "--quiet",
+            "--python",
+            sys.executable,
+            f"benchhand=={candidate.version}",
         )
-        (root / project).mkdir(parents=True)
-        (root / project / "index.html").write_text(f"<html><body>\n{links}</body></html>\n", encoding="utf-8")
-    return root
+        ok_in(tmp_path, env, UV, *install)
+        tool = Path(ok_in(tmp_path, env, UV, "tool", "dir").strip()) / "benchhand"
+        assert (Path(ok_in(tmp_path, env, UV, "tool", "dir", "--bin").strip()) / "benchhand").exists()
+        cache = Path(env["HOME"]) / ".cache" / "benchhand"
+        env["PATH"] = os.pathsep.join([str(Path(UV).parent), "/usr/bin", "/bin"])
+        env["UV_PYTHON_INSTALL_DIR"] = (
+            _rc_candidate.python_dir()
+        )  # the runner's Pythons, which a user's uv has
+        _builds_a_box(dataclasses.replace(candidate, venv=tool), project, env, cache, name)
+
+
+@contextmanager
+def _index_over_pypi(dist: Path) -> Iterator[str]:
+    """A loopback simple index (PEP 503) while the block runs, its URL: the page of each project of a wheel in
+    ``dist`` lists those wheels with their sha256, and any other project's page is a redirect to PyPI's."""
+    wheels = {wheel.name: wheel for wheel in sorted(dist.glob("*.whl"))}
+    projects: dict[str, list[Path]] = {}
+    for wheel in wheels.values():
+        projects.setdefault(wheel.name.split("-")[0].replace("_", "-").lower(), []).append(wheel)
+
+    class Index(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            parts = [part for part in self.path.split("?")[0].split("/") if part]
+            if len(parts) == 2 and parts[0] == "files" and parts[1] in wheels:
+                self._send(200, wheels[parts[1]].read_bytes(), "application/octet-stream")
+            elif len(parts) == 1 and parts[0] in projects:
+                links = "".join(
+                    f'<a href="/files/{wheel.name}#sha256={hashlib.sha256(wheel.read_bytes()).hexdigest()}">'
+                    f"{wheel.name}</a>\n"
+                    for wheel in projects[parts[0]]
+                )
+                self._send(200, f"<html><body>\n{links}</body></html>\n".encode(), "text/html")
+            elif len(parts) == 1:
+                self.send_response(302)
+                self.send_header("Location", f"https://pypi.org/simple/{parts[0]}/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send(404, b"", "text/plain")
+
+        do_HEAD = do_GET  # uv asks a wheel's size before it reads its metadata
+
+        def _send(self, status: int, body: bytes, kind: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the handler's own signature
+            """No request log on the test's stderr."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Index)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 def test_an_installed_candidate_with_no_managed_python_installs_one_and_starts_the_kernel_provider(

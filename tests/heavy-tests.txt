@@ -42,6 +42,7 @@ packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_bu
 packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports  # 1.4 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_changed_from_names_only_the_providers_own_earlier_key  # 1.8 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_changed_from_never_names_the_key_of_a_build_that_failed  # 2.1 s slowest of 1 case
+packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_gives_each_uv_pip_call_its_one_index_and_no_other_source_of_the_servers_environment  # 1.0 s slowest of 1 case, two real builds through the fake uv; the setup regressions of test_cli_setup guard the same refusal on every PR
 packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drained_it  # 3.1 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_tool_output_numbered_past_the_select_limit_is_still_read_to_its_end  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_environments/test_builder.py::test_build_two_concurrent_builders_of_one_key_in_two_processes_build_once  # 2.8 s slowest of 1 case

@@ -8,12 +8,16 @@ The ``wheels`` and ``fake_uv`` fixtures that use them are in ``conftest.py``."""
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import json
 import site
+import threading
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +105,69 @@ class FakeUv:
 
     def processes(self) -> list[int]:
         return [int(line) for line in self.pids.read_text().split()] if self.pids.exists() else []
+
+
+def simple_index(wheels: Path, root: Path) -> str:
+    """A simple index (PEP 503) at ``root`` of each wheel in ``wheels`` now, linked by its ``file:`` URL and with no
+    sha256, so uv hashes the file it reads: the URL of ``root``, which ``UV_DEFAULT_INDEX`` names as the one index a
+    build that names none takes (``sources.py``). Call it again after adding a wheel."""
+    projects: dict[str, list[Path]] = {}
+    for wheel in sorted(wheels.glob("*.whl")):
+        projects.setdefault(wheel.name.split("-")[0].replace("_", "-").lower(), []).append(wheel)
+    for project, files in projects.items():
+        links = "".join(f'<a href="{wheel.as_uri()}">{wheel.name}</a>\n' for wheel in files)
+        (root / project).mkdir(parents=True, exist_ok=True)
+        (root / project / "index.html").write_text(f"<html><body>\n{links}</body></html>\n", encoding="utf-8")
+    return root.as_uri()
+
+
+class _Quiet(SimpleHTTPRequestHandler):
+    basic: str | None = None
+    """The ``Authorization`` header a request needs, or None for none."""
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the handler's own signature
+        """No request log on the test's stderr."""
+
+    def do_GET(self) -> None:
+        if self.basic is not None and self.headers.get("Authorization") != self.basic:
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Basic")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        super().do_GET()
+
+
+@contextmanager
+def served_folder(root: Path, *, credentials: str | None = None) -> Iterator[str]:
+    """``root`` served over HTTP on a loopback port while the block runs: its ``http://127.0.0.1:<port>`` URL. With
+    ``credentials``, ``user:password``, a request without them gets 401."""
+    basic = None if credentials is None else f"Basic {base64.b64encode(credentials.encode()).decode()}"
+    handler = type("_Served", (_Quiet,), {"basic": basic})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(root)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def served_index(wheels: Path, root: Path) -> None:
+    """A simple index (PEP 503) at ``root`` of each wheel in ``wheels``, each copied beside its page and linked
+    relatively with its sha256, for ``served_folder`` to serve; an empty ``wheels`` gives an empty index."""
+    root.mkdir(parents=True, exist_ok=True)
+    for wheel in sorted(wheels.glob("*.whl")):
+        project = root / wheel.name.split("-")[0].replace("_", "-").lower()
+        project.mkdir(exist_ok=True)
+        (project / wheel.name).write_bytes(wheel.read_bytes())
+        links = "".join(
+            f'<a href="{each.name}#sha256={sha(each.read_bytes())}">{each.name}</a>\n'
+            for each in sorted(project.glob("*.whl"))
+        )
+        (project / "index.html").write_text(f"<html><body>\n{links}</body></html>\n", encoding="utf-8")
 
 
 def lock_for(wheels: Path, version: str) -> str:
