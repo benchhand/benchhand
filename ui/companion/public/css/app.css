@@ -638,6 +638,12 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .workbench[data-sheet="full"] .viewer-col { grid-template-rows: auto; overflow: auto; }
   .workbench[data-sheet="full"] .viewer-col:not(:has(#timeline > .state-error)) { display: none; }
   .workbench[data-sheet="full"] .viewer, .workbench[data-sheet="full"] .steps { display: none; }
+  /* On a short screen the notice and the sheet no longer fit together: the workbench scrolls, the notice at the top and
+   * the sheet at least 12rem under it, so Try again and a refusal in the record can each be scrolled to. */
+  @media (max-height: 30rem) {
+    .workbench[data-sheet="full"] { grid-template-rows: max-content minmax(12rem, 1fr); overflow-y: auto; }
+    .workbench[data-sheet="full"] .viewer-col { overflow: visible; }
+  }
   .panel-handle { display: none; }
   .panel { position: relative; grid-template-rows: auto auto minmax(0, 1fr); }
   .tabs { padding-right: calc(var(--size-target) + var(--space-3)); }

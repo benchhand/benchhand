@@ -593,6 +593,13 @@ async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
   }
 }
 
+/** F takes the model full screen only from the model's own view (its bar and canvas). A control elsewhere in the
+ * column, such as the timeline's Try again, would show a notice alone over the record; a hidden model holds no focus. */
+function fullKeyApplies(target: Element | null): boolean {
+  const view = document.getElementById("viewer");
+  return view !== null && target !== null && view.contains(target);
+}
+
 /** L turns the labels on and off and F the full screen, unless focus is in a field that takes typing. */
 function labelsKey(e: KeyboardEvent): void {
   const k = e.key.toLowerCase();
@@ -602,6 +609,7 @@ function labelsKey(e: KeyboardEvent): void {
   // Single-key shortcuts work only while focus is in the viewer column, so typing elsewhere never sets them off.
   if (!target?.closest(".viewer-col")) return;
   if (k === "f") {
+    if (!fullKeyApplies(target)) return;
     e.preventDefault();
     toggleFull();
     return;

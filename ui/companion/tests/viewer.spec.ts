@@ -6,7 +6,8 @@
 // model rebuilt for another version or mode picks parts as the first one did.
 
 import { expect, type Page, test } from "@playwright/test";
-import { type Site, startSite } from "./site";
+import { settled } from "./a11y";
+import { fixture, type Site, startSite } from "./site";
 
 let site: Site;
 test.beforeAll(async () => {
@@ -121,4 +122,44 @@ test("the button to the nearest version with a model opens the same view from th
   await expect(again.locator("#viewer-title .v")).toHaveText("0.4.0");
   await expect(again.locator("#base-select")).toHaveValue(shown);
   await again.close();
+});
+
+/** Count the full screen requests the page makes, and grant none. */
+const countFullScreen = (page: Page) =>
+  page.addInitScript(() => {
+    (window as unknown as { asked: number }).asked = 0;
+    Element.prototype.requestFullscreen = () => {
+      (window as unknown as { asked: number }).asked += 1;
+      return Promise.resolve();
+    };
+  });
+const asked = (page: Page) => page.evaluate(() => (window as unknown as { asked: number }).asked);
+
+test("F with focus on the model's own full screen button still asks for the full screen", async ({ page }) => {
+  await countFullScreen(page);
+  await page.goto(site.url);
+  await settled(page);
+  await page.locator("#full-toggle").focus();
+  await page.keyboard.press("f");
+  await expect.poll(() => asked(page)).toBe(1);
+});
+
+test("F with focus on the timeline's Try again makes no full screen request", async ({ page }) => {
+  await countFullScreen(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const good = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  await page.goto(site.url);
+  await settled(page);
+  await expect.poll(() => site.streams()).toBe(1);
+  site.override("versions", {
+    body: JSON.stringify({ ...good, versions: good.versions.map((v) => ({ ...v, version: "not a version" })) }),
+  });
+  site.emit({ type: "feed.degraded" });
+  await page.getByRole("button", { name: "Record at full height" }).click();
+  const retry = page.getByRole("navigation").getByRole("button", { name: "Try again" });
+  await retry.focus();
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("f");
+  await settle(page);
+  expect(await asked(page)).toBe(0);
 });
