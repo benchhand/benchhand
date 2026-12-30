@@ -1341,22 +1341,3 @@ def test_an_axis_datum_on_the_head_s_cap_is_unsupported_as_no_flute_cut_wall_hol
             "datum C: role axis: cap isn't the whole wall of a bore or shaft by its face trims, so it holds no axis",
         )
     ]
-
-
-def test_the_cable_entry_s_depth_on_its_full_diameter_basis_is_drawn_between_its_complete_circumferences(
-    shapes: dict[str, Any],
-) -> None:
-    """With the block's ``basis = "full_diameter"`` (the lead's ruling D10), the depth is the interval over which
-    the entry keeps its ⌀7: from its first complete circumference past the mouth, where the neck's underside cuts
-    the wall highest, at z 40 - √(8² - 3.5²) ≈ 32.806, to its last before the cable run breaks through, at z 37.
-    The section through the cap's axis holds the entry's axis too, and the lower station lies inside the wall's
-    segment there. The sheet passes every check (bead bhn-hdcaj.36, batch D2)."""
-    based = next(d for d in REFERENCE_BLOCKS["LMP-0004"]["dimensions"] if d["id"] == "cable_entry_depth")
-    assert based["basis"] == "full_diameter"
-    sheet = _fitted(
-        shapes, "LMP-0004", D_HEAD | {"dimensions": [*D_HEAD["dimensions"], copy.deepcopy(based)]}
-    )
-    assert check_sheet(sheet) == []
-    painted = f"{math.sqrt(8**2 - 3.5**2) - 3:.3f}"  # 37 - (40 - √(8² - 3.5²)), 4.194
-    assert _painted_values(sheet, "cable_entry_depth") == [painted]
-    assert {d.id: d.view for d in sheet.dimensions}["cable_entry_depth"] == "section_mid"

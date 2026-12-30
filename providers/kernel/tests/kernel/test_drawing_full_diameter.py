@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import math
 from typing import Any
 
 import pytest
@@ -34,6 +35,8 @@ from benchhand_kernel.drawing.layout import length_walls  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_features  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
+from test_drawing_frame import D_HEAD, REFERENCE_BLOCKS, _fitted, _painted_values  # noqa: E402
+from test_drawing_frame import _shape as _lamp_shape  # noqa: E402
 from test_drawing_incline import DEFAULTS, TITLE, _plane_patch  # noqa: E402
 from test_drawing_linear import FEATURES, _shifted, _table  # noqa: E402
 
@@ -234,3 +237,87 @@ def test_a_bore_a_slot_runs_the_whole_length_of_keeps_its_full_diameter_nowhere(
             "interval between its trims, so it has no such length",
         )
     ]
+
+
+TILTED = (0.6000000004, 0.0, (1 - 0.6000000004**2) ** 0.5)
+"""A unit axis whose x component rounds, at nine decimals, to 0.6: rounding tilts it by about 5e-10 rad."""
+
+
+def test_a_full_diameter_interval_of_a_tilted_wide_cylinder_is_read_in_its_own_unrounded_frame() -> None:
+    """A cylinder of radius 5000 mm and height 10 mm, square-ended, on the tilted axis. Projected on the rounded axis,
+    each 5000 mm rim would span about ±2.5e-6 mm along it and shorten the interval by about 5e-6 mm; read in the
+    cylinder's own frame, each station is its rim's centre to 1e-6 mm, with no relative tolerance."""
+    axis = bd.Vector(*TILTED)
+    across = axis.cross(bd.Vector(0, 1, 0)).normalized()
+    shape = bd.Plane(origin=(0, 0, 0), z_dir=axis) * bd.Cylinder(5000, 10)
+    features = {"wall": _plane_patch(tuple(across * 5000), tuple(across), "cylinder")}
+    resolved = resolve_features(shape, features, {"wall"}, {"wall": "wall_length"})["wall"]
+    assert isinstance(resolved, AxisFeature) and resolved.full_diameter and resolved.rims is not None
+    for station, centre in zip(resolved.rims, (axis * -5, axis * 5), strict=True):
+        assert (bd.Vector(*station) - centre).length <= 1e-6
+
+
+WINDOW_TOP = 19.9999992
+"""The top of a window through the ⌀6 bore's wall, 8e-7 mm below its top rim at z 20: less than ``AXIS_MM``."""
+
+
+def _windowed() -> bd.Shape:
+    """The block with a rectangular window 1 mm wide through the ⌀6 bore's +x wall, from z 18 to ``WINDOW_TOP``."""
+    height = WINDOW_TOP - 18
+    return _block() - bd.Pos(3, 0, 18 + height / 2) * bd.Box(2, 1, height)
+
+
+def test_a_second_band_too_short_to_certify_still_makes_the_full_diameter_interval_ambiguous() -> None:
+    """The window leaves the wall whole from z 14 to 18 and again from ``WINDOW_TOP`` to the top rim at z 20, a band
+    8e-7 mm long. The window doesn't touch the rim: the top face still holds the bore's mouth as one whole circle, and
+    the window's roof is a face of its own at ``WINDOW_TOP``. Too short to certify, the second band is still a band, so neither is the
+    length, and it is ``drawing.unsupported``."""
+    shape = _windowed()
+    (top,) = [f for f in shape.faces() if f.geom_type == bd.GeomType.PLANE and abs(f.center().Z - 20) < 1e-9]
+    mouths = [e for e in top.edges() if e.geom_type == bd.GeomType.CIRCLE and e.radius == pytest.approx(3)]
+    assert len(mouths) == 1 and mouths[0].is_closed
+    roof = [
+        f for f in shape.faces() if f.geom_type == bd.GeomType.PLANE and abs(f.center().Z - WINDOW_TOP) < 1e-9
+    ]
+    assert len(roof) == 1 and all(v.Z == pytest.approx(WINDOW_TOP, abs=1e-9) for v in roof[0].vertices())
+    asked = Asked(
+        ProjectPartDrawing.model_validate(_entry_table([ENTRY_DEPTH])),
+        ProjectProductDrawing.model_validate(DEFAULTS),
+        (),
+    )
+    with pytest.raises(DrawingRefused) as refusal:
+        compose(shape, ENTRY_FEATURES, asked, TITLE)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "dimension entry_depth: length: basis full_diameter: entry's wall keeps its full diameter over 2 "
+            "intervals between its trims, so no one is its length",
+        )
+    ]
+
+
+@pytest.fixture(scope="module")
+def lamp() -> dict[str, Any]:
+    return {"LMP-0004": _lamp_shape("LMP-0004")}
+
+
+def test_the_cable_entry_s_depth_on_its_full_diameter_basis_is_drawn_between_its_complete_circumferences(
+    lamp: dict[str, Any],
+) -> None:
+    """On LMP-0004's real STEP, with the block's ``basis = "full_diameter"`` (the lead's ruling D10), the depth is the
+    interval over which the entry keeps its ⌀7: from its first complete circumference past the mouth, where the
+    neck's underside cuts the wall highest, at z 40 - √(8² - 3.5²) ≈ 32.806, to its last before the cable run breaks
+    through, at z 37. Both raw stations hold to 1e-6 mm. The section through the cap's axis holds the entry's axis too,
+    and the lower station lies inside the wall's segment there. The sheet passes every check."""
+    based = next(d for d in REFERENCE_BLOCKS["LMP-0004"]["dimensions"] if d["id"] == "cable_entry_depth")
+    assert based["basis"] == "full_diameter"
+    sheet = _fitted(lamp, "LMP-0004", D_HEAD | {"dimensions": [*D_HEAD["dimensions"], copy.deepcopy(based)]})
+    assert checks.check_sheet(sheet) == []
+    entry = sheet.features["cable_entry"]
+    assert isinstance(entry, AxisFeature) and entry.rims is not None
+    assert sorted(r[2] for r in entry.rims) == pytest.approx(
+        [40 - math.sqrt(8**2 - 3.5**2), 37.0], rel=0, abs=1e-6
+    )
+    painted = f"{math.sqrt(8**2 - 3.5**2) - 3:.3f}"  # 37 - (40 - √(8² - 3.5²)), 4.194
+    assert _painted_values(sheet, "cable_entry_depth") == [painted]
+    assert {d.id: d.view for d in sheet.dimensions}["cable_entry_depth"] == "section_mid"

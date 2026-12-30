@@ -28,12 +28,15 @@ blocks still draw `drawing.unsupported` for the items other batches draw, so the
 - **The interval, proven from the trims** (`resolve._full_diameter`, `resolve_features`'s new `full_diameter`
   argument, which `compose` fills from `intent.full_diameter_lengths`). The wall's trims are every edge of the
   feature's cylinder faces except those that join the wall to itself: a face's seam, or an edge two of its faces
-  share (`_closes`). Each trim covers an interval along the axis, read from its exact geometry, moved into the axis's
-  frame and boxed by its analytic bounds (`_extent`, as batch E reads a face's span). The length is the one interval,
-  longer than 1e-6 mm, that no trim covers. No trim crosses that band, so it is wall all round or none. The band's
+  share (`_closes`). Each trim covers an interval along the axis, read from its exact geometry, moved into the
+  cylinder's own frame and boxed by its analytic bounds (`_extent`, as batch E reads a face's span). That frame is
+  the cylinder's unrounded axis (`_one_cylinder`), not the feature's nine-decimal `direction`: on a wide cylinder a
+  rounded axis would tilt each rim's projection and move the stations. The length is the one interval that no trim
+  covers, and it must be longer than 1e-6 mm. Every positive gap counts, however short, so a second band too thin
+  to certify still makes the interval ambiguous. No trim crosses that band, so it is wall all round or none. The band's
   middle must lie inside one of the faces at three angles (`BRepClass_FaceClassifier` IN). A point on a face's
-  boundary is no proof. No such interval, or more than one, is `drawing.unsupported`: a slot along the whole wall
-  leaves none, and a side hole, a window or a groove leaves several. The feature's `rims` are then the two
+  boundary is no proof. No such interval, or more than one gap of any length, is `drawing.unsupported`: a slot along
+  the whole wall leaves none, and a side hole, a window or a groove leaves several. The feature's `rims` are then the two
   stations, and `AxisFeature.full_diameter` says so. For a wall with square ends the interval runs between its rims,
   so the basis gives the same length there.
 - **Where the length stands** (`layout.length_walls`, the one function this batch touches in `layout.py`). A
@@ -50,7 +53,8 @@ The synthetic cases are in `providers/kernel/tests/kernel/test_drawing_full_diam
 `test_drawing_linear`'s block with a ⌀8 cross bore along y at z 10 and a ⌀6 bore down into it. The cross bore trims
 the ⌀6 bore's lower end from z 12.646 to z 14, so the interval runs from z 14 to the top rim at z 20. The section
 through the bore holds the frame's x axis, so its wall runs on below z 14 there, and the lower station lies inside a
-wall segment. The lamp cases are in `test_drawing_frame.py` (F).
+wall segment. The lamp case is in the same file, on LMP-0004's real STEP through `test_drawing_frame.py`'s fixture
+and block, so that this batch adds no test to `test_drawing_frame.py` beside batch B2's.
 
 | Item | Test | On origin/main (`35bd24472`) |
 |---|---|---|
@@ -62,7 +66,9 @@ wall segment. The lamp cases are in `test_drawing_frame.py` (F).
 | A side hole leaves two intervals, a slot along the wall none: both `drawing.unsupported` | FD `test_a_bore_a_side_hole_leaves_two_full_diameter_intervals_in_has_no_such_length`, `test_a_bore_a_slot_runs_the_whole_length_of_keeps_its_full_diameter_nowhere` | fails: no `basis` field |
 | A basis on a diameter, or beside a plain length of the feature, is `drawing.unsupported` | FD `test_a_basis_on_anything_but_a_length_of_one_feature_or_beside_a_plain_length_is_unsupported` | fails |
 | Without the basis, the bore's length is still `drawing.unsupported`: the basis is never inferred | FD `test_a_length_of_the_bore_without_the_basis_is_unsupported` | passes: a guard of batch D's rule on this part |
-| LMP-0004's `cable_entry_depth` on its basis is 4.194 in `section_mid`, beside batch D's dimensions, and the sheet passes every check | F `test_the_cable_entry_s_depth_on_its_full_diameter_basis_is_drawn_between_its_complete_circumferences` | fails: no `basis` field |
+| LMP-0004's `cable_entry_depth` on its basis is 4.194 in `section_mid`, beside batch D's dimensions, both raw stations hold to 1e-6 mm, and the sheet passes every check | FD `test_the_cable_entry_s_depth_on_its_full_diameter_basis_is_drawn_between_its_complete_circumferences` | fails: no `basis` field |
+| On a square-ended cylinder of radius 5000 mm on a tilted axis whose x component rounds to 0.6, each station is its rim's centre to 1e-6 mm | FD `test_a_full_diameter_interval_of_a_tilted_wide_cylinder_is_read_in_its_own_unrounded_frame` | fails on `e8dcebf28`: a station is 2.5e-6 mm off |
+| A window 8e-7 mm below the top rim, which it doesn't touch, leaves a second band too short to certify: `drawing.unsupported` | FD `test_a_second_band_too_short_to_certify_still_makes_the_full_diameter_interval_ambiguous` | fails on `e8dcebf28`: it draws the lower band |
 
 With `layout.py` reverted to origin/main and the rest of this branch kept, the resolve, intent and refusal cases pass,
 and every case that places the length fails: the placement needs the change.
