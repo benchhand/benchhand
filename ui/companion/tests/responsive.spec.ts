@@ -7,7 +7,7 @@
 // once and asserts one property on all of them, so a failure names the view, the width and the theme.
 
 import { expect, type Page, test } from "@playwright/test";
-import { axeViolations, lowContrastMarks, moving, settled, sideways, smallTargets, tabWalk } from "./a11y";
+import { axeViolations, lowContrastMarks, moving, settled, sideways, smallTargets, tabWalk, watchMotion } from "./a11y";
 import { type Site, startSite } from "./site";
 
 const WIDTHS = [
@@ -93,8 +93,11 @@ for (const size of WIDTHS) {
 
 test.describe("with reduced motion asked for", () => {
   test.use({ reducedMotion: "reduce" });
+  test.beforeEach(({ page }) => watchMotion(page));
   for (const size of [WIDTHS[0], WIDTHS[3]]) {
-    test(`nothing animates or eases on any view: ${size.width} px`, async ({ page }) => {
+    test(`no animation or transition runs on any view, at rest or after a pointer, key or toggle: ${size.width} px`, async ({
+      page,
+    }) => {
       expect(await onEveryView(page, size, "light", () => moving(page))).toEqual({});
     });
   }

@@ -131,7 +131,9 @@ function markStops(selector: string): string[] {
 }
 
 /** Which stop has focus, and whether it draws a focus ring: an outline of at least 2 px, in a colour of at least 3:1
- * against what it sits on, on the element or on the part of it the style puts the ring on. Runs in the page. */
+ * against what it sits on, on the element or on the part of it the style puts the ring on. The outline colour is
+ * composited as drawn, its alpha and the opacity of the part and its ancestors included, over the backgrounds behind
+ * it, and a part that is not rendered (hidden, no box, transparent) carries no ring. Runs in the page. */
 function focusProbe(): { index: number | null; ring: boolean } {
   const parse = (c: string): number[] => (c.match(/[\d.]+/g) ?? []).map(Number);
   const luminance = ([r = 0, g = 0, b = 0]: number[]): number => {
@@ -145,19 +147,39 @@ function focusProbe(): { index: number | null; ring: boolean } {
     const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
-  const background = (from: Element): number[] => {
-    for (let p: Element | null = from; p; p = p.parentElement) {
+  /** `top` (r, g, b and an optional alpha) laid over the opaque `under`. */
+  const over = (top: number[], under: number[], extra = 1): number[] => {
+    const a = (top.length === 4 ? (top[3] ?? 1) : 1) * extra;
+    return [0, 1, 2].map((i) => (top[i] ?? 0) * a + (under[i] ?? 0) * (1 - a));
+  };
+  /** What is behind `from`: its backgrounds from the nearest opaque one up, laid over each other, over white. */
+  const background = (from: Element | null): number[] => {
+    const layers: number[][] = [];
+    for (let p = from; p; p = p.parentElement) {
       const c = parse(getComputedStyle(p).backgroundColor);
-      if (c.length === 3 || (c.length === 4 && (c[3] ?? 0) > 0.99)) return c;
+      if (c.length === 4 && (c[3] ?? 0) === 0) continue;
+      layers.push(c);
+      if (c.length === 3 || (c[3] ?? 0) > 0.99) break;
     }
-    return [255, 255, 255];
+    return layers.reduceRight((under, layer) => over(layer, under), [255, 255, 255]);
+  };
+  const opacity = (el: Element): number => {
+    let o = 1;
+    for (let p: Element | null = el; p; p = p.parentElement) o *= Number(getComputedStyle(p).opacity);
+    return o;
+  };
+  const rendered = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   };
   const el = document.activeElement as HTMLElement | null;
   if (!el || el === document.body || el.dataset.walk === undefined) return { index: null, ring: false };
   const ring = [el, ...el.querySelectorAll("*")].some((part) => {
     const s = getComputedStyle(part);
-    if (s.outlineStyle === "none" || Number.parseFloat(s.outlineWidth) < 2) return false;
-    return ratio(parse(s.outlineColor), background(part.parentElement ?? part)) >= 3;
+    if (s.outlineStyle === "none" || s.outlineStyle === "hidden" || Number.parseFloat(s.outlineWidth) < 2) return false;
+    if (!rendered(part)) return false;
+    const under = background(part.parentElement ?? part);
+    return ratio(over(parse(s.outlineColor), under, opacity(part)), under) >= 3;
   });
   return { index: Number(el.dataset.walk), ring };
 }
@@ -179,7 +201,7 @@ export async function tabWalk(page: Page): Promise<Walk> {
 }
 
 /** What is drawn that is not text and a person must see (WCAG 1.4.11): the border of a control, the glyph of an icon,
- * a status bar or dot. Each is measured as drawn, its own opacity and its ancestors' included, against what sits
+ * a status bar or dot, the colour stops of a gradient. Each is measured as drawn, its own opacity and its ancestors' included, against what sits
  * behind it. A mark under 3:1 is returned with its ratio. */
 export async function lowContrastMarks(page: Page, min = 3): Promise<Culprit[]> {
   return page.evaluate(
@@ -243,6 +265,9 @@ export async function lowContrastMarks(page: Page, min = 3): Promise<Culprit[]> 
         if (el.matches(".step-n")) check(el, "ring", s.borderTopColor, behind(el.parentElement));
         else if (s.backgroundColor !== "rgba(0, 0, 0, 0)")
           check(el, "glyph", s.backgroundColor, behind(el.parentElement));
+        // A gradient paints its colour stops: each one that is drawn (not transparent) is a mark of its own.
+        for (const stop of new Set(s.backgroundImage.match(/rgba?\([^)]*\)/g) ?? []))
+          check(el, "gradient stop", stop, behind(el.parentElement));
       }
       return out;
     },
@@ -250,23 +275,116 @@ export async function lowContrastMarks(page: Page, min = 3): Promise<Culprit[]> 
   );
 }
 
-/** The elements that move in the page: a running CSS animation, or a transition of any length. With reduced motion
- * asked for, none should. */
-export async function moving(page: Page): Promise<Culprit[]> {
-  return page.evaluate(() =>
-    [...document.body.querySelectorAll("*")].flatMap((el) => {
-      const s = getComputedStyle(el);
-      const animated =
-        s.animationName !== "none" && s.animationDuration.split(",").some((d) => Number.parseFloat(d) > 0);
-      const eased = s.transitionDuration.split(",").some((d) => Number.parseFloat(d) > 0);
-      if (!animated && !eased) return [];
-      return [
-        {
-          element: `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}`,
-          animation: s.animationName,
-          transition: s.transitionDuration,
+/** Records every animation and transition of some length the page starts, pseudo-elements included, from the first script on, so a
+ * transition shorter than a round trip to the page is still seen. Call before the page is opened. */
+export async function watchMotion(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const started: string[] = [];
+    (window as unknown as { __motion: string[] }).__motion = started;
+    for (const type of ["animationstart", "transitionrun"] as const) {
+      document.addEventListener(
+        type,
+        (e) => {
+          const ev = e as AnimationEvent & TransitionEvent;
+          const t = e.target as Element;
+          // An animation of no length starts and ends at once, and moves nothing.
+          if (type === "animationstart") {
+            const live = document.getAnimations().find((a) => {
+              const effect = a.effect as KeyframeEffect | null;
+              return (
+                a instanceof CSSAnimation &&
+                a.animationName === ev.animationName &&
+                effect?.target === t &&
+                (effect.pseudoElement ?? "") === ev.pseudoElement
+              );
+            });
+            if (!live || Number(live.effect?.getComputedTiming().duration) <= 0) return;
+          }
+          const name = `${t.tagName.toLowerCase()}${t.id ? `#${t.id}` : ""}${[...t.classList].map((c) => `.${c}`).join("")}`;
+          started.push(`${name}${ev.pseudoElement} ${type} ${ev.animationName ?? ev.propertyName}`);
         },
-      ];
-    }),
+        true,
+      );
+    }
+  });
+}
+
+/** The animations the page runs now, by what they move, pseudo-elements included: `document.getAnimations()` lists
+ * CSS animations and transitions that are running or about to. Runs in the page. */
+function running(): string[] {
+  const name = (el: Element | null | undefined): string =>
+    el
+      ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${[...el.classList].map((c) => `.${c}`).join("")}`
+      : "?";
+  return document
+    .getAnimations()
+    .filter((a) => a.playState === "running" || a.pending)
+    .map((a) => {
+      const effect = a.effect as KeyframeEffect | null;
+      const kind =
+        a instanceof CSSAnimation
+          ? `animation ${a.animationName}`
+          : `transition ${(a as CSSTransition).transitionProperty}`;
+      return `${name(effect?.target)}${effect?.pseudoElement ?? ""} ${kind}`;
+    });
+}
+
+/** What moves in the page, with reduced motion asked for. It looks at rest, then after every interaction a person
+ * makes with the page: the pointer over each control, the keyboard on each tab stop, and (on a phone) the sheet
+ * toggle pressed and pressed again. At each it reads the running animations and transitions (pseudo-elements
+ * included), and at the end what `watchMotion` saw start and the transition durations the styles declare, on the
+ * elements and on their `::before` and `::after`. JavaScript easing (a camera tween, a scroll) is not measured here. */
+export async function moving(page: Page): Promise<Culprit[]> {
+  const seen = new Set<string>();
+  const sample = async (when: string): Promise<void> => {
+    for (const m of await page.evaluate(running)) seen.add(`${m} (${when})`);
+  };
+  await sample("at rest");
+  const centres = await page.evaluate((selector) => {
+    const out: { x: number; y: number; name: string }[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || !el.checkVisibility({ visibilityProperty: true })) continue;
+      out.push({
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        name: `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}`,
+      });
+    }
+    return out;
+  }, CONTROLS);
+  for (const c of centres) {
+    await page.mouse.move(c.x, c.y);
+    await sample(`pointer over ${c.name}`);
+  }
+  await page.mouse.move(0, 0);
+  const stops = await page.evaluate(markStops, CONTROLS);
+  for (let i = 0; i < stops.length; i += 1) {
+    if (i > 0) await page.keyboard.press("Tab");
+    await sample(`focus on ${stops[i]}`);
+  }
+  const toggle = page.locator("#sheet-toggle");
+  if (await toggle.isVisible()) {
+    for (const press of ["raise", "lower"]) {
+      await toggle.press("Enter");
+      await sample(`sheet toggle, ${press}`);
+    }
+  }
+  const declared = await page.evaluate(() =>
+    [...document.body.querySelectorAll("*")].flatMap((el) =>
+      [null, "::before", "::after"].flatMap((pseudo) => {
+        const s = getComputedStyle(el, pseudo);
+        const animated =
+          s.animationName !== "none" && s.animationDuration.split(",").some((d) => Number.parseFloat(d) > 0);
+        const eased = s.transitionDuration.split(",").some((d) => Number.parseFloat(d) > 0);
+        if (!animated && !eased) return [];
+        if (pseudo && s.content === "none") return [];
+        return [
+          `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}${pseudo ?? ""} declares ${s.animationName} ${s.transitionDuration}`,
+        ];
+      }),
+    ),
   );
+  const started = await page.evaluate(() => (window as unknown as { __motion?: string[] }).__motion ?? []);
+  return [...seen, ...declared.map((d) => `${d}`), ...started].map((element) => ({ element }));
 }

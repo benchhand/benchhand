@@ -26,9 +26,9 @@ Bead bhn-bn3w.9.8, from design-v8.8-m6 §M6.2 and the phone mockups `companion-u
 | The phase pages reflow | "no view scrolls sideways or is cut off at the right edge" on Brief, Design, Develop and Flow at 375 px |
 | No sideways scroll of the document at 1440, 1024, 768 and 375, light and dark, on every page | "no view scrolls sideways or is cut off at the right edge" (8 tests), which also fails on a control cut off at the edge |
 | No control narrower than 24 px | "no control is smaller than 24 by 24 px" (8 tests) |
-| Contrast is AA for text and UI | axe's serious and critical rules, `color-contrast` included (8 tests), and "what is not text has 3:1 against its ground" for borders, icons and status marks (8 tests) |
-| A keyboard walk reaches every control in order, with a focus ring | "the keyboard reaches every control in order, each with a focus ring" (8 tests): Tab through the stops in document order, each with an outline of 2 px or more at 3:1 |
-| Reduced motion | "nothing animates or eases on any view" (1440 and 375 px) |
+| Contrast is AA for text and UI | axe's serious and critical rules, `color-contrast` included (8 tests), and "what is not text has 3:1 against its ground" for borders, icons, status marks and each colour stop of a gradient mark (8 tests) |
+| A keyboard walk reaches every control in order, with a focus ring | "the keyboard reaches every control in order, each with a focus ring" (8 tests): Tab through the stops in document order, each with a drawn outline of 2 px or more at 3:1, its alpha composited over its background, and a hidden or transparent one counts as none |
+| Reduced motion | "no animation or transition runs on any view, at rest or after a pointer, key or toggle" (1440 and 375 px): `document.getAnimations()`, pseudo-elements included, after each interaction. JavaScript easing is not measured |
 | The 375 shots | below |
 
 ## Verified against a real record
