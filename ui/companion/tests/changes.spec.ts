@@ -40,3 +40,22 @@ test("a complete compare with no changed part says no part changed", async ({ pa
   await expect(page.locator("#panel-body")).toContainText("No part changed between 0.4.0 and 0.5.0");
   await expect(page.locator("#panel-body")).not.toContainText("Not compared");
 });
+
+test("a compare that says complete but holds an unknown row is refused as a bad body, never read as no part changed", async ({
+  page,
+}) => {
+  // The contract ties `complete` to the rows (true exactly when none is unknown or an error), so the page's check of
+  // the body refuses this one before the Changes tab reads a row: it shows the load error, no list and no empty state.
+  const body = (await fixture("diff/0.4.0-0.5.0")) as { parts: { pn: string; state: string }[] };
+  const unknown = body.parts.find((p) => p.pn === "DLT-0001");
+  expect(unknown?.state).toBe("unknown");
+  site.override("diff/0.4.0-0.5.0", { body: JSON.stringify({ ...body, parts: [unknown], complete: true }) });
+  await page.goto(site.url);
+  await page.locator('.step[data-v="0.5.0"]').click();
+  await page.getByRole("tab", { name: "Changes" }).click();
+  const panel = page.locator("#panel-body");
+  await expect(panel).toContainText("Changes didn't load");
+  await expect(panel).toContainText("/complete must be equal to constant");
+  await expect(panel).not.toContainText("No part changed");
+  await expect(panel.locator("li.row")).toHaveCount(0);
+});

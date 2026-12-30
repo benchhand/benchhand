@@ -75,13 +75,21 @@ SPDX-License-Identifier = "MIT AND MPL-2.0"
 
 # The companion page, built into package data by `task companion` (ui/companion) and replaced whole by each build, so
 # the table is here and no REUSE.toml sits beside the files. `task companion-check` compares the folder byte for byte.
-# The script holds three.js and fflate (MIT) and the page's own code; index.html and the style sheets carry their own
-# header. The fonts keep their SIL Open Font License and the icons their ISC licence, each with the licence file of its
-# folder (vendor/fonts/LICENSE-IBM-Plex-*, vendor/lucide/LICENSE), copied unmodified from ui/companion/public/vendor.
+# The script holds three.js, fflate, Ajv's runtime helpers and fast-deep-equal (all MIT) and the page's own code. Its
+# banner carries each MIT notice in full (ui/companion/scripts/build.mjs), and a holder listed here without a notice in
+# the banner, or the reverse, fails packages/benchhand-core/tests/preview/test_companion.py. index.html and the style
+# sheets carry their own header. The fonts keep their SIL Open Font License and the icons their ISC licence, each with
+# the licence file of its folder (vendor/fonts/LICENSE-IBM-Plex-*, vendor/lucide/LICENSE), copied unmodified from ui/companion/public/vendor.
 [[annotations]]
 path = "packages/benchhand-core/src/benchhand_core/companion/app.js"
 precedence = "closest"
-SPDX-FileCopyrightText = ["2010-2026 three.js authors", "2026 Arjun Barrett", "2026 Sjors Robroek"]
+SPDX-FileCopyrightText = [
+  "2010-2026 three.js authors",
+  "2026 Arjun Barrett",
+  "2015-2021 Evgeny Poberezkin",
+  "2017 Evgeny Poberezkin",
+  "2026 Sjors Robroek",
+]
 SPDX-License-Identifier = "MIT AND MPL-2.0"
 
 [[annotations]]
