@@ -11,6 +11,9 @@ recomputed (:func:`~benchhand_core.release.view.prepare`):
 
 - a version whose release tag exists is ``release.released``;
 - a ``view_sha256`` other than the recomputed view's is ``release.stale``, naming the fresh digest;
+- on the MCP surface, a ``view_sha256`` the caller's project and session weren't served whole, every part of it
+  retrieved and none of them lossy, is ``release.view_unserved`` (bead ``bhn-06otg``). The caller says so with
+  ``served``; the command line prints the view whole and passes none;
 - a waiver that names a pair with a ``fail`` is ``waiver.on_fail`` [C-09], one that names a pair the view doesn't
   list as waivable is ``waiver.not_needed``, and a pair named twice is ``waiver.duplicate``;
 - a failed pair, or a waivable pair no waiver names, is ``release.blocked``: an applicable unknown with no waiver
@@ -35,7 +38,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import pygit2
@@ -76,6 +79,7 @@ __all__ = [
     "ON_FAIL",
     "RELEASED",
     "STALE",
+    "VIEW_UNSERVED",
     "WAIVER_DUPLICATE",
     "WAIVER_NOT_NEEDED",
     "Approval",
@@ -88,6 +92,7 @@ __all__ = [
 
 APPROVAL_MISSING = "release.approval_missing"
 STALE = "release.stale"
+VIEW_UNSERVED = "release.view_unserved"
 BLOCKED = "release.blocked"
 RELEASED = "release.released"
 ON_FAIL = "waiver.on_fail"
@@ -286,7 +291,22 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approved:
+def _served(view: ReleaseView, approval: Approval, served: Callable[[str], bool] | None) -> None:
+    """Refuse a digest the caller wasn't served whole, when ``served`` can say."""
+    if served is None or served(approval.view_sha256):
+        return
+    message = (
+        f"the gate view {approval.view_sha256} of {view.version} wasn't served to this session whole: call "
+        "result.retrieve with each handle until no part is left, show the user the whole view, then approve it. A view "
+        "with a part that names an item no part can hold (envelope.part_unshowable) can't be approved here: the "
+        "command line prints it whole"
+    )
+    raise _refuse(VIEW_UNSERVED, message, view.version)
+
+
+def _approve_locked(
+    store: Store, opened: Opened, approval: Approval, served: Callable[[str], bool] | None
+) -> Approved:
     prepared = prepare(opened, approval.version)
     if isinstance(prepared, Finding):
         raise _Refused(prepared)
@@ -301,6 +321,7 @@ def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approve
             "approved; show them the view again with release.prepare"
         )
         raise _refuse(STALE, message, view.version)
+    _served(view, approval, served)
     waived = _waived(view, approval.waivers)
     _unblocked(view, waived)
     waivers = [waived[key] for key in sorted(waived)]
@@ -318,16 +339,19 @@ def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approve
     return Approved(view.version, name, commit, hashlib.sha256(manifest_bytes).hexdigest(), stored)
 
 
-def approve(opened: Opened, approval: Approval) -> Approved | Finding:
+def approve(
+    opened: Opened, approval: Approval, *, served: Callable[[str], bool] | None = None
+) -> Approved | Finding:
     """Store the user's ``approval`` of a release of ``opened``'s version (the module's rules), or the finding that
-    refuses it, with nothing written."""
+    refuses it, with nothing written. ``served``, when given, says whether the caller was served the gate view of a
+    digest whole; None checks nothing, as on the command line."""
     try:
         _given(approval)
         site = handle_site(opened)
         if isinstance(site, Finding):
             return site
         with hold_store_lock(site.store.common_dir, opened.project_id):
-            return _approve_locked(site.store, opened, approval)
+            return _approve_locked(site.store, opened, approval, served)
     except _Refused as refused:
         return refused.finding
     except StorageBusyError as busy:

@@ -36,6 +36,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
 from benchhand_core.config.load import ConfigPaths, load_config
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS
@@ -176,6 +177,10 @@ class Server:
     sweep: str | None = None
     """How the sweeper's ``joint_sweep`` reply is wrong, as ``wrong`` says the kernel's."""
     shipped: Shipped | None = None
+    result_bound: int = RESULT_BOUND_BYTES
+    """The chain's ``envelope.result_bound_bytes``: the contract's default unless a case asks for another."""
+    session_id: str = "session"
+    """The MCP session every call names: one of its own keeps a case apart from what another was served."""
     service: JobService | None = None
     host: ProviderHost | None = None
     _call: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
@@ -195,7 +200,7 @@ class Server:
             inputs,
             defined_flags=SHIPPED_FLAGS,
             enabled_flags=("kernel-tools", "jobs-start"),
-            slots=ChainSlots(providers=self.host),
+            slots=ChainSlots(providers=self.host, result_bound=self.result_bound),
         )
         found = discover(
             load_config(_paths(self.tmp_path)),
@@ -207,7 +212,7 @@ class Server:
         def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
             context = CallContext(
                 project_root=self.folder,
-                session_id="session",
+                session_id=self.session_id,
                 call_id=f"call-{tool}-{new_ulid()}",
                 benchhand_version="0.0.0",
                 surface=Surface.mcp,

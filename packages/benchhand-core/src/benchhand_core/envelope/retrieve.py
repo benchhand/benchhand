@@ -8,7 +8,8 @@ R13; data-model.md, "Retrieve request and retrieved part").
 ``retrieve`` reads the saved whole through the result store for the call's project and session, and returns an ``ok``
 envelope with no verdict. Its findings are the next findings of the saved whole, and its payload is a
 ``RetrievedPart``: the original tool's name, the whole's status and verdict, the part number, and the next slice of
-the saved payload. After a fallback, the leading parts first carry the saved metadata (``metadata``). The part is
+the saved payload. A part with a stand-in marks its saved whole lossy in the store (``ResultStore.mark_lossy``), so
+no digest it names counts as served whole (``delivered``). After a fallback, the leading parts first carry the saved metadata (``metadata``). The part is
 sized so that the envelope fits ``budget``, which the chain gives as the bound less its reserve, so ``bound()`` leaves
 it whole. When more remains it carries ``truncated`` and the handle of the next part, and its next actions list the
 retrieve call for that part first, then the saved whole's own. It never runs the original call.
@@ -238,6 +239,8 @@ class _Retrieval:
         plan, built = self.measured(budget)
         if len(serialise_whole(built)) > budget:  # no part of it fits: none is sent, and no handle is issued
             return _refusal(HandleRefused(HANDLE_NOT_SAVED, _TOO_LARGE_REASON))
+        if plan.lossy:  # a stand-in holds an item's place, so no caller is served this whole (Delivered)
+            self.store.mark_lossy(self.context, self.handle)
         if plan.after is None:
             return built
         issued = self.store.issue_part(self.context, self.handle, self.found.part + 1, plan.after)
