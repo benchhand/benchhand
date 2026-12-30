@@ -72,7 +72,7 @@ FIFTH = (
     "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
     "smallest-feature limits?"
 )
-# Record v3 (record/migrate/product.py) removed flow.profile.human_approval, so the eighth question no longer sets a
+# Record v3 (record migrate's product rule, deleted in M5.7 slice (d)) removed flow.profile.human_approval, so the eighth question no longer sets a
 # profile field: every gate asks by default, and a gate goes ahead without asking only through a gate policy entry that
 # cites a decision. The four commitment gates (brief, layout_freeze, design_freeze, release) can never be auto (spec 001
 # FR-027). Provisional user-visible text, pending the owner's review (bhn-j2xf).
@@ -635,7 +635,7 @@ def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict
 def test_the_guides_name_no_removed_profile_field(
     stage: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    """Record v3 removed flow.profile.human_approval (record/migrate/product.py); no guide stores an answer there."""
+    """Record v3 removed flow.profile.human_approval (record migrate's product rule); no guide stores an answer there."""
     assert "human_approval" not in guide_text(shipped_guides, stage)
 
 

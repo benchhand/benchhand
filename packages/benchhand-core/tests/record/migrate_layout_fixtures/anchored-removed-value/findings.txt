@@ -1,1 +1,0 @@
-error migrate.unsupported_layout hw/decisions/DR-024-anchored-empty-name-list.md /informed

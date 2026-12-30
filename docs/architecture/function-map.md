@@ -853,8 +853,7 @@ flowchart LR
         h33["benchhand-core/record/validate.py"]
         h34["dropped: replaced by the strict reader in record/formats.py (`parse_yaml`), which refuses a duplicate or non-text key and keeps dates as text; the prototype's libyaml fast path isn't carried over"]
         h35["benchhand-core/record/ignore.py"]
-        h36["benchhand-core/record/migrate/inventory.py"]
-        h37["contracts/record/"]
+        h36["contracts/record/"]
     end
     p0 -->|"P2"| h0
     p0 -->|"P2"| h1
@@ -898,10 +897,9 @@ flowchart LR
     p31 -->|"P3"| h8
     p32 -->|"P1"| h22
     p32 -->|"P1"| h35
-    p32 -->|"P1"| h36
     p32 -->|"P1"| h7
     p33 -->|"P2"| h1
-    p34 -->|"P1"| h37
+    p34 -->|"P1"| h36
     p35 -->|"P3"| h29
     class p0 planned
     class p1 partial
@@ -976,7 +974,6 @@ flowchart LR
     class h34 dropped
     class h35 home
     class h36 home
-    class h37 home
     classDef ported fill:#d8f3dc,stroke:#2d6a4f
     classDef partial fill:#f1faf3,stroke:#2d6a4f,stroke-width:2px,stroke-dasharray: 6 3
     classDef inprogress fill:#fff3bf,stroke:#b08900

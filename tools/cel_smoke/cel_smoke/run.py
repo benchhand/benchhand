@@ -11,8 +11,9 @@
 4. Load the project's list through spec 001's loader: one compile into `rules/`, whose compile record's
    SHA-256 is the written bundle's, and a bundle with no `mac`. A second load is a cache hit: no compile, and the
    bundle's bytes unchanged.
-5. Evaluate every loaded list on activations built from the record, migrated and read, and from the example
-   record the same way. A record that doesn't read is a finding, not a problem.
+5. Evaluate every loaded list on activations built from the record, read as it is, and from the example
+   record the same way. A record that doesn't read is a finding, not a problem: the smoke no longer migrates a
+   prototype record (M5.7 slice (d)), so one at record_version 2 is such a finding.
 6. Hash `design/` again: it must be byte-identical. Measure the sizes and depths against FR-048's bounds.
 
 A problem is an unexpected outcome of the pipeline; the run exits 1 when there is one."""
@@ -47,7 +48,7 @@ from .lists import (
     shipped_sources,
 )
 from .measure import Measure, measures
-from .records import copy_record, migrated_record, tree_digest
+from .records import copy_record, read_record, tree_digest
 
 EVAL_UNKNOWN = "cel.eval.unknown"
 
@@ -179,16 +180,15 @@ class _Smoke:
             self.problem("the second project load wasn't a cache hit")
         self.loaded.extend(again.lists)
 
-    def evaluate(self, name: str, source_hw: Path, work: Path) -> None:
-        migrated = migrated_record(source_hw, work)
+    def evaluate(self, name: str, source: Path, work: Path) -> None:
+        read = read_record(source, work)
         self.say(
-            f"{name}: migrate {migrated.status}, {migrated.changes} changes, refusals {dict(migrated.refusals)}; "
-            f"read {'ok' if migrated.record is not None else 'refused'}, findings {dict(migrated.findings)}"
+            f"{name}: read {'ok' if read.record is not None else 'refused'}, findings {dict(read.findings)}"
         )
-        if migrated.record is None:
-            self.say(f"FINDING: {name} doesn't read after migration, so no list is evaluated on it")
+        if read.record is None:
+            self.say(f"FINDING: {name} doesn't read, so no list is evaluated on it")
             return
-        activations = record_activations(migrated.record)
+        activations = record_activations(read.record)
         with _timed(self.report, f"evaluation, {name}"):
             for loaded in self.loaded:
                 self._evaluate(name, loaded, activations[loaded.source.kind])

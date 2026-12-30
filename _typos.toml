@@ -38,6 +38,8 @@ extend-exclude = [
   "tests/fixtures/cel/spec-simple/suite.json",
   # A copy of the test project's record, kept verbatim (tests/record/test_bom_quantity_real_record.py).
   "packages/benchhand-core/tests/record/real_record_fixtures/",
+  # The reference records' last migrate output, frozen verbatim (packages/benchhand-core/tests/record_support.py).
+  "packages/benchhand-core/tests/record/converted/",
   "tools/equiv/results/",
   # Vendored fonts and icons of the companion page, kept as their authors wrote them (the font licence names a `wdth` axis).
   "ui/companion/public/vendor/",

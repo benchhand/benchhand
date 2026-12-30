@@ -64,12 +64,11 @@ from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
 from benchhand_core.storage import lock as lock_module
 from process_support import expect_line
-from record_support import convert
 from store_support import patch_store
 
 from flow.legacy_loader import load_flow
 
-from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
+from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 
 TODAY = datetime.date(2026, 12, 4)
 YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
@@ -174,23 +173,6 @@ def test_without_a_policy_file_an_agent_owned_step_delegates_and_a_commitment_as
     assert {gate for gate, mode in policy.gates.items() if not mode.asks_user} == set(AGENT_OWNED)
     assert {gate for gate, mode in policy.gates.items() if mode.asks_user} == set(COMMITMENT_GATES)
     assert all(mode.mode is Mode.ask for mode in policy.gates.values())
-
-
-def test_a_migrated_project_without_a_policy_asks_at_every_gate(tmp_path: Path, legacy: Flow) -> None:
-    """FR-033's regression case: record migrate's rules write no policy, even for the prototype's key-gates
-    profile."""
-    prototype = tmp_path / "prototype" / "hw"
-    shutil.copytree(LAMP_ARM_HW, prototype)
-    product = prototype / "product.yaml"
-    product.write_text(product.read_text().replace('human_approval: "all"', 'human_approval: "key"', 1))
-    root = tmp_path / "migrated"
-    convert(prototype, root)
-    assert not (root / "design" / "policy.yaml").exists()
-
-    policy = _loaded(root, legacy)
-
-    assert all((mode.mode, mode.source) == (Mode.ask, Source.no_policy) for mode in policy.gates.values())
-    assert policy.rigor is Rigor.standard
 
 
 # --- refusals at load (FR-026, FR-027, the spec's edge case) -------------------------------------------------

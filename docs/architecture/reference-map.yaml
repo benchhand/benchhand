@@ -950,7 +950,6 @@ entries:
     home:
       - packages/benchhand-core/src/benchhand_core/record/documents.py
       - packages/benchhand-core/src/benchhand_core/record/ignore.py
-      - packages/benchhand-core/src/benchhand_core/record/migrate/inventory.py
       - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py
     phase: 1
     status: partial

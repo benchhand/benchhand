@@ -66,8 +66,7 @@ from .test_decision_request import (
 )
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_item_states import INTERFACES, _edit_interface, _read
-from .test_migration import prototype_migrated as prototype_migrated  # noqa: F401 - the fixture
-from .test_unconfirmed import CONFIRMING_GATE, _approved_synthetic, _remove_interface
+from .test_unconfirmed import _approved_synthetic, _remove_interface
 
 REQUIREMENTS = "design/requirements.yaml"
 IF_002 = "7093eaa6946761ea3c10906bc8f4e8f46e3c7536e4d55869e70bed3887ba2552"
@@ -548,38 +547,6 @@ def test_one_card_with_items_from_two_baseline_decisions_records_both(approved: 
     ]
 
 
-def test_approving_the_gate_confirms_every_migrated_decision_it_listed(
-    prototype_migrated: Path, hybrid: Flow
-) -> None:
-    root = prototype_migrated
-    _write_policy(root, {"policy_version": 1})
-    record = _record(root)
-    states = item_states(record, ItemScope(()))
-    listing = build_listing(root, record, states, evidence_sha256=DIGEST, legacy_record=True)
-    context = RequestContext(
-        hybrid, _policy(root, hybrid), Stage.specify, [], DIGEST, DAY, scope=ItemScope(()), listing=listing
-    )
-    view = view_for_request(context, _request(to="concept", version="v3"))
-
-    front = _write(
-        root,
-        decision_for_request(
-            context,
-            _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=view.listing_sha256),
-        ),
-        hybrid,
-    ).front
-
-    # DR-022, a proposed prototype gate, is no approval, and an ordinary design decision has no trace (FR-040).
-    assert [(m.id, m.migrated_gate.from_.value) for m in view.migrated_decisions] == [
-        ("DR-011", "intent"),
-        ("DR-024", "layout"),
-        ("DR-037", "parts"),
-    ]
-    assert isinstance(front, GateDecision) and front.confirms == ["DR-011", "DR-024", "DR-037"]
-    assert current_unconfirmed_items(root, _record(root)).migrated_decisions == ()
-
-
 # --- the listing digest (FR-065, FR-073) ------------------------------------------------------------------------
 
 
@@ -761,77 +728,6 @@ def test_a_change_to_the_migrated_decisions_list_alone_changes_the_digest() -> N
     )
     assert listed.listing_sha256 == hashlib.sha256(canonical.encode()).hexdigest()
     assert without.listing_sha256 != listed.listing_sha256
-
-
-def test_a_migrated_decision_confirmed_after_the_view_makes_the_request_stale(
-    prototype_migrated: Path, hybrid: Flow
-) -> None:
-    root = prototype_migrated
-    _write_policy(root, {"policy_version": 1})
-
-    def context() -> RequestContext:
-        record = _record(root)
-        listing = build_listing(
-            root, record, item_states(record, ItemScope(())), evidence_sha256=DIGEST, legacy_record=True
-        )
-        return RequestContext(
-            hybrid,
-            _policy(root, hybrid),
-            Stage.specify,
-            [],
-            DIGEST,
-            DAY,
-            scope=ItemScope(()),
-            listing=listing,
-        )
-
-    seen = view_for_request(context(), _request(to="concept", version="v3"))
-    (root / "design/decisions/DR-099-gate-that-confirms.md").write_text(CONFIRMING_GATE, encoding="utf-8")
-    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256)
-
-    refusal = _refusal(context(), request, root)
-
-    assert refusal.finding.code == "approval.view_stale"
-    assert refusal.gate_view is not None
-    assert [m.id for m in refusal.gate_view.migrated_decisions] == ["DR-011", "DR-037"]
-
-
-def test_a_migrated_decision_newly_listed_after_the_view_makes_the_request_stale(
-    prototype_migrated: Path, hybrid: Flow
-) -> None:
-    root = prototype_migrated
-    _write_policy(root, {"policy_version": 1})
-    confirming = root / "design/decisions/DR-099-gate-that-confirms.md"
-    confirming.write_text(
-        CONFIRMING_GATE, encoding="utf-8"
-    )  # DR-024 is confirmed when the user sees the view
-
-    def context() -> RequestContext:
-        record = _record(root)
-        listing = build_listing(
-            root, record, item_states(record, ItemScope(())), evidence_sha256=DIGEST, legacy_record=True
-        )
-        return RequestContext(
-            hybrid,
-            _policy(root, hybrid),
-            Stage.specify,
-            [],
-            DIGEST,
-            DAY,
-            scope=ItemScope(()),
-            listing=listing,
-        )
-
-    seen = view_for_request(context(), _request(to="concept", version="v3"))
-    assert [m.id for m in seen.migrated_decisions] == ["DR-011", "DR-037"]
-    confirming.unlink()  # DR-024 is unconfirmed again
-    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256)
-
-    refusal = _refusal(context(), request, root)
-
-    assert refusal.finding.code == "approval.view_stale"
-    assert refusal.gate_view is not None
-    assert [m.id for m in refusal.gate_view.migrated_decisions] == ["DR-011", "DR-024", "DR-037"]
 
 
 # --- which gate and transition the view is for (FR-062) ---------------------------------------------------------

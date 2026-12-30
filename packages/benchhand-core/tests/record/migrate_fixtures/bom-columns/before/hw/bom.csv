@@ -1,3 +1,0 @@
-level,PN,rev,qty,title,"specification_ref",specification_rev
-1,LMP-0001,X1,1,"base, with specification_ref in a cell",,
-2,LMP-0002,X1,2,arm,DIN 912,2004

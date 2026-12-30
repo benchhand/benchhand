@@ -14,11 +14,8 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.record import store
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from benchhand_core.record.store import read_record
 from store_support import patch_store
-
-from .conftest import LAMP_ARM_HW
 
 
 def _relink(path: Path, moved: Path) -> None:
@@ -79,11 +76,3 @@ def test_links_whose_targets_stay_inside_the_project_still_read(lamp_arm: Path) 
     assert _refusals(lamp_arm) == []
     assert after.assembly == before.assembly
     assert after.parts == before.parts
-
-
-def test_migrates_validation_copy_copies_a_link_inside_the_project_as_its_file(tmp_path: Path) -> None:
-    root = tmp_path / "project"
-    shutil.copytree(LAMP_ARM_HW, root / "hw")
-    (root / "README.md").write_text("inside\n", encoding="utf-8")
-    (root / "hw" / "inside.md").symlink_to("../README.md")
-    assert migrate(root).status == MigrationStatus.ready

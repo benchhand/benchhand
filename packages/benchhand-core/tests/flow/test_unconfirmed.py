@@ -24,24 +24,17 @@ from benchhand_contracts.models.record.decision_schema import (
     Approval,
     Channel,
     CommitmentKind,
-    DesignDecision,
     GateDecision,
-    MigratedGate,
-    RecheckScope,
     RemovedItem,
     Status,
-    Status1,
 )
 from benchhand_contracts.models.record.product_schema import Commitment
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.basis import basis_from_scope, brief_items, changed_items
 from benchhand_core.flow.decision_request import RequestContext
-from benchhand_core.flow.item_states import baselines, current_item_states, human_approvals
-from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
 from benchhand_core.gateflow.definition import Flow, LoadedFlow
-from benchhand_core.record import documents
-from benchhand_core.record.model import Decision, Record
+from benchhand_core.record.model import Decision
 
 from .test_approval_scope import (
     DECISIONS,
@@ -58,7 +51,6 @@ from .test_approval_scope import (
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_decision_request import APPROVAL, DAY, DIGEST, _policy, _request, _write, _write_policy, decide
 from .test_item_states import INTERFACES, OUTSIDE, _edit_interface, _read
-from .test_migration import prototype_migrated as prototype_migrated  # noqa: F401 - the fixture
 from .transition_support import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 # The synthetic approvals carry a made-up evidence digest (the writer is given one), so the evidence binding lists a
@@ -222,187 +214,10 @@ def test_an_item_that_came_back_and_was_reapproved_needs_its_next_removal_confir
 
 # --- migrated gate approvals -------------------------------------------------------------------------------------
 
-CONFIRMING_GATE = """---
-id: DR-099
-kind: gate
-title: Gate that confirms
-date: 2026-12-11
-status: approved
-gate: intent
-stage: intent
-version: v1
-approval: {channel: chat, by: the owner, quote: Confirmed.}
-scope:
-  items: []
-confirms: [DR-024]
----
-
-# Gate that confirms
-"""
-CONFIRMING_DESIGN = """---
-id: DR-099
-kind: design
-title: Design decision that confirms
-date: 2026-12-11
-status: STATUS
-confirms: [DR-024]
----
-
-# Design decision that confirms
-"""
-
-
-def _put(root: Path, name: str, text: str) -> Record:
-    (root / documents.DECISIONS_DIR / name).write_text(text, encoding="utf-8")
-    return _record(root)
-
-
-def _migrated(root: Path) -> list[tuple[str, str, str]]:
-    found = current_unconfirmed_items(root, _record(root))
-    return [(m.id, m.migrated_gate.from_.value, m.migrated_gate.to.value) for m in found.migrated_decisions]
-
-
-def test_the_former_gate_approvals_are_found_from_the_trace_alone_after_a_reload(
-    prototype_migrated: Path,
-) -> None:
-    """FR-039: the record is read again from disk, and only the accepted decisions with a `migrated_gate` trace are
-    found. DR-022 is a proposed prototype gate, and DR-023 and DR-036 are accepted design decisions with no trace."""
-    record = _record(prototype_migrated)
-    assert {"DR-022", "DR-023", "DR-036"} <= set(record.decisions)
-
-    assert [front.id for front in migrated_gate_approvals(record.decisions)] == ["DR-011", "DR-024", "DR-037"]
-
-
-def test_a_former_gate_approval_covers_no_items_and_never_the_whole_stage(prototype_migrated: Path) -> None:
-    """FR-039: no item has a baseline from a migrated decision, so the record holds no approved item state, nothing
-    is `changed_since_approval`, and no person's approval exists that could cover a stage."""
-    record = _record(prototype_migrated)
-    states = current_item_states(prototype_migrated, record)
-
-    assert baselines(record) == {}
-    assert human_approvals(record) == []
-    assert states.states == ()
-    assert current_unconfirmed_items(prototype_migrated, record).items == ()
-    assert current_unconfirmed_items(prototype_migrated, record).unscoped == ()
-
-
-def test_migration_produces_no_removed_item(prototype_migrated: Path) -> None:
-    """FR-056: a migrated record has no approved item, so none is `removed`, whatever the record holds."""
-    record = _record(prototype_migrated)
-
-    states = current_item_states(prototype_migrated, record).states
-    listed = current_unconfirmed_items(prototype_migrated, record).items
-
-    assert [state.status.value for state in (*states, *listed)] == []
-
-
-def test_a_migrated_decision_no_confirms_names_is_listed_and_dropped_once_a_gate_decision_confirms_it(
-    prototype_migrated: Path,
-) -> None:
-    root = prototype_migrated
-    # DR-022, a proposed prototype gate, is no approval, and an ordinary design decision has no trace.
-    assert _migrated(root) == [
-        ("DR-011", "intent", "specify"),
-        ("DR-024", "layout", "parts"),
-        ("DR-037", "parts", "detail"),
-    ]
-
-    _put(root, "DR-099-gate-that-confirms.md", CONFIRMING_GATE)
-
-    assert _migrated(root) == [("DR-011", "intent", "specify"), ("DR-037", "parts", "detail")]
-
-
-def test_a_migrated_decision_is_dropped_once_an_accepted_design_decision_confirms_it(
-    prototype_migrated: Path,
-) -> None:
-    root = prototype_migrated
-
-    _put(root, "DR-099-design-decision-that-confirms.md", CONFIRMING_DESIGN.replace("STATUS", "accepted"))
-
-    assert _migrated(root) == [("DR-011", "intent", "specify"), ("DR-037", "parts", "detail")]
-
-
-@pytest.mark.parametrize("status", ["proposed", "rejected", "superseded"])
-def test_a_confirms_on_a_design_decision_that_isnt_accepted_confirms_nothing(
-    prototype_migrated: Path, status: str
-) -> None:
-    root = prototype_migrated
-    text = CONFIRMING_DESIGN.replace("STATUS", status)
-    if status == "superseded":
-        text = text.replace("confirms:", "superseded_by: [DR-098]\nconfirms:")
-
-    _put(root, "DR-099-design-decision-that-confirms.md", text)
-
-    assert [m[0] for m in _migrated(root)] == ["DR-011", "DR-024", "DR-037"]
-
-
 # The flow engine's recheck scope, which makes a decision audit only (spec 013, FR-043; bhn-mol-g7o.18 r1). The
 # record rules refuse it beside confirms or migrated_gate (decision.recheck_exclusive) on every write and in
 # validation, so these cases add the decision to the record in process: the reader must give it no credit even when
 # those rules are bypassed.
-RECHECK = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
-
-
-def _with_design(record: Record, **fields: Any) -> Record:
-    front = DesignDecision(
-        id="DR-099", kind="design", title="Recheck from specify (was layout)", date="2026-12-11",
-        status=Status1.accepted, decision_makers=["benchhand flow engine"], recheck=RECHECK, **fields,
-    )  # fmt: skip
-    record.decisions["DR-099"] = Decision(slug="recheck-threshold", front=front, body="Audit only.\n")
-    return record
-
-
-def test_a_confirms_on_an_accepted_recheck_decision_confirms_nothing(prototype_migrated: Path) -> None:
-    root = prototype_migrated
-    record = _with_design(_record(root), confirms=["DR-024"])
-
-    found = current_unconfirmed_items(root, record)
-
-    assert [m.id for m in found.migrated_decisions] == ["DR-011", "DR-024", "DR-037"]
-
-
-def test_an_accepted_recheck_decision_with_a_trace_is_no_former_gate_approval(
-    prototype_migrated: Path,
-) -> None:
-    record = _with_design(
-        _record(prototype_migrated), migrated_gate=MigratedGate(from_=Stage.parts, to=Stage.detail)
-    )
-
-    assert [front.id for front in migrated_gate_approvals(record.decisions)] == ["DR-011", "DR-024", "DR-037"]
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        ("status: approved", "status: provisional"),
-        ("approval: {channel: chat, by: the owner, quote: Confirmed.}", "approval: {channel: auto}"),
-    ],
-    ids=["provisional", "auto"],
-)
-def test_a_confirms_on_a_provisional_or_auto_gate_decision_confirms_nothing(
-    prototype_migrated: Path, change: tuple[str, str]
-) -> None:
-    root = prototype_migrated
-    text = CONFIRMING_GATE.replace(*change)
-    if "provisional" in change[1]:
-        text = text.replace("approval: {channel: chat, by: the owner, quote: Confirmed.}\n", "")
-
-    _put(root, "DR-099-gate-that-confirms.md", text)
-
-    assert [m[0] for m in _migrated(root)] == ["DR-011", "DR-024", "DR-037"]
-
-
-def test_a_confirms_on_a_gate_decision_a_void_withdraws_confirms_nothing(prototype_migrated: Path) -> None:
-    root = prototype_migrated
-    _put(root, "DR-099-gate-that-confirms.md", CONFIRMING_GATE)
-    void = CONFIRMING_GATE.replace("DR-099", "DR-100").replace("status: approved", "status: void")
-    void = void.replace("confirms: [DR-024]", "supersedes: [DR-099]")
-
-    _put(root, "DR-100-gate-void.md", void)
-
-    assert [m[0] for m in _migrated(root)] == ["DR-011", "DR-024", "DR-037"]
-
-
 # --- empty and missing scopes ----------------------------------------------------------------------------------
 
 

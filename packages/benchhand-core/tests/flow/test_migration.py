@@ -38,12 +38,10 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
 from benchhand_core.flow import boundary as boundary_module
-from benchhand_core.flow import decisions
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import CONFLICT, WriteBoundary
-from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
-from benchhand_core.flow.findings import MIGRATED_GATE
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.migration import (
     HYBRID,
     INVALID_RESULT,
@@ -69,11 +67,10 @@ from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import read_decision, render_new_decision, save_decision
 from benchhand_core.storage import lock as lock_module
 from process_support import expect_line
-from record_support import convert
 
 from flow.legacy_loader import load_flow
 
-from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, shipped_rule_lists
+from .conftest import SyntaxOnlyCel, shipped_rule_lists
 from .test_flow_write import crash
 
 PRODUCT = documents.PRODUCT.path
@@ -794,200 +791,6 @@ def test_a_record_with_no_eligible_approval_migrates_with_no_commitments_key(
     assert outcome.written and outcome.findings == ()
     flow = product_flow(lamp_arm)
     assert flow["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision} and "commitments" not in flow
-
-
-# US14 scenario 1 on a record that record migrate's rules made from a prototype one: lamp-arm's hw/ with prototype MADR
-# decisions shaped like the test project's. DR-024 is the test project's own layout freeze on v4, the tracked
-# decision-gate fixture of the record migration; the others repeat its front matter keys with a title only. The
-# INTENT route is DR-011 here, since lamp-arm's DR-001 is a design decision of its own.
-DR_024 = Path(__file__).parents[1] / "record/migrate_fixtures/decision-gate/before/hw/decisions"
-
-
-def _madr(status: str, title: str, edge: tuple[str, str] | None = None) -> str:
-    gate = f"gate:\n  from: {edge[0]}\n  to: {edge[1]}\n" if edge else ""
-    return f"---\nstatus: {status}\ndate: 2026-11-24\ndecision-makers:\n- the user\n{gate}---\n\n# {title}\n"
-
-
-PROTOTYPE_DECISIONS = {
-    "DR-011-intent-gate.md": _madr("accepted", "INTENT gate", ("intent", "specify")),
-    "DR-022-provisional-layout-gate-on-v4.md": _madr("proposed", "Provisional LAYOUT gate on v4", ("layout", "parts")),
-    "DR-023-unproved-intervals-of-the-v4-sweep-accepted.md": _madr("accepted", "Unproved intervals of v4 accepted"),
-    "DR-036-unproved-intervals-of-the-v10-sweep-accepted.md": _madr("accepted", "Unproved intervals of v10 accepted"),
-    "DR-037-parts-gate-on-v10.md": _madr("accepted", "PARTS gate on v10", ("parts", "detail")),
-}  # fmt: skip
-
-
-@pytest.fixture
-def prototype_migrated(tmp_path: Path) -> Path:
-    """A copy of the prototype record with the prototype gate decisions, converted by record migrate's rules."""
-    prototype = tmp_path / "prototype" / "hw"
-    shutil.copytree(LAMP_ARM_HW, prototype)
-    shutil.copy(DR_024 / "DR-024-layout-freeze-on-v4.md", prototype / "decisions")
-    for name, text in PROTOTYPE_DECISIONS.items():
-        (prototype / "decisions" / name).write_text(text, encoding="utf-8")
-    root = tmp_path / "test-project"
-    convert(prototype, root)
-    return root
-
-
-def test_a_prototype_gate_decision_gives_its_approach_unconfirmed_and_nothing_more(
-    prototype_migrated: Path, hybrid: Flow
-) -> None:
-    """US14 scenario 1: the preview writes nothing, shows no brief (the INTENT route stays as it is), an approach
-    from DR-024 that is unconfirmed, and DR-023 and DR-036 as unscoped acceptances; the failed versions stay."""
-    root = prototype_migrated
-    front = read_decision(root, "DR-024-layout-freeze-on-v4.md").front
-    assert isinstance(front, DesignDecision) and front.status is Status1.accepted
-    assert front.migrated_gate == MigratedGate(from_=Stage.layout, to=Stage.parts)
-    facts = facts_of(root, gate_versions={"DR-024": "v4"})
-    before = files_under(root)
-    shown = preview(root, hybrid, facts)
-    assert files_under(root) == before
-    assert shown.status is PreviewStatus.ready and shown.findings == ()
-    assert isinstance(shown.commitments, tuple)
-    assert [(c.kind, c.version, c.decision, c.migrated_from) for c in shown.commitments] == [
-        (CommitmentKind.approach, "v4", "DR-024", "DR-024")
-    ]
-    assert isinstance(shown.states, JudgedCommitments)
-    assert [(s.unconfirmed, s.current) for s in shown.states.states] == [(True, False)]
-    assert shown.kept == (
-        KeptGate("DR-011", "intent"),
-        KeptGate("DR-022", "layout_freeze"),
-        KeptGate("DR-037", "parts"),
-    )
-    assert {"DR-023", "DR-036"} <= set(shown.unscoped_acceptances)
-    assert shown.failed_versions == ("v1",)
-    outcome = migrate(boundary(root), hybrid, facts, shown, today=TODAY)
-    assert outcome.written and outcome.findings == ()
-    commitments = product_flow(root)["commitments"]
-    assert [(c["kind"], c["migrated_from"]) for c in commitments] == [("approach", "DR-024")]
-    assert read_decision(root, "DR-024-layout-freeze-on-v4.md").front == front  # the trace is only read
-
-
-def test_a_prototype_gate_approval_that_also_records_a_recheck_gives_no_commitment_and_no_acceptance(
-    prototype_migrated: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """bhn-mol-g7o.18 r1: a recheck decision is audit only. Every record write refuses `recheck` beside
-    `migrated_gate` (decision.recheck_exclusive), so the judgment's parse gives DR-024 one in process: the preview still takes no gate, no commitment and no
-    unscoped acceptance from it."""
-    parsed = migration_module._parsed
-
-    def with_recheck(files: Any) -> Any:
-        product, decisions = parsed(files)
-        scope = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
-        front = decisions["DR-024"].front.model_copy(update={"recheck": scope})
-        decisions["DR-024"] = dataclasses.replace(decisions["DR-024"], front=front)
-        return product, decisions
-
-    monkeypatch.setattr(migration_module, "_parsed", with_recheck)
-    shown = preview(prototype_migrated, hybrid, facts_of(prototype_migrated, gate_versions={"DR-024": "v4"}))
-    assert shown.commitments == ()
-    assert "DR-024" not in {kept.decision for kept in shown.kept}
-    assert "DR-024" not in shown.unscoped_acceptances
-    assert {"DR-023", "DR-036"} <= set(shown.unscoped_acceptances)
-
-
-def test_a_retitle_of_a_migrated_decision_keeps_its_trace_and_the_reader_still_finds_it(
-    prototype_migrated: Path, hybrid: Flow
-) -> None:
-    """FR-053: an update that keeps the trace succeeds. The retitled file holds the trace byte for byte, and the
-    preview's reader, which finds a migrated approval by its trace alone, gives the same commitment."""
-    root = prototype_migrated
-    trace = "migrated_gate:\n  from: layout\n  to: parts\n"
-    assert trace in (root / documents.DECISIONS_DIR / "DR-024-layout-freeze-on-v4.md").read_text(
-        encoding="utf-8"
-    )
-
-    outcome = update_decision(boundary(root), DecisionUpdate("DR-024", title="Layout freeze on v4, renamed"))
-
-    assert outcome.findings == () and outcome.decision is not None
-    assert not (root / documents.DECISIONS_DIR / "DR-024-layout-freeze-on-v4.md").exists()
-    moved = root / documents.DECISIONS_DIR / outcome.decision.file_name
-    assert trace in moved.read_text(encoding="utf-8")
-    shown = preview(root, hybrid, facts_of(root, gate_versions={"DR-024": "v4"}))
-    assert isinstance(shown.commitments, tuple)
-    assert [(c.kind, c.version, c.decision) for c in shown.commitments] == [
-        (CommitmentKind.approach, "v4", "DR-024")
-    ]
-
-
-def test_a_rewrite_of_a_migrated_decision_keeps_its_migrated_gate_trace_unchanged(
-    prototype_migrated: Path,
-) -> None:
-    """FR-053 with FR-014: a rewrite of DR-024's body and fields keeps its file and its trace byte for byte; a rewrite
-    whose fields remove the trace is refused with `flow.write.migrated_gate` and writes nothing."""
-    root = prototype_migrated
-    path = root / documents.DECISIONS_DIR / "DR-024-layout-freeze-on-v4.md"
-    trace = "migrated_gate:\n  from: layout\n  to: parts\n"
-    front = read_decision(root, path.name).front
-    body = "\n# Layout freeze on v4\n\nThe rewrite replaces the body.\n"
-
-    outcome = update_decision(
-        boundary(root), DecisionUpdate("DR-024", body=body, fields={"consulted": ["Machinist"]})
-    )
-
-    assert outcome.findings == () and outcome.decision is not None
-    assert outcome.decision.file_name == path.name and trace in path.read_text(encoding="utf-8")
-    read = read_decision(root, path.name)
-    assert isinstance(read.front, DesignDecision) and isinstance(front, DesignDecision)
-    assert (read.front.migrated_gate, read.body) == (front.migrated_gate, body)
-    before = record_files(root)
-    removed = update_decision(boundary(root), DecisionUpdate("DR-024", fields={"migrated_gate": None}))
-    assert [(finding.code, finding.pointer) for finding in removed.findings] == [
-        (MIGRATED_GATE, "/migrated_gate")
-    ]
-    assert record_files(root) == before
-
-
-def _without_trace(decision: Decision) -> Decision:
-    fields = decision.front.model_dump(exclude={"migrated_gate"}, exclude_unset=True)
-    return dataclasses.replace(decision, front=type(decision.front).model_construct(**fields))
-
-
-def _with_trace(decision: Decision, trace: MigratedGate) -> Decision:
-    return dataclasses.replace(decision, front=decision.front.model_copy(update={"migrated_gate": trace}))
-
-
-@pytest.mark.parametrize(
-    ("decision_id", "change"),
-    [
-        ("DR-003", lambda d: _with_trace(d, MigratedGate(from_=Stage.layout, to=Stage.parts))),
-        ("DR-024", lambda d: _with_trace(d, MigratedGate(from_=Stage.specify, to=Stage.concept))),
-        ("DR-024", _without_trace),
-    ],
-    ids=["added", "changed", "removed"],
-)
-def test_an_update_that_adds_changes_or_removes_the_trace_is_refused_and_writes_nothing(
-    decision_id: str, change: Any, prototype_migrated: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`_updated` carries the file's trace over unless a rewrite's `fields` name it; the refusal is driven by an
-    `_updated` that doesn't, as a bug in it would."""
-    real = decisions._updated
-    monkeypatch.setattr(decisions, "_updated", lambda *args: change(real(*args)))
-    before = record_files(prototype_migrated)
-
-    outcome = update_decision(
-        boundary(prototype_migrated), DecisionUpdate(decision_id, title="A title that changes the slug")
-    )
-
-    assert outcome.decision is None
-    [finding] = outcome.findings
-    assert (finding.code, finding.pointer) == (MIGRATED_GATE, "/migrated_gate")
-    assert finding.path is not None and finding.path.startswith(f"{documents.DECISIONS_DIR}/{decision_id}-")
-    assert record_files(prototype_migrated) == before
-
-
-def test_a_traced_approval_whose_version_the_facts_cant_supply_migrates_nothing(
-    prototype_migrated: Path, hybrid: Flow
-) -> None:
-    """The trace names its edge, never its version, so without the facts' version the section is not available,
-    never a commitment on a guessed version, and migrate refuses."""
-    facts = facts_of(prototype_migrated)
-    shown = preview(prototype_migrated, hybrid, facts)
-    assert shown.commitments is NOT_AVAILABLE and shown.status is PreviewStatus.incomplete
-    before = files_under(prototype_migrated)
-    assert not migrate(boundary(prototype_migrated), hybrid, facts, shown, today=TODAY).written
-    assert record_files(prototype_migrated) == {k: v for k, v in before.items() if k.startswith("design/")}
 
 
 # The brief's gate is new, so a prototype gate never gives one; ground to intent is an edge with no gate.
