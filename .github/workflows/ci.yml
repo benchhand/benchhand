@@ -683,11 +683,44 @@ jobs:
         with:
           mise-tools: go
       - run: uv sync --all-packages --locked
+      # Diagnostic, not a fix: in the heavy nightlies (runs 51931304580, 52505710318, 52733456313) the hosted runner
+      # got a shutdown signal (exit 143) 14-17 minutes into this job's fuzz step, still in F1. Resource exhaustion is
+      # suspected, not shown. Remove this step and the `tail` in the fuzz step once the cause is fixed.
+      # The samples go to the job log, which masks secrets and is what a runner death leaves; no artifact. A background
+      # process can't write to a later step's log, and one that keeps its own step's output open is killed when that
+      # step ends: so the sampler appends to a file, and the fuzz step streams it. The runner ends the sampler with the
+      # job; its 70 samples outlast `timeout-minutes`.
+      - name: Sample memory, disk and processes every 30 s in the background (diagnostic, heavy runs only)
+        if: needs.changes.outputs.heavy == 'true'
+        run: |
+          cat > "$RUNNER_TEMP/fuzz-sampler.sh" <<'EOF'
+          for _ in $(seq 70); do
+            # The leading blank line keeps `::group::` at the start of a line after unfinished test output.
+            sample=$(
+              echo "::group::fuzz-resources $(date -u +%H:%M:%SZ)"
+              date -u
+              free -m
+              df -h / "$RUNNER_TEMP" /tmp
+              echo "processes: $(($(ps -e --no-headers | wc -l)))"
+              ps -ww -eo pid,rss,etime,args --sort=-rss | head -11 |
+                awk '{args = $0; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +/, "", args); print $1, $2, $3, substr(args, 1, 160)}'
+              echo "::endgroup::"
+            )
+            printf '\n%s\n' "$sample" >> "$RUNNER_TEMP/fuzz-resources.log"
+            sleep 30
+          done
+          EOF
+          touch "$RUNNER_TEMP/fuzz-resources.log"
+          nohup bash "$RUNNER_TEMP/fuzz-sampler.sh" > /dev/null 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/fuzz-sampler.pid"
       - name: The fuzz targets, serially; every example on a heavy-tier run, the corpus replay alone on a pull request, the fixed cases otherwise
         env:
           HEAVY: ${{ needs.changes.outputs.heavy }}
           EVENT: ${{ github.event_name }}
         run: |
+          # The sampler's samples reach the job log here. `--pid` ends `tail` with this shell.
+          samples="${RUNNER_TEMP:-}/fuzz-resources.log"
+          if [ "$HEAVY" = true ] && [ -f "$samples" ]; then tail --pid="$$" -n +1 -f "$samples" & fi
           if [ "$HEAVY" = true ]; then
             task test-fuzz
           elif [ "$EVENT" = pull_request ]; then
