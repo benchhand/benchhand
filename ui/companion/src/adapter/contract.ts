@@ -10,6 +10,16 @@ export type { CompareRow, EntityDiffChange, ServeCompare } from "../../../shared
 export type { ServeError } from "../../../shared/contracts/serve/error";
 export type { ServeEvent } from "../../../shared/contracts/serve/events";
 export type { CheckResult, ServeChecks } from "../../../shared/contracts/serve/checks";
+export type {
+  ExplorationFile,
+  ProjectRoundCriterion,
+  RoundFile,
+  ServeConcept,
+  ServeExploration,
+  ServeExplorationEntry,
+  ServeRound,
+} from "../../../shared/contracts/serve/exploration";
+export type { ServeExplorations } from "../../../shared/contracts/serve/explorations";
 export type { ServeFile, ServeFiles } from "../../../shared/contracts/serve/files";
 export type { ServeDecision, ServeDecisions } from "../../../shared/contracts/serve/decisions";
 export type { ServeFlow } from "../../../shared/contracts/serve/flow";

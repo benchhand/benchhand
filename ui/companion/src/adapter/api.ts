@@ -11,6 +11,8 @@ import type {
   ServeChecks,
   ServeCompare,
   ServeDecisions,
+  ServeExploration,
+  ServeExplorations,
   ServeFiles,
   ServeFlow,
   ServePart,
@@ -23,6 +25,8 @@ import {
   checksBody,
   compareBody,
   decisionsBody,
+  explorationBody,
+  explorationsBody,
   filesBody,
   flowBody,
   type Parser,
@@ -113,6 +117,20 @@ export const getRequirements = async (version: string): Promise<ServeRequirement
 export const getDecisions = async (version: string): Promise<ServeDecisions> => {
   const route = `decisions?version=${segment(version)}`;
   const body = await get(route, decisionsBody);
+  return about(body, `api/${route}`, body.version, version);
+};
+/** Each exploration of a saved version's tree, by id, with its round count. */
+export const getExplorations = async (version: string): Promise<ServeExplorations> => {
+  const route = `explorations?version=${segment(version)}`;
+  const body = await get(route, explorationsBody);
+  return about(body, `api/${route}`, body.version, version);
+};
+/** One exploration of a saved version and each of its rounds, by number. The body must be the exploration asked for. */
+export const getExploration = async (version: string, id: string): Promise<ServeExploration> => {
+  if (!/^EX-\d{3}$/.test(id)) throw new ShapeError(`${JSON.stringify(id)} is not an exploration id`);
+  const route = `explorations/${id}?version=${segment(version)}`;
+  const body = await get(route, explorationBody);
+  about(body, `api/${route}`, body.exploration.id, id);
   return about(body, `api/${route}`, body.version, version);
 };
 /** One file of a version's tree as text: the file route's bytes, decoded as UTF-8, within the body cap. A file that
