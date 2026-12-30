@@ -201,12 +201,16 @@ def test_the_live_guide_names_the_phase_the_shipped_flow_gives_the_current_stage
     assert (guided["payload"]["stage"], guided["payload"]["phase"]) == (stage, phase)
 
 
-def test_reference_guidance_for_another_stage_names_no_phase(run: tuple[Inputs, Any], tmp_path: Path) -> None:
-    guided = _whole(_opened(run, tmp_path, "specify"), GUIDE, {"stage": "parts"})
+def test_reference_guidance_for_another_stage_names_no_phase_where_the_live_guide_names_one(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    project = _opened(run, tmp_path, "specify")
+    live = _whole(project, GUIDE, {})
+    reference = _whole(project, GUIDE, {"stage": "parts"})
 
-    assert guided["status"] == "ok", guided
-    assert guided["payload"]["reference"] is True
-    assert "phase" not in guided["payload"]
+    assert (live["status"], live["payload"]["phase"]) == ("ok", "brief")
+    assert (reference["status"], reference["payload"]["reference"]) == ("ok", True)
+    assert "phase" not in reference["payload"]
 
 
 def test_the_live_guide_names_the_phase_a_project_s_own_flow_gives_its_stage(
