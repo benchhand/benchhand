@@ -114,7 +114,7 @@ def _check_dist(args: argparse.Namespace) -> int:
     )
     if (freecad or providers or kernel) and importlib.util.find_spec("benchhand_core") is None:
         return _in_workspace(args)
-    problems = dist.check_dist(args.dist, args.version, packages, own)
+    problems = dist.check_dist(args.dist, args.version, packages, own, pypi.WHEEL_PLATFORMS)
     if freecad:
         problems += dist.check_freecad_dist(args.dist, args.version)
     if kernel:
@@ -183,6 +183,14 @@ def _pypi_inventory(args: argparse.Namespace) -> int:
     none. The tag builds build the `own` ones from their folders."""
     for source in pypi.inventory(args.root):
         print(f"{source.project} {source.kind} {source.folder.as_posix()}")
+    return 0
+
+
+def _wheel_platforms(args: argparse.Namespace) -> int:
+    """Print each platform `project` ships a wheel for, one per line (pypi.WHEEL_PLATFORMS); nothing for a project
+    that builds one wheel on the building host."""
+    for platform in pypi.WHEEL_PLATFORMS.get(args.project, {}):
+        print(platform)
     return 0
 
 
@@ -268,6 +276,10 @@ def _pypi_commands(commands: argparse._SubParsersAction) -> None:
     listed = commands.add_parser("pypi-inventory", help="each PyPI project and where its package comes from")
     listed.add_argument("--root", type=Path, default=gate.REPO_ROOT)
     listed.set_defaults(handler=_pypi_inventory)
+
+    platforms = commands.add_parser("wheel-platforms", help="each platform a PyPI project ships a wheel for")
+    platforms.add_argument("project", choices=sorted(pypi.PROJECTS))
+    platforms.set_defaults(handler=_wheel_platforms)
 
     planned = commands.add_parser("pypi-plan", help="copy the built files PyPI lacks; stop on any conflict")
     planned.add_argument("dist", type=Path)

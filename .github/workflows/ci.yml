@@ -519,10 +519,10 @@ jobs:
   # builds `benchhand-celcheck`'s wheel and sdist from tools/celcheck/, checks what they ship with ci-workflows'
   # package-contents scanner in block mode (the commit release.yml runs), installs the wheel with benchhand in a fresh
   # environment with no Go on PATH, runs `benchhand rules compile` on a synthetic policy provider and a host load of a
-  # sample project, and compares every bundle with the repository build's (tools/celcheck/wheel_smoke.py). The project
-  # is build-only until Phase 7, so no tag build builds it and this job is the one that checks its archives. It builds
-  # into a scratch folder, uploads nothing and publishes nothing: publishing the wheel, and the same test in the
-  # container image, stay with distribution (Phase 7). Linux runs on every event, whatever a pull request changes;
+  # sample project, and compares every bundle with the repository build's (tools/celcheck/wheel_smoke.py). It is the
+  # wheel's test: release.yml builds and publishes the wheels of every release but runs no test. It builds into a
+  # scratch folder, uploads nothing and publishes nothing; the same test in the container image stays with
+  # distribution (Phase 7). Linux runs on every event, whatever a pull request changes;
   # macOS, where the run isn't a pull request or a merge group (the plan's `celcheck-os`): macOS moves to nightly and
   # release runs only (macos.yml), so the nightly run, a dispatch and a release candidate's run cover it.
   celcheck-wheel:

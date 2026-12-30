@@ -479,14 +479,23 @@ def _artifact_problems(
     return _normalise(name), problems + _pin_problems(path.name, requires, version, internal)
 
 
-def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str] | None = None) -> list[str]:
+def check_dist(
+    dist: Path,
+    version: str,
+    packages: set[str],
+    own: dict[str, str] | None = None,
+    platforms: dict[str, dict[str, str]] | None = None,
+) -> list[str]:
     """What is wrong with `dist`: it must hold exactly one wheel and one sdist of each package, nothing else, each
     at `version` and pinning the other packages to it, and of each project of `own` (built from a folder of its own,
-    such as benchhand-flatmat), at its own version there. An empty list means the directory is right."""
+    such as benchhand-flatmat), at its own version there. A project of `platforms` (pypi.WHEEL_PLATFORMS) has exactly
+    one wheel for each of its platforms instead (platform_wheels_problem). An empty list means the directory is
+    right."""
     own = {_normalise(name): found for name, found in (own or {}).items()}
     internal = {_normalise(name) for name in packages}
     problems: list[str] = []
     seen: dict[str, list[str]] = {}
+    names: dict[str, list[str]] = {}
     for path in sorted(dist.iterdir()):
         if path.name == ".gitignore":  # uv build writes one into its output directory
             continue
@@ -497,10 +506,42 @@ def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str]
         problems += found
         if name is not None:
             seen.setdefault(name, []).append("wheel" if path.suffix == ".whl" else "sdist")
-    for name in sorted(internal | set(own)):
-        if sorted(seen.get(name, [])) != ["sdist", "wheel"]:
-            problems.append(f"{name}: expected one wheel and one sdist, found {sorted(seen.get(name, []))}")
-    return problems
+            names.setdefault(name, []).append(path.name)
+    tags = {_normalise(name): found for name, found in (platforms or {}).items()}
+    per_package = (
+        _files_problem(name, seen.get(name, []), names.get(name, []), tags.get(name))
+        for name in sorted(internal | set(own))
+    )
+    return problems + [problem for problem in per_package if problem is not None]
+
+
+def _files_problem(name: str, kinds: list[str], names: list[str], tags: dict[str, str] | None) -> str | None:
+    """What is wrong with the files of one package in check_dist's directory, given their `kinds` and `names`: one
+    wheel and one sdist, or for a project of `tags` one wheel per platform (platform_wheels_problem)."""
+    if tags is not None:
+        return platform_wheels_problem(name, names, tags)
+    if sorted(kinds) != ["sdist", "wheel"]:
+        return f"{name}: expected one wheel and one sdist, found {sorted(kinds)}"
+    return None
+
+
+def platform_wheels_problem(project: str, names: list[str], tags: dict[str, str]) -> str | None:
+    """The one check of a project that ships one wheel per platform (pypi.WHEEL_PLATFORMS gives `tags`, each platform
+    with its wheel's platform tag), shared by check-dist, check-published and the complete check-pypi. `names`, the
+    file names of its wheels and sdists, must be one sdist and exactly one ``py3-none-<tag>`` wheel of each platform:
+    a wheel of another tag, a second one of a platform (a build tag included) or a missing one is a problem. None when
+    they are right."""
+    sdists = [name for name in names if name.endswith(".tar.gz")]
+    wheels = sorted(_wheel_tags(name) for name in names if name.endswith(".whl"))
+    if len(sdists) == 1 and wheels == sorted(f"py3-none-{tag}" for tag in tags.values()):
+        return None
+    return f"{project}: expected one sdist and one wheel for each of {', '.join(tags)}, found {sorted(names)}"
+
+
+def _wheel_tags(name: str) -> str:
+    """A wheel file name's ``<python>-<abi>-<platform>`` tags. A build tag before them is left out, so a second
+    wheel of a platform that differs only in its build tag counts twice."""
+    return "-".join(name.removesuffix(".whl").split("-")[-3:])
 
 
 def _wheels_by_name(dist: Path) -> dict[str, Path]:

@@ -28,6 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import gate, pypi
+from .dist import _normalise, platform_wheels_problem
 
 BUILD_TIMEOUT_S = 600
 """A provider builds in seconds; a hung build is stopped rather than waited for."""
@@ -46,12 +47,27 @@ _PINNED = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9,._-]+\])?\s*==\
 
 def build_project(folder: Path, out: Path) -> None:
     """``uv build <folder> --out-dir <out>`` with the uv that mise.toml pins, never the one on PATH, and
-    SOURCE_DATE_EPOCH set to the constant. Raises RuntimeError when it fails."""
+    SOURCE_DATE_EPOCH set to the constant. A project of ``pypi.WHEEL_PLATFORMS`` builds its sdist, then one wheel per
+    platform with ``pypi.WHEEL_PLATFORM_ENV`` set to it, as release.yml's build does. Raises RuntimeError when a
+    build fails."""
     mise = shutil.which("mise")
     if mise is None:
         raise RuntimeError("mise is not on PATH, so the uv that mise.toml pins can't be run")
-    command = [mise, "exec", "--", "uv", "build", str(folder), "--out-dir", str(out)]
+    pyproject = folder / "pyproject.toml"
+    document = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.is_file() else {}
+    platforms = pypi.WHEEL_PLATFORMS.get(_normalise(str(document.get("project", {}).get("name", ""))), {})
     env = {**os.environ, "SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH}
+    env.pop(pypi.WHEEL_PLATFORM_ENV, None)
+    builds: list[tuple[list[str], dict[str, str]]] = [([], env)]
+    if platforms:
+        builds = [(["--sdist"], env)]
+        builds += [(["--wheel"], {**env, pypi.WHEEL_PLATFORM_ENV: platform}) for platform in platforms]
+    uv_build = [mise, "exec", "--", "uv", "build", str(folder)]
+    for flags, build_env in builds:
+        _uv_build([*uv_build, *flags, "--out-dir", str(out)], folder, build_env)
+
+
+def _uv_build(command: list[str], folder: Path, env: dict[str, str]) -> None:
     try:
         done = subprocess.run(  # noqa: S603 - a fixed argv
             command,
@@ -83,8 +99,8 @@ def _bump(source: pypi.Source) -> str:
 
 
 def _built_problems(dist: Path, source: pypi.Source) -> list[str]:
-    """What is wrong with the files a build of `source` made, before PyPI is asked: one sdist, one wheel, each of
-    the project at its version."""
+    """What is wrong with the files a build of `source` made, before PyPI is asked: one sdist and one wheel (one per
+    platform for a project of ``pypi.WHEEL_PLATFORMS``), each of the project at its version."""
     kinds: list[str] = []
     problems: list[str] = []
     for path in sorted(dist.iterdir()):
@@ -98,7 +114,11 @@ def _built_problems(dist: Path, source: pypi.Source) -> list[str]:
         kinds.append(artifact.kind)
         if (artifact.project, artifact.version) != (source.project, source.version):
             problems.append(f"{path.name} is of {artifact.project} {artifact.version}")
-    if kinds.count("sdist") != 1 or kinds.count("wheel") != 1:
+    if source.project in pypi.WHEEL_PLATFORMS:
+        names = sorted(path.name for path in dist.iterdir() if path.name != ".gitignore")
+        if problem := platform_wheels_problem(source.project, names, pypi.WHEEL_PLATFORMS[source.project]):
+            problems.append(problem)
+    elif kinds.count("sdist") != 1 or kinds.count("wheel") != 1:
         problems.append(f"expected one sdist and one wheel, built {sorted(kinds)}")
     return problems
 

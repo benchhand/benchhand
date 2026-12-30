@@ -25,7 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from _pypi_tree import project_files, write_tree
+from _pypi_tree import CELCHECK_TAGS, project_files, put, tagged_files, write_tree
 from release_gate import cli, gate, published, pypi
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pypi-json"
@@ -97,7 +97,9 @@ def index(socket_enabled: None) -> Iterator[Server]:
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     root = write_tree(tmp_path / "src")
-    celcheck = root / "tools" / "celcheck" / "pyproject.toml"  # build-only on the real tree
+    celcheck = (
+        root / "tools" / "celcheck" / "pyproject.toml"
+    )  # build-only here; the per-platform tests release it
     celcheck.write_text(
         celcheck.read_text(encoding="utf-8") + '[tool.benchhand.release]\nbuild-only = "until Phase 7"\n',
         encoding="utf-8",
@@ -332,6 +334,43 @@ def test_the_preflight_with_the_fixed_epoch_matches_the_fixture_through_the_real
     assert {env["SOURCE_DATE_EPOCH"] for _, env, _ in uv.runs} == {published.SOURCE_DATE_EPOCH}
 
 
+def test_a_project_of_wheel_platforms_builds_its_sdist_then_one_wheel_per_platform_as_the_tag_build_does(
+    tree: Path, uv: FakeUv, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # bhn-qffyw: release.yml's build runs the same uv builds for benchhand-celcheck, so a rebuild here compares every
+    # wheel PyPI holds, not only the building host's.
+    monkeypatch.setenv(pypi.WHEEL_PLATFORM_ENV, "linux-x86_64")  # an inherited value never picks the sdist's
+    folder = tree / "tools/celcheck"
+    published.build_project(folder, tmp_path)
+    head = ["/pinned/mise", "exec", "--", "uv", "build", str(folder)]
+    platforms = pypi.WHEEL_PLATFORMS["benchhand-celcheck"]
+    assert [command for command, _, _ in uv.runs] == [
+        [*head, flag, "--out-dir", str(tmp_path)] for flag in ["--sdist", *["--wheel"] * len(platforms)]
+    ]
+    assert [env.get(pypi.WHEEL_PLATFORM_ENV) for _, env, _ in uv.runs] == [None, *platforms]
+    assert {env["SOURCE_DATE_EPOCH"] for _, env, _ in uv.runs} == {published.SOURCE_DATE_EPOCH}
+
+
+def test_a_build_of_a_wheel_platforms_project_needs_a_wheel_per_platform(tree: Path, index: Server) -> None:
+    pyproject = tree / "tools/celcheck/pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").split("[tool.benchhand.release]")[0], encoding="utf-8"
+    )
+    source = next(s for s in pypi.inventory(tree) if s.project == "benchhand-celcheck")
+    assert source.kind == pypi.OWN
+
+    def one_wheel_short(folder: Path, out: Path) -> None:
+        write_build(folder, out, EPOCH)
+        next(out.glob("*.whl")).unlink()
+
+    problem = published.check_project(source, tree, pypi.json_api(index.url), one_wheel_short)
+    assert problem is not None
+    assert (
+        "expected one sdist and one wheel for each of linux-x86_64, linux-aarch64, macosx-13.0-arm64"
+        in problem
+    )
+
+
 def test_a_missing_mise_is_never_a_pass_and_the_uv_on_path_is_not_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -476,3 +515,29 @@ def test_pypis_own_404s_for_a_version_of_a_project_that_exists_or_has_no_release
 )
 def test_the_suggested_bump_raises_the_last_number(version: str, after: str | None) -> None:
     assert published.next_version(version) == after
+
+
+@pytest.mark.parametrize(
+    "tails",
+    [
+        [CELCHECK_TAGS[0], CELCHECK_TAGS[1], f"1-{CELCHECK_TAGS[0]}"],
+        [*CELCHECK_TAGS, f"1-{CELCHECK_TAGS[0]}"],
+    ],
+    ids=["substituted", "extra"],
+)
+def test_a_celcheck_build_needs_exactly_one_wheel_per_platform_before_pypi_is_asked(
+    tails: list[str], tree: Path, index: Server
+) -> None:
+    pyproject = tree / "tools/celcheck/pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").split("[tool.benchhand.release]")[0], encoding="utf-8"
+    )
+    source = next(s for s in pypi.inventory(tree) if s.project == "benchhand-celcheck")
+
+    def build(folder: Path, out: Path) -> None:
+        del folder
+        put(out, tagged_files("benchhand-celcheck", source.version or "", tails, folder="."))
+
+    problem = published.check_project(source, tree, pypi.json_api(index.url), build)
+    assert problem is not None
+    assert "the build is not the project at its version" in problem

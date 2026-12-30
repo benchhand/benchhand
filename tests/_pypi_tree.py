@@ -17,7 +17,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from release_gate.pypi import PROJECTS
+from release_gate.pypi import PROJECTS, WHEEL_PLATFORMS
 
 WORKSPACE = (
     "benchhand",
@@ -83,12 +83,14 @@ def sdist_bytes(name: str, version: str, epoch: int | None = None) -> bytes:
 def project_files(
     name: str, version: str, folder: str = "dist", epoch: int | None = None
 ) -> dict[str, bytes]:
-    """The wheel and the sdist of `name` at `version`, by their path under `folder`."""
+    """The wheel (one per platform for a project of WHEEL_PLATFORMS) and the sdist of `name` at `version`, by their
+    path under `folder`."""
     stem = name.replace("-", "_")
-    return {
-        f"{folder}/{stem}-{version}-py3-none-any.whl": wheel_bytes(name, version, epoch),
-        f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version, epoch),
+    tags = list(WHEEL_PLATFORMS.get(name, {}).values()) or ["any"]
+    wheels = {
+        f"{folder}/{stem}-{version}-py3-none-{tag}.whl": wheel_bytes(name, version, epoch) for tag in tags
     }
+    return wheels | {f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version, epoch)}
 
 
 def release_files(version: str, without: str | None = None, folder: str = "dist") -> dict[str, bytes]:
@@ -105,3 +107,15 @@ def put(root: Path, files: dict[str, bytes]) -> None:
     for path, data in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_bytes(data)
+
+
+CELCHECK_TAGS = tuple(f"py3-none-{tag}" for tag in WHEEL_PLATFORMS["benchhand-celcheck"].values())
+"""The wheel tags of a benchhand-celcheck release, one per platform of WHEEL_PLATFORMS, in its order."""
+
+
+def tagged_files(name: str, version: str, tails: list[str], folder: str = "dist") -> dict[str, bytes]:
+    """The sdist of `name` at `version` and one wheel for each of `tails`, the part of its file name after the
+    version (an optional build tag, then its tags), by their path under `folder`."""
+    stem = name.replace("-", "_")
+    wheels = {f"{folder}/{stem}-{version}-{tail}.whl": wheel_bytes(name, version) for tail in tails}
+    return wheels | {f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version)}
