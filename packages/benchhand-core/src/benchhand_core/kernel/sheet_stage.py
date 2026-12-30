@@ -16,6 +16,14 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   isn't an empty one: a part with a size dimension that an entry of the file names plans no sheet either, and its
   ``drawing.sheet`` is ``unknown`` with ``record.schema`` and the file's findings, since whether a fit covers its
   sizes isn't known. Every other such part plans ``drawings/<PN>.pdf``.
+- **A fit that states only its clearance** (bead bhn-hdcaj.36.3, ruling D14) is sent as a note after the table's
+  own, ``IF-006: 0.2 mm clearance to LMP-0003 head_clevis``, whose ``reference`` is the part's end feature, so the
+  kernel paints its flag by that feature; no limit pair is drawn. One whose mating end names no part of the version,
+  or whose clearance isn't a positive size, plans no sheet: ``drawing.unsupported`` names the fit and the feature, as
+  it does, before the draw, when the part's verified ``features.json`` doesn't hold that feature. A kernel finding on
+  that note (its feature unknown or seen by no view) names the fit too. A reply is ``kernel.reply_invalid`` unless
+  its notes list paints one row at the note's number, the note itself, and its flag paints that number alone inside
+  one square frame.
 - **The draw** (:func:`draw_sheets`), once every stage ran: one ``kernel/inspect`` ``draw_sheet`` request per
   planned part that is built or reused, on kernel-build123d, the only provider that serves it. It names the
   part's STEP as the build published it, and a copy of its verified ``features.json`` in the request's new folder
@@ -60,6 +68,8 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
 from __future__ import annotations
 
 import hashlib
+import math
+import re
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -83,6 +93,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
 )
 from benchhand_contracts.models.record.drawing_schema import DimensionRequest
+from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks import fits
@@ -135,6 +146,8 @@ _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json
 _MESSAGE_MAX = 4000
 _FINDINGS_MAX = 100
 _SCHEMA_FINDINGS_MAX = 10
+_FLAG_SLACK_MM = 0.01
+"""How far a flag's number may stand past its frame, and its frame's sides differ, and still be read as one flag."""
 
 
 def sheet_role(pn: str) -> str:
@@ -204,6 +217,9 @@ class SheetRun:
     painted: dict[str, dict[tuple[str, str], str]] = field(default_factory=dict)
     """The value each fit is painted in on a sheet whose reply was checked, by part number, fit interface and feature: what
     a ``drawing.limit_source`` result is credited from."""
+    clearances: dict[str, list[tuple[int, fits.ClearanceNote]]] = field(default_factory=dict)
+    """The note each clearance-only fit is drawn as, by part number, with its 1-based position in the request's
+    notes, after the table's own (ruling D14)."""
 
     @property
     def ran(self) -> bool:
@@ -241,16 +257,30 @@ def plan_sheets(
             run.results[pn] = why or _no_defaults(pn)
             continue
         stated = _fits(pn, part, record)
+        drawing = _drawing_with_notes(run, pn, part, record)
         run.planned[pn] = {
             "operation": _OPERATION,
             "pn": pn,
-            "drawing": part.drawing.model_dump(mode="json", by_alias=True, exclude_none=True),
+            "drawing": drawing,
             "defaults": dumped,
             "title_block": _title(part, materials, version),
             **({"fits": [each.request() for each in stated]} if stated else {}),
         }
         run.limits[pn] = list(fits.drawn_limits(stated, fits.fitted_sizes(part, stated)))
     return run
+
+
+def _drawing_with_notes(run: SheetRun, pn: str, part: PartFile, record: Record) -> dict[str, Any]:
+    """The request's ``drawing``: the part's table with the note of each clearance-only fit on it after the table's own
+    notes (ruling D14), whose positions ``run.clearances`` records."""
+    assert part.drawing is not None  # only a part with a [drawing] table is planned
+    drawing = part.drawing.model_dump(mode="json", by_alias=True, exclude_none=True)
+    noted = _clearance_notes(pn, record)
+    if noted:
+        own = list(drawing.get("notes") or ())
+        run.clearances[pn] = list(enumerate(noted, start=len(own) + 1))
+        drawing["notes"] = [*own, *(each.note() for each in noted)]
+    return drawing
 
 
 def _title(part: PartFile, materials: Mapping[str, Any], version: tuple[str, str]) -> dict[str, Any]:
@@ -348,7 +378,34 @@ def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
     named: dict[str, str] = {}
     for each in stated:
         named.setdefault(each.feature, each.interface)
-    return _fit_on_unsized(pn, part, named, {feature: interface for feature, (interface, _) in held.items()})
+    unheld = _fit_on_unsized(
+        pn, part, named, {feature: interface for feature, (interface, _) in held.items()}
+    )
+    return unheld or _clearance_unnoted(pn, record)
+
+
+def _clearance_notes(pn: str, record: Record) -> list[fits.ClearanceNote]:
+    notes, _ = fits.clearance_notes(pn, record.interfaces or {}, lambda occ: _pinned_part(record, occ))
+    return notes
+
+
+def _pinned_part(record: Record, occ: str) -> str | None:
+    """The part of the version an interface end names, or None: an occurrence whose ``pn`` the version holds no part
+    of names none. The save records such a dangling occurrence without refusing the version, and a build of some
+    parts sends no assembly, so a clearance note never names it as the mate (PR #1627 review r1, P0 4)."""
+    pn = part_of(record, occ)
+    return pn if pn is not None and pn in record.parts else None
+
+
+def _clearance_unnoted(pn: str, record: Record) -> CheckResult | None:
+    """``drawing.unsupported`` for the first feature of ``pn`` that a fit stating only its clearance names and that
+    can't be drawn as its note (:func:`fits.clearance_notes`), else None."""
+    _, held = fits.clearance_notes(pn, record.interfaces or {}, lambda occ: _pinned_part(record, occ))
+    for feature, (interface, why) in sorted(held.items(), key=lambda each: each[1][0]):
+        message = f"{pn}: the sheet isn't drawn: the fit interface {interface} names {feature}, and {why}"
+        report = {"interface": interface, "feature": feature}
+        return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
+    return None
 
 
 def _fit_on_unsized(
@@ -464,6 +521,11 @@ def _limit(
 
 def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPart]) -> None:
     pn, source = part
+    unfound = _clearance_unfound(pn, run.clearances.get(pn, ()), source.features)
+    if unfound is not None:
+        run.results[pn] = unfound
+        run.withdrawn.add(pn)
+        return
     request = _request(run, job, pn, source)
     if isinstance(request, Finding):
         _refused(run, pn, (request,))
@@ -471,6 +533,7 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
     out_dir, asked = request
     reply = sheets.kernel.draw_sheet(out_dir, asked)
     run.served.add(reply.provider)
+    reply = replace(reply, findings=_named(run.clearances.get(pn, ()), reply.findings))
     sheet = reply.sheet
     if sheet is None and _unsupported_only(reply):
         _unsupported_by_kernel(run, pn, reply.findings)
@@ -479,7 +542,9 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
         _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
         return
     axes = fits.axis_features(source.features or b"", pn)
-    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features, axes=axes)
+    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features, axes=axes) or _clearance_unpainted(
+        sheet, run.clearances.get(pn, ())
+    )
     if mismatch is not None:
         _refused(run, pn, (_invalid(reply.provider, pn, mismatch),))
         return
@@ -491,6 +556,40 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
         _refused(run, pn, found)
         return
     _publish(run, job, (pn, sheet), pdf)
+
+
+def _clearance_unfound(
+    pn: str, clearances: Sequence[tuple[int, fits.ClearanceNote]], document: bytes | None
+) -> CheckResult | None:
+    """``drawing.unsupported`` for the first clearance note whose feature ``pn``'s verified features ``document``
+    doesn't hold, else None. The drawing provider reads a note's ``reference`` as a datum label first, so an end that
+    names the feature ``A`` would be flagged by datum A's feature (PR #1627 review r1, P0 3): the literal feature is
+    looked up before the note is sent. A document the contract refuses, or with no entry for ``pn``, holds none."""
+    if not clearances:
+        return None
+    held = _feature_ids(pn, document)
+    for _, note in clearances:
+        if note.feature in held:
+            continue
+        message = (
+            f"{pn}: the sheet isn't drawn: the fit interface {note.interface} names {note.feature}, which {pn}'s "
+            "verified features.json doesn't hold, so no clearance note can be flagged by it"
+        )
+        report = {"interface": note.interface, "feature": note.feature}
+        return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
+    return None
+
+
+def _feature_ids(pn: str, document: bytes | None) -> frozenset[str]:
+    """The feature ids ``pn``'s entry of the features ``document`` holds, none when it can't be read."""
+    if document is None:
+        return frozenset()
+    try:
+        parsed = FeaturesDocument.model_validate_json(document, strict=True)
+    except ValidationError:
+        return frozenset()
+    entry = parsed.parts.get(pn)
+    return frozenset(entry.features) if entry is not None else frozenset()
 
 
 def _request(
@@ -695,6 +794,100 @@ def _dimension_unpainted(dimension: Any, named: Sequence[Any], painted: Sequence
         if not fits.paints(fit, operation, painted[0]):
             return f"a sheet that paints no fit {fit.interface} after its size {dimension.id}: {painted[0]!r}"
     return None
+
+
+def _clearance_unpainted(
+    sheet: Mapping[str, Any], clearances: Sequence[tuple[int, fits.ClearanceNote]]
+) -> str | None:
+    """Why the sheet doesn't paint each clearance-only fit's note as the request sent it, or None (ruling D14): the
+    notes list paints one row at its number, the request's position plus one, as "Dimensions in mm." is note 1, and
+    that row is its text; and its flag, ``note_flag_<position>``, paints that number alone inside one square frame
+    (:func:`_flag_unframed`). So a sheet that drops the note or its flag, names another clearance or mate, or paints a
+    second, contradicting row at its number (PR #1627 review r1, P0 1), is never credited with the fit. Where the flag
+    stands is the drawing provider's own check: the painted list holds no geometry of the feature."""
+    items = [each for each in sheet.get("items") or [] if isinstance(each, Mapping)]
+    for position, note in clearances:
+        number = str(position + 1)
+        listed = [
+            each.get("text")
+            for each in items
+            if (each.get("kind"), each.get("role"), each.get("owner")) == ("text", "note", "notes")
+            and str(each.get("text")).startswith(f"{number}. ")
+        ]
+        if listed != [f"{number}. {note.text}"]:
+            return (
+                f"a sheet whose notes list paints {listed} at {number}, not one note {number}. {note.text!r}"
+            )
+        flag = f"note_flag_{position}"
+        why = _flag_unframed(items, flag, number)
+        if why is not None:
+            return f"a sheet whose flag {flag} of the {note.interface} clearance note {why}"
+    return None
+
+
+def _flag_unframed(items: Sequence[Mapping[str, Any]], flag: str, number: str) -> str | None:
+    """Why the ``flag`` items don't paint ``number`` alone inside one square frame (ISO 7083), or None. The host
+    painter places the two independently, so a loose number by an empty frame is never read as a flag (PR #1627
+    review r1, P0 2)."""
+    numbers = [
+        each
+        for each in items
+        if each.get("owner") == flag and (each.get("kind"), each.get("role")) == ("text", "note")
+    ]
+    frames = [
+        each
+        for each in items
+        if each.get("owner") == flag and (each.get("kind"), each.get("role")) == ("rect", "frame")
+    ]
+    painted = [each.get("text") for each in numbers]
+    if painted != [number] or len(frames) != 1:
+        return f"paints {painted} in {len(frames)} frames, not {number} in one"
+    frame, text = _box(frames[0]), _box(numbers[0])
+    if frame is None or text is None:
+        return "paints its number or its frame with no box"
+    if abs((frame[2] - frame[0]) - (frame[3] - frame[1])) > _FLAG_SLACK_MM:
+        return "paints a frame that isn't square"
+    held = (
+        text[0] >= frame[0] - _FLAG_SLACK_MM
+        and text[1] >= frame[1] - _FLAG_SLACK_MM
+        and text[2] <= frame[2] + _FLAG_SLACK_MM
+        and text[3] <= frame[3] + _FLAG_SLACK_MM
+    )
+    return None if held else f"paints its number {number} outside its frame"
+
+
+def _box(item: Mapping[str, Any]) -> tuple[float, float, float, float] | None:
+    """The item's box as (x0, y0, x1, y1), or None when it has none of finite numbers."""
+    box = item.get("box")
+    if not isinstance(box, Mapping):
+        return None
+    sides = [box.get(key) for key in ("x0", "y0", "x1", "y1")]
+    numbers = [float(each) for each in sides if isinstance(each, int | float) and not isinstance(each, bool)]
+    if len(numbers) != 4 or not all(map(math.isfinite, numbers)):
+        return None
+    x0, y0, x1, y1 = numbers
+    return (x0, y0, x1, y1) if x0 <= x1 and y0 <= y1 else None
+
+
+_NOTE_FINDING = re.compile(r"note (\d+)\b")
+
+
+def _named(
+    clearances: Sequence[tuple[int, fits.ClearanceNote]], findings: Sequence[Finding]
+) -> tuple[Finding, ...]:
+    """``findings``, each that names the note a clearance-only fit is drawn as, ``note <position>``, named by its
+    interface and feature instead, so the refusal names the fit, not a note the table doesn't hold."""
+    by_position = {position: note for position, note in clearances}
+    named: list[Finding] = []
+    for each in findings:
+        found = _NOTE_FINDING.match(each.message)
+        note = by_position.get(int(found.group(1))) if found is not None else None
+        if found is None or note is None:
+            named.append(each)
+            continue
+        message = f"interface {note.interface} {note.feature}: its clearance {each.message}"
+        named.append(each.model_copy(update={"message": message[:_MESSAGE_MAX]}))
+    return tuple(named)
 
 
 def _painted_values(sheet: Mapping[str, Any]) -> dict[str, list[str]]:

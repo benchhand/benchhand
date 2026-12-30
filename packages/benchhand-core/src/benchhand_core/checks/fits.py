@@ -22,6 +22,13 @@ gives ``drawing.unsupported`` (M4.12). So does an end whose occurrence resolves 
 the assembly is invalid: which part's side its fit states isn't known, so it holds back the sheet of every part
 whose table sizes a feature of its name.
 
+A fit interface that states only its ``clearance_mm``, with no ``fit`` table, is drawn on the sheet of each end's part
+as a numbered note, ``IF-006: 0.2 mm clearance to LMP-0003 head_clevis``, whose ``reference`` is that end's feature,
+so the note's flag stands by it (:func:`clearance_notes`; bead bhn-hdcaj.36.3, ruling D14). No limit pair is drawn:
+the mating size is the other part's. Its end holds back no size. A clearance-only fit whose mating end's occurrence
+resolves to no part, or whose clearance isn't a positive finite size, can't be drawn as one: it holds back the part's
+sheet by name.
+
 ``drawing.limit_source`` is expected per stated limit a sheet draws: on ``<PN>/<IF-nnn>`` for each end of the part
 with limits, no class, on a feature a size dimension of its table names, or whose diameter the drawing provider adds
 to carry the fit because no size dimension gives the feature's size (:func:`added_diameters`)."""
@@ -29,6 +36,7 @@ to carry the fit because no size dimension gives the feature's size (:func:`adde
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
@@ -47,9 +55,12 @@ __all__ = [
     "CHECKED_OPERATIONS",
     "LIMIT_CHECK",
     "SIZE_OPERATIONS",
+    "ClearanceNote",
     "SideFit",
     "added_diameters",
     "axis_features",
+    "clearance_notes",
+    "clearance_only",
     "deviations",
     "limit_subject",
     "fitted_sizes",
@@ -143,6 +154,67 @@ def _kind(interface: ProjectInterface) -> str:
     return str(getattr(interface.kind, "value", interface.kind))
 
 
+def clearance_only(interface: ProjectInterface) -> bool:
+    """Whether ``interface`` is a fit that states only its clearance: ``clearance_mm`` and no ``fit`` table."""
+    return _kind(interface) == "fit" and interface.fit is None and interface.clearance_mm is not None
+
+
+@dataclass(frozen=True)
+class ClearanceNote:
+    """The note a clearance-only fit is drawn as on the sheet of one end's part (ruling D14): its clearance to the
+    mating part's feature, flagged by this end's ``feature``."""
+
+    interface: str
+    feature: str
+    clearance_mm: float
+    mate: str
+    """The part number of the other end."""
+    mate_feature: str
+
+    @property
+    def text(self) -> str:
+        return (
+            f"{self.interface}: {_exact(self.clearance_mm)} mm clearance to {self.mate} {self.mate_feature}"
+        )
+
+    def note(self) -> dict[str, str]:
+        """The note as a ``[drawing]`` table's ``notes`` entry."""
+        return {"kind": "general", "text": self.text, "reference": self.feature}
+
+
+def clearance_notes(
+    pn: str, interfaces: Mapping[str, ProjectInterface], part_of: Any
+) -> tuple[list[ClearanceNote], dict[str, tuple[str, str]]]:
+    """The note of each clearance-only fit with an end on part ``pn``, in id order, then end order, and each such
+    end's feature that can't be drawn as one, with the first such interface and why: the other end's occurrence
+    names no part (``part_of`` gives None), or the clearance isn't a positive finite size."""
+    notes: list[ClearanceNote] = []
+    held: dict[str, tuple[str, str]] = {}
+    for interface_id, interface in sorted(interfaces.items()):
+        if not clearance_only(interface):
+            continue
+        clearance = float(interface.clearance_mm or 0.0)
+        for end, (other_side, other) in (
+            (interface.a, ("b", interface.b)),
+            (interface.b, ("a", interface.a)),
+        ):
+            if part_of(end.occ) != pn:
+                continue
+            mate = part_of(other.occ)
+            if mate is None:
+                why = (
+                    f"it states only its clearance, and its end {other_side}'s occurrence {other.occ} names no part of "
+                    "the version for the clearance note to name"
+                )
+                held.setdefault(end.feature, (interface_id, why))
+            elif not (math.isfinite(clearance) and clearance > 0):
+                why = f"it states only its clearance, {interface.clearance_mm} mm, which is no positive size a note states"
+                held.setdefault(end.feature, (interface_id, why))
+            else:
+                notes.append(ClearanceNote(interface_id, end.feature, clearance, mate, other.feature))
+    return notes, held
+
+
 def _stated(interface_id: str, interface: ProjectInterface, side: str, feature: str) -> SideFit | None:
     fit = interface.fit
     if fit is None:
@@ -171,7 +243,8 @@ def part_fits(
 ) -> tuple[list[SideFit], dict[str, tuple[str, str]]]:
     """What each ``fit`` interface states for an end on part ``pn``, in id order, and each feature of an end that
     may be on ``pn`` and states nothing, or whose occurrence resolves to no part (``part_of`` gives None), with the
-    first such interface and why."""
+    first such interface and why. An end on ``pn`` of a fit that states only its clearance is neither: it is drawn as
+    a note (:func:`clearance_notes`)."""
     stated: list[SideFit] = []
     held: dict[str, tuple[str, str]] = {}
     for interface_id, interface in sorted(interfaces.items()):
@@ -185,11 +258,10 @@ def part_fits(
                 )
             elif owner == pn:
                 found = _stated(interface_id, interface, side, end.feature)
-                if found is None:
-                    why = _unstated(interface)
-                    held.setdefault(end.feature, (interface_id, why))
-                else:
+                if found is not None:
                     stated.append(found)
+                elif not clearance_only(interface):
+                    held.setdefault(end.feature, (interface_id, _unstated(interface)))
     return stated, held
 
 
