@@ -32,6 +32,9 @@ let site: Site;
 test.beforeAll(async () => {
   site = await startSite();
 });
+test.afterEach(() => {
+  site.reset();
+});
 test.afterAll(async () => {
   await site.close();
 });

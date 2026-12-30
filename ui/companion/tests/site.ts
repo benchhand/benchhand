@@ -52,6 +52,8 @@ export interface Site {
   requests: string[];
   /** Answer `route` (below `/api/`, with its query when it has one) with `answer` from now on. */
   override: (route: string, answer: Answer) => void;
+  /** Drop every override, so the next test starts from the stand-in's own answers. */
+  reset: () => void;
   /** Hold the answers of `route` (below `/api/`, no query) until the returned function is called; the requests
    * made meanwhile, and until then, wait. */
   hold: (route: string) => () => void;
@@ -167,6 +169,7 @@ export async function startSite(project: Project = "latch"): Promise<Site> {
     url: `http://127.0.0.1:${port}/`,
     requests,
     override: (route, answer) => void overrides.set(route, answer),
+    reset: () => overrides.clear(),
     hold: (route) => {
       let release = (): void => undefined;
       held.set(
