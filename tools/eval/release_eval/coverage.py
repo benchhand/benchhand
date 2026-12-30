@@ -204,7 +204,10 @@ def uncovered() -> Mapping[str, str]:
     return {**_f6(), **_f7(), **_f8()}
 
 
-F8_CASES = {"test_f08_interleaving_cell": "interleaving", "test_f08_two_sessions_on_one_project": "two_session"}
+F8_CASES = {
+    "test_f08_interleaving_cell": "interleaving",
+    "test_f08_two_sessions_on_one_project": "two_session",
+}
 """The F8 suite's tests that stand for one cell of a write tool, each with the cell's kind; the test's parameter
 names the tool."""
 F8_FILE = "test_f08_concurrent_edits.py"

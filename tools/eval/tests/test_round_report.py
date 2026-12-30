@@ -138,7 +138,10 @@ def test_a_retired_line_of_a_required_simple_case_is_unrun_and_blocks_the_verdic
     [
         ("simple", RETIRED_CASE),
         ("fuzz", FUZZ_CASE),
-        ("fuzz", "tests/fuzz/test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]"),  # credited
+        (
+            "fuzz",
+            "tests/fuzz/test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]",
+        ),  # credited
         ("fuzz", "tests/fuzz/test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project"),
         ("fuzz", "tests/fuzz/test_other.py::test_f08_two_sessions_on_one_project[flow.advance]"),
     ],
@@ -149,7 +152,8 @@ def test_a_retired_line_names_a_retired_cell_of_its_own_suite_or_reads_unrun(
     fixture = Round(tmp_path).write()
     fixture.append(f"{kind}/plan.jsonl", json.dumps({"case": case, "kind": kind}))
     fixture.append(
-        f"{kind}/results.jsonl", result_line(fixture.digest(), {"case": case, "kind": kind, "status": "retired"})
+        f"{kind}/results.jsonl",
+        result_line(fixture.digest(), {"case": case, "kind": kind, "status": "retired"}),
     )
 
     assert statuses(build_report(fixture.folder))[case] == "unrun"

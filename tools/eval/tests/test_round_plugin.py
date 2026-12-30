@@ -140,18 +140,21 @@ def test_the_plan_lists_every_case_and_each_ends_with_its_status_under_the_manif
         assert (line["kind"], line["manifest"]) == ("fuzz", "d" * 64)
         if "status" in line:
             ended[line["case"]] = line["status"]
-    assert ended == {
-        "test_suite.py::test_passes": "pass",
-        "test_suite.py::test_fails": "fail",
-        "test_suite.py::test_skipped": "unrun",
-        "test_suite.py::test_teardown_fails": "fail",
-        "test_suite.py::test_teardown_skips": "unrun",
-        "test_suite.py::test_setup_skips": "unrun",
-        "test_suite.py::test_retired_cell": "unrun",  # a retired reason, but no cell this case stands for
-        "test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project[flow.advance]": "retired",
-        "test_f08_concurrent_edits.py::test_f08_interleaving_cell[flow.advance]": "unrun",  # names another cell
-        "test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]": "unrun",  # a cell not retired
-    }
+    assert (
+        ended
+        == {
+            "test_suite.py::test_passes": "pass",
+            "test_suite.py::test_fails": "fail",
+            "test_suite.py::test_skipped": "unrun",
+            "test_suite.py::test_teardown_fails": "fail",
+            "test_suite.py::test_teardown_skips": "unrun",
+            "test_suite.py::test_setup_skips": "unrun",
+            "test_suite.py::test_retired_cell": "unrun",  # a retired reason, but no cell this case stands for
+            "test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project[flow.advance]": "retired",
+            "test_f08_concurrent_edits.py::test_f08_interleaving_cell[flow.advance]": "unrun",  # names another cell
+            "test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]": "unrun",  # a cell not retired
+        }
+    )
 
 
 def test_a_case_leaves_its_start_line_before_its_result(recorded: Path) -> None:
