@@ -604,7 +604,9 @@ follows.
 **The round loop and exit criteria (US8)**
 
 - **FR-041**: Each candidate from rc.10 on MUST get one full round: every suite, every journey, every agent task
-  and every fuzz budget. A round MUST NOT reuse a result of an earlier candidate. (Source: owner, 2026-12-11.)
+  and every fuzz budget. A round MUST NOT reuse a result of an earlier candidate. The journeys run on demand,
+  never in CI: `task journeys -- <id>` runs one on the host the round runs on, and no workflow calls it.
+  (Source: owner, 2026-12-11; on demand, owner, 2026-12-21.)
 - **FR-042**: A round MUST write its report to `docs/phases/rcN-eval-fuzz.md`, with the manifest of FR-004, each
   finding with its bead, the fuzz budgets spent, and the exit verdict. (Source: cut bead
   `bhn-bn3w.3`.)

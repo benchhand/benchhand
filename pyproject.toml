@@ -55,6 +55,8 @@ extend-exclude = [
   "tests/fixtures/sheet-*/parts/*/model.py",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
   ".specify",
+  # pi-user-journeys' index and lint helper, copied byte for byte by journey-init (REUSE.toml).
+  "journeys/journeys.py",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
   "packages/benchhand-contracts/src/benchhand_contracts/schemas",
   "packages/benchhand-contracts/src/benchhand_contracts/examples",
@@ -152,8 +154,9 @@ timeout = 120
 # through a gate tool) run only on their own: `pytest -m gate_run`. So do the M1 and M2 gates' owner scenarios, which
 # need the owner's private record: `pytest -m m1_gate`, `-m m2_gate` and `-m m3_gate`, from the full release gate,
 # and so does rc.9's acceptance, which builds every provider environment: `pytest -m rc9`. The verapdf
-# checks need a downloaded veraPDF and run only in ci.yml's `verapdf` job: `task verapdf`.
-addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf'"
+# checks need a downloaded veraPDF and run only in ci.yml's `verapdf` job: `task verapdf`. The user journeys run only
+# on demand, never in CI: `task journeys -- <id>` (docs/journeys.md).
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf and not journey'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`, or `task test-wheel`, which runs it with `-n 4 --dist loadgroup`",
   "hold_cost: the M2.8 measurement (design-v8.7 §14): 20 saves of lamp-fdm from installed wheels, each HEAD.lock hold logged, its median and maximum printed; also marked `wheel`; the macos workflow runs `pytest -s -m hold_cost`",
@@ -177,6 +180,7 @@ markers = [
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "verapdf: the release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1; needs the install that VERAPDF_HOME names, fails without it; `task verapdf`, from ci.yml's verapdf job",
   "agent: an agent-driven eval task (spec 017); never in CI",
+  "journey: a scripted user journey of journeys/ through the relay and the checkout's `benchhand mcp` (spec 017, US3); on demand with `task journeys -- <id>`, never in CI",
   "eval_smoke: the candidate's eval smoke (spec 017): the simple suite and the corpus replay; the release gate runs `pytest -m eval_smoke`, and `task eval-smoke` runs it on the wheels about to be published",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (api/provider_environments/test_warmer.py)",
@@ -297,8 +301,9 @@ DEP003 = [
 ]
 
 [tool.vulture]
-# tests/fuzz holds the only callers of the fuzz harness in tools/eval/release_eval (spec 017).
-paths = ["packages", "tools", "tests/fuzz"]
+# tests/fuzz holds the only callers of the fuzz harness in tools/eval/release_eval (spec 017), and
+# tests/test_journeys.py the only caller of the journeys' runner.
+paths = ["packages", "tools", "tests/fuzz", "tests/test_journeys.py"]
 # 60 is vulture's lowest: it reports every function, class, variable and attribute that nothing names. What
 # the framework or the language calls for you is listed below, each with its reason; anything else is dead.
 min_confidence = 60

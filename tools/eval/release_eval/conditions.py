@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The conditions the release eval's oracles hold a document to, shared by the agent suite's judge
+(``release_eval.agent_judge``) and the journeys' runner (``release_eval.journey_run``): a JSON pointer into an
+envelope or a record file, and what the value there must meet."""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from collections.abc import Mapping
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+def plain(value: Any) -> Any:
+    """A generated model's value as plain data: an enum's value, a root model's root."""
+    while True:
+        if isinstance(value, Enum):
+            value = value.value
+        elif hasattr(value, "root"):
+            value = value.root
+        else:
+            return value
+
+
+def resolve_pointer(document: Any, pointer: str) -> tuple[bool, Any]:
+    if pointer == "":
+        return True, document
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(document, dict) and token in document:
+            document = document[token]
+        elif isinstance(document, list) and token.isdigit() and int(token) < len(document):
+            document = document[int(token)]
+        else:
+            return False, None
+    return True, document
+
+
+def meets(document: Any, condition: Mapping[str, Any]) -> bool:
+    """Whether ``document`` holds a value at the condition's ``pointer`` that meets each of its other keys:
+    ``equals`` a value, ``matches`` a regular expression in a string, and, as a journey's steps use them, JSON text
+    that ``contains`` or ``lacks`` a string. A pointer the document doesn't hold never meets."""
+    found, value = resolve_pointer(document, condition["pointer"])
+    if not found:
+        return False
+    if "equals" in condition and plain(value) != condition["equals"]:
+        return False
+    if "matches" in condition and not (isinstance(value, str) and re.search(condition["matches"], value)):
+        return False
+    text = json.dumps(value, sort_keys=True, default=str) if {"contains", "lacks"} & condition.keys() else ""
+    if "contains" in condition and condition["contains"] not in text:
+        return False
+    return not ("lacks" in condition and condition["lacks"] in text)
+
+
+def finding_matches(envelope: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
+    findings = envelope.get("findings")
+    if not isinstance(findings, list):
+        return False
+    return any(
+        isinstance(finding, dict)
+        and ("code" not in spec or finding.get("code") == spec["code"])
+        and ("names" not in spec or spec["names"] in repr(finding))
+        for finding in findings
+    )
+
+
+def read_document(path: Path) -> Any:
+    """A record file as data: TOML, YAML or JSON, or a Markdown file's front matter. None when it doesn't read."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".toml":
+            return tomllib.loads(text)
+        if path.suffix == ".md":
+            parts = text.split("---\n", 2)
+            text = parts[1] if len(parts) == 3 and parts[0] == "" else ""
+        return yaml.safe_load(text)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, tomllib.TOMLDecodeError):
+        return None

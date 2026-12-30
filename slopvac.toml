@@ -21,6 +21,9 @@ exclude = [
   "docs/migration/issue-register.md",
   # Written by release-please on each candidate (ADR-0027); its "⚠ BREAKING CHANGES" heading is release-please's.
   "CHANGELOG.md",
+  # pi-user-journeys' format spec, copied byte for byte by journey-init, and the index its helper generates.
+  "journeys/FORMAT.md",
+  "journeys/INDEX.md",
 ]
 
 [thresholds]
@@ -86,3 +89,11 @@ files = [
 
 [overrides.rules]
 "prose-promotion.promotional-verbs" = "off"
+
+# A journey's step heading is `### S<n> — title {#S<n>}`, an em dash the pi-user-journeys format and its lint
+# (journeys/journeys.py, STEP_HEADING) require.
+[[overrides]]
+files = ["journeys/*/journey.md"]
+
+[overrides.rules]
+"prose-format.no-unicode-dash" = "off"

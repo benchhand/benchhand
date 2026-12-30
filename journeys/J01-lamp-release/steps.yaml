@@ -1,0 +1,179 @@
+# yaml-language-server: $schema=../steps.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# J01's calls, joined to journey.md by step id. Each oracle reads the envelope the relay logged for its call, or
+# the project copy after it.
+journey: J01
+project: lamp-fdm
+steps:
+  - id: S1
+    calls:
+      - tool: project.open
+        arguments: {folder: "${project}", init: true}
+        oracle:
+          - event: {status: refused, finding: {code: git.enclosing_repo}}
+          - unchanged: benchhand.toml
+      - tool: project.open
+        arguments: {folder: "${project}", init: true, adopt_repository: true}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
+          - record: {glob: benchhand.toml, where: [{pointer: /project/title, equals: Lamp arm}]}
+  - id: S2
+    calls:
+      - tool: flow.guide
+        arguments: {}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: ground}]}
+  - id: S3
+    calls:
+      - tool: machine.list
+        arguments: {}
+        oracle:
+          - event: {status: ok, finding: {code: machine.not_found}}
+      - tool: machine.new
+        arguments: {process: fdm, id: h2d, fields: {}}
+        oracle:
+          - event: {status: refused, finding: {code: machine.field_missing}}
+      - tool: machine.new
+        arguments:
+          process: fdm
+          id: h2d
+          fields: {build_volume_mm: [325, 320, 325], nozzle_mm: [0.4], hotend_max_c: 350}
+        oracle:
+          - event: {status: ok}
+  - id: S4
+    calls:
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: release}
+        oracle:
+          - event: {status: refused, finding: {code: flow.no_transition}}
+          - unchanged: benchhand.toml
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: intent}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: intent}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: specify}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: specify}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: concept}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: concept}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: layout}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: layout}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: parts}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: parts}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: detail}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: detail}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: bom}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: bom}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: analysis}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: analysis}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: critique}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: critique}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: reconcile}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: reconcile}]}
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: design_freeze}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: design_freeze}]}
+          - record: {glob: benchhand.toml, where: [{pointer: /flow/stage, equals: design_freeze}]}
+  - id: S5
+    restart: true
+    calls:
+      - tool: project.open
+        arguments: {folder: "${project}"}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
+      - tool: flow.guide
+        arguments: {}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: design_freeze}]}
+  - id: S6
+    calls:
+      - tool: version.save
+        arguments: {message: The first version of the lamp, op_id: "${ulid}"}
+        bind: {version: /payload/version}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/version, equals: 0.1.0}, {pointer: /payload/tag, equals: v0.1.0}]}
+  - id: S7
+    calls:
+      - tool: release.prepare
+        arguments: {version: "${version}"}
+        oracle:
+          - event: {status: refused, finding: {code: release.not_built}}
+          - unchanged: benchhand.toml
+  - id: S8
+    calls:
+      - tool: model.build
+        arguments: {version: "${version}"}
+        bind: {job: /job/jobId}
+        oracle:
+          - event: {status: pending}
+      - tool: jobs.result
+        arguments: {job_id: "${job}"}
+        wait_job: 3600
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/job/status, equals: succeeded}]}
+  - id: S9
+    calls:
+      - tool: flow.advance
+        arguments: {op_id: "${ulid}", to: release}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/stage, equals: release}]}
+          - record: {glob: benchhand.toml, where: [{pointer: /flow/stage, equals: release}]}
+  - id: S10
+    calls:
+      - tool: release.prepare
+        arguments: {version: "${version}"}
+        bind: {view_sha256: /payload/view_sha256, waivable: /payload/view/waivable}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/view/version, equals: 0.1.0}, {pointer: /payload/view/waivable/0/check}]}
+      - tool: release.approve
+        arguments:
+          version: "${version}"
+          view_sha256: "${view_sha256}"
+          by: Journey Owner
+          channel: chat
+          quote: Release it with those waivers
+        waive_all: {binding: waivable, reason: accepted for the first batch}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: 0.1.0}
+                - {pointer: /payload/approval/view_sha256, equals: "${view_sha256}"}
+  - id: S11
+    calls:
+      - tool: release.compose
+        arguments: {version: "${version}"}
+        bind: {zip: /payload/zip}
+        oracle:
+          - event:
+              status: ok
+              finding: {code: release.unsigned}
+              where: [{pointer: /payload/release_tag, equals: refs/tags/release/v0.1.0}, {pointer: /payload/zip, matches: "^exports/.+-v0\\.1\\.0-[0-9a-f]+\\.zip$"}]
+          - record: {glob: "exports/*-v0.1.0-*.zip"}
+  - id: S12
+    calls:
+      - tool: version.verify
+        arguments: {version: "${version}"}
+        oracle:
+          - event: {status: ok}

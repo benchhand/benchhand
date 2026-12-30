@@ -129,11 +129,12 @@ tasks:
 
   # The Python lint (ruff) and the Go lint of tools/celcheck/ (`lint-go`).
   lint:
-    desc: The Python lint (ruff) and the Go lint of tools/celcheck/ (`lint-go`).
+    desc: The Python lint (ruff), the Go lint of tools/celcheck/ (`lint-go`) and the journeys' lint (`journeys-lint`).
     cmds:
       - task: lint-go
       - uv run ruff check .
       - uv run ruff format --check .
+      - task: journeys-lint
 
   # The CEL compile tool, tools/celcheck/ (ADR-0020), is a Go module. GOTOOLCHAIN=local keeps `go` from fetching
   # another toolchain than the one mise.toml pins.
@@ -667,7 +668,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf and not journey and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -1175,6 +1176,24 @@ tasks:
     desc: Run the agent suite (spec 017 US4) on a round; its arguments after `--`.
     cmds:
       - PYTHONPATH=tools/eval uv run python -m release_eval agents {{.CLI_ARGS}}
+
+  # Run one user journey of journeys/ on demand, never in CI (docs/journeys.md): `task journeys -- J01`. It copies the
+  # journey's project into .benchhand/journeys/<id>/<run>/, which git ignores, and makes each call of its steps.yaml
+  # through the relay in front of the checkout's `benchhand mcp`, as pytest under the `journey` marker. The run's
+  # manifest.json holds each step's result and the sha256 of the relay log and of each tree digest. `--mode agent` is
+  # refused until a later slice builds it.
+  journeys:
+    desc: 'Run one user journey on demand: `task journeys -- <id> [--mode scripted]`.'
+    cmds:
+      - PYTHONPATH=tools/eval uv run python -m release_eval.journeys run {{.CLI_ARGS}}
+
+  # The journeys' lint: the pi-user-journeys format's structural lint of journeys/, and each journey.md and its
+  # steps.yaml in step (same step ids in the same order, the schema, known tools and fixtures). Static; `task lint`
+  # runs it.
+  journeys-lint:
+    desc: Lint journeys/ and keep each journey.md and steps.yaml in step.
+    cmds:
+      - PYTHONPATH=tools/eval uv run python -m release_eval.journeys lint
 
   # A round of a candidate (spec 017, How a round runs): `fnox exec -- task eval-round -- rc/v0.3.0-rc.N`. It checks the
   # tag out as a worktree in a scratch directory, installs the prerelease's verified wheels, writes the manifest with the
