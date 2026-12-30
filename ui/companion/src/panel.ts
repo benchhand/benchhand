@@ -8,8 +8,8 @@
 // contracts of `serve` carry; what they leave out (a part's parameters, the check's evidence, the phases) is M6.2b's
 // and M6.2c's, and has no slot here.
 
-import { fileUrl, getChecks, getFiles, getParts } from "./adapter/api";
-import type { CheckResult, ServeFile, ServePartRow, ServeVersion } from "./adapter/contract";
+import { fileUrl, getChecks, getFiles, getPart, getParts } from "./adapter/api";
+import type { CheckResult, PartFile, ServeFile, ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
 import {
   announce,
@@ -29,9 +29,13 @@ import {
   byLabel,
   type Changes,
   changesBetween,
+  type ParameterDelta,
+  parameterLabel,
   type PartChange,
   projectName,
+  type RecordChange,
   type RecordModel,
+  valueText,
   versionOf,
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
@@ -76,7 +80,20 @@ async function partsOf(cur: ServeVersion): Promise<ServePartRow[]> {
 
 const lineText = (x: PartChange["lines"][number]): string => copy.viewer.volume(x.kind, copy.changes.mm3(x.mm3));
 
-/** A changed part: its number and title on one line, what the compare measured under it. */
+/** A parameter of a changed part: its name, then the value it had and the value it has. The old value is struck. */
+const parameterLine = (x: ParameterDelta) =>
+  h(
+    "p.change-line.param-line",
+    { dataset: { param: parameterLabel(x) } },
+    h("span.param-name", {}, parameterLabel(x)),
+    " ",
+    x.op === "added" ? h("span.muted", {}, copy.changes.paramOp.added) : h("del.old", {}, valueText(x.before)),
+    x.op === "removed"
+      ? h("span.muted", {}, copy.changes.paramOp.removed)
+      : [" ", h("ins.new", {}, valueText(x.after))],
+  );
+
+/** A changed part: its number and title on one line, what the compare measured and the parameters it changed. */
 const partChange = (p: PartChange) =>
   h(
     `li.row.change-${p.change}`,
@@ -88,7 +105,31 @@ const partChange = (p: PartChange) =>
       h("span.row-title", {}, titles.get(p.pn) ?? ""),
       h("span.muted", {}, copy.changes.change[p.change]),
     ),
+    p.parameters.map(parameterLine),
     p.lines.map((x) => h("p.change-line", {}, lineText(x))),
+  );
+
+/** A change of the record that no part line holds: its entity, then its field, with the value each side holds. */
+const recordChange = (c: RecordChange) =>
+  h(
+    "li.row.record-change",
+    { dataset: { entity: `${c.kind}:${c.key}` } },
+    h(
+      "p.row-head",
+      {},
+      h("code", {}, `${c.kind} ${c.key}`),
+      c.field ? h("span.muted", {}, c.index === undefined ? c.field : `${c.field}[${c.index}]`) : null,
+      h("span.muted", {}, copy.changes.recordOp[c.op]),
+    ),
+    c.op === "changed" || c.before !== undefined || c.after !== undefined
+      ? h(
+          "p.change-line",
+          {},
+          c.before === undefined ? null : h("del.old", {}, valueText(c.before)),
+          c.before !== undefined && c.after !== undefined ? ` ${copy.changes.arrow} ` : null,
+          c.after === undefined ? null : h("ins.new", {}, valueText(c.after)),
+        )
+      : null,
   );
 
 async function changesTab(cur: ServeVersion): Promise<Child[]> {
@@ -100,9 +141,16 @@ async function changesTab(cur: ServeVersion): Promise<Child[]> {
   const out: Child[] = [h("h3.panel-heading", {}, copy.changes.heading(base.version, cur.version))];
   if (d.parts.length) {
     out.push(h("h4.group-heading", {}, copy.changes.parts), h("ul.rows", {}, d.parts.map(partChange)));
-  } else if (d.complete && !d.uncompared.length) {
+  } else if (d.complete && !d.uncompared.length && !d.record.length) {
     // Only a compare that answered for every part can say nothing changed.
     out.push(emptyState(copy.changes.noChange(base.version, cur.version)));
+  }
+  if (d.record.length) {
+    out.push(
+      h("h4.group-heading", {}, copy.changes.record),
+      h("p.note", {}, copy.changes.recordNote),
+      h("ul.rows", {}, d.record.map(recordChange)),
+    );
   }
   if (d.uncompared.length) {
     out.push(
@@ -137,13 +185,19 @@ function checkRow(r: CheckResult) {
       titles.has(r.subject) ? partRef(r.subject) : h("span.muted", {}, r.subject),
       h("span.row-end", {}, status(kind)),
     ),
-    r.measured ? h("p.counts", {}, copy.checks.measured(r.measured.value, r.measured.unit)) : null,
-    h("p.counts", {}, `${copy.checks.milestone[r.milestone]} · ${r.message}`),
+    r.measured
+      ? h("p.counts.check-measured", {}, copy.checks.measured(r.measured.quantity, r.measured.value, r.measured.unit))
+      : null,
+    r.basis ? h("p.counts.check-basis", {}, copy.checks.basis[r.basis]) : null,
+    r.reason ? h("p.counts.check-reason", {}, h("code", {}, copy.checks.reason(r.reason))) : null,
+    h("p.counts.check-message", {}, `${copy.checks.milestone[r.milestone]} · ${r.message}`),
   );
 }
 
 async function checksTab(cur: ServeVersion): Promise<Child[]> {
   if (!cur.build) return [emptyState(copy.checks.notBuilt(cur.version))];
+  // The tally comes from a record the page could not read again: it is not shown as current.
+  if (state.stale) return [errorState(copy.tabs.checks, state.stale)];
   const [checks] = await Promise.all([getChecks(cur.version), partsOf(cur)]);
   const results = checks.checks.checks;
   return [
@@ -155,9 +209,89 @@ async function checksTab(cur: ServeVersion): Promise<Child[]> {
 
 /* ---- Parts ---- */
 
+/** Part numbers whose parameters are open in the Parts tab. */
+const opened = new Set<string>();
+
+type Parameters = NonNullable<PartFile["parameters"]>;
+
+/** The parameters a version's part.toml holds for a part: the part's response, or an error. A 404, a body that
+ * isn't a part of that version and a null `parameters` are never an empty map: only a part whose body omits
+ * `parameters` has none. */
+async function parametersOf(version: string, pn: string): Promise<Parameters> {
+  return (await getPart(version, pn)).part.parameters ?? {};
+}
+
+/** The compared version's parameters for a part, or null when the version's own index of parts establishes that it
+ * holds no such part. A part its index lists must answer, or the read fails. */
+async function baseParametersOf(version: string, pn: string): Promise<Parameters | null> {
+  const { parts } = await getParts(version);
+  return parts.some((p) => p.pn === pn) ? parametersOf(version, pn) : null;
+}
+
+/** A part's parameters on the shown version, and on the compared version beside them when the part is there. A
+ * value that differs between the two is marked. Nothing is read of the part but what its part.toml holds. */
+async function parameterTable(cur: ServeVersion, base: ServeVersion | null, pn: string): Promise<HTMLElement> {
+  const [now, before] = await Promise.all([
+    parametersOf(cur.version, pn),
+    base ? baseParametersOf(base.version, pn) : null,
+  ]);
+  const names = [...new Set([...Object.keys(now), ...Object.keys(before ?? {})])];
+  const head = h(
+    "tr",
+    {},
+    h("th", { scope: "col" }, copy.parts.parameter),
+    base ? h("th", { scope: "col" }, base.version) : null,
+    h("th", { scope: "col" }, cur.version),
+  );
+  const cell = (set: Parameters | null, name: string, v: ServeVersion) =>
+    h("td", {}, set === null ? h("span.muted", {}, copy.parts.notHeld(v.version)) : valueText(set[name]));
+  const rows = names.map((name) => {
+    const differs = !!base && JSON.stringify(now[name]) !== JSON.stringify(before?.[name]);
+    return h(
+      `tr${differs ? ".is-changed" : ""}`,
+      { dataset: { param: name } },
+      h("th", { scope: "row" }, name),
+      base ? cell(before, name, base) : null,
+      cell(now, name, cur),
+    );
+  });
+  if (!names.length) return h("p.muted", {}, copy.parts.noParameters);
+  return h(
+    "table.param-table",
+    {},
+    h("caption.visually-hidden", {}, copy.parts.parameters(cur.version)),
+    h("thead", {}, head),
+    h("tbody", {}, rows),
+  );
+}
+
+/** The detail under a part's row: loaded when the row opens, and an error in place when it doesn't load. */
+function parameterDetail(cur: ServeVersion, base: ServeVersion | null, pn: string): HTMLElement {
+  const box = h("div.part-detail", { dataset: { detail: pn } }, h("p.loading", {}, "…"));
+  parameterTable(cur, base, pn).then(
+    (t) => fill(box, t),
+    (err: unknown) =>
+      fill(
+        box,
+        h(
+          "p.note",
+          {},
+          status(
+            "fail",
+            copy.parts.couldNot(
+              pn,
+              err instanceof Error ? (err instanceof RecordFetchError ? err.why : err.message) : String(err),
+            ),
+          ),
+        ),
+      ),
+  );
+  return box;
+}
+
 async function partsTab(cur: ServeVersion): Promise<Child[]> {
   const parts = await partsOf(cur);
-  const base = state.base ? byLabel(model(), state.base) : null;
+  const base = (state.base ? byLabel(model(), state.base) : null) ?? null;
   const changed = new Map((base ? (await changesBetween(model(), base, cur)).parts : []).map((p) => [p.pn, p.change]));
   const groups = [
     ["made", parts.filter((p) => p.supply === "make")],
@@ -191,8 +325,10 @@ async function partsTab(cur: ServeVersion): Promise<Child[]> {
         visibilityBox(p.pn),
         pnRef,
         h("span.row-title", {}, p.title),
-        p.material ? h("span.muted", {}, p.material) : null,
+        h("span.muted", {}, p.material ?? ""),
+        expander(p.pn),
       ),
+      opened.has(p.pn) ? parameterDetail(cur, base, p.pn) : null,
     );
   };
   return [
@@ -215,6 +351,27 @@ async function partsTab(cur: ServeVersion): Promise<Child[]> {
         .map(([g, list]) => [h("h4.group-heading", {}, copy.parts[g]), h("ul.rows", {}, list.map(row))]),
     ),
   ];
+}
+
+/** The disclosure of a part's parameters, pressed while they show. It opens the detail in place. */
+function expander(pn: string) {
+  const on = opened.has(pn);
+  return h(
+    "button.btn.btn-icon.btn-quiet.part-expand",
+    {
+      type: "button",
+      "data-key": `expand:${pn}`,
+      "aria-expanded": String(on),
+      "aria-label": on ? copy.parts.collapse(pn) : copy.parts.expand(pn),
+      title: on ? copy.parts.collapse(pn) : copy.parts.expand(pn),
+      onClick: () => {
+        if (on) opened.delete(pn);
+        else opened.add(pn);
+        void drawBody(true);
+      },
+    },
+    icon(on ? "chevron-up" : "chevron-down"),
+  );
 }
 
 /** One part's eye: a toggle button, pressed while the part shows on the model. Space or Enter toggles it. It
@@ -441,7 +598,10 @@ async function drawBody(force = false): Promise<void> {
   drawn = key;
   const el = body();
   el.setAttribute("aria-busy", "true");
-  const slow = setTimeout(() => fill(el, skeleton(4)), 120);
+  // A draw a newer one superseded leaves the body to it: its placeholder never covers the newer draw's content.
+  const slow = setTimeout(() => {
+    if (drawn === key) fill(el, skeleton(4));
+  }, 120);
   const active = document.activeElement;
   const focusKey = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
   try {
@@ -456,7 +616,7 @@ async function drawBody(force = false): Promise<void> {
     );
   } finally {
     clearTimeout(slow);
-    el.removeAttribute("aria-busy");
+    if (drawn === key) el.removeAttribute("aria-busy");
   }
 }
 
@@ -526,6 +686,7 @@ export function initPanel(record: RecordModel): void {
   byId("tabs").setAttribute("aria-label", copy.tabs.label);
   subscribe((_s, patch) => {
     if ("tab" in patch) drawTabs();
+    if ("stale" in patch && state.tab === "checks") void drawBody(true);
     if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch || "hidden" in patch) {
       void drawBody();
     }

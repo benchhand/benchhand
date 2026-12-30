@@ -74,7 +74,8 @@ describe("changesBetween", () => {
     { pn: "A-0005", state: "unknown", method: "unknown", reason: "diff.no_geometry", message: "no geometry" },
     { pn: "A-0006", state: "error", method: "exact", message: "the kernel stopped" },
   ];
-  const body = { a: { version: "0.2.0" }, b: { version: "0.4.0" }, parts: rows, complete: false } as never;
+  const entities = { changes: [] as unknown[], machines: [] as unknown[] };
+  const body = { a: { version: "0.2.0" }, b: { version: "0.4.0" }, entities, parts: rows, complete: false } as never;
 
   it("lists what was added, removed and changed, and what the compare could not judge, never as unchanged", async () => {
     compares.set("0.2.0-0.4.0", body);
@@ -88,9 +89,10 @@ describe("changesBetween", () => {
           { kind: "added", mm3: 8 },
           { kind: "removed", mm3: 2 },
         ],
+        parameters: [],
       },
-      { pn: "A-0003", change: "added", lines: [] },
-      { pn: "A-0004", change: "removed", lines: [] },
+      { pn: "A-0003", change: "added", lines: [], parameters: [] },
+      { pn: "A-0004", change: "removed", lines: [], parameters: [] },
     ]);
     expect(got.uncompared).toEqual([
       { pn: "A-0005", message: "no geometry" },
@@ -112,6 +114,108 @@ describe("changesBetween", () => {
       { kind: "added", mm3: 2 },
       { kind: "removed", mm3: 8 },
     ]);
+  });
+});
+
+describe("changesBetween and the entity diff", () => {
+  const rows = [
+    { pn: "A-0001", state: "changed", method: "exact", shared_mm3: 90, a_only_mm3: 2, b_only_mm3: 8 },
+    { pn: "A-0002", state: "unchanged", method: "hash" },
+  ];
+  const change = (key: string, before: unknown, after: unknown, extra: Record<string, unknown> = {}) => ({
+    kind: "parameter",
+    key,
+    field: "value",
+    op: "changed",
+    before,
+    after,
+    reasons: [],
+    ...extra,
+  });
+  const set = (changes: unknown[], machines: unknown[] = []) =>
+    compares.set("0.2.0-0.4.0", {
+      a: { version: "0.2.0" },
+      b: { version: "0.4.0" },
+      entities: { changes, machines },
+      parts: rows,
+      complete: true,
+    } as never);
+
+  it("gives a changed part its parameters, with the value each side holds", async () => {
+    set([change("A-0001/wall", 3, 3.25), change("A-0001/holes", [1, 2], [1, 3])]);
+    const r = rec();
+    const got = await record.changesBetween(r, at(r, "0.2.0"), at(r, "0.4.0"));
+    expect(got.parts[0]?.parameters).toEqual([
+      { name: "wall", op: "changed", before: 3, after: 3.25 },
+      { name: "holes", op: "changed", before: [1, 2], after: [1, 3] },
+    ]);
+    expect(got.record).toEqual([]);
+  });
+
+  it("reads the other way round as the same change turned over, sides and op", async () => {
+    set([change("A-0001/wall", 3, 3.25), change("A-0001/hole", undefined, 5, { op: "added" })]);
+    const r = rec();
+    const got = await record.changesBetween(r, at(r, "0.4.0"), at(r, "0.2.0"));
+    expect(got.parts[0]?.parameters).toEqual([
+      { name: "wall", op: "changed", before: 3.25, after: 3 },
+      { name: "hole", op: "removed", before: 5, after: undefined },
+    ]);
+  });
+
+  it("keeps every other change as the record holds it: other kinds, and a parameter of a part no row lists as changed", async () => {
+    set([
+      change("A-0002/wall", 1, 2),
+      { kind: "requirement", key: "REQ-1", field: "limit", op: "changed", before: "62 g", after: "60 g", reasons: [] },
+      change("nokey", 1, 2),
+    ]);
+    const r = rec();
+    const got = await record.changesBetween(r, at(r, "0.2.0"), at(r, "0.4.0"));
+    expect(got.parts[0]?.parameters).toEqual([]);
+    expect(got.record.map((c) => `${c.kind} ${c.key}`)).toEqual([
+      "parameter A-0002/wall",
+      "requirement REQ-1",
+      "parameter nokey",
+    ]);
+  });
+
+  it("keeps the element of a vector parameter a change is of, on the part's parameters and turned over", async () => {
+    set([change("A-0001/size", 4, 5, { index: 1 }), change("A-0001/size", undefined, 9, { index: 2, op: "added" })]);
+    const r = rec();
+    const got = await record.changesBetween(r, at(r, "0.2.0"), at(r, "0.4.0"));
+    expect(got.parts[0]?.parameters).toEqual([
+      { name: "size", index: 1, op: "changed", before: 4, after: 5 },
+      { name: "size", index: 2, op: "added", before: undefined, after: 9 },
+    ]);
+    expect(got.parts[0]?.parameters.map(record.parameterLabel)).toEqual(["size[1]", "size[2]"]);
+    expect(got.record).toEqual([]);
+    const back = await record.changesBetween(r, at(r, "0.4.0"), at(r, "0.2.0"));
+    expect(back.parts[0]?.parameters[1]).toEqual({
+      name: "size",
+      index: 2,
+      op: "removed",
+      before: 9,
+      after: undefined,
+    });
+  });
+
+  it("lists a machine snapshot's change under Record, with the process as its key, and turns it over", async () => {
+    set([], [{ process: "fdm", field: "nozzle_mm", op: "changed", before: 0.4, after: 0.6, reasons: [] }]);
+    const r = rec();
+    const got = await record.changesBetween(r, at(r, "0.2.0"), at(r, "0.4.0"));
+    expect(got.record).toEqual([
+      { kind: "machine", key: "fdm", field: "nozzle_mm", index: undefined, op: "changed", before: 0.4, after: 0.6 },
+    ]);
+    const back = await record.changesBetween(r, at(r, "0.4.0"), at(r, "0.2.0"));
+    expect(back.record[0]).toMatchObject({ before: 0.6, after: 0.4 });
+  });
+
+  it("prints a value as the record holds it", () => {
+    expect(record.valueText(3.25)).toBe("3.25");
+    expect(record.valueText("62 g")).toBe("62 g");
+    expect(record.valueText([1, [2, "a"]])).toBe("[1, [2, a]]");
+    expect(record.valueText(true)).toBe("true");
+    expect(record.valueText({ min: 1 })).toBe('{"min":1}');
+    expect(record.valueText(undefined)).toBe("");
   });
 });
 

@@ -1,0 +1,39 @@
+{
+  "version": "0.2.0",
+  "parts": [
+    {
+      "pn": "LMP-0001",
+      "title": "Base plate and pivot boss",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "LMP-0003",
+      "title": "Upper link",
+      "supply": "existing"
+    },
+    {
+      "pn": "LMP-0004",
+      "title": "Lamp head housing",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "LMP-0008",
+      "title": "Bushing SPIROL CMPL 4 X 8 EK CL8000",
+      "supply": "buy"
+    },
+    {
+      "pn": "LMP-0009",
+      "title": "Bushing SPIROL CMPL 4 X 6 EK CL8100",
+      "supply": "buy"
+    },
+    {
+      "pn": "LMP-0010",
+      "title": "Heat-set insert M10x1 x 12.7 OD 12.6",
+      "supply": "buy"
+    }
+  ]
+}

@@ -55,9 +55,9 @@ test("the band says Live while the stream is open and shows a build in progress"
   await expect(page.locator(".live-build")).toHaveText("Building 0.7.0");
   await expect(page.locator(".step.is-pending")).toHaveCount(1);
 
-  site.emit({ type: "build.failed", version: "0.7.0", job: "job-1", reason: "the kernel stopped" });
+  site.emit({ type: "build.failed", version: "0.7.0", job: "job-1", reason: "build.kernel_stopped" });
   await expect(page.locator(".live-build")).toHaveCount(0);
-  await expect(page.locator("#announce")).toHaveText("The build of 0.7.0 failed: the kernel stopped");
+  await expect(page.locator("#announce")).toHaveText("The build of 0.7.0 failed: build.kernel_stopped");
 });
 
 test("a finished build is no longer shown as building, even when its attachment is never told", async ({ page }) => {
@@ -79,7 +79,7 @@ test("a build is over when its own job is: another build of the same version sta
   // Events are in order on one stream: the next one lands after the first was drawn.
   site.emit({ type: "build.started", version: "0.8.0", job: "job-c" });
   await expect(page.locator(".live-build")).toHaveText("Building 0.8.0");
-  site.emit({ type: "build.failed", version: "0.8.0", job: "job-c", reason: "the kernel stopped" });
+  site.emit({ type: "build.failed", version: "0.8.0", job: "job-c", reason: "build.kernel_stopped" });
   await expect(page.locator(".live-build")).toHaveText("Building 0.7.0");
   site.emit({ type: "build.finished", version: "0.7.0", job: "job-b" });
   await expect(page.locator(".live-build")).toHaveCount(0);
@@ -174,6 +174,64 @@ test("a resync that shows an offered build is gone withdraws the offer and its m
   await expect(page.locator('[data-key="ready"]')).toHaveCount(0);
   await expect(page.locator('.step[data-v="0.7.0"]')).not.toHaveClass(/has-model\b/);
   await expect(page.locator('.step[aria-checked="true"]')).toHaveAttribute("data-v", "0.6.0");
+});
+
+test("a refresh whose body breaks its contract says it didn't load, drops the old tally and reads again on the next event", async ({
+  page,
+}) => {
+  // 0.6.0 starts with a build whose checks all passed.
+  const fixed = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const withBuild = (counts: Record<string, number>, keepTagObject: boolean): string =>
+    JSON.stringify({
+      ...fixed,
+      versions: fixed.versions.map((v) => {
+        if (v.version !== "0.6.0") return v;
+        const { tag_object, ...rest } = v;
+        return { ...(keepTagObject ? { ...rest, tag_object } : rest), build: { build_commit: "6".repeat(40), counts } };
+      }),
+    });
+  const pass = { pass: 3, fail: 0, warn: 0, unknown: 0, not_applicable: 0 };
+  const fail = { pass: 0, fail: 1, warn: 0, unknown: 0, not_applicable: 0 };
+  site.override("versions", { body: withBuild(pass, true) });
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  const step = page.locator('.step[data-v="0.6.0"]');
+  await expect(step).toHaveClass(/result-pass\b/);
+  await expect(page.locator(".live")).toContainText("Live");
+
+  // The server now answers with a failed build on 0.6.0 whose row lacks `tag_object`, which the contract requires.
+  site.override("versions", { body: withBuild(fail, false) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".state-error")).toContainText("The record didn't load");
+  await expect(step).not.toHaveClass(/result-pass\b/);
+  await expect(step).not.toHaveAttribute("aria-label", /passed/);
+  await expect(page.locator(".live")).not.toContainText(/\bLive\b/);
+
+  // The next event reads again, and the page shows the failed build.
+  site.override("versions", { body: withBuild(fail, true) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".state-error")).toHaveCount(0);
+  await expect(step).toHaveClass(/result-fail\b/);
+  await expect(page.locator(".live")).toContainText("Live");
+});
+
+test("a degraded feed whose read of the record fails says the record is out of date, never Live", async ({ page }) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  await expect(page.locator(".live")).toContainText("Live");
+  // The versions body breaks its contract (a version that is no semver), so the degraded notice's read fails.
+  const fixed = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const broken = { ...fixed, versions: fixed.versions.map((v) => ({ ...v, version: "not a version" })) };
+  site.override("versions", { body: JSON.stringify(broken) });
+  site.emit({ type: "feed.degraded" });
+  await expect(page.locator(".live")).toContainText("Record out of date");
+  await expect(page.locator(".live")).not.toContainText(/\bLive\b|Live updates unavailable/);
+
+  // The feed comes back and the record reads: Live again.
+  site.override("versions", { body: JSON.stringify(fixed) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".live")).toContainText("Live");
+  await expect(page.locator(".live")).not.toContainText(/out of date|unavailable/);
 });
 
 test("a message the page can't read makes it read the record again", async ({ page }) => {

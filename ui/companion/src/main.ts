@@ -43,17 +43,25 @@ function showBuilding(): void {
 }
 
 /** Read the record again, one read at a time, then tell the views it gained or changed a version. The read's result is
- * applied only while no newer `feed.degraded` or `resync` has arrived since it started; the value is whether it was. */
+ * applied only while no newer `feed.degraded` or `resync` has arrived since it started: a newer read follows it and
+ * decides. Resolves true when the record is current. A read that fails (the server is down, or a body breaks its
+ * contract) marks the page stale, with no tally shown as current and no Live, and never rejects: the next event reads
+ * again. */
 let reading: Promise<void> = Promise.resolve();
 function reread(rec: RecordModel): Promise<boolean> {
   const read = reading.then(async () => {
     const started = generation;
-    await refreshRecord(rec);
+    try {
+      await refreshRecord(rec);
+    } catch (err) {
+      if (started === generation) set({ stale: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
     if (started !== generation) return false;
     // An offer the refreshed record disproves (its build is gone, or the version) is withdrawn with its button.
     const offered = state.ready ? byLabel(rec, state.ready) : null;
     if (state.ready && !(offered && hasModel(offered))) set({ ready: null });
-    set({ versions: true });
+    set({ stale: null, versions: true });
     return true;
   });
   reading = read.then(() => undefined);
@@ -134,22 +142,26 @@ async function boot(): Promise<void> {
   const rec = await loadRecord();
   byId("skip").textContent = copy.skip;
   byId("panel").setAttribute("aria-label", copy.tabs.label);
-  const start = withModel(rec).at(-1) ?? latestOf(rec);
-  if (!start) throw new Error("the record holds no saved version");
-  // `?compare=none` or `?compare=0.2.0` from the URL; otherwise the closest earlier version with a model.
   const asked = readCompare();
+  const askedStart = asked.version ? byLabel(rec, asked.version) : undefined;
+  const start = askedStart ?? withModel(rec).at(-1) ?? latestOf(rec);
+  if (!start) throw new Error("the record holds no saved version");
+  // `?compare=none` or `?compare=0.1.0` from the URL; otherwise the closest earlier version with a model.
   const askedVersion = asked.base ? byLabel(rec, asked.base) : undefined;
   const askedBase =
     askedVersion && rec.versions.indexOf(askedVersion) < rec.versions.indexOf(start) ? askedVersion.version : null;
+  const base = asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.version ?? null);
   Object.assign(state, {
     version: start.version,
     noCompare: !!asked.noCompare,
-    base: asked.noCompare ? null : (askedBase ?? previousModel(rec, start)?.version ?? null),
+    base,
+    mode: base ? (asked.mode ?? "single") : "single",
+    tab: asked.tab ?? "changes",
   });
   onConnection((c) => set({ connection: c }));
   initBand(rec);
   initViewer(rec);
-  initTimeline(rec);
+  initTimeline(rec, () => void reread(rec));
   initPanel(rec);
   initLayout();
   await drawViewer(true);

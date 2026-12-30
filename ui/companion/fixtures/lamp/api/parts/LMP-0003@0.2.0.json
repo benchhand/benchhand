@@ -1,0 +1,9 @@
+{
+  "version": "0.2.0",
+  "pn": "LMP-0003",
+  "part": {
+    "title": "Upper link",
+    "supply": "existing"
+  },
+  "entities": []
+}

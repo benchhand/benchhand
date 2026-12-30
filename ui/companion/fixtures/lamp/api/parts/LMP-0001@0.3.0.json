@@ -1,0 +1,15 @@
+{
+  "version": "0.3.0",
+  "pn": "LMP-0001",
+  "part": {
+    "title": "Base plate and pivot boss",
+    "supply": "make",
+    "material": "petg",
+    "process": "fdm",
+    "parameters": {
+      "base_t": 12,
+      "boss_r": 14
+    }
+  },
+  "entities": []
+}
