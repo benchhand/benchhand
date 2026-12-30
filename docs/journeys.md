@@ -87,9 +87,9 @@ check a file fact that a later step changes.
 Three more things bind the evidence to the run. A call's `request` in `steps.yaml` names the boolean flags that tell
 it from another call of the same tool (J03's plain open and its open with `init` and `adopt_repository`). The relay
 logs those flags and no other argument, and a call counts only when they match. Each entry of the log holds the
-run's id, and the judge reads only the entries of its own run, so a log that another run left, or that holds copied
-rows, supplies no call; the manifest's `relay_log.sha256` is the digest of the bytes the judge read, and a log that no
-longer has those bytes when the manifest is written is no pass. The relay also logs its server's exit status, so a
+run's id, and the judge reads only the entries of its own run. So a log that another run left, or one that holds
+copied rows, supplies no call. The manifest's `relay_log.sha256` is the digest of the bytes the judge read. A log
+that no longer has those bytes when the manifest is written is no pass. The relay also logs its server's exit status, so a
 server that exited nonzero after the last reply fails the run (O1), whatever the host's own exit was.
 
 The run exits 0 only on a new `manifest.json`, with `"mode": "agent"`, that says `pass`. It takes no passthrough. A
