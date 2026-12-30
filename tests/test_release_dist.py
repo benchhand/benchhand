@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import release_gate.dist as release_gate_dist
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
-from benchhand_core.freecad.workspace import INSTALLED_PROVIDERS, uv_lock_with_wheelhouse_wheels
+from benchhand_core.freecad.workspace import INSTALLED_PROVIDERS, uv_lock_with_release_wheels
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
 from contracts_gen.breaking import last_release_tag
 from release_gate.cli import main as release_gate
@@ -843,7 +843,7 @@ def test_the_kernel_dist_check_names_a_placeholder_pin_wrapped_onto_a_continuati
     ]
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     with pytest.raises(EnvironmentBuildFailure, match="on a line of its own"):
-        uv_lock_with_wheelhouse_wheels(
+        uv_lock_with_release_wheels(
             builder,
             lock,
             hashlib.sha256(lock.encode()).hexdigest(),

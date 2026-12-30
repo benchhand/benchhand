@@ -187,6 +187,10 @@ class BuildRequest:
     dependencies: tuple[str, ...]
     lock: str | None = None
     files: tuple[PinnedFile, ...] = ()
+    only_binary: tuple[str, ...] = ()
+    """Distributions the sync takes only as wheels (``uv pip sync --only-binary``): benchhand's own pins of an
+    installed release, which are never built from source (bhn-l1veq). It changes nothing installed from a wheel, so
+    the key doesn't hold it."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -676,6 +680,7 @@ class EnvironmentBuilder:
             command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
             if self.wheelhouse is not None:
                 command += ["--find-links", str(self.wheelhouse)]
+            command += [flag for name in plan.request.only_binary for flag in ("--only-binary", name)]
             self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
 
     def _download(self, plan: ResolvedBuild, partial: Path, call: _Call) -> None:

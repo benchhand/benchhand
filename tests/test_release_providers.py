@@ -29,6 +29,7 @@ gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, bui
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -253,6 +254,48 @@ def test_an_installed_candidate_starts_each_kernel_provider_from_its_wheelhouse_
     environment: a ``wheel`` test, which the merge queue and the release smoke run, never a PR's fast tier."""
     project, env, cache = user_of(candidate, tmp_path)
     _builds_a_box(candidate, project, env, cache, name)
+
+
+@pytest.mark.parametrize("name", sorted(BOXES))
+def test_a_tool_install_from_an_index_with_no_wheelhouse_takes_benchhands_own_pins_from_it_and_builds_a_part(
+    candidate: Candidate, tmp_path: Path, name: str
+) -> None:
+    """A stable install as a user makes it (bhn-l1veq): a clean home whose uv settings name an index that holds the
+    release's wheels, ``uv tool install benchhand`` from it, and no ``BENCHHAND_*`` variable; the only ``UV_*`` one
+    names the runner's Pythons, which a user's own uv has. The
+    kernel's lock pins benchhand's own four distributions at the placeholder; with no wheelhouse the host takes the
+    sha256s that index lists for their exact version, and the box builds. It builds the kernel's whole environment:
+    a ``wheel`` test, never a PR's fast tier."""
+    assert UV is not None
+    project, env, _ = user_of(candidate, tmp_path)
+    env = {key: value for key, value in env.items() if not key.startswith(("BENCHHAND_", "UV_"))}
+    config = Path(env["XDG_CONFIG_HOME"]) / "uv" / "uv.toml"
+    config.parent.mkdir(parents=True)
+    index = _simple_index(candidate.dist, tmp_path / "index")
+    config.write_text(f'[[index]]\nurl = "{index.as_uri()}"\n', encoding="utf-8")
+    install = ("tool", "install", "--quiet", "--python", sys.executable, f"benchhand=={candidate.version}")
+    ok_in(tmp_path, env, UV, *install)
+    tool = Path(ok_in(tmp_path, env, UV, "tool", "dir").strip()) / "benchhand"
+    assert (Path(ok_in(tmp_path, env, UV, "tool", "dir", "--bin").strip()) / "benchhand").exists()
+    cache = Path(env["HOME"]) / ".cache" / "benchhand"
+    env["PATH"] = os.pathsep.join([str(Path(UV).parent), "/usr/bin", "/bin"])
+    env["UV_PYTHON_INSTALL_DIR"] = _rc_candidate.python_dir()  # the runner's Pythons, which a user's uv has
+    _builds_a_box(dataclasses.replace(candidate, venv=tool), project, env, cache, name)
+
+
+def _simple_index(dist: Path, root: Path) -> Path:
+    """A simple index (PEP 503) at ``root`` of each wheel in ``dist``, linked with its sha256 as an index lists it."""
+    projects: dict[str, list[Path]] = {}
+    for wheel in sorted(dist.glob("*.whl")):
+        projects.setdefault(wheel.name.split("-")[0].replace("_", "-").lower(), []).append(wheel)
+    for project, wheels in projects.items():
+        links = "".join(
+            f'<a href="{wheel.as_uri()}#sha256={hashlib.sha256(wheel.read_bytes()).hexdigest()}">{wheel.name}</a>\n'
+            for wheel in wheels
+        )
+        (root / project).mkdir(parents=True)
+        (root / project / "index.html").write_text(f"<html><body>\n{links}</body></html>\n", encoding="utf-8")
+    return root
 
 
 def test_an_installed_candidate_with_no_managed_python_installs_one_and_starts_the_kernel_provider(

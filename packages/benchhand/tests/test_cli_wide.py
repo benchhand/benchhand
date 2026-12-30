@@ -512,7 +512,10 @@ class OneStep:
 
 @pytest.fixture
 def one_step_setup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setup's one source is ``OneStep``: the provider-environment source over the run's host is left out too, so
+    no real provider build runs in these command-wide cases (``test_cli_setup.py`` covers it)."""
     monkeypatch.setattr(env_tools, "installed_sources", lambda: (OneStep(),))
+    monkeypatch.setattr(env_tools, "_provider_sources", lambda inputs, report: ())
 
 
 # --- test_admin_audit_matrix ----------------------------------------------------------------------------------------
@@ -849,6 +852,7 @@ def test_setup_writes_the_managed_files_the_storage_step_restores(
     """FR-002 lets ``setup`` write the main line and, through project storage, the managed files (FR-039). A run with
     consent and the real storage step, on a project with no managed files, writes them and nothing else."""
     monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
+    monkeypatch.setattr(env_tools, "_provider_sources", lambda inputs, report: ())  # the storage step alone
     world = make_world("old")
     before = _snapshot(world, private_user_state)
 

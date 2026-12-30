@@ -34,7 +34,8 @@ pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv
 KERNELS = ("provider.manifest.kernel_build123d", "provider.manifest.kernel_cadquery")
 WARM_FIX = "benchhand doctor --warm"
 SETTLE_S = 300
-"""The longest the test waits for the bind's warm-up of a kernel to end; with no wheelhouse it ends before any build."""
+"""The longest the test waits for the bind's warm-up of a kernel to end; with no index of the candidate it ends
+before any build."""
 
 
 def _wheels(base: Path) -> tuple[Path, str]:
@@ -120,8 +121,9 @@ def test_the_benchhand_wheel_alone_installs_a_kernel_and_a_doctor_whose_fixes_na
     environments = {key: fix for key, fix in _fixes(cli).items() if key.startswith("provider.environment.")}
     assert environments, cli
     assert all(WARM_FIX in fix for fix in environments.values()), environments
-    # The server's warm-up of a kernel fails before it builds anything, since no BENCHHAND_WHEELHOUSE gives the
-    # release's own wheels that the kernel's lock pins: its check names that, and the command that builds it again.
+    # The server's warm-up of a kernel fails before it builds anything: with no BENCHHAND_WHEELHOUSE the host asks
+    # uv's index, PyPI here, for the candidate's own wheels the kernel's lock pins, and it has none at the candidate's
+    # version (bhn-l1veq). Its check names both ways to give them, and the command that builds it again.
     kernel = _fixes(mcp)["provider.environment.kernel_build123d"]
     assert "BENCHHAND_WHEELHOUSE" in kernel and WARM_FIX in kernel, kernel
 

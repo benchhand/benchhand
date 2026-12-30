@@ -38,12 +38,17 @@ The kernel providers' locks can't have real pins: they ship inside the ``benchha
 so a lock can't hold that wheel's sha256. A release stamps their placeholder pins of benchhand's own distributions
 (``KERNEL_PINS``) at its version and keeps the empty file's sha256 (lead ruling of 2026-12-23, bhn-qhi2r). On an
 installed host, a provider ``INSTALLED_PROVIDERS`` names, found at the manifest that the installed distribution of
-the entry ships, has each of those pins replaced by ``uv_lock_with_wheelhouse_wheels``: the line keeps its name and
-version and takes the sha256 of the one wheel of that name and version in the release's wheelhouse
-(``BENCHHAND_WHEELHOUSE``), once that sha256 is the one the release's ``SHA256SUMS`` lists beside the wheels. Every
-other pin stays as it is. A placeholder pin of another distribution, one that holds another hash beside the
-placeholder's, one with no wheelhouse, no ``SHA256SUMS`` as a regular file, no such wheel, an empty wheel or a wheel
-whose sha256 isn't the listed one is refused before anything is built. A copy of the manifest
+the entry ships, has each of those pins replaced by ``uv_lock_with_release_wheels``: the line keeps its name and
+version and takes the sha256 of the release's own wheels. With a wheelhouse (``BENCHHAND_WHEELHOUSE``), a release
+candidate's downloaded wheels, that is the sha256 of the one wheel of that name and version in it, once that sha256
+is the one the release's ``SHA256SUMS`` lists beside the wheels. Without one, as a stable install from an index has
+none, it is the sha256 of each wheel uv's configured index lists for that exact name and version, never a source
+archive's, which the build's ``uv pip sync --require-hashes --only-binary`` then checks, as it checks every other
+pin (lead rulings of 2026-12-29 and 2026-12-30, bhn-l1veq). Every
+other pin stays as it is. A placeholder pin of another distribution, or one that holds another hash beside the
+placeholder's, is refused before anything is built; so, with a wheelhouse, is one with no ``SHA256SUMS`` as a regular
+file, no such wheel, an empty wheel or a wheel whose sha256 isn't the listed one, and without one, a pin at the
+unstamped ``0.0.0`` or one the index gives no wheel hashes for. A copy of the manifest
 anywhere else stays the user's, placeholders and all.
 """
 
@@ -54,6 +59,7 @@ import io
 import os
 import re
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -63,6 +69,7 @@ from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
+from urllib.parse import unquote, urlsplit
 
 from benchhand_core.freecad.lock import (
     PLACEHOLDER_VERSION,
@@ -189,6 +196,9 @@ SUMS_FILE = "SHA256SUMS"
 """The release's asset that lists the sha256 of each of its files, beside them in the downloaded wheelhouse."""
 SUMS_CAP = 1 << 20
 """A release's ``SHA256SUMS`` is a few kilobytes; a larger one is refused rather than read."""
+INDEX_ANSWER_CAP = 1 << 20
+"""The most bytes read of each answer ``uv pip compile`` writes for the placeholder pins, a few kilobytes; a larger
+one is refused rather than read."""
 WHEEL_CAP = 1 << 28
 """The most bytes read of a wheelhouse wheel to take its sha256: 256 MiB, many times a benchhand wheel. A larger one
 is refused after that many bytes, so a huge file in a wheelhouse can't stall the preflight or a launch."""
@@ -344,37 +354,47 @@ WHEELHOUSE_FIX = (
     "Download the release's wheels and its SHA256SUMS into one folder, and set BENCHHAND_WHEELHOUSE to that folder "
     "in the environment benchhand runs in"
 )
-"""The fix of a build whose lock pins the release's own wheels when no wheelhouse is set, which the doctor's
-environment check names (bhn-ph5oq, F3)."""
+"""The fix of a build whose lock pins benchhand's own distributions at the unpublished version, which no index
+holds, when no wheelhouse is set, which the doctor's environment check names (bhn-ph5oq, F3)."""
+INDEX_FIX = (
+    "Check that uv's configured index can be reached and holds benchhand's own wheels at the version the lock "
+    "names, or download the release's wheels and its SHA256SUMS into one folder and set BENCHHAND_WHEELHOUSE to "
+    "that folder in the environment benchhand runs in"
+)
+"""The fix of a build whose placeholder pins uv's configured index couldn't fill (bhn-l1veq)."""
 
 
-def uv_lock_with_wheelhouse_wheels(
+def uv_lock_with_release_wheels(  # noqa: PLR0913 - the lock and its digest, then keyword-only scope and bounds
     builder: EnvironmentBuilder,
     lock: str,
     lock_sha256: str,
     *,
     pins: Collection[str],
     wheelhouse: Path | None,
+    cancel: threading.Event | None = None,
 ) -> str:
     """``lock``, the lock text of a provider ``INSTALLED_PROVIDERS`` names, whose bytes must hash to ``lock_sha256``,
-    with each distribution of ``pins`` it pins at the unpublished placeholder given the sha256 of the one wheel of
-    that name and version in ``wheelhouse``, which must be the one the wheelhouse's ``SHA256SUMS`` lists for it.
-    Every other line is left as it is, and ``lock`` itself comes back when it pins nothing at the placeholder.
-    Raises ``EnvironmentBuildFailure`` for a lock that doesn't match its sha256, a placeholder pin of a distribution
-    ``pins`` doesn't list, one that holds another hash beside the placeholder's or isn't on a line of that form, and
-    for a placeholder with no wheelhouse, no ``SHA256SUMS`` as a regular file, no one wheel of its name and version,
-    an empty wheel, or a wheel whose sha256 isn't the listed one."""
-    lines = _placeholder_lines(builder, lock, lock_sha256, pins, "taken from the release's wheelhouse")
+    with each distribution of ``pins`` it pins at the unpublished placeholder given the sha256 of the release's own
+    wheels. With a ``wheelhouse``, that is the sha256 of the one wheel of that name and version in it, which must be
+    the one the wheelhouse's ``SHA256SUMS`` lists for it. Without one, it is the sha256 of each wheel uv's configured
+    index lists for that exact name and version (``_index_hashes``), never a source archive's, trusted as uv trusts the index for any other pin (ADR-0026;
+    lead ruling of 2026-12-29, bhn-l1veq). Every other line is left as it is, and ``lock`` itself comes back when it
+    pins nothing at the placeholder. Raises ``EnvironmentBuildFailure`` for a lock that doesn't match its sha256, a
+    placeholder pin of a distribution ``pins`` doesn't list, one that holds another hash beside the placeholder's or
+    isn't on a line of that form; with a wheelhouse, for one with no ``SHA256SUMS`` as a regular file, no one wheel
+    of its name and version, an empty wheel, or a wheel whose sha256 isn't the listed one; and without one, for a pin
+    at the unpublished version ``0.0.0`` and for an index that doesn't give that version's hashes."""
+    lines = _placeholder_lines(builder, lock, lock_sha256, pins, "taken from the release's own wheels")
     if not lines:
         return lock
     if wheelhouse is None:
-        raise EnvironmentBuildFailure(
-            f"the lock pins {', '.join(sorted(_normalised(m['name']) for m in lines))} at the unpublished "
-            "placeholder, which only the release's own wheels replace, and no wheelhouse is set: set "
-            "BENCHHAND_WHEELHOUSE to the folder of the release's downloaded wheels and its SHA256SUMS",
-            state="finished",
-            fix=WHEELHOUSE_FIX,
-        )
+        hashes = _index_hashes(builder, lines, cancel or threading.Event())
+
+        def indexed(line: re.Match[str]) -> str:
+            listed = " ".join(f"--hash=sha256:{digest}" for digest in hashes[_normalised(line["name"])])
+            return f"{line['name']}=={line['version']} {listed}\n"
+
+        return _UNPUBLISHED_LINE.sub(indexed, lock)
     listed = _listed_sums(wheelhouse)
 
     def checked(line: re.Match[str]) -> str:
@@ -382,6 +402,160 @@ def uv_lock_with_wheelhouse_wheels(
         return f"{line['name']}=={line['version']} --hash=sha256:{digest}\n"
 
     return _UNPUBLISHED_LINE.sub(checked, lock)
+
+
+def _index_hashes(
+    builder: EnvironmentBuilder, lines: Collection[re.Match[str]], cancel: threading.Event
+) -> dict[str, tuple[str, ...]]:
+    """Each wheel's sha256 uv's configured index lists for the name and version of each placeholder line, by
+    normalised name: ``uv pip compile --no-deps --only-binary`` of those exact pins, for the interpreter benchhand
+    runs on, which these distributions run on too, as benchhand depends on them. Its ``--generate-hashes`` answer
+    gives the sha256s the index lists, and its ``pylock.toml`` answer the file each belongs to: only those of a file
+    whose name ends in ``.whl`` are admitted, so a version the index holds only as a source archive is refused
+    (lead ruling of 2026-12-30). Both run under the builder's time limit and ``cancel``, install nothing and are read
+    up to ``INDEX_ANSWER_CAP``. A pin at ``0.0.0``, the version of an unstamped lock, is refused before uv runs:
+    no release has it."""
+    wanted = {_normalised(line["name"]): line["version"] for line in lines}
+    unstamped = sorted(name for name, version in wanted.items() if version == PLACEHOLDER_VERSION)
+    if unstamped:
+        raise EnvironmentBuildFailure(
+            f"the lock pins {', '.join(unstamped)} at the unpublished version {PLACEHOLDER_VERSION}, which no index "
+            "holds, and no wheelhouse is set: set BENCHHAND_WHEELHOUSE to the folder of the release's downloaded "
+            "wheels and its SHA256SUMS",
+            state="finished",
+            fix=WHEELHOUSE_FIX,
+        )
+    builder.cache.mkdir(parents=True, exist_ok=True)
+    bounds = Bounds(time.monotonic() + builder.build_timeout_s, cancel)
+    binary = [flag for name in sorted(wanted) for flag in ("--only-binary", name)]
+    with tempfile.TemporaryDirectory(prefix="benchhand-index-pins-") as scratch:
+        declared = Path(scratch, "requirements.in")
+        declared.write_text("".join(f"{name}=={wanted[name]}\n" for name in sorted(wanted)), encoding="utf-8")
+        compiled = [
+            builder.uv,
+            "pip",
+            "compile",
+            str(declared),
+            "--no-deps",
+            *binary,
+            "--python",
+            sys.executable,
+        ]
+        listed = _compiled(
+            builder,
+            [*compiled, "--generate-hashes", "--no-header", "--no-annotate"],
+            Path(scratch, "resolved.txt"),
+            wanted,
+            bounds,
+        )
+        files = _compiled(
+            builder, [*compiled, "--format", "pylock.toml"], Path(scratch, "pylock.toml"), wanted, bounds
+        )
+    return _indexed(listed, _wheel_hashes(files, wanted), wanted, builder.default_index)
+
+
+def _compiled(
+    builder: EnvironmentBuilder, command: list[str], out: Path, wanted: Mapping[str, str], bounds: Bounds
+) -> str:
+    """The text ``command``, a ``uv pip compile`` of ``wanted``, writes to ``out``, read up to ``INDEX_ANSWER_CAP``."""
+    try:
+        code, output = run_tool(
+            [*command, "-o", str(out)], cwd=builder.cache, bounds=bounds, tail_bytes=builder.tail_bytes
+        )
+    except ToolStopped as stopped:
+        raise EnvironmentBuildFailure(stopped.reason, state="stopped", output=stopped.output) from None
+    if code != 0:
+        raise EnvironmentBuildFailure(
+            f"the lock pins {_shown(wanted)} at the unpublished placeholder, and uv's configured index didn't "
+            f"give the hashes of their wheels (uv pip compile exited {code}); nothing was installed",
+            state="finished",
+            output=output,
+            tail_bytes=builder.tail_bytes,
+            fix=INDEX_FIX,
+        )
+    try:
+        with _regular(out) as handle:
+            data = handle.read(INDEX_ANSWER_CAP + 1)
+        text = data.decode("utf-8")
+    except (OSError, UnicodeDecodeError, _NotRegularError) as error:
+        raise _index_refusal(wanted, f"its answer can't be read ({error.__class__.__name__})") from None
+    if len(data) > INDEX_ANSWER_CAP:
+        raise _index_refusal(wanted, f"its answer is over {INDEX_ANSWER_CAP} bytes")
+    return text
+
+
+def _wheel_hashes(text: str, wanted: Mapping[str, str]) -> dict[str, frozenset[str]]:
+    """The sha256 of each wheel uv's ``pylock.toml`` answer lists, by normalised distribution name: only a file
+    whose name ends in ``.whl`` counts, so a source archive's hash never stands in for a wheel's (lead ruling of
+    2026-12-30, bhn-l1veq)."""
+    try:
+        packages = tomllib.loads(text).get("packages", [])
+    except tomllib.TOMLDecodeError as error:
+        raise _index_refusal(wanted, f"its answer can't be read ({error})") from None
+    found: dict[str, set[str]] = {}
+    for package in packages if isinstance(packages, list) else ():
+        if not isinstance(package, dict) or not isinstance(package.get("name"), str):
+            raise _index_refusal(wanted, "its answer can't be read (a package without a name)")
+        found.setdefault(_normalised(package["name"]), set()).update(_wheel_digests(package.get("wheels")))
+    return {name: frozenset(digests) for name, digests in found.items()}
+
+
+def _wheel_digests(wheels: object) -> set[str]:
+    """The sha256 of each entry of one package's ``wheels`` list whose file name ends in ``.whl``."""
+    digests: set[str] = set()
+    for wheel in wheels if isinstance(wheels, list) else ():
+        hashes = wheel.get("hashes") if isinstance(wheel, dict) else None
+        digest = hashes.get("sha256") if isinstance(hashes, dict) else None
+        if isinstance(digest, str) and _file_name(wheel).endswith(".whl"):
+            digests.add(digest)
+    return digests
+
+
+def _file_name(wheel: Mapping[str, object]) -> str:
+    """The file name of one ``wheels`` entry of a ``pylock.toml``: its ``name``, else the last part of its ``url``
+    or ``path``."""
+    for key in ("name", "url", "path"):
+        value = wheel.get(key)
+        if isinstance(value, str) and value:
+            return PurePosixPath(unquote(urlsplit(value).path) if key == "url" else value).name
+    return ""
+
+
+def _indexed(
+    text: str, wheels: Mapping[str, frozenset[str]], wanted: Mapping[str, str], default_index: str
+) -> dict[str, tuple[str, ...]]:
+    """The sha256s ``text``, uv's compiled pins, gives each distribution of ``wanted`` that are also the sha256 of
+    one of its ``wheels``: it must pin exactly those, each at its wanted version with at least one wheel's sha256
+    and none of them the empty file's."""
+    try:
+        resolved = parse_resolved_set(text, default_index=default_index)
+    except ResolvedSetError as error:
+        raise _index_refusal(wanted, f"its answer can't be read ({error})") from None
+    found = {_normalised(each.name): each for each in resolved}
+    if len(found) != len(resolved) or sorted(found) != sorted(wanted):
+        raise _index_refusal(wanted, f"it pinned {', '.join(sorted(found)) or 'nothing'}")
+    admitted: dict[str, tuple[str, ...]] = {}
+    for name, version in wanted.items():
+        each = found[name]
+        if each.version != version or not each.sha256 or UNPUBLISHED_SHA256 in each.sha256:
+            raise _index_refusal(wanted, f"it gave {name} {each.version or 'a URL'} with no usable sha256")
+        admitted[name] = tuple(digest for digest in each.sha256 if digest in wheels.get(name, frozenset()))
+        if not admitted[name]:
+            raise _index_refusal(wanted, f"it gave {name} {version} no wheel with a listed sha256")
+    return admitted
+
+
+def _shown(wanted: Mapping[str, str]) -> str:
+    return ", ".join(f"{name} {wanted[name]}" for name in sorted(wanted))
+
+
+def _index_refusal(wanted: Mapping[str, str], why: str) -> EnvironmentBuildFailure:
+    return EnvironmentBuildFailure(
+        f"the lock pins {_shown(wanted)} at the unpublished placeholder, and uv's configured index can't stand in "
+        f"for them: {why}; nothing was installed",
+        state="finished",
+        fix=INDEX_FIX,
+    )
 
 
 def installed_manifest(entry: InstalledProvider) -> Path | None:

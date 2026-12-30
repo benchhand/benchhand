@@ -76,6 +76,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
@@ -284,7 +285,8 @@ class ProviderHost:
     and ``roots`` go to ``discover()``. ``freecad`` finds the interpreter of a ``freecad`` provider, and ``builder``
     builds its files-only environment; without a builder a ``freecad`` provider that lists files isn't started, and
     a ``uv`` provider isn't started. ``uv_missing`` says the host has no builder because it has no uv on ``PATH``, so
-    those refusals say how to get uv. ``input_roots`` are the folders of the named roots the call's context names, which
+    those refusals say how to get uv. ``cache_refusal`` is the finding of a ``BENCHHAND_CACHE_DIR`` that names no
+    cache, the reason a host with uv has no builder, which a caller such as setup reports rather than build nothing. ``input_roots`` are the folders of the named roots the call's context names, which
     place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
 
     def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
@@ -300,6 +302,7 @@ class ProviderHost:
         input_roots: InputRoots | None = None,
         uv_missing: bool = False,
         cli_limits: Mapping[str, int] | None = None,
+        cache_refusal: Finding | None = None,
     ) -> None:
         from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
 
@@ -307,6 +310,7 @@ class ProviderHost:
         self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
         self._uv_missing = uv_missing and builder is None
+        self._cache_refusal = None if builder is not None else cache_refusal
         self._loaded = loaded
         self._project_root = project_root
         self._warmer = warmer
@@ -338,10 +342,12 @@ class ProviderHost:
         and installs, downloads and builds nothing (FR-045, SC-009)."""
         return inspect_discovery(self.discover(), self._state_of)
 
-    def warm(self, inputs: OpenedInputs) -> WarmStart:
+    def warm(self, inputs: OpenedInputs, discovery: Discovery | None = None) -> WarmStart:
         """Start the warm-up of the runnable providers' environments, or reuse the one that runs, and return at
         once: ``WarmStart`` says whether it reused one, which providers the warm-up covers, and carries the event
-        set when it ends (spec 010, FR-036). ``inputs`` are the bytes the call opened (``open_inputs`` over the
+        set when it ends (spec 010, FR-036). ``discovery`` narrows the providers it warms, as setup's step for one
+        provider does (``env.providers.warm_provider``); by default it is the session's. ``inputs`` are the bytes
+        the call opened (``open_inputs`` over the
         runnable providers), which hold each ``uv`` provider's lock as the warm-up builds from it: the warm-up it starts
         keeps them to its end, and a call that reuses a warm-up leaves them as they are. A host with no
         builder and no warmer builds nothing, so it raises ``ProviderFailure``. After the close nothing starts: the
@@ -370,7 +376,7 @@ class ProviderHost:
         def bind() -> None:
             self._warm_inputs = inputs  # the warmer calls it under its lock, for an accepted start only
 
-        return warmer.start(self.discover(), bind)
+        return warmer.start(self.discover() if discovery is None else discovery, bind)
 
     def wait_warm(self, timeout: float) -> bool:
         """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does."""
@@ -411,8 +417,9 @@ class ProviderHost:
     def _filled_request(self, provider: DiscoveredProvider, request: BuildRequest) -> BuildRequest:
         """``request`` with the lock an installed release launches ``provider`` from, for the preflight: a provider
         ``INSTALLED_PROVIDERS`` names, at the manifest its installed distribution ships, has its placeholder pins
-        given the sha256 of the release's own wheels in the wheelhouse (``_installed_locked``). That reads and hashes
-        the wheelhouse's files and builds nothing, so the preflight resolves the key of the environment the launch
+        given the sha256 of the release's own wheels, from the wheelhouse or uv's configured index
+        (``_installed_locked``). That builds and installs nothing, so the preflight resolves the key of the
+        environment the launch
         builds and runs, and a kernel of an installed release is keyed and its parts reused (M3.R, bead
         bhn-ni4ib.27). A checkout's workspace wheels are built only by a warm-up or a launch, so its answer keeps
         the placeholder, which keys nothing (``kernel.keys.runtime_of``). A failure to fill the pins raises, so the
@@ -426,7 +433,7 @@ class ProviderHost:
         except OSError as error:
             raise host_failure(
                 PROVIDER_ENVIRONMENT_FAILED,
-                f"the wheelhouse of {provider.name} can't be read, so it has no environment key: "
+                f"the release wheels of {provider.name} can't be read, so it has no environment key: "
                 f"{error.strerror or error}",
             ) from error
         return request if installed is None else replace(request, lock=installed)
@@ -447,6 +454,12 @@ class ProviderHost:
     def project_root(self) -> Path:
         """The folder a provider runs in, which a tool puts in a request's ``projectRoot``."""
         return self._project_root
+
+    @property
+    def cache_refusal(self) -> Finding | None:
+        """Why a host with uv has no environment builder: the finding of a ``BENCHHAND_CACHE_DIR`` that names no
+        cache (``cache.dir_not_absolute``), or None."""
+        return None if self._cache_refusal is None else self._cache_refusal.model_copy(deep=True)
 
     @property
     def environment_cache(self) -> Path | None:
@@ -1006,7 +1019,8 @@ def _workspace_locked(
     (``freecad/workspace.py``, ``uv_lock_with_workspace_wheels``), after its lock is checked against the manifest's
     sha256. On an installed host, a provider that ``INSTALLED_PROVIDERS`` names, at the manifest its installed
     distribution ships, has its placeholder pins of the entry's distributions given the sha256 of the release's own
-    wheels in the wheelhouse, checked against its ``SHA256SUMS`` (``uv_lock_with_wheelhouse_wheels``). Every other
+    wheels: those in the wheelhouse, checked against its ``SHA256SUMS``, or with no wheelhouse those uv's configured
+    index lists for each pin's exact version (``uv_lock_with_release_wheels``). Every other
     lock reaches the builder as it is: a listed or installed provider's pins are its own, whatever they name, and no
     checkout wheel takes their place. The provider's close cancels the build, and the warm-up's job's ``cancel`` cancels its own."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
@@ -1019,7 +1033,7 @@ def _workspace_locked(
     pinned = getattr(provider.manifest.environment, "lock", None)
     if lock is None or pinned is None:
         return lock
-    if (installed := _installed_locked(provider, builder, lock, pinned.sha256)) is not None:
+    if (installed := _installed_locked(provider, builder, lock, pinned.sha256, cancel)) is not None:
         return installed
     if entry is None or provider.source is not Source.BUILTIN:
         return lock
@@ -1037,22 +1051,41 @@ def _workspace_locked(
 
 
 def _installed_locked(
-    provider: DiscoveredProvider, builder: EnvironmentBuilder, lock: str, lock_sha256: str
+    provider: DiscoveredProvider,
+    builder: EnvironmentBuilder,
+    lock: str,
+    lock_sha256: str,
+    cancel: threading.Event | None = None,
 ) -> str | None:
     """The lock text of a provider ``INSTALLED_PROVIDERS`` names, found at the manifest its installed distribution
-    ships, with its placeholder pins filled from the wheelhouse, or None for any other provider."""
+    ships, with its placeholder pins filled from the release's own wheels: the wheelhouse's, or without one the
+    hashes uv's configured index lists (``uv_lock_with_release_wheels``), or None for any other provider."""
     from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
         INSTALLED_PROVIDERS,
         installed_manifest,
-        uv_lock_with_wheelhouse_wheels,
+        uv_lock_with_release_wheels,
     )
 
     entry = INSTALLED_PROVIDERS.get(provider.name)
     if entry is None or provider.path != installed_manifest(entry):
         return None
-    return uv_lock_with_wheelhouse_wheels(
-        builder, lock, lock_sha256, pins=entry.pins, wheelhouse=builder.wheelhouse
+    return uv_lock_with_release_wheels(
+        builder, lock, lock_sha256, pins=entry.pins, wheelhouse=builder.wheelhouse, cancel=cancel
     )
+
+
+def _release_pins(provider: DiscoveredProvider) -> tuple[str, ...]:
+    """Benchhand's own distributions the lock of ``provider`` pins, when it is a provider ``INSTALLED_PROVIDERS``
+    names at the manifest its installed distribution ships: the sync takes them only as wheels (bhn-l1veq)."""
+    from benchhand_core.freecad.workspace import (  # noqa: PLC0415 - it imports this package
+        INSTALLED_PROVIDERS,
+        installed_manifest,
+    )
+
+    entry = INSTALLED_PROVIDERS.get(provider.name)
+    if entry is None or provider.path != installed_manifest(entry):
+        return ()
+    return tuple(sorted(entry.pins))
 
 
 def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
@@ -1064,6 +1097,7 @@ def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
         tuple(getattr(environment, "dependencies", ())),
         lock,
         tuple(getattr(environment, "files", None) or ()),
+        _release_pins(provider),
     )
 
 

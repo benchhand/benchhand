@@ -1517,7 +1517,8 @@ def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_
     assert (before.status, before.warm.state.value) == (U, "missing")
     assert (
         before.fix
-        == "Run benchhand doctor --warm, which builds the environment of beta and reports its state."
+        == "Run benchhand doctor --warm, which builds the environment of beta and reports its state, or benchhand "
+        "setup, which plans that build for your review."
     )
     assert (after.status, after.fix, after.reason) == (P, None, None)
     assert (after.warm.state.value, facts_of(after)) == (
