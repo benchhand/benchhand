@@ -40,5 +40,11 @@ def test_release_yml_alone_is_exempt(name: str) -> None:
     assert rule(name)["ignores"] == [f"{WORKFLOWS}release.yml"]
 
 
+def test_the_checkout_rule_scans_each_of_its_three_workflows_under_either_extension() -> None:
+    stems = ("ci", "release", "release-gate")
+    expected = {f"{WORKFLOWS}{stem}.{ext}" for stem in stems for ext in ("yml", "yaml")}
+    assert set(rule("release-checkout-takes-the-events-commit")["files"]) == expected
+
+
 def test_the_rule_that_binds_release_yml_too_has_no_exemption() -> None:
     assert "ignores" not in rule("release-no-release-write")

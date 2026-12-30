@@ -24,6 +24,12 @@ valid:
       publish:
         steps:
           - run: gh api -X PATCH repos/o/r/releases/1 -F draft=true
+  - |
+    jobs:
+      publish:
+        steps:
+          - run: |
+              curl -X PATCH "$URL" -d '{"draft": true}'
 invalid:
   - |
     jobs:
@@ -55,3 +61,10 @@ invalid:
       publish:
         steps:
           - run: gh api -X PATCH repos/o/r/releases/1 -F draft=false
+  # A JSON request body with a quoted key.
+  - |
+    jobs:
+      publish:
+        steps:
+          - run: |
+              curl -X PATCH "$URL" -d '{"draft": false}'

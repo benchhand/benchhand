@@ -13,8 +13,11 @@ message: A checkout of a tag run takes no `ref`, and no `ref` reads an input or 
 note: Drop the `ref:`; the checkout then takes github.sha, and each job checks that HEAD is that commit.
 files:
   - .github/workflows/ci.yml
+  - .github/workflows/ci.yaml
   - .github/workflows/release.yml
+  - .github/workflows/release.yaml
   - .github/workflows/release-gate.yml
+  - .github/workflows/release-gate.yaml
 # `with: {ref: main}` is a flow mapping (flow_pair), `with:\n  ref: main` a block mapping (block_mapping_pair); a step can
 # be either too, so both kinds are matched at each level.
 rule:

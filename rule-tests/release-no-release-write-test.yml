@@ -20,9 +20,11 @@ invalid:
       write:
         steps:
           - run: gh release upload "${TAG}" dist/*
+  # The flag alone, in a step with no `gh release` command: the rule's `--clobber` alternative on its own.
   - |
     jobs:
       write:
         steps:
-          - run: |
-              gh release upload "${TAG}" dist/* --clobber
+          - run: gh api upload
+            env:
+              UPLOAD_ARGS: --clobber
