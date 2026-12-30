@@ -17,7 +17,6 @@ import json
 import os
 import shutil
 import signal
-import time
 import tomllib
 import traceback
 from pathlib import Path
@@ -29,12 +28,12 @@ from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from git_support import lamp, plain_git, repository
+from pause_support import wait_until_ready
 from project.decision_support import Inputs, Project, server
 from project.plan_support import copy, site_at
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
-_WAIT_SECONDS = 20.0
 DECISION = "decisions/DR-001-loop-back-from-layout-to-specify.md"
 SETTINGS = "benchhand.toml"
 
@@ -75,12 +74,11 @@ def _killed_at(folder: Path, point: str) -> None:
         finally:
             os._exit(status)
     ready = signal_file(pauses, point, "ready")
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not ready.exists():
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        assert not done, f"the child left before {point}: {outcome.read_text()}"
-        assert time.monotonic() < deadline, f"the child never reached {point}"
-        time.sleep(0.002)
+    wait_until_ready(
+        ready,
+        lambda: bool(os.waitpid(pid, os.WNOHANG)[0]),
+        lambda: f"the child left before {point}: {outcome.read_text()}",
+    )
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
     shutil.rmtree(pauses)

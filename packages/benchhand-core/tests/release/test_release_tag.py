@@ -42,6 +42,7 @@ from benchhand_core.release import tag as tagging
 from benchhand_core.release.approve import approve
 from benchhand_core.release.compose import compose
 from benchhand_core.release.pending import pending_ref
+from pause_support import wait_until_ready
 from project.save_support import World
 
 from release.test_release import _approval, _code
@@ -79,13 +80,12 @@ def _kill_at(project: World, point: str, action: Callable[[], object]) -> None:
         finally:
             os._exit(status)
     ready = signal_file(pauses, point, "ready")
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not ready.exists():
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        error = pauses / "error"
-        assert not done, f"the child left before {point}: {error.read_text() if error.exists() else ''}"
-        assert time.monotonic() < deadline, f"the child never reached {point}"
-        time.sleep(_POLL_SECONDS)
+    error = pauses / "error"
+    wait_until_ready(
+        ready,
+        lambda: bool(os.waitpid(pid, os.WNOHANG)[0]),
+        lambda: f"the child left before {point}: {error.read_text() if error.exists() else ''}",
+    )
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
     shutil.rmtree(pauses)

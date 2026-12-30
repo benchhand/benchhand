@@ -19,7 +19,6 @@ import json
 import os
 import shutil
 import signal
-import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -40,12 +39,11 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
+from pause_support import wait_until_ready
 from project.save_support import World
 
 from release.test_release import _approval, _built, _code, _data, _prepared, _refs, _waivers
 
-_WAIT_SECONDS = 60.0
-_POLL_SECONDS = 0.02
 _HEAD = "LMP-0004"
 _REQ_101 = (
     '\n[REQ-101]\ntext = "The head weighs at most 50 g"\npriority = "must"\nquantity = "mass"\n'
@@ -309,13 +307,12 @@ def _kill_approve_at(project: World, prepared: Prepared, point: str) -> None:
         finally:
             os._exit(status)
     ready = signal_file(pauses, point, "ready")
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not ready.exists():
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        error = pauses / "error"
-        assert not done, f"the child left before {point}: {error.read_text() if error.exists() else ''}"
-        assert time.monotonic() < deadline, f"the child never reached {point}"
-        time.sleep(_POLL_SECONDS)
+    error = pauses / "error"
+    wait_until_ready(
+        ready,
+        lambda: bool(os.waitpid(pid, os.WNOHANG)[0]),
+        lambda: f"the child left before {point}: {error.read_text() if error.exists() else ''}",
+    )
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
     shutil.rmtree(pauses)

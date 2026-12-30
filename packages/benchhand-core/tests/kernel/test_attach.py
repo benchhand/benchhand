@@ -20,7 +20,6 @@ import json
 import os
 import shutil
 import signal
-import time
 import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -60,14 +59,12 @@ from benchhand_core.project.refs import REF_ROOT
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from git_support import git
+from pause_support import wait_until_ready
 from project.save_support import World, saved, world
 
 from kernel.test_build_document import BOX, DOCUMENT, IDENTITY, ROLE, FakeFreeCAD, document_check, sha256
 from kernel.test_build_lock import LAUNCHED, Launching, launched
 from kernel.test_build_reuse import Accessor
-
-_WAIT_SECONDS = 30.0
-_POLL_SECONDS = 0.01
 
 
 @pytest.fixture
@@ -615,13 +612,12 @@ class _Child:
 
     def kill_at(self, point: str) -> None:
         ready = signal_file(self.pauses, point, "ready")
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not ready.exists():
-            done, _ = os.waitpid(self.pid, os.WNOHANG)
-            error = self.pauses / "error"
-            assert not done, f"the child left before {point}: {error.read_text() if error.exists() else ''}"
-            assert time.monotonic() < deadline, f"the child never reached {point}"
-            time.sleep(_POLL_SECONDS)
+        error = self.pauses / "error"
+        wait_until_ready(
+            ready,
+            lambda: bool(os.waitpid(self.pid, os.WNOHANG)[0]),
+            lambda: f"the child left before {point}: {error.read_text() if error.exists() else ''}",
+        )
         os.kill(self.pid, signal.SIGKILL)
         os.waitpid(self.pid, 0)
         shutil.rmtree(self.pauses)
