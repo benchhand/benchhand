@@ -1313,23 +1313,41 @@ def test_the_base_plate_s_datum_b_stands_on_the_seat_s_diameter(shapes: dict[str
     assert _painted_values(sheet, "datum_B") == ["B"]
 
 
-def test_an_axis_datum_on_the_head_s_cap_is_unsupported_as_no_flute_cut_wall_holds_one(
-    shapes: dict[str, Any],
-) -> None:
-    """The cap is one shaft (batch E), but the grip flutes and the neck cut its wall, so it is no whole shaft by its
-    trims and holds no exact axis: datum C on it, with a diameter to stand on, is refused before layout."""
-    table = D_HEAD | {
-        "datum_features": D_HEAD["datum_features"] | {"C": {"feature": "cap", "role": "axis"}},
+# Batch B3: datum C on the cap, whose wall the grip flutes and the neck cut (lead's D13). Batch E's rule holds both of
+# its pieces to one axis line and one radius, and each piece goes once round that line somewhere, so it holds one exact
+# axis. No view of the block sees the cap's own rim, so a diameter for its indicator still can't be placed.
+
+C_HEAD: dict[str, Any] = B_HEAD | {
+    "datum_features": B_HEAD["datum_features"] | {"C": {"feature": "cap", "role": "axis"}},
+    "coordinate_frame": B_HEAD["coordinate_frame"] | {"z": {"parallel_to": "C", "toward": "cap_top"}},
+    "features": B_HEAD["features"] | {"cap": {"size": "general"}},
+}
+"""``B_HEAD`` with the block's datum C on the cap, its frame's z parallel to C and the cap's general size, as the
+reference block has them."""
+
+
+def test_the_head_s_flute_cut_cap_holds_datum_c_s_axis(shapes: dict[str, Any]) -> None:
+    """The cap's two pieces, the neck-cut ring below the groove and the fluted ring above it, each hold a whole circle
+    of the one \u230034 cylinder, and each face turns about its axis line at both ends, so the proof of datum C passes
+    before layout. Its general size gives it no diameter, as on main, so with a table diameter the sheet is refused
+    only where that diameter is placed: the plan's near rim lies under the cap's roll and the underside's under the
+    neck, and an across diameter in the section carries no datum yet (Known gaps)."""
+    table = C_HEAD | {
         "dimensions": [
-            *D_HEAD["dimensions"],
+            *C_HEAD["dimensions"],
             {"id": "cap_diameter", "operation": "diameter", "features": ["cap"]},
-        ],
+        ]
     }
     with pytest.raises(DrawingRefused) as refusal:
         _fitted(shapes, "LMP-0004", table)
     assert [(f.code, f.message) for f in refusal.value.findings] == [
         (
-            "drawing.unsupported",
-            "datum C: role axis: cap isn't the whole wall of a bore or shaft by its face trims, so it holds no axis",
+            "drawing.layout_unplaced",
+            "dimension cap_diameter: no view draws cap's own rim, so no leader can end on it",
         )
+    ]
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", C_HEAD)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        ("drawing.unsupported", "datum C: role axis: cap has no diameter for its indicator to stand on")
     ]

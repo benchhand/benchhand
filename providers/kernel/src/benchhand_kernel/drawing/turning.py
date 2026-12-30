@@ -13,8 +13,8 @@ The datum's line, its point and its direction, and where it stands at both of it
 turning axis, proven from the STEP alone (``turning_axis``; each face of revolution is held to it at both ends of
 its own axial extent, as the datum is, so no axis drifts off it across a long face): every face is a plane square to one line, or a surface of revolution about it (a cylinder, a
 cone, a torus, a surface of revolution, or a sphere centred on it). A part with a face of any other kind, or with
-faces of revolution about two lines, as an off-centre bore makes it, has no proven turning axis, and no datum
-axis is accepted on it. A view's ``along_axis`` is never read: it names the axis the view looks along, which may
+faces of revolution about two lines, as an off-centre bore makes it, has no proven turning axis, and the turning-axis
+rule accepts no datum axis on it. A view's ``along_axis`` is never read: it names the axis the view looks along, which may
 well be the datum, so it proves nothing about the datum. Each refusal is ``drawing.unsupported``.
 
 On a part with no proven turning axis (bead bhn-hdcaj.36, batch B2), an axis datum that no circular runout cites is
@@ -22,7 +22,12 @@ proven by its own feature alone: the feature is a whole bore or shaft, as above,
 turns about the feature's one axis line, by direction and point and at both ends of the face's own axial extent
 (``_own_axis_message``). That line is then the datum's derived axis exactly, whatever the rest of the part is. A
 circular runout still needs the part's turning axis: the surface it controls must turn about the datum, which only
-that proof gives."""
+that proof gives.
+
+The feature's wall may also be interrupted, as flutes and a neck cut LMP-0004's cap (lead's D13, batch B3): batch E's
+rule holds every piece of it to one axis line and one radius, and each piece goes once round the axis somewhere
+(``resolve_ringed_axes``). Its faces must still turn about its line at both ends (``_fits``), so the line is exact
+within ``AXIS_MM`` over every piece, never an approximation."""
 
 from __future__ import annotations
 
@@ -36,7 +41,7 @@ from OCP.gp import gp_Ax1
 
 from benchhand_kernel.drawing.annotations import RUNOUT, Datum, ToleranceFrame
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
-from benchhand_kernel.drawing.resolve import AXIS_MM, resolve_whole_axes
+from benchhand_kernel.drawing.resolve import AXIS_MM, resolve_ringed_axes, resolve_whole_axes
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature
 
 Line = tuple[bd.Vector, bd.Vector]
@@ -148,22 +153,34 @@ def _datum_message(
     return None
 
 
-def _own_axis_message(
-    datum: Datum, feature: AxisFeature, whole: bool, faces: Sequence[bd.Face]
-) -> str | None:
+def _own_axis_message(datum: Datum, feature: AxisFeature, held: bool, faces: Sequence[bd.Face]) -> str | None:
     """Why the datum's feature holds no one exact axis of its own, or None when it does: it must be a whole bore or
-    shaft, and each of its cylinder faces (``faces``, the STEP's faces) must turn about the feature's axis line at
-    both ends of its own axial extent (``_fits``), so no face's axis drifts off that line across its length."""
-    if not whole:
-        return _not_whole(datum)
+    shaft, or one whose every piece goes once round its axis (``held``: ``resolve_whole_axes`` or
+    ``resolve_ringed_axes``), and each of its cylinder faces (``faces``, the STEP's faces) must turn about the
+    feature's axis line at both ends of its own axial extent (``_fits``), so no face's axis drifts off that line
+    across its length."""
+    if not held:
+        return (
+            f"{_named(datum)} isn't a whole bore or shaft by its face trims, nor one each piece of whose wall goes "
+            "once round its axis, so it holds no axis"
+        )
+    misfits = _misfits(feature, faces)
+    if misfits is not None:
+        return (
+            f"{_named(datum)}: {misfits[0]} of its {misfits[1]} cylinder faces don't turn about its axis line at both "
+            "ends of their extent, so it holds no one exact axis"
+        )
+    return None
+
+
+def _misfits(feature: AxisFeature, faces: Sequence[bd.Face]) -> tuple[int, int] | None:
+    """How many of the feature's cylinder faces don't turn about its axis line at both ends of their extent
+    (``_fits``), of how many the STEP holds, or None when it holds them all and each turns about it."""
     own = _own(feature)
     held = [faces[number] for number in feature.faces if 0 <= number < len(faces)]
     misfits = sum(1 for face in held if not _fits(face, BRepAdaptor_Surface(face.wrapped), own))
     if not held or len(held) != len(feature.faces) or misfits:
-        return (
-            f"{_named(datum)}: {misfits} of its {len(held)} cylinder faces don't turn about its axis line at both "
-            "ends of their extent, so it holds no one exact axis"
-        )
+        return misfits, len(held)
     return None
 
 
@@ -174,25 +191,28 @@ def prove_axis_datums(
     features: Mapping[str, Feature],
     frames: Sequence[ToleranceFrame] = (),
 ) -> None:
-    """``DrawingRefused`` with one ``drawing.unsupported`` finding for each axis datum whose feature isn't a whole
-    bore or shaft, or whose axis line isn't proven: the part's turning axis when the part has one or a circular
-    runout in ``frames`` cites the datum, else the feature's own one exact axis line. The annotation model has
-    already refused an axis datum on anything but an axis feature."""
+    """``DrawingRefused`` with one ``drawing.unsupported`` finding for each axis datum whose feature holds no proven
+    axis line: the part's turning axis, through a whole bore or shaft, when the part has one or a circular runout in
+    ``frames`` cites the datum, else the feature's own one exact axis line over its whole or interrupted wall. The
+    annotation model has already refused an axis datum on anything but an axis feature."""
     axial = [datum for datum in datums if datum.role == "axis"]
     if not axial:
         return
     whole = resolve_whole_axes(shape, features_entry, {datum.feature for datum in axial})
     turning = turning_axis(shape)
     runout = {label for frame in frames if frame.characteristic in RUNOUT for label in frame.datums}
+    on_turning = [datum for datum in axial if turning[0] is not None or datum.label in runout]
+    own = {datum.feature for datum in axial if datum not in on_turning}
+    held = set(whole) | set(resolve_ringed_axes(shape, features_entry, own - set(whole)))
     faces = list(shape.faces())
     findings = []
     for datum in axial:
         feature = features[datum.feature]
         assert isinstance(feature, AxisFeature)  # the annotation model's role rule
-        if turning[0] is not None or datum.label in runout:
+        if datum in on_turning:
             message = _datum_message(datum, feature, datum.feature in whole, turning)
         else:
-            message = _own_axis_message(datum, feature, datum.feature in whole, faces)
+            message = _own_axis_message(datum, feature, datum.feature in held, faces)
         if message is not None:
             findings.append(Finding(UNSUPPORTED, message))
     if findings:
