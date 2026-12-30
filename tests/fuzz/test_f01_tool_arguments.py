@@ -67,6 +67,7 @@ from release_eval.fuzz import (
     write_gap_report,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
+from release_eval.round_plugin import assert_finished
 from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement, child_environment
 
 pytestmark = pytest.mark.fuzz
@@ -650,8 +651,8 @@ def f01_run(
 
 def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: Path) -> None:
     """Generate the cell ``case``, write what failed to the round, and fail on any failure, incomplete example, or
-    budget left unspent for a reason other than the tool's cap. A cap that ends the cell is no test failure: the
-    cell's report carries its count against its budget, and the round's budget check fails it."""
+    budget left unspent for a reason other than the tool's cap. A cap that ends the cell is no pytest failure, but
+    the round records the case ``incomplete``, and the cell's report carries its count to the round's budget check."""
     if case.endswith("/stdio"):
         require_offered_on_mcp(tool)
     else:
@@ -661,7 +662,7 @@ def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: 
     written = cell.finish(round_dir)
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.finished, cell.budget.report()
+    assert_finished(cell.budget)
 
 
 @pytest.mark.fuzz_generation
