@@ -323,7 +323,7 @@ test("on a phone the timeline's Try again stays visible and reachable with the s
 });
 
 test("on a short phone the timeline's notice leaves the sheet its controls and room for the record", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 420 });
+  await page.setViewportSize({ width: 375, height: 340 });
   await page.goto(site.url);
   await settled(page);
   await expect.poll(() => site.streams()).toBe(1);
@@ -333,16 +333,13 @@ test("on a short phone the timeline's notice leaves the sheet its controls and r
 
   const retry = page.getByRole("navigation").getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible();
-  const [bench, notice, panel, toggle] = await Promise.all([
-    page.locator("#main").boundingBox(),
+  const [notice, panel, toggle] = await Promise.all([
     page.locator(".viewer-col").boundingBox(),
     page.locator("#panel").boundingBox(),
     page.locator("#sheet-toggle").boundingBox(),
   ]);
-  const room = (bench?.height ?? 0) - (notice?.height ?? 0);
-  expect(panel?.height).toBeGreaterThanOrEqual(Math.min(room, 120));
-  expect(panel?.height).toBeGreaterThan(0);
+  expect(panel?.height).toBeGreaterThanOrEqual((toggle?.height ?? 0) * 2);
   expect((notice?.y ?? 0) + (notice?.height ?? 0)).toBeLessThanOrEqual(panel?.y ?? 0);
   expect(toggle?.y).toBeGreaterThanOrEqual(panel?.y ?? 0);
-  expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBeCloseTo(420, 0);
+  expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBeCloseTo(340, 0);
 });
