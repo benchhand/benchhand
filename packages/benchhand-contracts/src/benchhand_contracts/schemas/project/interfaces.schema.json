@@ -4,7 +4,7 @@
   "title": "InterfacesFile",
   "description": "Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "type": "object",
   "propertyNames": {
     "$ref": "#/$defs/ProjectInterfaceId"
@@ -127,7 +127,7 @@
       }
     },
     "ProjectFitSide": {
-      "description": "One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10)",
+      "description": "One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10). `lower_mm` is at most `upper_mm`: the loader refuses a side whose limits are no interval (`interface.limits_unordered`)",
       "type": "object",
       "additionalProperties": false,
       "required": [

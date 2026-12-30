@@ -427,7 +427,13 @@ def _explains(fit: Fit, component: measure.Component, pose: Pose, found: measure
     assert fit.surfaces is not None and stated is not None  # only a resolved fit is surfaced
     shaft = fit.raw.b if stated.hole == fit.raw.a else fit.raw.a
     try:
-        read = fit_surface.read(component, found, pose.shape(shaft), fit.surfaces, pose.matrix(stated.hole))
+        read = fit_surface.read(
+            component,
+            found,
+            (pose.shape(stated.hole), pose.shape(shaft)),
+            fit.surfaces,
+            pose.matrix(stated.hole),
+        )
     except measure.MeasureError:
         return False
     return read.located and read.depth_mm is not None and read.depth_mm <= stated.max_depth_mm

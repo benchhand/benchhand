@@ -158,7 +158,7 @@ model KernelInterferenceFit {
   ...KernelFitFeatures;
 }
 
-/** The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, each filling its rectangle of angle and length, else the fit is unresolved */
+/** The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed */
 model KernelFitFeatures {
   hole: KernelInstancePath;
   hole_feature: Store.Features.FeatureSlug;
@@ -172,7 +172,7 @@ model KernelSurfaceFit {
   reason?: KernelText;
 }
 
-/** How one overlap component reads against a resolved press fit. `located` is true only when the component lies wholly over the bore's faces, in angle and along the axis, outside the bore's radius, and every face it has from the shaft's occurrence comes from the shaft's named feature. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius */
+/** How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius */
 model KernelSurfaceReading {
   id: KernelLabel;
   located: boolean;

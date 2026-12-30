@@ -72,7 +72,7 @@ class ProjectRegion(ContractModel):
 
 class ProjectFitSide(ContractModel):
     """
-    One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10)
+    One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10). `lower_mm` is at most `upper_mm`: the loader refuses a side whose limits are no interval (`interface.limits_unordered`)
     """
 
     model_config = ConfigDict(

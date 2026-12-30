@@ -534,7 +534,13 @@ def _readings(
             continue
         try:
             read = [
-                fit_surface.read(each, found, scene.shape(shaft), resolved, scene.leaves[fit.hole].placement)
+                fit_surface.read(
+                    each,
+                    found,
+                    (scene.shape(fit.hole), scene.shape(shaft)),
+                    resolved,
+                    scene.leaves[fit.hole].placement,
+                )
                 for each in found.components
             ]
         except measure.MeasureError as failure:

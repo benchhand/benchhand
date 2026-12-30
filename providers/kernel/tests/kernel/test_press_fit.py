@@ -124,6 +124,19 @@ def _ring(chamfer: float = 0.0) -> Any:
     return cut.Shape()
 
 
+def _pocketed_ring(low: float, high: float) -> Any:
+    """A thin ring, its bore of radius 5 and its outside of 5.28, over z 0 to 10, with a pocket sealed in its wall: x
+    5.08 to 5.16, y -0.4 to 0.4 and z ``low`` to ``high``. A rib reaching 5.3 mm meets the bore, crosses the pocket and
+    meets the wall beyond it."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    ring = BRepAlgoAPI_Cut(_cylinder(5.28, 0.0, 10.0), _cylinder(5.0, -1.0, 12.0)).Shape()
+    pocket = BRepPrimAPI_MakeBox(gp_Pnt(5.08, -0.4, low), gp_Pnt(5.16, 0.4, high)).Shape()
+    return BRepAlgoAPI_Cut(ring, pocket).Shape()
+
+
 def _scene(
     world: World, collar: tuple[Any, dict[str, Any]], placement: list[float] = IDENTITY, ring: Any = None
 ) -> dict[str, Any]:
@@ -264,6 +277,58 @@ def test_a_rib_with_a_face_its_feature_doesnt_name_is_not_credited(tmp_path: Any
     assert _verdicts(result) == [("intended", "IF-012"), ("unintended", None)]
 
 
+def test_a_rib_that_crosses_a_pocket_in_the_wall_is_credited_only_where_it_meets_the_bore(
+    tmp_path: Any,
+) -> None:
+    """The ring's wall holds a sealed pocket, so the rib's overlap is two components: one on the bore, ending at the
+    pocket, and one beyond the pocket, where the rib meets the wall's far side. That one lies over the bore and within
+    the depth, but touches no face of it: it is a collision."""
+    world = World(tmp_path)
+
+    scene = _scene(world, _collar([(0.0, SHALLOW, 9.0)], flange=False), ring=_pocketed_ring(0.5, 9.5))
+    result = _judged(world, scene, _interfaces())
+
+    assert result.status.value == "fail"
+    found = sorted((each["bbox"]["max"][0] < 5.1, each["verdict"]) for each in result.report["components"])
+    assert found == [(False, "unintended"), (True, "intended")]
+
+
+def test_a_component_joined_to_a_collision_beyond_a_pocket_fails_whole_and_a_clean_rib_is_credited(
+    tmp_path: Any,
+) -> None:
+    """The pocket ends inside the rib's length, so the rib's overlap on the bore and the one beyond the pocket join
+    above and below it. The joined component meets the bore but holds the far-wall collision, so it fails whole; the
+    rib opposite, clear of the pocket, is credited."""
+    world = World(tmp_path)
+    ribs = [(0.0, SHALLOW, 9.0), (180.0, SHALLOW, 9.0)]
+
+    scene = _scene(world, _collar(ribs, flange=False), ring=_pocketed_ring(2.0, 8.0))
+    result = _judged(world, scene, _interfaces())
+
+    assert result.status.value == "fail"
+    found = sorted((each["bbox"]["min"][0] > 0.0, each["verdict"]) for each in result.report["components"])
+    assert found == [(False, "intended"), (True, "unintended")]
+
+
+def test_limits_whose_lower_deviation_exceeds_the_upper_explain_no_depth(tmp_path: Any) -> None:
+    """The shaft's limits run from 1.0 down to 0.5 mm, an empty interval: read as written they'd explain 0.55 mm and
+    credit even the deep rib. They explain nothing past today's one component, and the result names them."""
+    from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
+
+    world = World(tmp_path)
+    ribs = [(0.0, DEEP, 9.0), *((degrees, SHALLOW, 9.0) for degrees in (90.0, 180.0, 270.0))]
+    inverted = {**LIMITS["limits"], "b": {"size_mm": 10.6, "lower_mm": 1.0, "upper_mm": 0.5}}
+    value = {**_interfaces()["IF-012"].model_dump(mode="json"), "fit": {"hole": "a", "limits": inverted}}
+
+    result = _judged(
+        world, _scene(world, _collar(ribs, flange=False)), {"IF-012": ProjectInterface.model_validate(value)}
+    )
+
+    assert (result.status.value, result.reason) == ("fail", "interference.fit_limits_unordered")
+    assert "intended" not in {each["verdict"] for each in result.report["components"]}
+    assert "IF-012" in result.message
+
+
 def test_a_fit_without_limits_still_accounts_for_its_largest_component_only(tmp_path: Any) -> None:
     world = World(tmp_path)
     ribs = [(degrees, SHALLOW, 9.0) for degrees in (0.0, 90.0, 180.0, 270.0)]
@@ -333,3 +398,15 @@ def test_in_a_sweep_the_engaged_ribs_are_left_out_and_the_collar_slipping_off_ce
         "ring",
     )
     assert 0.0 < high["collision"]["pose"] < 0.1
+
+
+def test_in_a_sweep_a_collision_beyond_a_pocket_fails_at_nominal(tmp_path: Any) -> None:
+    """The pocketed ring's rib, at nominal: the part of its overlap beyond the pocket meets no face of the bore, so
+    the low side, which has no travel, collides at its first pose."""
+    world = World(tmp_path)
+    scene = _scene(world, _collar([(0.0, SHALLOW, 9.0)], flange=False), ring=_pocketed_ring(0.5, 9.5))
+
+    low = _sweep(world, scene, _interfaces())["j-001/low"]
+
+    assert (low["status"], low["reason"]) == ("fail", "sweep.collision")
+    assert low["collision"]["pose"] == 0.0

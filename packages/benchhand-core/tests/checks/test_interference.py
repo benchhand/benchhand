@@ -354,13 +354,8 @@ def test_readings_never_credit_a_fit_that_states_no_limits() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    "fits",
-    [None, [{"id": "IF-001", "resolved": False, "reason": "the bore's faces aren't of one radius"}]],
-    ids=["no-reading", "unresolved"],
-)
-def test_a_press_fit_the_kernel_did_not_resolve_keeps_todays_one_component(fits: Any) -> None:
-    result = judged({"IF-001": fit(fit=LIMITS)}, reply(LOCATED, fits))
+def test_a_press_fit_the_kernel_gave_no_reading_of_keeps_todays_one_component() -> None:
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(LOCATED, None))
     assert [(each["verdict"], each["interface"]) for each in result.report["components"]] == [
         ("unlocalized", "IF-001"),
         ("unintended", None),
@@ -368,6 +363,55 @@ def test_a_press_fit_the_kernel_did_not_resolve_keeps_todays_one_component(fits:
     assert result.report["press_fits"] == [
         {"interface": "IF-001", "max_depth_mm": pytest.approx(0.325), "resolved": False}
     ]
+
+
+def test_a_press_fit_the_kernel_says_it_could_not_resolve_is_credited_nothing() -> None:
+    """What the fit explains is uncertain (D18), so it takes not even the one component a fit without limits may."""
+    unresolved = [{"id": "IF-001", "resolved": False, "reason": "the bore's faces aren't of one radius"}]
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(LOCATED, unresolved))
+    assert (result.status, result.reason) == (CheckResultStatus.fail, None)
+    assert [(each["verdict"], each["interface"]) for each in result.report["components"]] == [
+        ("unintended", None),
+        ("unintended", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("readings", "fits"),
+    [
+        (LOCATED, [*RESOLVED, {"id": "IF-001", "resolved": False, "reason": "the bore isn't a cylinder"}]),
+        ([[*LOCATED[0], {"id": "IF-001", "located": False}], LOCATED[1]], RESOLVED),
+        ([[*LOCATED[0], {"id": "IF-001", "located": True, "depth_mm": 0.31}], LOCATED[1]], RESOLVED),
+    ],
+    ids=["fit", "located", "depth"],
+)
+def test_a_reply_that_reads_one_fit_two_ways_is_not_judged(readings: Any, fits: Any) -> None:
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(readings, fits))
+    assert (result.status, result.reason) == (CheckResultStatus.unknown, "interference.reply_inconsistent")
+    assert "IF-001" in result.message
+
+
+def test_a_reply_that_repeats_one_reading_the_same_way_is_judged() -> None:
+    readings = [[*LOCATED[0], *LOCATED[0]], LOCATED[1]]
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(readings, [*RESOLVED, *RESOLVED]))
+    assert (result.status, result.reason) == (CheckResultStatus.pass_, None)
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+def test_a_press_fit_whose_limits_are_unordered_explains_nothing_past_one_component(side: str) -> None:
+    """The kernel's readings would credit both ribs, but one side's limits run from a lower deviation past the upper,
+    an empty interval: read as written, the shaft's would explain 0.55 mm. The fit is read as one without limits,
+    and the result names it."""
+    limits = {**LIMITS["limits"], side: {**LIMITS["limits"][side], "lower_mm": 1.0, "upper_mm": 0.5}}
+    result = judged({"IF-001": fit(fit={"hole": "a", "limits": limits})}, reply(LOCATED, RESOLVED))
+    assert (result.status, result.reason) == (CheckResultStatus.fail, "interference.fit_limits_unordered")
+    assert [(each["verdict"], each["interface"]) for each in result.report["components"]] == [
+        ("unlocalized", "IF-001"),
+        ("unintended", None),
+    ]
+    assert result.report["limits_unordered"] == [{"interface": "IF-001", "sides": [side]}]
+    assert "IF-001 states limits whose lower deviation exceeds the upper" in result.message
+    assert "press_fits" not in result.report
 
 
 @pytest.mark.parametrize(("depth", "verdict"), [(0.325, "intended"), (0.32500001, "unintended")])
@@ -393,8 +437,22 @@ def test_a_component_the_kernel_does_not_locate_fails_beside_credited_ones() -> 
         ({**LIMITS, "hole": "b"}, None),
         ({"hole": "a", "limits": {"a": LIMITS["limits"]["a"]}}, None),
         ({"hole": "a"}, None),
+        (
+            {
+                **LIMITS,
+                "limits": {**LIMITS["limits"], "b": {"size_mm": 10.6, "lower_mm": 1.0, "upper_mm": 0.5}},
+            },
+            None,
+        ),
+        (
+            {
+                **LIMITS,
+                "limits": {**LIMITS["limits"], "a": {"size_mm": 10.0, "lower_mm": 0.015, "upper_mm": 0.0}},
+            },
+            None,
+        ),
     ],
-    ids=["press", "hole-larger", "one-side", "no-limits"],
+    ids=["press", "hole-larger", "one-side", "no-limits", "shaft-unordered", "hole-unordered"],
 )
 def test_the_most_a_press_fit_explains_is_half_its_largest_shaft_less_its_smallest_hole(
     limits: dict[str, Any], expected: float | None
