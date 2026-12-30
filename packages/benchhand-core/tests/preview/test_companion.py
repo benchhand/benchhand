@@ -266,7 +266,9 @@ def _banner() -> str:
 
 def _reuse_holders() -> set[str]:
     annotations = tomllib.loads((REPO_ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
-    (entry,) = (a for a in annotations if a["path"] == "packages/benchhand-core/src/benchhand_core/companion/app.js")
+    (entry,) = (
+        a for a in annotations if a["path"] == "packages/benchhand-core/src/benchhand_core/companion/app.js"
+    )
     return {holder for holder in entry["SPDX-FileCopyrightText"] if "Sjors Robroek" not in holder}
 
 
