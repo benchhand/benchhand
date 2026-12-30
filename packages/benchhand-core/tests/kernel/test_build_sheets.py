@@ -65,6 +65,24 @@ FIXTURES = CHECKOUT / "tests" / "fixtures"
 BRACKET = FIXTURES / "bracket-sheet"
 FIT = FIXTURES / "bracket-sheet-fit"
 SHEET = json.loads((Path(__file__).parents[1] / "drawing" / "fixtures" / "BRK-0001.sheet.json").read_text())
+_BRACKET_CQ = json.loads(
+    (
+        CHECKOUT / "providers" / "kernel" / "tests" / "fixtures" / "bracket-sheet-cq" / "features.json"
+    ).read_bytes()
+)
+"""The features document kernel-cadquery wrote for ``bracket-sheet``'s BRK-0002, the solid BRK-0001 is too."""
+
+
+def _bracket_features(pn: str) -> bytes:
+    """``pn``'s features document: kernel-cadquery's for the bracket under ``pn``, each face held as a plane, so the
+    build finds every feature id the bracket's model emits and no bore or shaft, as the stand-in's text gave none."""
+    (entry,) = copy.deepcopy(_BRACKET_CQ["parts"]).values()
+    for feature in entry["features"].values():
+        for patch in feature["locator"]["patches"]:
+            patch["support_type"] = "plane"
+    return json.dumps({"format": _BRACKET_CQ["format"], "parts": {pn: entry}}).encode()
+
+
 ADVANCE_EM = 1233 / 2048
 """DejaVu Sans Mono's advance, which the layout's text boxes are built from."""
 _PAINTED = {"pn": "BRK-0001", "revision": "v0.1.0", "date": "2026-12-23"}
@@ -85,7 +103,39 @@ def drawn(request: KernelDrawSheetInput) -> dict[str, Any]:
             item["text"] = swaps[item["text"]]
             box = item["box"]
             box["x1"] = round(box["x0"] + len(item["text"]) * ADVANCE_EM * item["size_mm"], 4)
+    sheet["items"] += flagged_notes(request)
     return sheet
+
+
+def _text(owner: str, role: str, text: str, at: tuple[float, float]) -> dict[str, Any]:
+    x0, y0 = at
+    box = {"x0": x0, "x1": round(x0 + len(text) * ADVANCE_EM * 3.5, 4), "y0": y0, "y1": y0 + 3.5}
+    return {
+        "box": box,
+        "kind": "text",
+        "owner": owner,
+        "role": role,
+        "rotated": False,
+        "size_mm": 3.5,
+        "text": text,
+    }
+
+
+def flagged_notes(request: KernelDrawSheetInput) -> list[dict[str, Any]]:
+    """What the drawing provider paints for each note of the request with a ``reference`` (ruling D4): the note in the
+    notes list at its number, its 1-based position plus one, and its flag, ``note_flag_<position>``, that number in a
+    square frame, in a clear band of the fixture's sheet."""
+    items: list[dict[str, Any]] = []
+    for index, note in enumerate(request.drawing.notes or ()):
+        if note.reference is None:
+            continue
+        number, top = str(index + 2), 200.0 + 8.0 * index
+        items.append(_text("notes", "note", f"{number}. {note.text}", (120.0, top)))
+        frame = {"x0": 100.0, "x1": 107.0, "y0": top - 1.75, "y1": top + 5.25}
+        owner = f"note_flag_{index + 1}"
+        items.append({"box": frame, "kind": "rect", "owner": owner, "role": "frame", "width_mm": 0.35})
+        items.append(_text(owner, "note", number, (102.4, top)))
+    return items
 
 
 @dataclass
@@ -108,6 +158,16 @@ class Drawing(Launching):
         )
         return replace(reply, features=self.negotiated)
 
+    def _files(self, kernel: Any, out_dir: Path, part: Any) -> list[Any]:
+        """The stand-in's files, with each bracket's features document (:func:`_bracket_features`): the build looks
+        a clearance note's feature up in it."""
+        files = super()._files(kernel, out_dir, part)
+        if part.pn not in ("BRK-0001", "BRK-0002"):
+            return files
+        path = part.outputs.model_dump(by_alias=True, exclude_none=True)["features"]
+        features = artifact(out_dir, path, "features", _bracket_features(part.pn))
+        return [features if each.role == "features" else each for each in files]
+
     @property
     def drawn_parts(self) -> list[str]:
         return [request.pn for _, request in self.drawings]
@@ -123,11 +183,15 @@ def _project(tmp_path: Path, *overlays: Path) -> World:
 
 
 def _build(
-    project: World, version: str, kernel: Drawing | None = None, paint: Callable[..., bytes] = paint_sheet
+    project: World,
+    version: str,
+    kernel: Drawing | None = None,
+    paint: Callable[..., bytes] = paint_sheet,
+    parts: Sequence[str] | None = None,
 ) -> tuple[BuildDone, Drawing]:
     kernel = kernel or Drawing()
     processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
-    call = BuildCall(version, new_ulid(), processes=processes, sheets=Sheets(kernel, paint))
+    call = BuildCall(version, new_ulid(), parts, processes=processes, sheets=Sheets(kernel, paint))
     done = build_version(project.open(), kernel, call, Accessor())
     assert isinstance(done, BuildDone), done
     return done, kernel
@@ -622,11 +686,18 @@ _BASE_END = (
 )
 _LENGTH = ('{ id = "length", operation = "plane_separation"', '{ id = "length", operation = "length"')
 _PIN_LIMITS = 'fit = { hole = "a", limits = { b = { size_mm = 5.0, lower_mm = 0.004, upper_mm = 0.012 } } }'
+_EMPTY_LIMITS = ("clearance_mm = 1.0", 'fit = { hole = "a", limits = {} }')
 _UNSTATED_FITS = {
-    "clearance_only": ([], ("hole_diameter", "hole")),
-    "plane_separation": ([("interfaces.toml", _BASE_END)], ("length", "base_end_face")),
+    "plane_separation": (
+        [("interfaces.toml", _BASE_END), ("interfaces.toml", _EMPTY_LIMITS)],
+        ("length", "base_end_face"),
+    ),
     "length": (
-        [("interfaces.toml", _BASE_END), ("parts/BRK-0001/part.toml", _LENGTH)],
+        [
+            ("interfaces.toml", _BASE_END),
+            ("interfaces.toml", _EMPTY_LIMITS),
+            ("parts/BRK-0001/part.toml", _LENGTH),
+        ],
         ("length", "base_end_face"),
     ),
     "empty_limits": (
@@ -644,13 +715,15 @@ dimension and the feature it names (the hole's diameter when None)."""
 
 
 @pytest.mark.parametrize("case", sorted(_UNSTATED_FITS))
-def test_a_size_on_a_fit_that_states_only_its_clearance_plans_no_sheet_and_needs_a_waiver(
+def test_a_size_on_a_fit_that_states_nothing_for_its_side_plans_no_sheet_and_needs_a_waiver(
     tmp_path: Path, case: str
 ) -> None:
-    """``bracket-sheet-fit``: the pin's fit IF-001 names BRK-0001's hole and states only ``clearance_mm``, so BRK-0001
-    plans no sheet and its ``drawing.sheet`` is ``unknown``; BRK-0002's sheet is drawn and the build is whole. So it
-    is with IF-001 on the face a ``plane_separation`` or a ``length`` sizes, with empty limits, a blank designation,
-    or limits of the pin's end alone (PR #1406 review r1, P0)."""
+    """``bracket-sheet-fit`` with IF-001's ``fit`` table stating nothing for BRK-0001's hole: empty limits, a blank
+    designation, or limits of the pin's end alone, so BRK-0001 plans no sheet and its ``drawing.sheet`` is
+    ``unknown``; BRK-0002's sheet is drawn and the build is whole. So it is with empty limits on the face a
+    ``plane_separation`` or a ``length`` sizes (PR #1406 review r1, P0). A fit with no ``fit`` table that states only
+    its clearance is drawn as a note (ruling D14,
+    ``test_a_fit_that_states_only_its_clearance_is_drawn_as_a_flagged_note_on_its_part_s_sheet``)."""
     project = _project(tmp_path, FIT)
     edits, named = _UNSTATED_FITS[case]
     for path, (old, new) in edits:
@@ -686,10 +759,12 @@ def test_a_size_no_dimension_gives_whose_fit_states_nothing_for_its_side_plans_n
     tmp_path: Path, size: str
 ) -> None:
     """``bracket-sheet-fit`` without BRK-0001's ``hole_diameter`` row, the hole ``size = <size>``: the kernel would
-    add the hole's diameter to carry IF-001, but IF-001 states only its clearance, so no fit can follow it. BRK-0001
+    add the hole's diameter to carry IF-001, but IF-001's limits are empty, so no fit can follow it. BRK-0001
     plans no sheet and is ``drawing.unsupported``, as a table dimension on the hole would be, never a diameter drawn
     with no fit (PR #1490 review r1, P0; bead bhn-hdcaj.36, D2)."""
     project = _project(tmp_path, FIT)
+    interfaces = project.folder / "interfaces.toml"
+    interfaces.write_text(interfaces.read_text().replace(*_EMPTY_LIMITS))
     part = project.folder / "parts" / "BRK-0001" / "part.toml"
     assert _HOLE_DIAMETER in part.read_text()
     text = part.read_text().replace(_HOLE_DIAMETER, "")
@@ -710,6 +785,229 @@ def test_a_size_no_dimension_gives_whose_fit_states_nothing_for_its_side_plans_n
     assert "states nothing for this part's side" in unsupported["message"]
     assert "drawings/BRK-0001.pdf" not in done.planned
     assert "drawings/BRK-0001.pdf" not in _tree(project, outcome)
+
+
+_CLEARANCE_NOTE = "IF-001: 1 mm clearance to BRK-0003 shank"
+_CLEARANCE_ON = {
+    "a_sized_hole": ([], "hole"),
+    "a_sized_plane": ([("interfaces.toml", _BASE_END)], "base_end_face"),
+    "an_unsized_hole": ([("parts/BRK-0001/part.toml", (_HOLE_DIAMETER, ""))], "hole"),
+}
+"""Where ``bracket-sheet-fit``'s IF-001, which states only its clearance, lands on BRK-0001, by the edits that put it
+there and the feature it names: the hole its ``hole_diameter`` sizes, the end face its ``length`` plane separation
+sizes, or the hole with no size dimension, whose diameter the kernel would add for a fit."""
+
+
+def _sheet_result(done: BuildDone, pn: str) -> dict[str, Any]:
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (found,) = [each for each in checks if (each["check"], each["subject"]) == ("drawing.sheet", pn)]
+    return found  # type: ignore[no-any-return]
+
+
+def _edited(tmp_path: Path, edits: Sequence[tuple[str, tuple[str, str]]]) -> World:
+    project = _project(tmp_path, FIT)
+    for path, (old, new) in edits:
+        file = project.folder / path
+        assert old in file.read_text(), (path, old)
+        file.write_text(file.read_text().replace(old, new))
+    return project
+
+
+@pytest.mark.parametrize("case", sorted(_CLEARANCE_ON))
+def test_a_fit_that_states_only_its_clearance_is_drawn_as_a_flagged_note_on_its_part_s_sheet(
+    tmp_path: Path, case: str
+) -> None:
+    """Ruling D14 (bead bhn-hdcaj.36.3): IF-001 states only ``clearance_mm = 1.0`` between BRK-0001's feature and
+    the pin's shank, so BRK-0001's sheet is asked for with the note "IF-001: 1 mm clearance to BRK-0003 shank" after
+    the table's own, referring to that feature so its flag stands by it, and no fit; the sheet that paints the note and
+    its flag passes. Wherever the fit lands, sized or not, it holds back no sheet."""
+    edits, feature = _CLEARANCE_ON[case]
+    project = _edited(tmp_path, edits)
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+    outcome = _attach(project, done)
+
+    assert not done.failed, done.errors
+    assert sorted(kernel.drawn_parts) == ["BRK-0001", "BRK-0002"]
+    (request,) = [each for _, each in kernel.drawings if each.pn == "BRK-0001"]
+    assert not request.fits
+    notes = [each.model_dump(mode="json", exclude_none=True) for each in request.drawing.notes or ()]
+    table = tomllib.loads((project.folder / "parts" / "BRK-0001" / "part.toml").read_text())["drawing"]
+    assert notes == [
+        *table.get("notes", []),
+        {"kind": "general", "text": _CLEARANCE_NOTE, "reference": feature},
+    ]
+    assert _sheets(done) == {"BRK-0001": ("pass", None), "BRK-0002": ("pass", None)}
+    assert "drawings/BRK-0001.pdf" in _tree(project, outcome)
+
+
+def _clearance_painted(
+    change: Callable[[list[dict[str, Any]]], None],
+) -> Callable[[KernelDrawSheetInput], KernelSheet]:
+    """The kernel's sheet with ``change`` made to the items it paints for the request's referenced notes."""
+
+    def answer(request: KernelDrawSheetInput) -> KernelSheet:
+        sheet = drawn(request)
+        noted = flagged_notes(request)
+        sheet["items"] = [each for each in sheet["items"] if each not in noted]
+        change(noted)
+        sheet["items"] += noted
+        return KernelSheet("kernel-build123d", sheet=sheet)
+
+    return answer
+
+
+def _retext(role: str, owner: str, text: str) -> Callable[[list[dict[str, Any]]], None]:
+    def change(items: list[dict[str, Any]]) -> None:
+        for each in items:
+            if (each["kind"], each["role"], each["owner"]) == ("text", role, owner):
+                each["text"] = text
+                each["box"]["x1"] = round(each["box"]["x0"] + len(text) * ADVANCE_EM * each["size_mm"], 4)
+
+    return change
+
+
+def _without(kind: str, owner: str) -> Callable[[list[dict[str, Any]]], None]:
+    def change(items: list[dict[str, Any]]) -> None:
+        items[:] = [each for each in items if (each["kind"], each["owner"]) != (kind, owner)]
+
+    return change
+
+
+def _twice(items: list[dict[str, Any]]) -> None:
+    for each in [each for each in items if each["owner"] == "notes"]:
+        again = copy.deepcopy(each)
+        again["box"] |= {"y0": each["box"]["y0"] + 40.0, "y1": each["box"]["y1"] + 40.0}
+        items.append(again)
+
+
+def _contradicted(items: list[dict[str, Any]]) -> None:
+    """The note painted as before, and a second row at its number, 3, stating another clearance, in clear space."""
+    for each in [each for each in items if each["owner"] == "notes"]:
+        text = "3. IF-001: 2 mm clearance to BRK-0003 shank"
+        items.append(_text("notes", "note", text, (120.0, each["box"]["y0"] + 40.0)))
+
+
+def _moved(kind: str, owner: str, dx: float, grow: float = 0.0) -> Callable[[list[dict[str, Any]]], None]:
+    """The ``kind`` item of ``owner`` moved ``dx`` mm across the sheet, and widened by ``grow`` mm."""
+
+    def change(items: list[dict[str, Any]]) -> None:
+        for each in items:
+            if (each["kind"], each["owner"]) == (kind, owner):
+                each["box"] |= {"x0": each["box"]["x0"] + dx, "x1": each["box"]["x1"] + dx + grow}
+
+    return change
+
+
+_MISNOTED = {
+    "no_note": _without("text", "notes"),
+    "no_frame": _without("rect", "note_flag_2"),
+    "no_flag": _without("text", "note_flag_2"),
+    "another_flag_number": _retext("note", "note_flag_2", "2"),
+    "another_clearance": _retext("note", "notes", "3. IF-001: 2 mm clearance to BRK-0003 shank"),
+    "another_mate": _retext("note", "notes", "3. IF-001: 1 mm clearance to BRK-0002 shank"),
+    "another_number": _retext("note", "notes", f"4. {_CLEARANCE_NOTE}"),
+    "painted_twice": _twice,
+    "a_contradicting_note_at_its_number": _contradicted,
+    "its_number_outside_its_frame": _moved("text", "note_flag_2", 30.0),
+    "an_oblong_frame": _moved("rect", "note_flag_2", 0.0, grow=7.0),
+}
+"""Each way a sheet can lose or misstate IF-001's clearance note, the request's second note, which the notes list
+paints as 3, or its flag: the number in one square frame that holds it (PR #1627 review r1, P0s 1 and 2)."""
+
+
+@pytest.mark.parametrize("case", sorted(_MISNOTED))
+def test_a_sheet_that_loses_or_misstates_the_clearance_note_or_its_flag_is_never_credited(
+    tmp_path: Path, case: str
+) -> None:
+    """A reply that doesn't paint IF-001's note once at its number, 3, with the clearance and the mate the request
+    sent, and its flag ``note_flag_2`` as that number in one frame, is ``kernel.reply_invalid``: BRK-0001's sheet
+    fails and no PDF is written, so the fit is never credited as drawn."""
+    project = _project(tmp_path, FIT)
+    version, _ = _version(project)
+
+    done, _ = _build(project, version, Drawing(answer=_clearance_painted(_MISNOTED[case])))
+
+    assert _sheets(done)["BRK-0001"] == ("fail", "kernel.reply_invalid")
+    assert not (done.job.folder / "drawings" / "BRK-0001.pdf").exists()
+
+
+_UNNOTED = {
+    "a_mate_of_no_part": (
+        'b = { occ = "pin", feature = "shank" }',
+        'b = { occ = "BRK-0099", feature = "shank" }',
+    ),
+    "no_clearance": ("clearance_mm = 1.0", "clearance_mm = 0.0"),
+    "a_negative_clearance": ("clearance_mm = 1.0", "clearance_mm = -0.5"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_UNNOTED))
+def test_a_clearance_only_fit_no_note_can_state_plans_no_sheet_and_names_the_fit(
+    tmp_path: Path, case: str
+) -> None:
+    """IF-001 states only its clearance, but its mating end names no part, or the clearance isn't a positive finite
+    size, so no note can state it: BRK-0001 plans no sheet, and its ``drawing.sheet`` is ``drawing.unsupported``
+    naming IF-001 and the hole."""
+    project = _edited(tmp_path, [("interfaces.toml", _UNNOTED[case])])
+    outcome = saved(project.save("IF-001 can't be noted"))
+
+    done, kernel = _build(project, outcome.version)
+
+    assert "BRK-0001" not in kernel.drawn_parts
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    sheet = _sheet_result(done, "BRK-0001")
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
+    assert sheet["report"] == {"interface": "IF-001", "feature": "hole"}
+    assert "IF-001" in sheet["message"]
+
+
+def test_a_clearance_only_fit_whose_mate_occurrence_places_no_part_of_the_version_plans_no_sheet(
+    tmp_path: Path,
+) -> None:
+    """IF-001's mate is the occurrence ``pin``, but the assembly places ``BRK-0099`` there, a part the version doesn't
+    hold. The save records the dangling reference without refusing the version, and a build of BRK-0001 alone sends
+    no assembly, so the sheet is what holds it back: no note names that part as the mate (PR #1627 review r1, P0 4).
+    BRK-0001 plans no sheet, and its ``drawing.sheet`` is ``drawing.unsupported`` naming IF-001."""
+    project = _edited(tmp_path, [("assembly.toml", ('pn = "BRK-0003"', 'pn = "BRK-0099"'))])
+    outcome = saved(project.save("the pin places no part"))
+
+    done, kernel = _build(project, outcome.version, parts=["BRK-0001"])
+
+    assert "BRK-0001" not in kernel.drawn_parts
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    sheet = _sheet_result(done, "BRK-0001")
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
+    assert sheet["report"] == {"interface": "IF-001", "feature": "hole"}
+    assert "occurrence pin names no part of the version" in sheet["message"]
+
+
+def test_a_kernel_refusal_of_the_clearance_note_names_the_fit(tmp_path: Path) -> None:
+    """A kernel that can't flag the note, as when no view sees its feature, refuses ``note 2``, the request's note
+    for IF-001: the refusal names the fit and its feature instead, as the rc.10 list reads it, and a finding on
+    another note keeps its own name."""
+
+    def refusing(request: KernelDrawSheetInput) -> KernelSheet:
+        if request.pn != "BRK-0001":
+            return KernelSheet("kernel-build123d", sheet=drawn(request))
+        messages = ("note 2: reference hole: no view sees a face of it", "note 1: reference cap: unseen")
+        found = tuple(
+            error("drawing.unsupported", "parts/BRK-0001/part.toml", m, subject="BRK-0001") for m in messages
+        )
+        return KernelSheet("kernel-build123d", findings=found, refused=True)
+
+    project = _project(tmp_path, FIT)
+    version, _ = _version(project)
+
+    done, _ = _build(project, version, Drawing(answer=refusing))
+
+    sheet = _sheet_result(done, "BRK-0001")
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
+    assert [each["message"] for each in sheet["report"]["findings"]] == [
+        "interface IF-001 hole: its clearance note 2: reference hole: no view sees a face of it",
+        "note 1: reference cap: unseen",
+    ]
 
 
 @pytest.mark.parametrize("assembly", ["valid", "invalid"])
@@ -1077,20 +1375,10 @@ def _lamp_fitted(request: KernelDrawSheetInput) -> KernelSheet:
     return KernelSheet("kernel-build123d", sheet=sheet, annotations={"dimensions": dimensions})
 
 
-_KNUCKLE_SIZE = 'knuckle_seating_face = { size = "general" }\n'
-"""LMP-0004's size intent on datum A's plane, which IF-006, a fit that states only its clearance, names."""
-
-
 def _edit_file(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding="utf-8")
     assert text.count(old) == 1, (path, old)
     path.write_text(text.replace(old, new), encoding="utf-8")
-
-
-def _without_knuckle_size(folder: Path) -> None:
-    """LMP-0004's table without the size intent of ``knuckle_seating_face``, which the plan refuses on main: IF-006
-    names it and states nothing for the head's side (the K list's ``interface IF-006``, tests/_rc_sheets.py)."""
-    _edit_file(folder / "parts" / "LMP-0004" / "part.toml", _KNUCKLE_SIZE, "")
 
 
 def _lamp(
@@ -1128,7 +1416,7 @@ def test_the_lamp_s_open_texture_publishes_both_sheets_and_reads_unknown_naming_
     """M4.15's open texture on the lamp: both reference blocks state ``surface_texture.open`` with the reference's
     reason, so each painted sheet is published and its ``drawing.sheet`` is ``unknown`` with
     ``drawing.texture_open``, naming that reason, never a pass."""
-    done, kernel = _lamp(tmp_path, _without_knuckle_size)
+    done, kernel = _lamp(tmp_path)
 
     reason = tomllib.loads((LAMP_SHEETS / "parts" / "LMP-0001" / "part.toml").read_text(encoding="utf-8"))[
         "drawing"
@@ -1153,7 +1441,7 @@ def test_the_lamp_s_heat_set_limits_are_sent_and_if_005_s_unknown_source_reads_u
     """M4.15's limit sources on the lamp: IF-001 and IF-003 state SPIROL's flyer, so their limits pass with it;
     IF-005's source is unknown, so its limits are sent unconfirmed and read ``unknown`` with
     ``drawing.limit_unconfirmed`` and the reference's reason."""
-    done, kernel = _lamp(tmp_path, _without_knuckle_size)
+    done, kernel = _lamp(tmp_path)
 
     assert _sent_fits(kernel) == {
         pn: [
@@ -1193,7 +1481,7 @@ def test_swapping_if_005_s_ends_keeps_its_unconfirmed_limits_on_the_head_s_inser
 ) -> None:
     """M4.15's swapped ends on the lamp: the hole is ``b`` and its limits are ``b``'s, so they stay on LMP-0004's
     insert hole, unconfirmed as before, and the insert's knurl gets none."""
-    done, kernel = _lamp(tmp_path, _without_knuckle_size, _swap_if_005)
+    done, kernel = _lamp(tmp_path, _swap_if_005)
 
     sent = _sent_fits(kernel)["LMP-0004"]
     assert [each for each in sent if each["interface"] == "IF-005"] == [
@@ -1228,7 +1516,7 @@ def test_the_lamp_head_s_sheet_on_a4_alone_asks_for_auto_and_a_too_small_refusal
         finding = error("drawing.sheet_too_small", "parts/LMP-0004/part.toml", message, subject="LMP-0004")
         return KernelSheet("kernel-build123d", findings=(finding,), refused=True)
 
-    done, kernel = _lamp(tmp_path, _without_knuckle_size, _a4_only, answer=too_small)
+    done, kernel = _lamp(tmp_path, _a4_only, answer=too_small)
 
     (request,) = [each for _, each in kernel.drawings if each.pn == "LMP-0004"]
     assert request.drawing.model_dump(mode="json", exclude_none=True)["sheet"] == {
@@ -1241,21 +1529,54 @@ def test_the_lamp_head_s_sheet_on_a4_alone_asks_for_auto_and_a_too_small_refusal
     assert _lamp_checks(done, "drawing.sheet")["LMP-0001"]["reason"] == "drawing.texture_open"
 
 
-def test_the_lamp_head_s_reference_block_plans_no_sheet_while_if_006_states_only_its_clearance(
+def test_the_lamp_head_s_reference_block_draws_if_006_as_its_clearance_note(
     tmp_path: Path,
 ) -> None:
-    """The K list's ``interface IF-006`` entry in process: LMP-0004's block gives datum A's plane a general size, and
-    IF-006 names that plane with only ``clearance_mm``, so the plan holds the sheet back as ``drawing.unsupported``
-    before the kernel is asked, and the base plate's sheet is drawn."""
+    """The K list's former ``interface IF-006`` entry in process (bead bhn-hdcaj.36.3, ruling D14): LMP-0004's block
+    gives datum A's plane a general size, and IF-006 names that plane with only ``clearance_mm``, so the head's sheet is
+    asked for with the note "IF-006: 0.2 mm clearance to LMP-0003 head_clevis" after the block's three, flagged by
+    ``knuckle_seating_face``, and no fit for IF-006, and is painted."""
     done, kernel = _lamp(tmp_path)
 
-    assert kernel.drawn_parts == ["LMP-0001"]
+    assert sorted(kernel.drawn_parts) == ["LMP-0001", "LMP-0004"]
+    (request,) = [each for _, each in kernel.drawings if each.pn == "LMP-0004"]
+    notes = [each.model_dump(mode="json", exclude_none=True) for each in request.drawing.notes or ()]
+    assert len(notes) == 4
+    assert notes[3] == {
+        "kind": "general",
+        "text": "IF-006: 0.2 mm clearance to LMP-0003 head_clevis",
+        "reference": "knuckle_seating_face",
+    }
+    assert "IF-006" not in {fit.interface for fit in request.fits or ()}
     sheet = _lamp_checks(done, "drawing.sheet")["LMP-0004"]
-    assert (sheet["status"], sheet["reason"], sheet["report"]) == (
-        "unknown",
-        "drawing.unsupported",
-        {"interface": "IF-006", "feature": "knuckle_seating_face"},
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.texture_open")
+    assert (done.job.folder / "drawings" / "LMP-0004.pdf").read_bytes().startswith(b"%PDF-")
+
+
+def _if_006_on_datum_a(folder: Path) -> None:
+    _edit_file(
+        folder / "interfaces.toml",
+        'b = { occ = "head", feature = "knuckle_seating_face" }',
+        'b = { occ = "head", feature = "A" }',
     )
+
+
+def test_a_clearance_note_on_a_feature_the_part_s_features_document_doesn_t_hold_is_never_sent(
+    tmp_path: Path,
+) -> None:
+    """IF-006 names the head's feature ``A``, which no feature id can be, but LMP-0004's block labels datum A: the
+    kernel reads a note's ``reference`` as a datum label first, so it would flag the note by
+    ``knuckle_seating_face`` (PR #1627 review r1, P0 3). The build looks the literal feature up in the head's verified
+    features document first, so the sheet isn't asked for: it is ``drawing.unsupported`` naming IF-006 and ``A``,
+    with no PDF."""
+    done, kernel = _lamp(tmp_path, _if_006_on_datum_a)
+
+    assert "LMP-0004" not in kernel.drawn_parts
+    sheet = _lamp_checks(done, "drawing.sheet")["LMP-0004"]
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
+    assert sheet["report"] == {"interface": "IF-006", "feature": "A"}
+    assert "IF-006" in sheet["message"]
+    assert not (done.job.folder / "drawings" / "LMP-0004.pdf").exists()
 
 
 def _reused_with_sheets(tmp_path: Path) -> tuple[World, BuildDone]:

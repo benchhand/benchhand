@@ -65,10 +65,8 @@ class Known:
 
 
 _G = "bhn-hdcaj.36 batch G (feature profiles and a profile_surface frame, D6)"
-_IF_006 = "bhn-hdcaj.36.3 (found by batch K): a fit that states only its clearance on a sized plane"
 
 KNOWN_UNSUPPORTED: tuple[Known, ...] = (
-    Known("LMP-0004", "interface IF-006 knuckle_seating_face", _IF_006),
     Known("LMP-0004", "feature neck_transition", _G),
     Known("LMP-0004", "feature shade_profile", _G),
     Known(
@@ -79,8 +77,9 @@ KNOWN_UNSUPPORTED: tuple[Known, ...] = (
     ),
 )
 """What each reference sheet can't draw on main, found by drawing its block and taking out the item the refusal named,
-until it drew (the strip ladder of the bhn-hdcaj.36 plan). The core's plan refuses `interface IF-006` before the kernel
-is asked; the kernel refuses every other one."""
+until it drew (the strip ladder of the bhn-hdcaj.36 plan). The kernel refuses each one. The core's plan refuses a fit
+interface it can't send, which a refusal names as `interface IF-nnn <feature>`; LMP-0004's IF-006, a fit that states
+only its clearance, is drawn as a note with its flag (bhn-hdcaj.36.3, ruling D14)."""
 
 
 def known(pn: str) -> list[Known]:
@@ -89,14 +88,19 @@ def known(pn: str) -> list[Known]:
 
 # --- the items a sheet's findings name ----------------------------------------------------------------------------
 
-_ITEM = re.compile(r"(feature|datum|note|tolerance|dimension|view) ([A-Za-z0-9_]+)\b")
+_ITEM = re.compile(
+    r"(feature|datum|note|tolerance|dimension|view) ([A-Za-z0-9_]+)\b|(interface) (IF-\d+ [A-Za-z0-9_]+)\b"
+)
 
 
 def item_of(message: str) -> str | None:
-    """The item a kernel finding's message names, as `<kind> <id>`, such as `datum C` or `note 3`; None when it
-    names none."""
+    """The item a kernel finding's message names, as `<kind> <id>`, such as `datum C`, `note 3` or, for the note the
+    core sends a clearance-only fit as, `interface IF-006 knuckle_seating_face`; None when it names none."""
     found = _ITEM.match(message)
-    return None if found is None else f"{found.group(1)} {found.group(2)}"
+    if found is None:
+        return None
+    kind, name = (found.group(1), found.group(2)) if found.group(1) else (found.group(3), found.group(4))
+    return f"{kind} {name}"
 
 
 def refused_items(result: Mapping[str, Any]) -> list[str | None]:
@@ -330,6 +334,26 @@ def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> li
 # --- the verdicts ---------------------------------------------------------------------------------------------------
 
 
+CLEARANCE_NOTES: dict[str, tuple[str, ...]] = {
+    "LMP-0004": ("IF-006: 0.2 mm clearance to LMP-0003 head_clevis",),
+}
+"""The notes the build adds after each sheet's own, one for each fit that states only its clearance (ruling D14):
+no block holds them, so `unpainted` never looks for them (PR #1627 review r1)."""
+
+
+def clearance_unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> list[str]:
+    """Each note of `CLEARANCE_NOTES` that the sheet doesn't paint after `table`'s own: the notes list paints one row
+    at its number, the note itself, and its flag paints that number (`_flagged`). The lamp head's verbatim block holds
+    three notes, so IF-006 is record note 4, printed as 5 and flagged by `note_flag_4`."""
+    missing = []
+    for number, text in enumerate(CLEARANCE_NOTES.get(pn, ()), start=len(table.get("notes", [])) + 1):
+        printed = f"{number + 1}. "
+        rows = [each for each in _texts(sheet, "note") if each.startswith(printed)]
+        if rows != [printed + text] or not _flagged(sheet, number, text):
+            missing.append(f"clearance note {number + 1}. {text}")
+    return missing
+
+
 def unlisted(pn: str, named: Iterable[str | None], listed: Iterable[str]) -> list[str]:
     """The items a refusal of `pn`'s sheet names that `listed` doesn't hold, each as `<pn>: <item>`; a finding that
     names no item is always one."""
@@ -414,7 +438,9 @@ def check_verbatim(build: Built, reference: Mapping[str, Mapping[str, Any]]) -> 
                 )
             else:
                 problems += [
-                    f"verbatim {pn}: not painted: {item}" for item in unpainted(pn, reference[pn], sheet)
+                    f"verbatim {pn}: not painted: {item}"
+                    for item in unpainted(pn, reference[pn], sheet)
+                    + clearance_unpainted(pn, reference[pn], sheet)
                 ]
         elif result is None or result.get("reason") != "drawing.unsupported":
             problems.append(f"verbatim {pn}: the list holds {listed}, but the sheet {_reads(result)}")
@@ -424,7 +450,8 @@ def check_verbatim(build: Built, reference: Mapping[str, Mapping[str, Any]]) -> 
 
 
 def check_stripped(build: Built, tables: Tables) -> list[str]:
-    """The problems of the stripped build: each sheet must draw and paint every item left in its block."""
+    """The problems of the stripped build: each sheet must draw and paint every item left in its block, and the
+    clearance notes the build adds after it (`clearance_unpainted`)."""
     problems = []
     for pn, table in tables.items():
         assert table is not None
@@ -432,7 +459,10 @@ def check_stripped(build: Built, tables: Tables) -> list[str]:
         if sheet is None:
             problems.append(f"stripped {pn}: with every listed item taken out, the sheet {_reads(result)}")
             continue
-        problems += [f"stripped {pn}: not painted: {item}" for item in unpainted(pn, table, sheet)]
+        problems += [
+            f"stripped {pn}: not painted: {item}"
+            for item in unpainted(pn, table, sheet) + clearance_unpainted(pn, table, sheet)
+        ]
     return problems
 
 
