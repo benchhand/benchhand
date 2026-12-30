@@ -155,13 +155,16 @@ def _face(name: str, faces: list[bd.Face], index: int, patch: Mapping[str, Any],
     return on[0]
 
 
-def _faces(name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]]) -> list[int]:
-    """The index of the face each patch names, each once, in the shape's face order. ``_Unresolved`` names the first
-    patch that matches no face, or more than one."""
+def _faces(
+    name: str, faces: list[bd.Face], patches: Sequence[Mapping[str, Any]], any_support: bool = False
+) -> list[int]:
+    """The index of the face each patch names, each once, in the shape's face order, on a plane or a cylinder, or on
+    any support type with ``any_support``, as a centre needs only the faces. ``_Unresolved`` names the first patch
+    that matches no face, or more than one."""
     held: set[int] = set()
     for index, patch in enumerate(patches):
         support = patch["support_type"]
-        kind = SUPPORTS.get(support)
+        kind = bd.GeomType.__members__.get(support.upper()) if any_support else SUPPORTS.get(support)
         if kind is None:
             raise _Unresolved(
                 UNSUPPORTED,
@@ -914,11 +917,12 @@ def resolve_ringed_axes(
 def _centred(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Vector:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
-    return _centre([faces[number] for number in _faces(name, faces, entry["locator"]["patches"])])
+    return _centre([faces[number] for number in _faces(name, faces, entry["locator"]["patches"], True)])
 
 
 def resolve_centres(shape: bd.Shape, features: Mapping[str, Any], ids: set[str]) -> dict[str, Vector]:
-    """The centre of the box round the faces each id in ``ids`` holds, as ``resolve_features`` finds the faces.
+    """The centre of the box round the faces each id in ``ids`` holds, as ``resolve_features`` finds the faces but on
+    any support type: a box needs no plane or cylinder (an engraving's extrusion faces, bead bhn-hdcaj.36 batch J).
     ``DrawingRefused`` lists every id that can't be."""
     centres: dict[str, Vector] = {}
     findings = _solid_findings(shape, ids)

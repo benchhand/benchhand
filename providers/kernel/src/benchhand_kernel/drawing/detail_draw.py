@@ -99,6 +99,20 @@ def _clear(shape: bd.Shape, feature: AxisFeature, direction: Vector, across: Vec
 FACING = (
     1e-3  # a face whose normal is nearer square to the view than this is seen edge-on, as a bore's wall is
 )
+MAX_PATCH_PROBES = 64  # the witness patches a note's flag probes per view (ruling D4)
+
+
+def seen_points(shape: bd.Shape, patches: list[Any], direction: Vector) -> tuple[Vector, ...]:
+    """The points of a feature the viewer along ``direction`` sees: each of its witness ``patches`` (a
+    ``features.json`` locator's, whose point lies on the face it names) that faces the viewer, with a ray toward the
+    viewer from its point meeting no material. Only the first ``MAX_PATCH_PROBES`` are probed, so a feature seen
+    through none of them reads unseen, never seen."""
+    seen = []
+    for patch in patches[:MAX_PATCH_PROBES]:
+        normal, point = tuple(patch["normal"]), tuple(float(c) for c in patch["point_mm"])
+        if dot(normal, direction) > FACING and _ray_clear(shape, bd.Vector(*point), direction):
+            seen.append((point[0], point[1], point[2]))
+    return tuple(seen)
 
 
 def _boxes(shape: bd.Shape) -> list[tuple[bd.Face, bd.BoundBox]]:

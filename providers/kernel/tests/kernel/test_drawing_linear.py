@@ -340,6 +340,21 @@ def test_a_blind_bore_resolves_its_floor_as_a_plane_and_its_square_ends() -> Non
     assert isinstance(crossed["bore"], AxisFeature) and not crossed["bore"].square_ends
 
 
+def test_a_note_s_reference_to_a_bore_s_floor_is_refused_as_no_feature_of_features_json() -> None:
+    """The sheet derives ``bore.floor`` from the bore (above), but features.json holds no faces of its own for it,
+    so a note's flag has nothing of it to stand by: a named refusal, not a crash (PR #1615 review r1, P1)."""
+    table = _table([FLOOR_THICKNESS]) | {
+        "notes": [{"kind": "general", "text": "Leave the floor as printed.", "reference": "bore.floor"}]
+    }
+    assert _refusal(table) == [
+        (
+            "drawing.feature_unknown",
+            "note 1: reference bore.floor: no flag can stand by it: feature bore.floor: features.json names no "
+            "such feature of the part",
+        )
+    ]
+
+
 def test_a_length_of_a_bore_trimmed_by_another_bore_is_unsupported() -> None:
     """The ⌀6 bore's lower end is where the cross bore's cylinder cuts it: no one plane square to its axis ends it,
     so no one length lies between its ends."""
