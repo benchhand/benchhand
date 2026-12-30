@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,6 +75,7 @@ __all__ = [
     "ElsewhereTag",
     "ProjectVersions",
     "SavedVersions",
+    "TooManyVersions",
     "VersionTag",
     "baseline_of",
     "documents_past_caps",
@@ -238,30 +239,63 @@ class SavedVersions:
         return frozenset(tag.name[: len(tag.name) - len(tag.version)] for tag in self.tags)
 
 
-def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) -> SavedVersions:
+def saved_versions(
+    repo: pygit2.Repository,
+    project_id: str,
+    project_path: str,
+    refs: Iterable[str] | None = None,
+    most: int | None = None,
+) -> SavedVersions:
     """Every tag of the repository that a save of the project ``project_id`` wrote: an annotated tag whose message
     names the project, peeling to a commit that holds the project's manifest of the version the tag's name ends in,
     in the folder the message records (:func:`_folder`). The prefix doesn't matter, so neither does an edit of it,
     and the folder doesn't either, so neither does a rename of it. A tag whose message names the project and whose
     commit holds no manifest of the project, of that folder, there is an :class:`ElsewhereTag`; one that holds it
     under a name that doesn't end in its version, such as ``git tag stable v0.1.0`` makes, is neither, and is listed
-    in ``misnamed``. Each manifest is read, judged and dropped in turn."""
+    in ``misnamed``. Each manifest is read, judged and dropped in turn.
+
+    ``refs``, the names of refs a caller already read, limits the read to those under ``refs/tags/``: no second walk
+    of the repository. ``most`` limits the tags whose message names the project: :class:`TooManyVersions` before the
+    first manifest is read when there are more."""
+    named = [
+        (name.removeprefix(TAGS), target, message)
+        for name, target in _tag_targets(repo, refs)
+        if "/" not in name.removeprefix(TAGS)
+        and (message := _tag_message(repo, target)) is not None
+        and message.project_id == project_id
+        and not tombstoned(repo, project_id, target)
+    ]
+    if most is not None and len(named) > most:
+        raise TooManyVersions(f"more than {most} tags of the project {project_id}")
     found: list[VersionTag] = []
     elsewhere: list[ElsewhereTag] = []
     misnamed: list[ElsewhereTag] = []
-    for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
-        name = ref.name.removeprefix(TAGS)
-        target = ref.resolve().target
-        assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
-        message = None if "/" in name else _tag_message(repo, target)
-        if message is None or message.project_id != project_id or tombstoned(repo, project_id, target):
-            continue
+    for name, target, message in named:
         tag = _saved_tag(repo, name, target, message, project_path)
         if isinstance(tag, VersionTag):
             found.append(tag)
         else:
             (misnamed if tag.misnamed else elsewhere).append(tag)
     return SavedVersions(tuple(found), tuple(elsewhere), tuple(misnamed))
+
+
+class TooManyVersions(ValueError):
+    """The repository holds more tags of the project than the caller reads."""
+
+
+def _tag_targets(repo: pygit2.Repository, refs: Iterable[str] | None) -> Iterator[tuple[str, pygit2.Oid]]:
+    """The full name and the object of each tag ref: of the whole repository, or of those of ``refs`` that are tags
+    and still there."""
+    if refs is None:
+        found = list(repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS))
+    else:
+        found = [
+            ref for name in refs if name.startswith(TAGS) and (ref := repo.references.get(name)) is not None
+        ]
+    for ref in found:
+        target = ref.resolve().target
+        assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
+        yield ref.name, target
 
 
 def _saved_tag(
