@@ -4209,12 +4209,9 @@ export interface AnnotationDimension {
 export interface AnnotationFrame {
   /**
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
-   *
-   * This interface was referenced by `DrawingSheet`'s JSON-Schema
-   * via the `definition` "SheetSlug".
    */
   id: string;
-  characteristic: "position" | "flatness" | "circular_runout" | "perpendicularity" | "coaxiality";
+  characteristic: "position" | "flatness" | "circular_runout" | "perpendicularity" | "coaxiality" | "profile_surface";
   /**
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    *

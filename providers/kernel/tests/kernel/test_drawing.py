@@ -676,11 +676,17 @@ def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
             [
                 (
                     "drawing.unsupported",
-                    "feature base_top_face: profile: the sheet draws no feature profile yet",
+                    "feature base_top_face: profile_tolerance_mm: the sheet draws no feature profile_tolerance_mm yet",
                 ),
                 (
                     "drawing.unsupported",
-                    "feature base_top_face: profile_tolerance_mm: the sheet draws no feature profile_tolerance_mm yet",
+                    "feature base_top_face: profile controlled_model: no profile_surface frame controls it, and the "
+                    "sheet draws the profile only under one",
+                ),
+                (
+                    "drawing.unsupported",
+                    "feature base_top_face: profile controlled_model: dimension base_thickness names it too; the sheet "
+                    "draws a surface the model defines under its profile frame only",
                 ),
             ],
         ),

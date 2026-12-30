@@ -42,6 +42,19 @@ SHEETS = ("LMP-0001", "LMP-0004")
 MODEL_NOTE_PREFIX = "Undimensioned features"
 """How the general note starts that the layer draws for the sizes the model defines (lead's D1(a), batch H(a);
 `benchhand_kernel.drawing.general.MODEL_NOTE`)."""
+PROFILE_NOTE = "The 3D model is the true profile of each surface a profile tolerance controls."
+"""The general note the layer draws once on a sheet with a profile frame (ruling D6, batch G;
+`benchhand_kernel.drawing.profile.PROFILE_NOTE`)."""
+PROFILE = "profile_surface"
+
+
+def frame_owners(tolerance: Mapping[str, Any]) -> list[str]:
+    """The owners of the frames a tolerance of a block paints: its id, or for a profile of a surface one frame on
+    each surface it controls, `<id>_on_<feature>` (ruling D6; `benchhand_kernel.drawing.annotations.profile_frame_id`)."""
+    if tolerance.get("characteristic") != PROFILE:
+        return [tolerance["id"]]
+    return [f"{tolerance['id']}_on_{name}" for name in tolerance["features"]]
+
 
 DIAMETERS: dict[str, frozenset[str]] = {
     "LMP-0001": frozenset({"cavity_inner_wall", "clip_pocket"}),
@@ -64,18 +77,7 @@ class Known:
     requires: tuple[str, ...] = ()
 
 
-_G = "bhn-hdcaj.36 batch G (feature profiles and a profile_surface frame, D6)"
-
-KNOWN_UNSUPPORTED: tuple[Known, ...] = (
-    Known("LMP-0004", "feature neck_transition", _G),
-    Known("LMP-0004", "feature shade_profile", _G),
-    Known(
-        "LMP-0004",
-        "tolerance form_profile",
-        _G,
-        ("feature neck_transition", "feature shade_profile"),
-    ),
-)
+KNOWN_UNSUPPORTED: tuple[Known, ...] = ()
 """What each reference sheet can't draw on main, found by drawing its block and taking out the item the refusal named,
 until it drew (the strip ladder of the bhn-hdcaj.36 plan). The kernel refuses each one. The core's plan refuses a fit
 interface it can't send, which a refusal names as `interface IF-nnn <feature>`; LMP-0004's IF-006, a fit that states
@@ -188,8 +190,7 @@ def strip(table: Mapping[str, Any], items: Iterable[str]) -> dict[str, Any]:
 def drawable(table: Mapping[str, Any], entry: Known) -> tuple[dict[str, Any], list[str]]:
     """`table` with what `entry` requires made drawable where a rule can, so that its round asks about `entry` itself,
     and the prerequisites the round must then take out (`strip`). The one rule: a datum leaves `entry`'s own frame when
-    the frame keeps another one, so the datum goes. A profile has no drawable form: the kernel refuses a general size on
-    its bspline or revolution patches as it refuses the profile. What no rule makes drawable is kept, and a round whose
+    the frame keeps another one, so the datum goes. What no rule makes drawable is kept, and a round whose
     refusal names only that is `hidden`."""
     done = copy.deepcopy(dict(table))
     kind, _, name = entry.item.partition(" ")
@@ -260,10 +261,28 @@ def _texts(sheet: Mapping[str, Any], role: str) -> list[str]:
     ]
 
 
-def _feature_painted(pn: str, sheet: Mapping[str, Any], name: str, intent: Mapping[str, Any]) -> bool:
+def _profile_painted(table: Mapping[str, Any], sheet: Mapping[str, Any], name: str) -> bool:
+    """A profile the model defines is painted by a profile frame on it and the note `PROFILE_NOTE`, once (ruling
+    D6)."""
+    owners = [
+        owner
+        for each in table.get("geometric_tolerances", [])
+        if each.get("characteristic") == PROFILE and name in each["features"]
+        for owner in frame_owners(each)
+        if owner.endswith(f"_on_{name}")
+    ]
+    noted = [text for text in _texts(sheet, "note") if text.endswith(f". {PROFILE_NOTE}")]
+    return len(noted) == 1 and bool(owners) and all(_owned(sheet, owner, ("frame",)) for owner in owners)
+
+
+def _feature_painted(
+    pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any], name: str, intent: Mapping[str, Any]
+) -> bool:
     """A size is painted as the dimension the layer adds (`<feature>_diameter`) or, for a general size the model
-    defines, as the general note: one `DIAMETERS` names needs its diameter. A profile intent has no check yet, so it
-    never counts as painted."""
+    defines, as the general note: one `DIAMETERS` names needs its diameter. A profile the model defines is painted by
+    its frame and the profile note (`_profile_painted`)."""
+    if intent.get("profile") == "controlled_model" and "size" not in intent:
+        return _profile_painted(table, sheet, name)
     if "size" not in intent:
         return False
     if _owned(sheet, f"{name}_diameter", ("value",)):
@@ -294,8 +313,9 @@ def _datum_painted(sheet: Mapping[str, Any], label: str, datum: Mapping[str, Any
 def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> list[str]:
     """Each item of `pn`'s `table` that the painted list `sheet` (`drawing/sheet`, as `sheet.json` holds it) doesn't
     paint: a view by its id, a dimension's value and a tolerance's frame by their owners, a datum's indicator
-    (`_datum_painted`), a note's text, a note's reference by its flag (`_flagged`), a feature's size
-    (`_feature_painted`), the edges' note and an open texture's note."""
+    (`_datum_painted`), a note's text, a note's reference by its flag (`_flagged`), a feature's size or profile
+    (`_feature_painted`), the edges' note and an open texture's note. A profile tolerance's frame is painted on each
+    surface it controls (`frame_owners`)."""
     views = {str(each.get("id")) for each in sheet.get("views", [])}
     missing = [f"view {each['id']}" for each in table.get("views", []) if each["id"] not in views]
     missing += [
@@ -306,7 +326,7 @@ def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> li
     missing += [
         f"tolerance {each['id']}"
         for each in table.get("geometric_tolerances", [])
-        if not _owned(sheet, each["id"], ("frame",))
+        if not all(_owned(sheet, owner, ("frame",)) for owner in frame_owners(each))
     ]
     missing += [
         f"datum {label}"
@@ -322,7 +342,7 @@ def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> li
     missing += [
         f"feature {name}"
         for name, intent in table.get("features", {}).items()
-        if not _feature_painted(pn, sheet, name, intent)
+        if not _feature_painted(pn, table, sheet, name, intent)
     ]
     if "edges" in table and not _owned(sheet, "edges", ("note",)):
         missing.append("edges")

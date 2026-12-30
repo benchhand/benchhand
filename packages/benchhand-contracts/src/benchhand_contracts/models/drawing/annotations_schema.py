@@ -27,6 +27,7 @@ class Characteristic(Enum):
     circular_runout = "circular_runout"
     perpendicularity = "perpendicularity"
     coaxiality = "coaxiality"
+    profile_surface = "profile_surface"
 
 
 class Parameter(Enum):
@@ -108,7 +109,7 @@ class AnnotationFrame(ContractModel):
     )
     id: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
     """
-    An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+    The tolerance's id; for a profile of a surface, the id of its frame on one surface, `<tolerance>_on_<feature>`
     """
     characteristic: Characteristic
     feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]

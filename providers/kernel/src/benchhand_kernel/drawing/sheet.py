@@ -28,7 +28,7 @@ from benchhand_kernel.drawing.primitives import (
     Rect,
     Text,
 )
-from benchhand_kernel.drawing.resolved import Feature
+from benchhand_kernel.drawing.resolved import Feature, SurfaceFeature
 from benchhand_kernel.drawing.sectionview import SectionView
 from benchhand_kernel.drawing.titleblock import Field
 
@@ -65,6 +65,9 @@ class Sheet:
     sections: list[SectionView] = field(
         default_factory=list
     )  # the section views, each also painted as a view
+    surfaces: dict[str, SurfaceFeature] = field(
+        default_factory=dict
+    )  # the surfaces the profile frames control, which their reconciliation holds each leader to (``profile``)
 
     @property
     def drawn_views(self) -> list[View]:

@@ -4,7 +4,7 @@
   "title": "DrawingAnnotations",
   "description": "Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -180,6 +180,7 @@
       ],
       "properties": {
         "id": {
+          "description": "The tolerance's id; for a profile of a surface, the id of its frame on one surface, `<tolerance>_on_<feature>`",
           "$ref": "sheet.schema.json#/$defs/SheetSlug"
         },
         "characteristic": {
@@ -188,7 +189,8 @@
             "flatness",
             "circular_runout",
             "perpendicularity",
-            "coaxiality"
+            "coaxiality",
+            "profile_surface"
           ]
         },
         "feature": {

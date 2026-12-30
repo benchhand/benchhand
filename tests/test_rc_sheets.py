@@ -18,12 +18,14 @@ import pytest
 from _rc_sheets import (
     DIAMETERS,
     MODEL_NOTE_PREFIX,
+    PROFILE_NOTE,
     SHEETS,
     Known,
     StripError,
     check_round,
     check_verbatim,
     clearance_unpainted,
+    frame_owners,
     hidden,
     item_of,
     known,
@@ -57,7 +59,11 @@ def painting(table: dict[str, Any], pn: str = "LMP-0001") -> dict[str, Any]:
     the model defines by the model note, an interface size and each of `DIAMETERS` by the diameter the layer adds."""
     items: list[dict[str, Any]] = [
         *({"owner": each["id"], "role": "value"} for each in table.get("dimensions", [])),
-        *({"owner": each["id"], "role": "frame"} for each in table.get("geometric_tolerances", [])),
+        *(
+            {"owner": owner, "role": "frame"}
+            for each in table.get("geometric_tolerances", [])
+            for owner in frame_owners(each)
+        ),
         *({"owner": f"datum_{label}", "role": "datum"} for label in table.get("datum_features", {})),
         *(
             {"kind": "text", "role": "note", "owner": "notes", "text": f"{n + 2}. {note['text']}"}
@@ -83,6 +89,7 @@ def painting(table: dict[str, Any], pn: str = "LMP-0001") -> dict[str, Any]:
             for name, intent in table.get("features", {}).items()
             if intent.get("size") == "interface" or name in DIAMETERS[pn]
         ),
+        {"kind": "text", "role": "note", "owner": "profile", "text": f"8. {PROFILE_NOTE}"},
         {"owner": "edges", "role": "note"},
         {"owner": "texture", "role": "note"},
     ]
@@ -211,10 +218,9 @@ def test_a_clocking_datum_needs_no_indicator_but_a_plane_datum_does() -> None:
     assert unpainted("LMP-0001", stripped, _lose(painting(stripped), "datum_A")) == ["datum A"]
 
 
-def test_a_note_s_reference_is_painted_by_its_flag_and_a_profile_intent_never_is() -> None:
+def test_a_note_s_reference_is_painted_by_its_flag() -> None:
     """A note's reference counts as painted only with its flag: a frame and the note's number, as the notes list
-    paints it, under `note_flag_<n>` (ruling D4). No check finds a profile on a painted list yet, so the acceptance
-    holds it unpainted until one does."""
+    paints it, under `note_flag_<n>` (ruling D4)."""
     table = block("LMP-0004")
     referenced = {**table, "notes": [{**table["notes"][0], "reference": "cap"}]}
     flagged = painting(referenced, "LMP-0004")
@@ -226,8 +232,30 @@ def test_a_note_s_reference_is_painted_by_its_flag_and_a_profile_intent_never_is
     assert "note 1" not in unpainted("LMP-0004", referenced, flagged)
     assert unpainted("LMP-0004", referenced, _lose(flagged, "note_flag_1"))[:1] == ["note 1"]
     assert unpainted("LMP-0004", referenced, numbered)[:1] == ["note 1"]
+
+
+def test_a_profile_is_painted_by_its_own_frame_and_the_profile_note_only() -> None:
+    """A profile the model defines counts as painted only with the profile tolerance's frame on that surface and the
+    profile note once (ruling D6). The frame on the other surface, or the tolerance's own id, doesn't paint it."""
+    table = block("LMP-0004")
     painted = painting(table, "LMP-0004")
-    assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, painted))
+    assert frame_owners(next(t for t in table["geometric_tolerances"] if t["id"] == "form_profile")) == [
+        "form_profile_on_neck_transition",
+        "form_profile_on_shade_profile",
+    ]
+    assert not {"feature neck_transition", "feature shade_profile", "tolerance form_profile"} & set(
+        unpainted("LMP-0004", table, painted)
+    )
+
+    lost = _lose(painted, "form_profile_on_neck_transition")
+    lost["items"].append({"owner": "form_profile", "role": "frame"})
+    assert {"feature neck_transition", "tolerance form_profile"} <= set(unpainted("LMP-0004", table, lost))
+    assert "feature shade_profile" not in unpainted("LMP-0004", table, lost)
+    unnoted = _lose(painted, "profile")
+    assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, unnoted))
+    twice = copy.deepcopy(painted)
+    twice["items"].append({"kind": "text", "role": "note", "owner": "notes", "text": f"9. {PROFILE_NOTE}"})
+    assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, twice))
 
 
 _IF_006 = "IF-006: 0.2 mm clearance to LMP-0003 head_clevis"
@@ -293,9 +321,9 @@ def test_a_finding_names_its_item_and_the_plan_s_refusal_names_its_interface() -
 
 
 def test_a_refusal_for_an_item_the_list_doesn_t_hold_or_for_none_is_unlisted() -> None:
-    listed = [entry.item for entry in known("LMP-0004")]
+    listed = ["interface IF-006 knuckle_seating_face"]  # as the list held it before bhn-hdcaj.36.3
 
-    assert unlisted("LMP-0004", ["feature neck_transition"], listed) == []
+    assert unlisted("LMP-0004", ["interface IF-006 knuckle_seating_face"], listed) == []
     assert unlisted("LMP-0004", ["datum C", "view plan", None], listed) == [
         "LMP-0004: datum C",
         "LMP-0004: view plan",
@@ -375,9 +403,12 @@ def _unsupported(*messages: str) -> dict[str, Any]:
     }
 
 
-def test_a_verbatim_refusal_with_no_finding_is_no_evidence_and_fails(tmp_path: Path) -> None:
+def test_a_verbatim_refusal_with_no_finding_is_no_evidence_and_fails(
+    tmp_path: Path, form_profile_listed: int
+) -> None:
     """`unknown` with `drawing.unsupported` and `report.findings = []` names nothing the list holds, so it can't
-    read as "nothing unlisted" (review r1 of #1605). LMP-0001 has no entry left, so its refusal fails as well."""
+    read as "nothing unlisted" (review r1 of #1605), here with LMP-0004's entries patched in. LMP-0001 has no entry,
+    so its refusal fails as well."""
     build = _Built(tmp_path, {"LMP-0001": _unsupported(), "LMP-0004": _unsupported()})
 
     problems = check_verbatim(build, {pn: block(pn) for pn in SHEETS})
@@ -389,7 +420,29 @@ def test_a_verbatim_refusal_with_no_finding_is_no_evidence_and_fails(tmp_path: P
     ]
 
 
-_FORM_PROFILE = next(n for n, entry in enumerate(known("LMP-0004")) if entry.item == "tolerance form_profile")
+_FORM_PROFILE_ENTRY = Known(
+    "LMP-0004",
+    "tolerance form_profile",
+    "bhn-hdcaj.36 test",
+    ("feature neck_transition", "feature shade_profile"),
+)
+"""An entry that requires others, as `form_profile`'s did before batch G drew it: what the round mechanics are
+tested on now that no entry of the list requires another."""
+
+
+@pytest.fixture
+def form_profile_listed(monkeypatch: pytest.MonkeyPatch) -> int:
+    """`KNOWN_UNSUPPORTED` holding `_FORM_PROFILE_ENTRY` and what it requires, LMP-0004's only entries; its round."""
+    import _rc_sheets
+
+    entries = (
+        Known("LMP-0004", "feature neck_transition", "bhn-hdcaj.36 test"),
+        Known("LMP-0004", "feature shade_profile", "bhn-hdcaj.36 test"),
+        _FORM_PROFILE_ENTRY,
+    )
+    others = tuple(entry for entry in _rc_sheets.KNOWN_UNSUPPORTED if entry.pn != "LMP-0004")
+    monkeypatch.setattr(_rc_sheets, "KNOWN_UNSUPPORTED", others + entries)
+    return 2
 
 
 @pytest.mark.parametrize(
@@ -401,20 +454,20 @@ _FORM_PROFILE = next(n for n, entry in enumerate(known("LMP-0004")) if entry.ite
     ],
 )
 def test_a_round_refused_only_for_what_its_entry_requires_is_unassessed_never_verified(
-    tmp_path: Path, named: list[str], problems: list[str], unassessed: list[str]
+    tmp_path: Path, named: list[str], problems: list[str], unassessed: list[str], form_profile_listed: int
 ) -> None:
     """`form_profile`'s round: refused for itself, its entry holds; refused only for a profile it requires, it is
     reported unassessed, not verified; refused with no finding, it is a problem (review r1 of #1605)."""
     build = _Built(tmp_path, {"LMP-0004": _unsupported(*named)})
 
-    found, blocked = check_round(build, _FORM_PROFILE)
+    found, blocked = check_round(build, form_profile_listed)
 
     assert [problem in each for problem, each in zip(problems, found, strict=True)] == [True] * len(problems)
     assert [word in each for word, each in zip(unassessed, blocked, strict=True)] == [True] * len(unassessed)
 
 
 def test_hidden_names_an_entry_refused_only_for_what_it_requires() -> None:
-    entry = known("LMP-0004")[_FORM_PROFILE]
+    entry = _FORM_PROFILE_ENTRY
 
     assert hidden(entry, ["feature neck_transition", "feature shade_profile"]) is not None
     assert hidden(entry, ["tolerance form_profile", "feature neck_transition"]) is None
@@ -423,18 +476,15 @@ def test_hidden_names_an_entry_refused_only_for_what_it_requires() -> None:
     assert hidden(entry, ["view plan"]) is None
 
 
-def test_form_profile_s_round_keeps_its_frame_with_datum_c_and_its_profiles() -> None:
-    """Datum C draws since B4 (#1614), so `form_profile`'s round keeps its whole frame and datum C in the block; its
-    profiles, which no rule makes drawable, stay too."""
-    rounds = versions({pn: block(pn) for pn in SHEETS})
-    table = rounds[f"round-{_FORM_PROFILE}"]["LMP-0004"]
+def test_a_round_keeps_its_entry_and_what_it_requires_and_takes_out_the_rest(
+    form_profile_listed: int,
+) -> None:
+    """The round of an entry that requires others keeps the entry, with its whole datum frame, and what it requires
+    in the block, and takes out every other entry: here `form_profile` with its two profiles."""
+    table = versions({pn: block(pn) for pn in SHEETS})[f"round-{form_profile_listed}"]["LMP-0004"]
     assert table is not None
 
     (form,) = [each for each in table["geometric_tolerances"] if each["id"] == "form_profile"]
     (stated,) = [each for each in block("LMP-0004")["geometric_tolerances"] if each["id"] == "form_profile"]
-    assert form["datum_frame"] == stated["datum_frame"] == ["A", "B", "C"]
-    assert "C" in table["datum_features"]
-    profiles = ("neck_transition", "shade_profile")
-    assert {name: table["features"][name] for name in profiles} == {
-        name: block("LMP-0004")["features"][name] for name in profiles
-    }
+    assert form == stated
+    assert {"neck_transition", "shade_profile"} <= set(table["features"])

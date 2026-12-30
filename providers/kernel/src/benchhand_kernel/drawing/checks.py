@@ -40,13 +40,16 @@ features are, and the painted list decides whether it is there and attached.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
 from benchhand_kernel.drawing.annotations import (
     FLAG_REACH_MM,
+    PROFILE,
     RUNOUT,
     Datum,
     Dimension,
+    ProfileFrame,
     ToleranceFrame,
     centre_id,
     centred,
@@ -87,6 +90,7 @@ from benchhand_kernel.drawing.geometry import (
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
     CENTRE_OVERSHOOT_MM,
+    DOT_MM,
     FRAME_HEIGHT_MM,
     OUTWARD,
     along_view,
@@ -114,6 +118,7 @@ from benchhand_kernel.drawing.primitives import (
     Rect,
     Text,
 )
+from benchhand_kernel.drawing.profile import PROFILE_NOTE, profile_tolerances, record_frame
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
 from benchhand_kernel.drawing.sectioncheck import check_sections
 from benchhand_kernel.drawing.sheet import Sheet, item
@@ -729,16 +734,115 @@ def _unrequested_frames(sheet: Sheet, frames: Sequence[ToleranceFrame]) -> list[
     ]
 
 
+def _value(item: object) -> str:
+    return str(getattr(item, "value", item))
+
+
+def _dotted(sheet: Sheet, owner: str, tip: Point) -> bool:
+    """Whether the owner paints exactly one dot, a filled terminator, and it is centred on ``tip``."""
+    dots = [p for p in _owned(sheet.annotations, owner, Polygon, "arrow") if p.filled]
+    if len(dots) != 1:
+        return False
+    xs, ys = [q.x for q in dots[0].points], [q.y for q in dots[0].points]
+    centre = Point(sum(xs) / len(xs), sum(ys) / len(ys))
+    return (centre - tip).length() <= ON_GEOMETRY_MM and max(xs) - min(xs) <= 2 * DOT_MM + ON_GEOMETRY_MM
+
+
+def _on_surface(sheet: Sheet, profile: ProfileFrame, tip: Point) -> bool:
+    """Whether ``tip`` is a point of the frame's surface that a view the sheet draws sees: one of the points the
+    annotation model holds as that view's, each a witness point the resolved surface holds on its own faces."""
+    surface = sheet.surfaces.get(profile.frame.feature)
+    if surface is None or surface.id != profile.frame.feature:
+        return False
+    return any(
+        (sheet.views[view].to_sheet(point) - tip).length() <= ON_GEOMETRY_MM
+        for view in profile.views
+        if view in sheet.views
+        for point in profile.anchors(view)
+        if point in surface.witnesses
+    )
+
+
+def _profile_leader(sheet: Sheet, profile: ProfileFrame, box: Box) -> str | None:
+    """Why the frame's own leader doesn't join it to its surface (ruling D6), or None: one leader, one end on the
+    frame's outline, the other on a point of the surface a view sees, with the one dot there."""
+    own = leaders(sheet.annotations, profile.owner)
+    if len(own) != 1:
+        return f"it paints {len(own)} leaders of its own, not one"
+    ends = [(a, b) for a, b in ((own[0].a, own[0].b), (own[0].b, own[0].a)) if _on_outline(a, box)]
+    if not ends:
+        return "its leader doesn't start on the frame"
+    if not any(_on_surface(sheet, profile, tip) for _, tip in ends):
+        return f"its leader doesn't end on a point of {profile.frame.feature} that a view sees"
+    if not any(_dotted(sheet, profile.owner, tip) for _, tip in ends):
+        return "its leader doesn't end with one dot on the surface"
+    return None
+
+
+def _profile_message(sheet: Sheet, tolerance: Any, name: str) -> str | None:
+    """Why the record's profile tolerance isn't painted on its surface ``name``, or None: the frame the record asks
+    for (``profile.record_frame``), its texts, symbol and strokes, and its own leader to that surface."""
+    expected = record_frame(tolerance, name)
+    where = f"tolerance {tolerance.id}: its frame on {name}"
+    profile = next((p for p in sheet.model.profiles if p.owner == expected.id), None)
+    if profile is None or (profile.tolerance, profile.frame.feature) != (tolerance.id, name):
+        return f"{where}: the annotation model holds no frame of it on {name}"
+    box = _painted_frame(sheet.annotations, expected.id)
+    texts = [expected.zone, *expected.datums]
+    if box is None or _frame_texts(sheet, expected.id, box) != texts:
+        return f"{where}: the sheet paints no frame reading {' | '.join(texts)}"
+    if not _symbol_painted(sheet, expected.id, PROFILE, box) or not _compartments_painted(
+        sheet, expected, box
+    ):
+        return f"{where}: its frame doesn't paint the {PROFILE} symbol and every compartment's strokes"
+    why = _profile_leader(sheet, profile, box)
+    return None if why is None else f"{where}: {why}"
+
+
+def _profile_note_holds(sheet: Sheet) -> bool:
+    """Whether the sheet paints the profile note exactly once among its notes, whoever owns it, as a record note of
+    its text may stand for it, when the record has a profile tolerance; and no generated copy when it has none."""
+    visible = [
+        p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"
+    ]
+    if not profile_tolerances(sheet.record):
+        return not _texts(sheet, "profile", "note")
+    return visible.count(PROFILE_NOTE) == 1
+
+
+def _profile_findings(sheet: Sheet) -> list[Finding]:
+    """Each record profile tolerance's frame on each surface it controls, and the note that the model is their true
+    profile (ruling D6)."""
+    messages = [
+        _profile_message(sheet, tolerance, name)
+        for tolerance in profile_tolerances(sheet.record)
+        for name in tolerance.features
+    ]
+    if not _profile_note_holds(sheet):
+        messages.append(
+            f"profiles: the sheet doesn't paint the note {PROFILE_NOTE!r} exactly once, and only then"
+        )
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
+
+
+def _framed_once(sheet: Sheet) -> list[Any]:
+    """The record's tolerances that paint one frame each: all but a profile's, which paints one on each surface it
+    controls (``_profile_findings``)."""
+    return [t for t in sheet.record.geometric_tolerances or () if _value(t.characteristic) != PROFILE]
+
+
 def _tolerance_findings(sheet: Sheet) -> list[Finding]:
     """Each frame the record asks for, held to the record, not to the model that drew it: its symbol, zone and datum
-    letters, painted and placed once on its own feature; and no frame the record doesn't ask for."""
-    frames = [requested_frame(t) for t in sheet.record.geometric_tolerances or ()]
+    letters, painted and placed once on its own feature; and no frame the record doesn't ask for, a profile's frame
+    on each of its surfaces among those it does (``_profile_findings``)."""
+    frames = [requested_frame(t) for t in _framed_once(sheet)]
     findings = []
     for frame in frames:
         message = _frame_message(sheet, frame)
         if message is not None:
             findings.append(Finding(CHARACTERISTIC_MISSING, f"tolerance {frame.id}: {message}"))
-    return findings + _unrequested_frames(sheet, frames)
+    profiles = [record_frame(t, name) for t in profile_tolerances(sheet.record) for name in t.features]
+    return findings + _unrequested_frames(sheet, [*frames, *profiles])
 
 
 DATUM_ALTITUDE_MM = ON_GEOMETRY_MM
@@ -1094,6 +1198,7 @@ def reconcile(sheet: Sheet) -> list[Finding]:
     return (
         _dimension_findings(sheet)
         + _tolerance_findings(sheet)
+        + _profile_findings(sheet)
         + _datum_findings(sheet)
         + _centre_findings(sheet)
         + _note_findings(sheet)

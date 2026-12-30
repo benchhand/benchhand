@@ -102,6 +102,9 @@ ONE_DATUM = {"circular_runout": "axis", "coaxiality": "axis", "perpendicularity"
 axis, and a perpendicularity of an axis to one datum plane (bhn-hdcaj.36 batch C)."""
 ON_AXIS = LOCATION | ORIENTATION | COAXIAL
 """The characteristics the sheet draws on an axis with a cylindrical zone only, beneath the feature's diameter."""
+PROFILE = "profile_surface"
+"""A profile of a surface whose true profile the 3D model defines (lead's ruling D6, bead bhn-hdcaj.36 batch G): its
+frames are ``Annotations.profiles``, one on each surface it controls, never ``Annotations.frames`` (``profile``)."""
 BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth", "location"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
@@ -111,6 +114,12 @@ COUNT_SIGN = "x"  # 2x R3: the number of equal radii a count states
 def centre_id(dimension_id: str, label: str) -> str:
     """The id of the coordinate that locates a radius's arc centre from datum ``label``'s plane."""
     return f"{dimension_id}_centre_{label.lower()}"
+
+
+def profile_frame_id(tolerance_id: str, feature: str) -> str:
+    """The id of the frame a profile tolerance paints on one of the surfaces it controls (ruling D6: a frame on each
+    surface), and its owner in the painted list."""
+    return f"{tolerance_id}_on_{feature}"
 
 
 def exact(value: float) -> str:
@@ -250,6 +259,30 @@ def flag_number(index: int) -> str:
 
 
 @dataclass(frozen=True)
+class ProfileFrame:
+    """A profile tolerance's frame on one surface it controls (ruling D6): ``frame`` reads the tolerance's zone and
+    datums, its id is ``profile_frame_id``, and its own leader ends with a dot on a point of ``frame.feature`` that a
+    view sees. ``seen`` holds each view that sees the surface with those points: its witness points that face the
+    viewer with no material between (``detail_draw.seen_points``), as a note's flag stands by them."""
+
+    tolerance: str  # the record's tolerance id
+    frame: ToleranceFrame
+    seen: tuple[tuple[str, tuple[Vector, ...]], ...] = ()
+
+    @property
+    def owner(self) -> str:
+        return self.frame.id
+
+    @property
+    def views(self) -> tuple[str, ...]:
+        return tuple(view for view, _ in self.seen)
+
+    def anchors(self, view: str) -> tuple[Vector, ...]:
+        """The points of the surface the view sees, none for a view that doesn't."""
+        return next((points for v, points in self.seen if v == view), ())
+
+
+@dataclass(frozen=True)
 class Annotations:
     dimensions: tuple[Dimension, ...]
     frames: tuple[ToleranceFrame, ...]
@@ -269,6 +302,9 @@ class Annotations:
     flags: tuple[NoteFlag, ...] = ()
     """The flag of each note whose ``reference`` names a feature (ruling D4), which ``compose`` adds from the part.
     Not part of the contract's annotation model either: the flag is in the painted list."""
+    profiles: tuple[ProfileFrame, ...] = ()
+    """The frames of each profile tolerance, one on each surface it controls (ruling D6), which ``compose`` adds
+    (``profile``). The contract's annotation model lists each among its frames."""
 
     def contract(self) -> dict:
         """The annotation model as ``drawing/annotations`` ``DrawingAnnotations``."""
@@ -294,7 +330,7 @@ class Annotations:
                     "zone": f.zone,
                     "datums": list(f.datums),
                 }
-                for f in self.frames
+                for f in (*self.frames, *(p.frame for p in self.profiles))
             ],
             "datums": [{"label": d.label, "feature": d.feature} for d in self.datums],
             "notes": list(self.notes),
@@ -1019,7 +1055,11 @@ def annotations_from_record(
     declared = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     datums = _datums(drawing, features)
     roles = {datum.label: datum.role for datum in datums}
-    frames = tuple(_frame(t, declared, features, roles) for t in drawing.geometric_tolerances or ())
+    frames = tuple(
+        _frame(t, declared, features, roles)
+        for t in drawing.geometric_tolerances or ()
+        if _value(t.characteristic) != PROFILE  # ``profile.profile_frames`` draws these
+    )
     details = {v.feature: v.id for v in drawing.views or () if _value(v.kind) == "detail" and v.feature}
     fitted = fit_text.by_feature(fits)
     dimensions = tuple(

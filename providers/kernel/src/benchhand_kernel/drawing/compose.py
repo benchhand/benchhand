@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from dataclasses import field as default
 from typing import Any
 
 import build123d as bd
@@ -41,6 +42,7 @@ from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, s
 from benchhand_kernel.drawing.annotations import (
     Annotations,
     NoteFlag,
+    ProfileFrame,
     annotations_from_record,
     exact,
     flag_number,
@@ -90,13 +92,20 @@ from benchhand_kernel.drawing.primitives import (
     line,
     text_at,
 )
+from benchhand_kernel.drawing.profile import (
+    PROFILE_NOTE,
+    profile_frames,
+    profiled,
+    refuse_shared_faces,
+)
 from benchhand_kernel.drawing.resolve import (
     refuse_floor_gaps,
     refuse_unlocated,
     resolve_centres,
     resolve_features,
+    resolve_surfaces,
 )
-from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
+from benchhand_kernel.drawing.resolved import Feature, Frame, SurfaceFeature, Vector, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
@@ -309,6 +318,7 @@ class _Part:
     tolerance: str
     projection: str
     frame: Frame
+    surfaces: dict[str, SurfaceFeature] = default(default_factory=dict)
 
 
 SECTION_GAP_MM = 15.0  # between the drawing so far and a section view, and between section views
@@ -444,6 +454,9 @@ def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primiti
         is_model_note(note) for note in annotations.notes
     ):  # a record note of its text covers them
         lines.append(("model", MODEL_NOTE))
+    # a record note of the profile note's text stands for it
+    if annotations.profiles and PROFILE_NOTE not in annotations.notes:
+        lines.append(("profile", PROFILE_NOTE))
     if annotations.texture_open is not None:
         lines.append(("texture", TEXTURE_OPEN_NOTE))
     if annotations.edges is not None:
@@ -494,6 +507,30 @@ def note_flags(
         for index, note in enumerate(drawing.notes or ())
         if note.reference is not None
     )
+
+
+def seen_profiles(
+    shape: bd.Shape,
+    features_entry: Mapping[str, Any],
+    profiles: Sequence[ProfileFrame],
+    plans: Sequence[ViewPlan],
+) -> tuple[ProfileFrame, ...]:
+    """Each profile frame with the points of its surface each orthographic view sees: its witness points (which
+    ``resolve.resolve_surfaces`` holds on its own faces) that face the viewer with no material between.
+    ``drawing.unsupported`` names the tolerance when no view sees its surface, so no leader can end on it."""
+    out = []
+    for profile in profiles:
+        name = profile.frame.feature
+        patches = features_entry[name]["locator"]["patches"]
+        seen = tuple((p.id, detail_draw.seen_points(shape, patches, p.direction)) for p in plans)
+        seen = tuple((view, points) for view, points in seen if points)
+        if not seen:
+            raise refused(
+                UNSUPPORTED,
+                f"tolerance {profile.tolerance}: no view sees a face of {name}, so no leader can end on it",
+            )
+        out.append(replace(profile, seen=seen))
+    return tuple(out)
 
 
 def _furniture(size: str, fields: list[Field], projection: str, annotations: Annotations):
@@ -660,6 +697,7 @@ def _on_sheet(part: _Part, layout: _Layout, size: str) -> Sheet | None:
         title.pn, size, width, height, layout.scale, projection, frame, area, block, views,
         laid.primitives + marks + section_fills(sections, left) + extra, furniture, laid.dimensions,
         laid.frames, fields, cells, title.date, features, part.drawing, annotations, sections,
+        surfaces=part.surfaces,
     ))  # fmt: skip
 
 
@@ -781,14 +819,18 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     scale_text, sizes = _sheet_intent(drawing, defaults)
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
     framed, centred = frame_names(drawing)
-    named = named_features(drawing, model) | framed
+    profiles = profiled(drawing)
+    named = (named_features(drawing, model) - profiles) | framed
     features = resolve_features(shape, features_entry, named, full_diameter_lengths(drawing))
+    surfaces = resolve_surfaces(shape, features_entry, profiles)
+    refuse_shared_faces(surfaces, features)
     centres = resolve_centres(shape, features_entry, centred)
     frame = resolve_frame(drawing, features, centres)
     annotations = replace(
         annotations_from_record(drawing, features, fits),
         model_defined=tuple(sorted(model)),
         added=tuple(d.id for d in drawing.dimensions or () if d.id not in tabled),
+        profiles=profile_frames(drawing, surfaces),
     )
     prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.frames)
     refuse_floor_gaps(shape, annotations.dimensions, features)
@@ -796,9 +838,13 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     plans = plan_views(ordinary, features, projection, Seen(datums, centres, frame))
-    annotations = replace(annotations, flags=note_flags(shape, features_entry, drawing, plans))
+    annotations = replace(
+        annotations,
+        flags=note_flags(shape, features_entry, drawing, plans),
+        profiles=seen_profiles(shape, features_entry, annotations.profiles, plans),
+    )
     tolerance = general_tolerance(drawing, defaults)
-    part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection, frame)
+    part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection, frame, surfaces)
     section_layout.refuse_unshown_depths(annotations, _directions(part), features)
     if scale_text == AUTO:
         return _auto(part, sizes)

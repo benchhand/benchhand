@@ -15,8 +15,10 @@ is ever dropped and drawn as a plain dimension.
   measures is refused by its ``size``, but for a ``size = "general"`` feature that ``general.model_defined`` hands
   over (batch H(a)): the 3D model defines it, and the sheet's one general note says so. Sizes check the table as
   ``general`` has added the diameter of each whole bore or shaft to it, of a ``size = "general"`` feature (M4.15b)
-  and of a fitted one (bead bhn-hdcaj.36, D2). ``size = "interface"`` on a feature no fit names, a thread, a profile, a
-  location scheme, an axial location, a tolerance policy, a texture or edges of its own are refused;
+  and of a fitted one (bead bhn-hdcaj.36, D2). ``profile = "controlled_model"`` is drawn under the
+  ``profile_surface`` frame that controls it, and ``profile`` refuses what it doesn't draw of one (batch G).
+  ``size = "interface"`` on a feature no fit names, a thread, a profile tolerance of its own, a location scheme, an
+  axial location, a tolerance policy, a texture or edges of its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite`` (M4.15b), more than
   one of those three on one view, and a ``toward`` without an ``along_axis`` (a section view's ``through`` and
@@ -39,14 +41,13 @@ from typing import Any
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
-from benchhand_kernel.drawing import detail
+from benchhand_kernel.drawing import detail, profile
 from benchhand_kernel.drawing.annotations import CLOCKING, centre_id
 from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import FIT_DIAMETER, sized_by
 
 FEATURE_FIELDS = (
     "location",
-    "profile",
     "profile_tolerance_mm",
     "axial_location_from",
     "tolerance_policy",
@@ -311,7 +312,12 @@ def refuse_unhonoured(
         *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
         *(
             Finding(UNSUPPORTED, m)
-            for m in (*_views(drawing), *_dimensions(drawing), *_rest(drawing, defaults))
+            for m in (
+                *_views(drawing),
+                *_dimensions(drawing),
+                *profile.intent_messages(drawing, MAX_ID),
+                *_rest(drawing, defaults),
+            )
         ),
     ]
     if findings:

@@ -49,8 +49,8 @@ Relationships in diagram 1:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `SheetSlug` | yes |  |
-| `characteristic` | `enum position\|flatness\|circular_runout\|perpendicularity\|coaxiality` | yes |  |
+| `id` | `SheetSlug` | yes | The tolerance's id; for a profile of a surface, the id of its frame on one surface, `<tolerance>_on_<feature>` |
+| `characteristic` | `enum position\|flatness\|circular_runout\|perpendicularity\|coaxiality\|profile_surface` | yes |  |
 | `feature` | `SheetSlug` | yes |  |
 | `zone_mm` | `number` | yes |  |
 | `zone` | `string` | yes | The zone as painted, with ⌀ for a cylindrical zone |
