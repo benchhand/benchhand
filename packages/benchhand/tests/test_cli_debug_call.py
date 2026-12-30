@@ -64,6 +64,7 @@ SURFACE_NAMES = [
     "project.record_profile",
     "record.approve_decision",
     "record.edit",
+    "record.list",
     "record.read",
     "record.validate",
     "record.write_decision",

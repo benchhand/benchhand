@@ -18,6 +18,7 @@ import "./edit.tsp";
 import "./evidence-assessment.tsp";
 import "./interfaces.tsp";
 import "./label-claim.tsp";
+import "./list.tsp";
 import "./manufacturing-capabilities.tsp";
 import "./manufacturing-check-result.tsp";
 import "./manufacturing-evidence.tsp";

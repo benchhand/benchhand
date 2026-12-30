@@ -176,6 +176,11 @@ direction: right
   label: "drawing"
   link: "./record/drawing/part-drawing.svg"
 }
+"record/list": {
+  class: overview_library
+  label: "list"
+  link: "./record/list/recordlistpayload.svg"
+}
 
 "record/annotations" -> "record/assembly": "5 refs" { class: reference }
 "record/annotations" -> "record/common": "36 refs" { class: reference }
@@ -196,6 +201,7 @@ direction: right
 "record/interfaces" -> "record/common": "44 refs" { class: reference }
 "record/interfaces" -> "record/drawing": "5 refs" { class: reference }
 "record/label-claim" -> "record/common": "3 refs" { class: reference }
+"record/list" -> "record/common": "1 ref" { class: reference }
 "record/manufacturing-capabilities" -> "record/common": "56 refs" { class: reference }
 "record/manufacturing-check-result" -> "record/common": "9 refs" { class: reference }
 "record/manufacturing-evidence" -> "record/bundle-manifest": "1 ref" { class: reference }

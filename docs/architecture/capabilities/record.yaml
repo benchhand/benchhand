@@ -729,6 +729,19 @@ tools:
     note: The tool behind the record resources, which Claude Desktop
       and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
       clarify Q5), typed record operations spec (bhn-32ac).
+  - name: record.list
+    capability: record-store
+    access: read
+    input: record/list.schema.json
+    output: record/list.schema.json#/$defs/RecordListPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/list.tsp#recordListTool
+    note: Names every file a version.save of the open project would capture, by the save's own walk and rules, with the sha256 of its bytes, in path order, so a host with only MCP tools learns what record.read can read; a binary asset is listed too. A source file it can't digest, such as a link, and a folder it can't list are named by a warning and left out, and complete is true only when nothing was left out and no bound was reached (bead bhn-gwdn1, from bhn-ph5oq F7).
   - name: record.edit
     capability: record-store
     access: write
