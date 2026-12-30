@@ -631,11 +631,12 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .phases-row > .phase-open { width: var(--size-target); padding: 0; justify-content: center; }
 
   .workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 62fr) minmax(0, 38fr); }
-  /* The expanded sheet gives the record the screen, but the notice of a failed read, with its Try again, stays above it. */
-  .workbench[data-sheet="full"] { grid-template-rows: auto minmax(0, 1fr); }
+  /* The expanded sheet gives the record the screen, but the notice of a failed read, with its Try again, stays above it, capped so the sheet keeps room for its controls and the record (12rem), and only the timeline's
+   * notice counts: a refused model is hidden with its viewer. */
+  .workbench[data-sheet="full"] { grid-template-rows: fit-content(max(4rem, calc(100% - 12rem))) minmax(0, 1fr); }
   .workbench[data-sheet="full"] .panel { grid-row: 2; }
-  .workbench[data-sheet="full"] .viewer-col { grid-template-rows: auto; max-height: 50dvh; overflow: auto; }
-  .workbench[data-sheet="full"] .viewer-col:not(:has(.state-error)) { display: none; }
+  .workbench[data-sheet="full"] .viewer-col { grid-template-rows: auto; overflow: auto; }
+  .workbench[data-sheet="full"] .viewer-col:not(:has(#timeline > .state-error)) { display: none; }
   .workbench[data-sheet="full"] .viewer, .workbench[data-sheet="full"] .steps { display: none; }
   .panel-handle { display: none; }
   .panel { position: relative; grid-template-rows: auto auto minmax(0, 1fr); }
