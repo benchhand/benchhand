@@ -681,7 +681,7 @@ tasks:
         set -euo pipefail
         set -- {{.CLI_ARGS}}
         [ $# -eq 1 ] || { echo "test-shards-complete takes one argument: task test-shards-complete -- SPLITS" >&2; exit 1; }
-        uv run python tools/ci/shard_coverage.py "$1"
+        uv run python tools/ci/shard_coverage.py --randomly-seed=0 "$1"
 
   # Refresh the durations `test-shard` splits by, after tests are added or slowed down. A stale file only costs
   # balance between the shards, never a test. The echo ends the file with a newline, which the pre-commit

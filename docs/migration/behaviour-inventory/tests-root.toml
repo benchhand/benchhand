@@ -699,6 +699,11 @@ disposition = "retire"
 reason = "seal intent contract; dropped after M5 (§13)"
 
 [[module]]
+path = "tests/test_shard_coverage.py"
+disposition = "keep"
+reason = "CI workflow tooling: the shards together run every test of the full run once"
+
+[[module]]
 path = "tests/test_security_workflows.py"
 disposition = "keep"
 reason = "CI workflow parameters"

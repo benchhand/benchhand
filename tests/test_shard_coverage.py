@@ -59,7 +59,11 @@ def scratch_project(tmp_path: Path, conftest: str = "") -> Path:
 
 def run_check(project: Path, splits: str = "2") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), splits], cwd=project, capture_output=True, text=True, check=False
+        [sys.executable, str(SCRIPT), "--randomly-seed=0", splits],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -140,7 +144,7 @@ def test_the_check_fails_when_no_test_is_collected(tmp_path: Path) -> None:
 
 def test_the_task_runs_the_check_that_splits_as_the_shard_tasks_do() -> None:
     (script,) = commands("test-shards-complete")
-    assert 'uv run python tools/ci/shard_coverage.py "$1"' in script
+    assert 'uv run python tools/ci/shard_coverage.py --randomly-seed=0 "$1"' in script
     source = SCRIPT.read_text(encoding="utf-8")
     assert 'ALGORITHM = "least_duration"' in source
     assert 'DURATIONS_PATH = "tests/.test_durations"' in source

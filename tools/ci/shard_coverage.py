@@ -23,7 +23,7 @@ import pytest
 from pytest_split.algorithms import Algorithms
 from pytest_split.plugin import Base
 
-# The values the `test-shard` tasks of Taskfile.yml pass to pytest.
+# The values the `test-shard` tasks of Taskfile.yml pass to pytest; the task passes their seed.
 ALGORITHM = "least_duration"
 DURATIONS_PATH = "tests/.test_durations"
 
@@ -69,13 +69,22 @@ def coverage_errors(collected: list[str], shards: list[list[str]]) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check that the test shards run every test once.")
     parser.add_argument("splits", type=int)
-    splits = parser.parse_args().splits
+    parser.add_argument(
+        "--randomly-seed", type=int, required=True, help="the seed the `test-shard` tasks pass"
+    )
+    arguments = parser.parse_args()
+    splits = arguments.splits
 
     recorder = ShardRecorder(splits)
     output = StringIO()
     with redirect_stdout(output):
         status = pytest.main(
-            ["--collect-only", "--randomly-seed=0", f"--durations-path={DURATIONS_PATH}"], plugins=[recorder]
+            [
+                "--collect-only",
+                f"--randomly-seed={arguments.randomly_seed}",
+                f"--durations-path={DURATIONS_PATH}",
+            ],
+            plugins=[recorder],
         )
     split = recorder.split
     if status != pytest.ExitCode.OK or split is None or not split.collected:
