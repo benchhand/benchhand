@@ -191,6 +191,23 @@ def _read_bytes(project: Path, relative: str) -> bytes | None:
         return None
 
 
+def _unchanged(path: str, project: Path, before: Mapping[str, bytes | None]) -> str | None:
+    held = before.get(path)
+    if held is None:
+        return f"{path} wasn't a file before the call, so nothing shows it unchanged"
+    return None if _read_bytes(project, path) == held else f"{path} changed"
+
+
+def _check(
+    check: Mapping[str, Any], entry: Mapping[str, Any], project: Path, before: Mapping[str, bytes | None]
+) -> str | None:
+    if "event" in check:
+        return _event(check["event"], entry)
+    if "record" in check:
+        return _record(check["record"], project)
+    return _unchanged(check["unchanged"], project, before)
+
+
 def judge(
     oracle: Sequence[Mapping[str, Any]],
     entry: Mapping[str, Any],
@@ -198,27 +215,15 @@ def judge(
     before: Mapping[str, bytes | None],
 ) -> list[str]:
     """Each check of ``oracle`` that doesn't hold for the call the relay logged as ``entry``, with ``before``
-    holding the bytes each ``unchanged`` file had before the call."""
+    holding the bytes each ``unchanged`` file had before the call. An oracle with no event check still needs the
+    call to be ``ok``: a file that exists after a tool error is no proof of the call."""
     problems = []
     if not any("event" in check for check in oracle) and entry.get("status") != "ok":
         problems.append(
             f"{entry.get('tool')} is {entry.get('status')}, and the oracle names no status for it"
         )
-    for check in oracle:
-        if "event" in check:
-            problem = _event(check["event"], entry)
-        elif "record" in check:
-            problem = _record(check["record"], project)
-        else:
-            path = check["unchanged"]
-            held = before.get(path)
-            if held is None:
-                problem = f"{path} wasn't a file before the call, so nothing shows it unchanged"
-            else:
-                problem = None if _read_bytes(project, path) == held else f"{path} changed"
-        if problem is not None:
-            problems.append(problem)
-    return problems
+    checked = (_check(check, entry, project, before) for check in oracle)
+    return problems + [problem for problem in checked if problem is not None]
 
 
 class JourneyRun:
