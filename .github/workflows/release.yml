@@ -44,7 +44,8 @@
 #
 # The inventory. tools/release/release_gate/pypi.py lists the PyPI projects the owner reserved, each with its folder.
 # The build makes every one that has a package on the tree: the workspace with `uv build --all-packages`, and each
-# uv project of its own from its folder. Before the draft exists, the stable release job checks the exact
+# uv project of its own from its folder, with the uv that mise.toml pins and the SOURCE_DATE_EPOCH that
+# `release_gate check-published` builds with, so the preflight and the release make the same bytes. Before the draft exists, the stable release job checks the exact
 # inventory: every project with its sdist and wheels, and nothing else. A project without a package on the tree
 # stops the stable release there, by name. A candidate needs no complete inventory: it publishes the projects it
 # built, each a project of benchhand at its expected version.
@@ -208,9 +209,27 @@ jobs:
           persist-credentials: false
       - name: The checkout is the event's commit
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      # The uv of mise.toml's [tools], the one `release_gate check-published` builds with (`mise exec -- uv build`);
+      # setup-uv would otherwise install the latest uv. Only an exact X.Y.Z passes, so a range or `latest` stops the build.
+      - name: Read the uv version mise.toml pins
+        id: uv-pin
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import re
+          import sys
+          import tomllib
+
+          with open("mise.toml", "rb") as handle:
+              pinned = tomllib.load(handle).get("tools", {}).get("uv")
+          if not isinstance(pinned, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pinned):
+              sys.exit(f"mise.toml [tools].uv is {pinned!r}, not an exact X.Y.Z version")
+          print(f"version={pinned}")
+          PY
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
+          version: ${{ steps.uv-pin.outputs.version }}
       # The stamp changes this checkout only; no commit carries a release version. Each PyPI project that is a uv project of its own (pypi-inventory, kind `own`: a provider
       # outside the workspace, such as benchhand-flatmat) is built from its folder at its own version; the stamp
       # pinned the wheel of each own provider (benchhand-flatmat, benchhand-solver-calculix, benchhand-topopt-scikit,
@@ -224,11 +243,20 @@ jobs:
           PYTHONPATH: tools/release
         run: |
           set -euo pipefail
+          # The constant check-published builds with, so an unchanged own project builds the same bytes; never the commit time.
+          # Python checks the exact string, as the preflight passes it: command substitution would strip a trailing newline.
+          SOURCE_DATE_EPOCH="$(python3 -c 'import sys; from release_gate.published import SOURCE_DATE_EPOCH as e; sys.exit(f"SOURCE_DATE_EPOCH is {e!r}, not all digits") if not (isinstance(e, str) and e.isascii() and e.isdigit()) else print(e)')"
+          export SOURCE_DATE_EPOCH
           python3 -m release_gate stamp "${VERSION}"
+          # No UV_PYTHON: each project's .python-version decides, as in check-published. The log shows which interpreter.
+          echo "interpreter at the root: $(uv python find)"
           uv build --all-packages --out-dir dist
           own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { print $3 }')"
           while read -r folder; do
-            if [ -n "${folder}" ]; then uv build "${folder}" --out-dir dist; fi
+            if [ -n "${folder}" ]; then
+              echo "interpreter in ${folder}: $(cd "${folder}" && uv python find)"
+              uv build "${folder}" --out-dir dist
+            fi
           done <<< "${own}"
           rm -f dist/.gitignore
           python3 -m release_gate check-dist dist "${VERSION}"
