@@ -25,7 +25,10 @@ is ever dropped and drawn as a plain dimension.
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation; a ``count``
   on anything but a radius of two or more features, and a ``centre`` on anything but a radius of one; a ``basis`` on
   anything but a length of one feature, or on a feature whose length is asked between its square ends too;
-- a datum other than a plane or an axis (M6.4b), a note's reference, a multi-sheet drawing, and standards other than ISO ones.
+- a datum other than a plane, an axis (M6.4b) or a clocking feature, which is a ``coordinate_frame`` axis's ``toward``
+  reference only and draws no indicator (bead bhn-hdcaj.36, ruling D3 (b)): its label anywhere but
+  ``coordinate_frame.x.toward``, or a clocking datum x isn't toward, is refused. A multi-sheet drawing, and standards other than
+  ISO ones. A note's ``reference`` is checked on the part in ``compose``: its flag stands by the feature it names.
 
 A view's own scale is checked against the sheet's in ``compose``, which knows the sheet's scale."""
 
@@ -37,7 +40,7 @@ from typing import Any
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
 from benchhand_kernel.drawing import detail
-from benchhand_kernel.drawing.annotations import centre_id
+from benchhand_kernel.drawing.annotations import CLOCKING, centre_id
 from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import FIT_DIAMETER, sized_by
 
@@ -66,8 +69,9 @@ DIRECTION_SELECTORS = ("normal_to", "along_axis", "opposite")
 """What gives an orthographic view its direction; it names one (``plan``), and ``toward`` goes with ``along_axis``."""
 """What a section view names beside its id: the references its plane holds and the axis it may be normal to."""
 STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
-DATUM_ROLES = {"plane", "axis"}
-"""The datum roles the sheet draws: a plane's indicator on its edge, an axis's on its feature's diameter (M6.4b)."""
+DATUM_ROLES = {"plane", "axis", "clocking_feature"}
+"""The datum roles the sheet draws: a plane's indicator on its edge, an axis's on its feature's diameter (M6.4b), and
+a clocking feature's none: it only gives a ``coordinate_frame`` axis its sense (ruling D3 (b))."""
 MAX_ID = 64  # drawing/sheet's SheetSlug: the longest id the painted list holds
 
 
@@ -227,13 +231,59 @@ def _dimensions(drawing: ProjectPartDrawing) -> Iterator[str]:
     yield from detail.dimension_messages(drawing)
 
 
+def _naming(value: Any, path: str) -> Iterator[tuple[str, str]]:
+    """Every string the table holds at or under ``value``, with its dotted ``path`` (a list item by its ``id`` when
+    it has one, else by its index), but a note's ``text`` and a texture's ``open`` reason, which are prose."""
+    if isinstance(value, str):
+        yield path, value
+        return
+    for where, inner in _children(value, path):
+        yield from _naming(inner, where)
+
+
+def _children(value: Any, path: str) -> Iterator[tuple[str, Any]]:
+    if isinstance(value, dict):
+        yield from (
+            (f"{path}.{key}" if path else str(key), each) for key, each in value.items() if key not in PROSE
+        )
+    elif isinstance(value, list):
+        for index, each in enumerate(value):
+            yield f"{path}[{each.get('id', index) if isinstance(each, dict) else index}]", each
+
+
+CLOCKING_PLACE = "coordinate_frame.x.toward"
+"""The one place a clocking datum's label may stand (ruling D3 (b); PR #1615 review r1): it clocks the frame's x."""
+PROSE = {"text", "open"}
+
+
+def _clocking_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
+    """A clocking datum is the frame's x ``toward`` reference only (ruling D3 (b)): it gives x its sense about z and
+    the sheet draws no indicator for it, so its label anywhere else (a y or z axis, the origin, a view, a frame, a
+    dimension, a note) is refused, and so is one that x isn't toward, which says nothing."""
+    clocking = {label for label, d in (drawing.datum_features or {}).items() if _value(d.role) == CLOCKING}
+    if not clocking:
+        return
+    table = drawing.model_dump(mode="json", exclude_none=True)
+    table.pop("datum_features", None)
+    named = [(path, label) for path, label in _naming(table, "") if label in clocking]
+    for label in sorted(clocking - {label for path, label in named if path == CLOCKING_PLACE}):
+        yield (
+            f"datum {label}: role clocking_feature: coordinate_frame x isn't toward it, and the sheet takes a "
+            "clocking datum as the x axis's toward reference only"
+        )
+    for path, label in named:
+        if path != CLOCKING_PLACE:
+            yield (
+                f"datum {label}: {path}: a clocking_feature datum is coordinate_frame x's toward reference only, "
+                "with no indicator, so nothing else on the sheet names it"
+            )
+
+
 def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Iterator[str]:
     for label, datum in (drawing.datum_features or {}).items():
         if _value(datum.role) not in DATUM_ROLES:
-            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane and axis datums only"
-    for index, note in enumerate(drawing.notes or ()):
-        if note.reference is not None:
-            yield f"note {index + 1}: reference: the sheet paints a note's text only"
+            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane, axis and clocking datums only"
+    yield from _clocking_messages(drawing)
     if drawing.sheet is not None and drawing.sheet.multi_sheet:
         yield "sheet multi_sheet: the sheet draws one sheet"
     for key, prefix in STANDARDS.items():
