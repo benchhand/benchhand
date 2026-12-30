@@ -120,14 +120,15 @@ BUILT_SEED_RESULTS = {
     "machine.new": ("error", ["machine.library_unavailable"]),
     "machine.show": ("error", ["machine.library_unavailable"]),
     # The seeded project is the prototype's layout (C-33): model.build stops at the inspection, and each kernel tool
-    # finds no sealed version. Their own cases are tests/api/test_build_tools.py and test_model_tools.py.
+    # refuses the label, since the old layout's sealed versions aren't readable after M5.7 slice (e). Their own cases
+    # are tests/api/test_build_tools.py and test_model_tools.py.
     "model.build": ("error", ["project.old_layout"]),
-    "model.diff": ("error", ["version.not_sealed"]),
-    "model.export": ("error", ["version.not_sealed"]),
-    "model.inspect": ("error", ["version.not_sealed"]),
-    "model.interference": ("error", ["version.not_sealed"]),
-    "model.mass_props": ("error", ["version.not_sealed"]),
-    "model.measure": ("error", ["version.not_sealed"]),
+    "model.diff": ("error", ["kernel.version_unknown"]),
+    "model.export": ("error", ["kernel.version_unknown"]),
+    "model.inspect": ("error", ["kernel.version_unknown"]),
+    "model.interference": ("error", ["kernel.version_unknown"]),
+    "model.mass_props": ("error", ["kernel.version_unknown"]),
+    "model.measure": ("error", ["kernel.version_unknown"]),
     "model.section": ("error", ["kernel.version_unknown"]),
     "project.check_profile": (
         "ok",

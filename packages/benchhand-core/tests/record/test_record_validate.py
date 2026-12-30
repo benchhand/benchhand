@@ -8,21 +8,14 @@ from __future__ import annotations
 
 import csv
 import dataclasses
-import json
 import shutil
-import sys
 from collections.abc import Callable
-from datetime import date
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 from benchhand_contracts import validate as validate_contract
-from benchhand_contracts.models.flow.flow_schema import (
-    Flow as FlowDefinition,
-)
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record import documents
@@ -30,24 +23,18 @@ from benchhand_core.record.errors import (
     RecordColumnError,
     RecordError,
     RecordRowWidthError,
-    RecordSchemaError,
 )
-from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules import roles
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
-from benchhand_core.record.rules.stage_documents import shipped_stage_outputs, stage_outputs
 from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
-from .evidence.conftest import build
 from .test_existing_parts import interface
 
 FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
-FLOW_ID = "https://benchhand.dev/contracts/flow/flow.schema.json"
 
 
 def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:
@@ -71,248 +58,21 @@ def write_decision(root: Path, front: dict[str, Any], slug: str = "test") -> Non
 
 
 def found(findings: list[Finding]) -> set[tuple[str, str | None, str | None]]:
-    """The code, path and pointer of each finding but the warning of a gate decision in the 2.0.0 shape, which has no
-    transition (FR-063): these tests give their decisions that shape and judge other rules, and the warning has its
-    own tests in `test_decision_transitions.py`."""
-    return {
-        (finding.code, finding.path, finding.pointer)
-        for finding in findings
-        if finding.code != "decision.transition_missing"
-    }
+    """The code, path and pointer of each finding."""
+    return {(finding.code, finding.path, finding.pointer) for finding in findings}
 
 
 def test_the_lamp_arm_record_validates_with_no_findings(lamp_arm: Path) -> None:
     assert validate(lamp_arm) == []
 
 
-def test_the_empty_template_validates_at_ground_but_needs_parts_from_layout(template: Path) -> None:
-    assert validate(template, stage_outputs=SHIPPED_OUTPUTS) == []
-    edit(template, "product.yaml", lambda product: product["flow"].update(stage="layout"))
-    assert found(validate(template)) == {("record.no_parts", "design/parts", None)}
-
-
 def test_a_project_without_design_is_one_missing_finding(tmp_path: Path) -> None:
     assert found(validate(tmp_path)) == {("record.missing", "design", None)}
-
-
-# data-model.md, "Stage outputs": the outputs spec 007 expects the shipped flow.yaml to list.
-DATA_MODEL_STAGE_OUTPUTS = {
-    "product.yaml": Stage.ground,
-    "requirements.yaml": Stage.specify,
-    "interfaces.yaml": Stage.specify,
-    "verification.csv": Stage.specify,
-    "assembly.yaml": Stage.layout,
-    "bom.csv": Stage.layout,
-    "parts/": Stage.layout,
-}
-NO_PARTS = ("record.no_parts", "design/parts", None)
-SHIPPED_OUTPUTS = shipped_stage_outputs()
-
-
-def test_the_shipped_flow_gives_the_data_model_stage_outputs() -> None:
-    assert SHIPPED_OUTPUTS == DATA_MODEL_STAGE_OUTPUTS
-
-
-@pytest.mark.parametrize(
-    "stage",
-    [
-        Stage.ground,
-        Stage.intent,
-        Stage.specify,
-        Stage.concept,
-        Stage.layout,
-        Stage.parts,
-        Stage.detail,
-        Stage.bom,
-        Stage.analysis,
-        Stage.critique,
-        Stage.reconcile,
-        Stage.design_freeze,
-        Stage.release,
-    ],
-)
-def test_the_lamp_arm_record_gives_no_finding_at_any_stage_on_the_shipped_flow(
-    lamp_arm: Path, stage: Stage
-) -> None:
-    assert validate(at_stage(lamp_arm, stage), stage_outputs=SHIPPED_OUTPUTS) == []
 
 
 def at_stage(root: Path, stage: Stage) -> Path:
     edit(root, "product.yaml", lambda product: product["flow"].update(stage=stage.value))
     return root
-
-
-def test_a_missing_layout_document_is_a_finding_only_from_the_layout_stage(template: Path) -> None:
-    (template / "design/assembly.yaml").unlink()
-    assert validate(at_stage(template, Stage.intent), stage_outputs=SHIPPED_OUTPUTS) == []
-    findings = validate(at_stage(template, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)
-    assert found(findings) == {("record.missing", "design/assembly.yaml", None), NO_PARTS}
-    assert [finding.code for finding in findings].count("record.missing") == 1
-
-
-def test_a_specify_stage_record_without_its_layout_outputs_has_no_finding(template: Path) -> None:
-    (template / "design/assembly.yaml").unlink()
-    (template / "design/bom.csv").unlink()
-    shutil.rmtree(template / "design/parts")
-    assert validate(at_stage(template, Stage.specify), stage_outputs=SHIPPED_OUTPUTS) == []
-    assert found(validate(at_stage(template, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)) == {
-        ("record.missing", "design/assembly.yaml", None),
-        ("record.missing", "design/bom.csv", None),
-        ("record.missing", "design/parts", None),
-    }
-
-
-def dangle_part(root: Path) -> str:
-    """Give parts/PN-1 a part.yaml that is a link to a missing file, so it is listed and required; its path."""
-    folder = root / "design/parts/PN-1"
-    folder.mkdir(parents=True)
-    (folder / "part.yaml").symlink_to("gone.yaml")
-    return "design/parts/PN-1/part.yaml"
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
-@pytest.mark.parametrize("stage", [Stage.ground, Stage.specify])
-def test_a_dangling_part_link_is_no_finding_before_the_layout_stage(template: Path, stage: Stage) -> None:
-    dangle_part(template)
-    assert validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS) == []
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
-@pytest.mark.parametrize("stage", [Stage.layout, Stage.release])
-def test_a_dangling_part_link_is_a_missing_finding_from_the_layout_stage(
-    template: Path, stage: Stage
-) -> None:
-    path = dangle_part(template)
-    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
-    assert found(findings) == {("record.missing", path, None)}
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
-def test_a_dangling_part_link_is_reported_at_every_stage_with_no_stage_output_map(template: Path) -> None:
-    path = dangle_part(template)
-    assert found(validate(at_stage(template, Stage.specify))) == {("record.missing", path, None)}
-
-
-def test_an_unreadable_document_at_its_producing_stage_is_the_readers_finding_not_a_missing_one(
-    template: Path,
-) -> None:
-    (template / "design/assembly.yaml").write_text("occurrences: [unclosed\n", encoding="utf-8")
-    findings = validate(at_stage(template, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)
-    assert {finding.code for finding in findings if finding.path == "design/assembly.yaml"} == {
-        "record.unreadable"
-    }
-
-
-@pytest.mark.parametrize(
-    ("stage", "expected"),
-    [(Stage.ground, set()), (Stage.specify, set()), (Stage.layout, {NO_PARTS}), (Stage.release, {NO_PARTS})],
-)
-def test_the_part_records_rule_takes_its_stage_from_the_parts_output(
-    template: Path, stage: Stage, expected: set[tuple[str, str, None]]
-) -> None:
-    assert found(validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)) == expected
-
-
-def test_a_stage_output_map_without_parts_reports_part_records_at_every_stage(template: Path) -> None:
-    # A map that doesn't name parts/ is treated as no map for it (FR-015): the shipped flow names it.
-    without_parts = {name: stage for name, stage in SHIPPED_OUTPUTS.items() if name != "parts/"}
-    assert found(validate(at_stage(template, Stage.ground), stage_outputs=without_parts)) == {NO_PARTS}
-    shutil.rmtree(template / "design/parts")
-    assert found(validate(at_stage(template, Stage.specify), stage_outputs=without_parts)) == {
-        ("record.missing", "design/parts", None)
-    }
-
-
-def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(template: Path) -> None:
-    (template / "design/assembly.yaml").unlink()
-    late = {**SHIPPED_OUTPUTS, "assembly.yaml": Stage.release, "parts/": Stage.release}
-    assert validate(at_stage(template, Stage.layout), stage_outputs=late) == []
-    assert found(validate(at_stage(template, Stage.release), stage_outputs=late)) == {
-        ("record.missing", "design/assembly.yaml", None),
-        ("record.check_skipped", "design/assembly.yaml", None),  # the torque-path check, named once (FR-027)
-        NO_PARTS,
-    }
-
-
-STAGE_CHECK_SKIPPED = ("record.check_skipped", "design/product.yaml", None)
-
-
-@pytest.mark.parametrize(
-    ("break_product", "product_finding"),
-    [
-        (lambda file: file.write_text("flow: [unclosed\n", encoding="utf-8"), "record.unreadable"),
-        (Path.unlink, "record.missing"),
-    ],
-    ids=["malformed", "deleted"],
-)
-def test_with_no_readable_product_the_stage_document_check_is_named_as_skipped(
-    template: Path, break_product: Callable[[Path], Any], product_finding: str
-) -> None:
-    break_product(template / "design/product.yaml")
-    (template / "design/assembly.yaml").unlink()
-    findings = validate(template, stage_outputs=SHIPPED_OUTPUTS)
-    assert found(findings) == {(product_finding, "design/product.yaml", None), STAGE_CHECK_SKIPPED}
-    skipped = next(finding for finding in findings if finding.code == "record.check_skipped")
-    assert skipped.severity == Severity.info
-    assert "stage-document check" in skipped.message
-
-
-def test_with_no_map_and_no_readable_product_every_missing_document_is_reported(template: Path) -> None:
-    (template / "design/product.yaml").write_text("flow: [unclosed\n", encoding="utf-8")
-    (template / "design/assembly.yaml").unlink()
-    assert found(validate(template)) == {
-        ("record.unreadable", "design/product.yaml", None),
-        ("record.missing", "design/assembly.yaml", None),
-    }
-
-
-def flow_example() -> dict[str, Any]:
-    """The published flow/flow contract's first valid example, which lists each stage's outputs."""
-    examples = files("benchhand_contracts") / "examples" / "flow" / "flow.examples.json"
-    cases = json.loads(examples.read_text(encoding="utf-8"))["cases"]
-    return next(case for case in cases if case["schema_id"] == FLOW_ID)["valid"][0]
-
-
-def test_a_contract_valid_flow_gives_the_data_model_stage_outputs_and_they_reach_validate(
-    template: Path,
-) -> None:
-    example = flow_example()
-    validate_contract(FLOW_ID, example)
-    outputs = stage_outputs(FlowDefinition.model_validate(example))
-    assert outputs == DATA_MODEL_STAGE_OUTPUTS
-    assert validate(at_stage(template, Stage.specify), stage_outputs=outputs) == []
-    assert found(validate(at_stage(template, Stage.layout), stage_outputs=outputs)) == {NO_PARTS}
-
-
-def test_a_flow_that_moves_a_document_to_another_stage_moves_it_in_the_stage_outputs() -> None:
-    example = flow_example()
-    stages = example["stages"]
-    source = next(name for name, stage in stages.items() if stage.get("outputs"))
-    target = next(name for name in stages if name != source)
-    moved = stages[source]["outputs"].pop(0)
-    if not stages[source]["outputs"]:
-        stages[source].pop("outputs")  # the schema wants a stage's outputs non-empty, or absent
-    stages[target]["outputs"] = [*(stages[target].get("outputs") or []), moved]
-    validate_contract(FLOW_ID, example)
-    assert DATA_MODEL_STAGE_OUTPUTS[moved] != target
-    assert stage_outputs(FlowDefinition.model_validate(example)) == {
-        **DATA_MODEL_STAGE_OUTPUTS,
-        moved: target,
-    }
-
-
-def test_with_no_stage_output_map_every_missing_document_is_reported_at_every_stage(template: Path) -> None:
-    assert found(validate(at_stage(template, Stage.ground))) == {NO_PARTS}
-    (template / "design/assembly.yaml").unlink()
-    assert found(validate(at_stage(template, Stage.ground))) == {
-        ("record.missing", "design/assembly.yaml", None),
-        NO_PARTS,
-    }
-    shutil.rmtree(template / "design/parts")
-    assert found(validate(at_stage(template, Stage.intent))) == {
-        ("record.missing", "design/assembly.yaml", None),
-        ("record.missing", "design/parts", None),
-    }
 
 
 @pytest.mark.parametrize("version", [1, 2, 4, None])
@@ -421,56 +181,6 @@ def test_a_superseded_decision_no_longer_approves_the_flow_profile(lamp_arm: Pat
     edit(lamp_arm, "product.yaml", lambda product: product["flow"]["profile"].update(decision="DR-003"))
     assert found(validate(lamp_arm)) == {
         ("decision.not_approving", "design/product.yaml", "/flow/profile/decision")
-    }
-
-
-@pytest.mark.parametrize(
-    ("policy", "blocks"),
-    [
-        (None, True),
-        ({"policy_version": 1, "default": "chat", "decision": "DR-010"}, True),
-        ({"policy_version": 1, "gates": {"parts": {"mode": "auto", "decision": "DR-010"}}}, False),
-        ({"policy_version": 1, "default": "auto", "decision": "DR-010"}, False),
-        (
-            {
-                "policy_version": 1,
-                "default": "auto",
-                "decision": "DR-010",
-                "gates": {"parts": {"mode": "ask"}},
-            },
-            True,
-        ),
-    ],
-)
-def test_an_approved_gate_records_its_approval_unless_its_policy_mode_is_auto(
-    lamp_arm: Path, policy: dict[str, Any] | None, blocks: bool
-) -> None:
-    if policy is not None:
-        (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
-    # parts, not a commitment gate: record/policy 2.0.0 refuses auto on the four commitments (FR-027).
-    gate = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
-    write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **gate})
-
-    expected = (
-        {("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")} if blocks else set()
-    )
-    # the loaded flow declares `parts`: a policy entry for a gate it doesn't declare exempts nothing
-    assert found(validate(lamp_arm, asks_user={"parts": True})) == expected
-
-
-@pytest.mark.parametrize("policy", [None, {"policy_version": 1, "default": "chat", "decision": "DR-010"}])
-def test_an_automatic_approval_does_not_pass_a_gate_that_asks(
-    lamp_arm: Path, policy: dict[str, Any] | None
-) -> None:
-    if policy is not None:
-        (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
-    gate = {"kind": "gate", "status": "approved", "gate": "layout_freeze", "stage": "layout"}
-    approval = {"approval": {"channel": "auto"}}
-    write_decision(
-        lamp_arm, {"id": "DR-021", "title": "Layout freeze", "date": "2026-11-21", **gate, **approval}
-    )
-    assert found(validate(lamp_arm)) == {
-        ("decision.approval_channel", "design/decisions/DR-021-test.md", "/approval/channel")
     }
 
 
@@ -920,8 +630,8 @@ def test_completeness_with_assembly_yaml_missing_names_both_checks_as_skipped_an
     lamp_arm: Path,
 ) -> None:
     (lamp_arm / "design/assembly.yaml").unlink()
-    findings = validate(at_stage(lamp_arm, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)
-    assert ("record.missing", "design/assembly.yaml", None) in found(findings)
+    findings = validate(at_stage(lamp_arm, Stage.layout))
+    assert ("record.check_skipped", "design/assembly.yaml", None) in found(findings)
     assert completeness_skips(findings) == [("design/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
     assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
 
@@ -949,8 +659,13 @@ def test_completeness_with_bom_csv_missing_or_unreadable_skips_only_the_bom_row_
     else:
         (lamp_arm / "design/bom.csv").write_text(bom, encoding="utf-8")
     findings = validate(lamp_arm)
+    # a missing BOM is named not assessed by the stage-document check, an unreadable one is the reader's error
     assert any(
-        finding.path == "design/bom.csv" and finding.severity is Severity.error for finding in findings
+        finding.path == "design/bom.csv"
+        and (
+            finding.severity is Severity.error if bom is not None else finding.code == "record.check_skipped"
+        )
+        for finding in findings
     )
     assert completeness_skips(findings) == [("design/bom.csv", BOM_ROW_CHECK)]
     assert [
@@ -1030,14 +745,17 @@ def test_a_placed_part_whose_part_yaml_does_not_read_is_the_readers_finding_only
 
 @pytest.mark.parametrize("stage", [Stage.ground, Stage.layout])
 def test_the_template_placeholder_prt_0001_needs_no_bom_row(template: Path, stage: Stage) -> None:
-    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
-    assert [finding.code for finding in findings] == ([] if stage is Stage.ground else ["record.no_parts"])
+    """The template's parts/ holds no part record: the stage-document check names it not assessed, at any stage."""
+    findings = validate(at_stage(template, stage))
+    assert [(finding.code, finding.path) for finding in findings] == [
+        ("record.check_skipped", "design/parts")
+    ]
 
 
 def test_completeness_names_no_skip_when_no_part_could_be_placed(template: Path) -> None:
     """The template places PRT-0001, a placeholder with no part record yet, so it needs no BOM row."""
     (template / "design/bom.csv").unlink()
-    assert found(validate(template)) == {("record.missing", "design/bom.csv", None), NO_PARTS}
+    assert found(validate(template)) == {("record.check_skipped", "design/bom.csv", None)}
     (template / "design/assembly.yaml").unlink()
     assert completeness_skips(validate(template)) == []
 
@@ -1199,10 +917,8 @@ def test_csv_header_naming_result_twice_skips_each_check_that_needs_it_and_count
         ("record.csv_columns", "error", MATRIX, 1, None, "result"),
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # the row contract
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # coverage
-        ("record.check_skipped", "info", MATRIX, 1, None, "result"),  # is an empty evidence cell's row pass?
     ]
     assert ["row contract" in findings[1].message, "coverage" in findings[2].message] == [True, True]
-    assert "verification evidence" in findings[3].message
     matrix = read_record(lamp_arm).matrix
     assert matrix is not None and len(matrix.rows) == 7
     # no row counts toward coverage, and the strict record the assessment takes is refused
@@ -1255,13 +971,10 @@ def test_csv_header_missing_result_names_the_row_contract_skip_and_the_coverage_
         ("record.csv_columns", "error", MATRIX, 1, None, "result"),
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),
         ("record.check_skipped", "info", MATRIX, 1, None, "result"),
-        ("record.check_skipped", "info", MATRIX, 1, None, "result"),
     ]
     # without result, a waived or not_applicable row's reason and decision rules can't run: that is named
     assert "row contract" in findings[1].message and "missing" in findings[1].message
     assert "coverage" in findings[2].message
-    # nor can an empty evidence cell be judged, since whether its row states pass is unknown
-    assert "verification evidence" in findings[3].message
 
 
 def test_csv_header_with_a_trailing_comma_names_its_empty_column_by_position(lamp_arm: Path) -> None:
@@ -1385,22 +1098,6 @@ def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quot
     assert SECRET_MARKER not in finding.model_dump_json()
 
 
-def assessed(root: Path) -> list[dict[str, Any]]:
-    """The evidence assessment's findings on `root`'s record, built and sealed as v1 after its edits."""
-    build(root)
-    record = load_record(root)
-    result = assess(
-        record,
-        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
-        date(2026, 6, 1),
-    )
-    return result.model_dump(mode="json", exclude_none=True)["findings"]
-
-
-def on_matrix(findings: list[dict[str, Any]]) -> list[tuple[str, str | None, str | None]]:
-    return [(f["code"], f.get("pointer"), f.get("subject")) for f in findings if f["path"] == MATRIX]
-
-
 def set_row(root: Path, index: int, result: str, reason: str, decision: str) -> None:
     """Give data row `index` the result, reason and decision, with a reason and a decision column on every
     row."""
@@ -1408,79 +1105,6 @@ def set_row(root: Path, index: int, result: str, reason: str, decision: str) -> 
     rows = [{**row, "reason": "", "decision": ""} for row in matrix_rows(root)]
     rows[index] |= {"result": result, "reason": reason, "decision": decision}
     write_matrix(root, header, in_order(rows, header))
-
-
-@pytest.mark.parametrize(
-    ("reason", "decision"),
-    [("The lamp has no mains inlet.", ""), ("", "DR-004"), ("The lamp has no mains inlet.", "DR-004")],
-    ids=["reason", "decision", "both"],
-)
-def test_a_justified_not_applicable_row_is_accepted_by_the_evidence_assessment_and_an_unexplained_one_is_a_finding(
-    lamp_arm: Path, reason: str, decision: str
-) -> None:
-    """IR-055 (FR-005 to FR-007): a not_applicable row with its reason or an existing decision covers REQ-003
-    and the assessment states no fault of it; one with neither is no row of REQ-003 and reaches no assessment."""
-    set_row(lamp_arm, 2, "not_applicable", reason, decision)
-    assert validate(lamp_arm) == []
-    assert on_matrix(assessed(lamp_arm)) == []
-
-    set_row(lamp_arm, 2, "not_applicable", "", "")
-    findings = validate(lamp_arm)
-    assert [shown(finding) for finding in findings] == [
-        ("record.schema", "error", MATRIX, None, "/2", None),
-        ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
-    ]
-    # blank reason and decision cells count as absent, so the finding names the row's rule, not a cell
-    assert findings[0].message.startswith(
-        "the value doesn't match the field's rule (record/verification-row.schema.json#/allOf/0"
-    )
-    # the assessment takes only a complete record, so the row is never a stated result
-    with pytest.raises(RecordSchemaError):
-        load_record(lamp_arm)
-
-
-@pytest.mark.parametrize(
-    ("result", "assessment_also"),
-    [
-        ("not_applicable", []),
-        # a waived row's evidence must also show it waived or passed: a separate fault, on the result cell
-        ("waived", [("evidence.csv_unsupported", "/2/result", None)]),
-    ],
-)
-def test_a_not_applicable_or_waived_row_citing_an_unknown_decision_is_one_finding_in_validate_and_the_assessment(
-    lamp_arm: Path, result: str, assessment_also: list[tuple[str, str | None, str | None]]
-) -> None:
-    """FR-008: both callers report it through rules/decisions.unknown_decision, once, naming the id."""
-    set_row(lamp_arm, 2, result, "The lamp has no mains inlet.", "DR-099")
-    findings = validate(lamp_arm)
-    unknown = ("verification.unknown_decision", "error", MATRIX, None, "/2/decision", "DR-099")
-    assert [shown(finding) for finding in findings] == [unknown]
-    assert findings[0].message == "DR-099 has no readable record design/decisions/DR-099-<slug>.md"
-    validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
-
-    from_assessment = assessed(lamp_arm)
-    assert on_matrix(from_assessment) == [
-        *assessment_also,
-        ("verification.unknown_decision", "/2/decision", "DR-099"),
-    ]
-    assert from_assessment[-1] == findings[0].model_dump(mode="json", exclude_none=True)
-
-
-@pytest.mark.parametrize(
-    ("result", "reason", "decision", "expected"),
-    [
-        ("not_applicable", "The lamp has no mains inlet.", "", []),
-        ("pass", "", "", [("evidence.csv_unsupported", "/2/result", None)]),
-        ("waived", "Too short a run.", "DR-004", [("evidence.csv_unsupported", "/2/result", None)]),
-        ("not_assessed", "", "", [("evidence.csv_unsupported", "/2/result", None)]),
-    ],
-)
-def test_the_assessment_accepts_a_not_applicable_row_as_stated_and_no_unsupported_pass_waived_or_not_assessed(
-    lamp_arm: Path, result: str, reason: str, decision: str, expected: list[tuple[str, str, None]]
-) -> None:
-    """FR-007: with no evidence behind REQ-003, only the not_applicable row stands as stated."""
-    set_row(lamp_arm, 2, result, reason, decision)
-    assert on_matrix(assessed(lamp_arm)) == expected
 
 
 def test_a_waived_row_with_blank_reason_and_decision_cells_lacks_each_by_name(lamp_arm: Path) -> None:
@@ -1491,16 +1115,6 @@ def test_a_waived_row_with_blank_reason_and_decision_cells_lacks_each_by_name(la
         ("/2", "'reason' is a required property"),
         ("/2", "'decision' is a required property"),
     ]
-
-
-@pytest.mark.parametrize("result", ["planned", "pass", "fail", "not_assessed"])
-def test_a_row_of_another_result_citing_an_unknown_decision_is_no_finding(
-    lamp_arm: Path, result: str
-) -> None:
-    """FR-008 names not_applicable and waived rows only, in validate and in the assessment."""
-    set_row(lamp_arm, 0, result, "", "DR-099")
-    assert [f for f in validate(lamp_arm) if f.code == "verification.unknown_decision"] == []
-    assert "verification.unknown_decision" not in {code for code, _, _ in on_matrix(assessed(lamp_arm))}
 
 
 def test_rows_citing_an_unreadable_decision_keep_its_reader_error_and_name_one_skip_for_its_id(
@@ -1575,36 +1189,6 @@ def test_csv_header_naming_decision_twice_names_the_decision_reference_check_as_
 
     write_matrix(lamp_arm, header, [])  # no row cites anything: nothing is skipped
     assert "decision references" not in " ".join(finding.message for finding in validate(lamp_arm))
-
-
-def test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_finding_before_release(
-    lamp_arm: Path,
-) -> None:
-    """IR-063: a pass row must name a current artifact, so validate reports its evidence cell's fault when the
-    row is edited, not at release."""
-    (lamp_arm / "design/checks").mkdir()
-    (lamp_arm / "design/checks/sweep.json").write_text("{}\n", encoding="utf-8")
-    header = ["requirement", "method", "criteria", "result", "evidence"]
-    rows = in_order(matrix_rows(lamp_arm), header)
-    rows[0][3:] = ["pass", "design/checks/sweep.json:"]  # the file exists; the colon is the fault
-    rows[1][3:] = ["pass", "TBD"]
-    rows[2][3:] = ["pass", "design/checks/absent.json"]
-    rows[3][3:] = ["pass", "design/checks/sweep.json"]
-    write_matrix(lamp_arm, header, rows)
-    findings = validate(lamp_arm)
-
-    assert [shown(finding) for finding in findings] == [
-        ("verification.evidence_form", "error", MATRIX, None, "/0/evidence", None),
-        ("verification.evidence_form", "error", MATRIX, None, "/1/evidence", None),
-        ("verification.evidence_missing", "error", MATRIX, None, "/2/evidence", None),
-    ]
-    assert [finding.message for finding in findings] == [
-        "row 0 (line 2): evidence design/checks/sweep.json ends in a colon",
-        "row 1 (line 3): evidence TBD is a placeholder, not a path",
-        "row 2 (line 4): evidence design/checks/absent.json does not exist",
-    ]
-    for finding in findings:
-        validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
 
 
 # --- criteria drift (IR-226; spec 007 FR-004, research R5) ---------------------------------------------
@@ -2511,30 +2095,14 @@ def test_an_explicit_occurrence_of_a_part_with_no_record_is_unknown_and_not_cate
     assert codes == ["assembly.unknown_part"]
 
 
-@pytest.mark.parametrize(
-    ("stage", "codes"),
-    [
-        (Stage.ground, []),
-        (Stage.intent, []),
-        (Stage.specify, []),
-        (Stage.concept, []),
-        (Stage.layout, ["record.no_parts"]),
-        (Stage.parts, ["record.no_parts"]),
-        (Stage.detail, ["record.no_parts"]),
-        (Stage.bom, ["record.no_parts"]),
-        (Stage.analysis, ["record.no_parts"]),
-        (Stage.critique, ["record.no_parts"]),
-        (Stage.reconcile, ["record.no_parts"]),
-        (Stage.design_freeze, ["record.no_parts"]),
-        (Stage.release, ["record.no_parts"]),
-    ],
-)
-def test_the_template_placeholder_is_covered_by_no_parts_from_the_layout_stage_on(
-    template: Path, stage: Stage, codes: list[str]
-) -> None:
-    """The expected findings are listed by stage, not derived from the shipped flow or the stage order."""
-    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
-    assert [finding.code for finding in findings] == codes
+@pytest.mark.parametrize("stage", list(Stage))
+def test_the_template_placeholder_is_named_not_assessed_at_every_stage(template: Path, stage: Stage) -> None:
+    """No flow says from which stage parts/ needs a part record (M5.7 slice (e)): the template's empty parts/ is one
+    record.check_skipped at every stage, never record.no_parts and never a pass."""
+    findings = validate(at_stage(template, stage))
+    assert [(finding.code, finding.path) for finding in findings] == [
+        ("record.check_skipped", "design/parts")
+    ]
 
 
 PART_BREAKS = {

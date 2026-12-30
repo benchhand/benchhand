@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.config.limits import DEPTH_CEILING
-from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.rules import assembly as assembly_rules
 from benchhand_core.record.rules import assembly_steps
 from benchhand_core.record.rules.assembly import (
@@ -26,11 +25,9 @@ from benchhand_core.record.rules.assembly import (
     MAX_STEPS,
     MAX_SUBASSEMBLIES,
     TOO_LARGE,
-    AssemblyTooLargeError,
     SizeLimits,
     too_large,
 )
-from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
 ASSEMBLY = "design/assembly.yaml"
@@ -197,13 +194,6 @@ def test_validate_past_the_depth_gives_one_too_large_and_builds_no_inventory(
     [refusal] = [item for item in validate(lamp_arm) if item.code.startswith(("assembly.", "existing."))]
     assert refusal.code == TOO_LARGE and "(assembly.max_depth)" in refusal.message
     assert not built
-
-
-def test_the_built_version_reader_refuses_a_current_record_past_the_depth(lamp_arm: Path) -> None:
-    nest_a_deep_chain(lamp_arm)
-    with pytest.raises(AssemblyTooLargeError) as raised:
-        read_built_version(lamp_arm, load_record(lamp_arm), "v1", shipped_guidelines=None)
-    assert [item.code for item in raised.value.findings()] == [TOO_LARGE]
 
 
 def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:

@@ -9,20 +9,16 @@ from __future__ import annotations
 
 import copy
 import functools
-import hashlib
 import os
 import re
 import shutil
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from benchhand_contracts import schema_at
-from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
+from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
 from benchhand_core.record.formats import parse_yaml
-from cel_expr_python import cel
 from record_support import convert
 from repo_support import CHECKOUT
 from store_support import patch_store
@@ -39,10 +35,6 @@ SCOPES = {
     ScopeSlot.void_scope: "flow.void_scope",
     ScopeSlot.approval_scope_selector: "flow.reapproval_scope",
 }
-# FR-070: no open major finding on the version, fail-closed until the findings are built.
-OPEN_MAJOR_FREE = (
-    'has(version.findings) && !version.findings.items.exists(f, f.status == "open" && f.severity == "major")'
-)
 _ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
 _BUNDLE = "https://benchhand.dev/contracts/cel/bundle.schema.json"
 _SLOT_MODELS = {
@@ -55,64 +47,9 @@ _SLOT_MODELS = {
 _ERROR = re.compile(r"ERROR: <input>:(\d+):(\d+): ")
 
 
-class SyntaxOnlyCel:
-    """A `FlowCel` that checks syntax only, on cel-expr-python: every variable of the slot's activation model is
-    declared dyn, so it can't type-check, and it gives no output type. Spec 002's host adapter replaces it
-    (bead `bhn-fl87`)."""
-
-    def __init__(self) -> None:
-        self.checked: list[tuple[ScopeSlot, str]] = []
-
-    def check(self, scope: ScopeSlot, expression: str) -> CelCheck:
-        self.checked.append((scope, expression))
-        model = schema_at(f"{_ACTIVATION}#/$defs/{_SLOT_MODELS[scope]}")
-        env = cel.NewEnv(variables=dict.fromkeys(model["properties"], cel.Type.DYN))
-        try:
-            program = env.compile(expression)
-        except RuntimeError as error:
-            issues = {(int(line), int(column)) for line, column in _ERROR.findall(str(error))}
-            return CelCheck(
-                tuple(CelIssue(line, column, "a syntax error") for line, column in sorted(issues)), None, None
-            )
-        return CelCheck((), None, program)
-
-    def eval(self, program: object, activation: Mapping[str, object]) -> object:
-        assert isinstance(program, cel.Expression)
-        return program.eval(data=dict(activation)).plain_value()
-
-    def constant(self, scope: ScopeSlot, program: object) -> object | None:
-        """The program's value with no variable bound: an expression that reads one fails, and gives None."""
-        assert isinstance(program, cel.Expression)
-        try:
-            return program.eval(data={}).plain_value()
-        except RuntimeError:
-            return None
-
-
 def flow_source(folder: Path) -> bytes:
     """The bytes of flow.yaml in `folder`, as the caller's confined read (bead `bhn-sbmn`) gives them."""
     return (folder / "flow.yaml").read_bytes()
-
-
-def verified_bundles(folder: Path) -> dict[RuleListKind, VerifiedRuleList]:
-    """A verified rule list for each of the prototype flow's lists in `folder`: the list's bytes, and a bundle from
-    the bundle contract's example, bound to that file and those bytes as spec 002's host binds it."""
-    example = schema_at(_BUNDLE)["examples"][0]
-    output_types = {RuleListKind.checks_by_iteration: "list(string)", RuleListKind.rigor: "list(string)"}
-    bundles = {}
-    for kind in RuleListKind:
-        file = f"{kind.value.replace('_', '-')}.celpolicy"
-        source = (folder / file).read_bytes()
-        bundle = copy.deepcopy(example)
-        bundle["rule_list"] |= {
-            "file": file,
-            "source_sha256": hashlib.sha256(source).hexdigest(),
-            "scope": f"rule_list.{kind.value}",
-            "kind": kind.value,
-            "output_type": output_types.get(kind, "string"),
-        }
-        bundles[kind] = VerifiedRuleList(kind, source, RulesBundle.model_validate(bundle))
-    return bundles
 
 
 def shipped_rule_lists() -> dict[RuleListKind, VerifiedRuleList]:

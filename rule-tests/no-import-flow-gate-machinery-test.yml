@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-import-flow-gate-machinery
+valid:
+  # the kept flow/ modules
+  - from benchhand_core.flow.loader import load_flow
+  - from benchhand_core.flow import advisory, findings
+  - import benchhand_core.flow.definition as definition
+  - from benchhand_core.flow.records import error_findings
+  - from benchhand_core import flow
+  # the kept record modules, and the moved ones
+  - from benchhand_core.record import validate
+  - from benchhand_core.record.profile.decision_index import decision_index
+  - from benchhand_core.record.rules import decisions, stage_documents
+  - from benchhand_core.guide.service import RecordItem
+  # a name that is a deleted module's elsewhere
+  - from benchhand_core.kernel.build_evidence import built_version
+  - from benchhand_core.flow.advisory import transition
+  - from benchhand_core.flow.findings import policy as found
+  # another package's own module
+  - import other_package.flow.transition
+  - from other_package.record import evidence
+  - from benchhand_core_extra.record.evidence import run
+  - '"benchhand_core.record.evidence"'
+invalid:
+  - import benchhand_core.flow.transition
+  - import benchhand_core.flow.policy as policy
+  - import benchhand_core.gateflow.definition
+  - import benchhand_core.record.evidence.reader
+  - from benchhand_core.flow.transition import transition
+  - from benchhand_core.flow.decision_writer import FlowDecisionWriter
+  - from benchhand_core.flow.snapshot import sealed_record
+  - from benchhand_core.gateflow import definition
+  - from benchhand_core.gateflow.definition import FLOW_SCHEMA
+  - from benchhand_core.record.evidence.fingerprints import digest
+  - from benchhand_core.record.impact.sides import version_side
+  - from benchhand_core.record.selection.assess import assess
+  - from benchhand_core.record.reconcile import made_parts
+  - from benchhand_core.record.rules.evidence_anchor import check
+  - from benchhand_core.flow import boundary as boundary_module
+  - from benchhand_core.flow import advisory, merge
+  - from benchhand_core.record import evidence
+  - from benchhand_core.record import impact as change_impact
+  - from benchhand_core.record.rules import decisions, frozen_folder
+  - from benchhand_core import gateflow
+  - |
+    def late():
+        from benchhand_core.flow import items

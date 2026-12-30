@@ -494,7 +494,7 @@ def test_keys_py_holds_no_copy_of_the_environment_key_rule() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name | ast.Attribute)
     }
-    assert "benchhand_core.record.evidence.fingerprints.digest" in imported
+    assert "benchhand_core.middleware.digest.sorted_json_sha256" in imported
     assert not {name for name in imported if "rfc8785" in name or "importlib" in name or "metadata" in name}
     assert (
         not {"environment_key", "canonical_sha256", "canonical_json", "parse_resolved_set", "build_resolved"}
@@ -635,3 +635,13 @@ def test_a_key_hit_still_runs_the_preflight_checks(tmp_path: Path) -> None:
     assert decide_reuse(stored, key, tmp_path, (params, header)) == keys.ReuseDecision(
         False, (params, header)
     )
+
+
+def test_the_part_and_assembly_keys_keep_the_values_the_record_evidence_digest_gave() -> None:
+    # Recorded with record.evidence.fingerprints.digest before M5.7 slice (e) deleted it: a stored key still matches.
+    assert (
+        part_key(_request(), FILES, _covered())
+        == "ccc7a9ac03e91406819e41639bd53437f4093c3f05ccfb115f64d6717d2d1702"
+    )
+    assembly = assembly_key([ExportTree.model_validate(TREE)], [_geometry()], _covered())
+    assert assembly == "f1fb48bea964312a16c7effec213c8ee4455a01556d4f4ddc26011c5400bb8b4"

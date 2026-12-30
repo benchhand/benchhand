@@ -262,13 +262,6 @@ def _part_paths(pn: str, roles: Iterable[str]) -> dict[str, str]:
     return {role: f"parts/{pn}{_PART_STAGED[role]}" for role in roles}
 
 
-def part_output_paths(pn: str, *, manufacture: bool = False) -> tuple[str, ...]:
-    """The paths, relative to ``build/``, of the files a staged build holds for part ``pn`` (``_stage_part``): its
-    STEP, GLB and record, and its manufacturing STEP when ``manufacture``, a part built in a manufacturing state."""
-    roles = [STEP, GLB, PART_BUILD] + ([MANUFACTURE_STEP] if manufacture else [])
-    return tuple(_part_paths(pn, roles).values())
-
-
 def _parsed_record(part: BuiltPart) -> PartBuildRecord:
     """The part's record, once its bytes are strict JSON that the published ``record/part-build`` schema accepts,
     read with no coercion (:func:`parsed_part_record`)."""

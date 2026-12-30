@@ -5,8 +5,8 @@
 """The stage guides' content (spec 008, B4; FR-021 to FR-027, research R16).
 
 The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
-Each test reads the stages and roles from a loaded flow, never from flow.yaml by hand, and reads the guides as
-files. COVERED lists the stages whose guides exist, and a stage outside it skips. All 13 stages are covered.
+Each test reads the stages and roles from flow.yaml as the guide reads it, and reads the guides as files. COVERED
+lists the stages whose guides exist, and a stage outside it skips. All 13 stages are covered.
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.formats import FormatError, parse_yaml
 from capability_catalogue.catalogue import load_catalogue
-from flow.conftest import SyntaxOnlyCel, shipped_rule_lists
-from flow.legacy_loader import load_flow
 from repo_support import CHECKOUT
 
 REPOSITORY = CHECKOUT
@@ -224,15 +222,9 @@ def numbered(text: str) -> list[tuple[int, str]]:
 
 
 def stage_guides(flow_yaml: Path) -> dict[str, dict[str, str]]:
-    """Each stage's guide references by role, from the flow spec 001's loader gives for `flow_yaml`."""
-    load = load_flow(flow_yaml.read_bytes(), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
-    assert load.flow is not None, load.issues
-    stages = load.flow.flow.stages
-    return {
-        name: {"lead": guides.lead, **(guides.model_extra or {})}
-        for name in type(stages).model_fields
-        for guides in [getattr(stages, name).guides]
-    }
+    """Each stage's guide references by role, from `flow_yaml` as the guide reads it (`guide.fragments`)."""
+    stages = parse_yaml(flow_yaml.read_text(encoding="utf-8"))["stages"]
+    return {name: dict(stage["guides"]) for name, stage in stages.items()}
 
 
 @pytest.fixture(scope="module")

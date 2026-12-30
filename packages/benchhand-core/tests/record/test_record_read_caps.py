@@ -8,15 +8,12 @@ any value is built. The caps are constants, not settings."""
 
 from __future__ import annotations
 
-import os
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from benchhand_core.record import documents, formats, store
 from benchhand_core.record.errors import RecordTooLargeError
-from benchhand_core.record.evidence import guideline_files
-from benchhand_core.record.evidence.guideline_files import Layer, discover
 from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 from benchhand_core.record.rules import run_limits
 from benchhand_core.record.yaml_edit import Document
@@ -159,20 +156,6 @@ def test_a_save_past_both_byte_caps_is_refused_by_the_yaml_cap_and_keeps_the_exi
 
     assert (refused.value.limit.name, refused.value.limit.value) == ("record.yaml_max_bytes", yaml_bound)
     assert (lamp_arm / PRODUCT.path).read_bytes() == before
-
-
-def test_a_guideline_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unread(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(guideline_files, "MAX_TEXT_BYTES", 64)
-    (tmp_path / "big.yaml").write_bytes(b"#" * 65)
-    os.mkfifo(tmp_path / "fifo.yaml")  # reading a FIFO with no writer would block
-
-    catalog = discover([Layer(tmp_path)])
-
-    assert sorted(refusal.path for refusal in catalog.refused) == ["big.yaml", "fifo.yaml"]
-    assert all("cannot read the file" in refusal.problems[0] for refusal in catalog.refused)
-    assert catalog.sets == {}
 
 
 def test_a_nul_byte_is_a_format_error_at_its_line_and_column() -> None:

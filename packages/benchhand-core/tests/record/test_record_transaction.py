@@ -30,9 +30,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.flow import boundary as boundary_module
-from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
-from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTransactionError
 from benchhand_core.record.model import as_json
@@ -802,97 +799,6 @@ def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_bu
 # --- round 1: the seam with spec 001's write boundary --------------------------------------------------------
 
 
-def boundary_write(root: Path, text: str) -> tuple[WriteOutcome, dict[str, bytes | None], list[str]]:
-    """One publication through the real write boundary: a decision and product.yaml's new `text`. It gives the
-    outcome, the files the session read and the codes of its record journal settle. A session whose start
-    refuses, such as a settle that meets a live record writer, read nothing: its refusal is the outcome."""
-    with contextlib.ExitStack() as stack:
-        try:
-            session = stack.enter_context(WriteBoundary(root, FlowDecisionWriter()).write([PRODUCT]))
-        except RecordError as refused:
-            findings = tuple(refused.findings())
-            return WriteOutcome(None, findings), {}, [finding.code for finding in findings]
-        read = dict(session.state.files)
-        settled = [finding.code for finding in session.state.records]
-        outcome = session.commit(store.read_decision(root, SOURCE_DECISION), {PRODUCT: text})
-    return outcome, read, settled
-
-
-def test_the_boundary_settles_a_killed_record_writers_journal_before_it_reads_and_its_write_survives(
-    lamp_arm: Path,
-) -> None:
-    """PR #184 review r1, P1 (spec 001 FR-061 with 005 FR-081): a record writer is killed after its first write,
-    product.yaml. A boundary publication then reads product.yaml as it was before that writer, publishes its own
-    text, and leaves no journal, so no later store open puts older bytes over the publication."""
-    before = record_files(lamp_arm)
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    assert record_files(lamp_arm) != before
-    flow_text = before[PRODUCT].decode() + "# moved by the flow\n"
-
-    outcome, read, settled = boundary_write(lamp_arm, flow_text)
-
-    assert read[PRODUCT] == before[PRODUCT]
-    assert settled == ["record.transaction_recovered"]
-    assert outcome.written and outcome.findings == ()
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-    assert store.recover(lamp_arm) == []
-    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == flow_text
-    assert (lamp_arm / REQUIREMENTS).read_bytes() == before[REQUIREMENTS]
-
-
-def test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore(lamp_arm: Path) -> None:
-    """PR #184 review r1, P1, failing closed: after a killed record writer, its journal is garbled. A
-    boundary publication is refused with record.transaction_unrecoverable naming the journal; no commit is
-    published, no file changes and the journal stays."""
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    _garbled_journal(lamp_arm / store.TXN_JOURNAL)
-    left = record_files(lamp_arm)
-
-    outcome, _, settled = boundary_write(lamp_arm, left[PRODUCT].decode() + "# moved by the flow\n")
-
-    assert not outcome.written
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("record.transaction_unrecoverable", store.TXN_JOURNAL)
-    ]
-    assert settled == ["record.transaction_unrecoverable"]
-    assert record_files(lamp_arm) == left
-    assert (lamp_arm / store.TXN_JOURNAL).is_file()
-
-
-def record_allocation(root: Path, slug: str) -> str:
-    """A new decision through a record transaction that allocates its id; it gives the id."""
-    source = store.read_decision(root, SOURCE_DECISION)
-    with store.RecordTransaction(root) as transaction:
-        found = transaction.allocate_decision_id()
-        mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": found}))
-        transaction.write(*store.render_new_decision(mine))
-    return found
-
-
-def boundary_allocation(root: Path, slug: str) -> str | None:
-    outcome, _, _ = boundary_write(root, (root / PRODUCT).read_text(encoding="utf-8") + f"# {slug}\n")
-    assert outcome.findings == (), slug
-    return outcome.decision_id
-
-
-@pytest.mark.parametrize("first", ["record", "boundary"])
-def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
-    lamp_arm: Path, first: str
-) -> None:
-    """PR #184 review r1, P1 (spec 001 FR-061, spec 012 FR-005): the real write boundary and a record transaction
-    that allocates take turns, each writer order, four decisions in all. Every decision gets the next id, each
-    held by one file, and none is reused."""
-    writers = {"record": record_allocation, "boundary": boundary_allocation}
-    second = "boundary" if first == "record" else "record"
-    order = [first, second, first, second]
-
-    ids = [writers[name](lamp_arm, f"{name}-{turn}") for turn, name in enumerate(order)]
-
-    assert ids == ["DR-011", "DR-012", "DR-013", "DR-014"]
-    held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-4]-*.md"))
-    assert held == ids
-
-
 # --- round 2: flushes and renames, noted ---------------------------------------------------------------------
 
 
@@ -924,143 +830,12 @@ def flush_and_rename_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, 
 # --- round 2: the boundary meets a live record writer -----------------------------------------------------------
 
 
-def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_storage_busy(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r2, medium (bhn-6rao): a child holds a record transaction of assembly.yaml mid-way, with the
-    project lock and its journal. A publication through the real write boundary here waits out the
-    lock's bound, here shortened, and is refused with exactly one storage.busy naming the lock; it publishes
-    nothing and changes no file. The child then commits."""
-    short_lock_wait(monkeypatch)
-    writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
-
-    with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": ASSEMBLY}) as process:
-        assert _line(process) == "stopped\n"
-        before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-        outcome, _, settled = boundary_write(
-            lamp_arm, (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n"
-        )
-        after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-        assert finish(process).startswith("committed")
-
-    assert not outcome.written
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
-    assert settled == ["storage.busy"]
-    assert after == before
-    assert (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") == writes[ASSEMBLY]
-
-
 # --- rounds 2 and 3: the shared allocator under real contention, each lock order forced ----------------------
 
-_CONTENDER = r"""
-import dataclasses, fcntl, json, sys
-from pathlib import Path
-
-from benchhand_core.flow.boundary import WriteBoundary
-from benchhand_core.flow.decision_writer import FlowDecisionWriter
-from benchhand_core.record import documents, store
-
-root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
-source = store.read_decision(root, plan["source"])
-product = documents.PRODUCT.path
-real_flock = fcntl.flock
-said = []
-
-def flock(fd, operation):
-    # a lock another writer holds: say `blocked` once a turn as this writer waits, so the parent knows it contends
-    try:
-        return real_flock(fd, operation)
-    except BlockingIOError:
-        if not said:
-            said.append(True)
-            print("blocked", flush=True)
-        raise
-
-fcntl.flock = flock
-turn = 0
-while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes the input at the end
-    said.clear()
-    slug = f"{plan['kind']}-{turn}"
-    turn += 1
-    if plan["kind"] == "record":
-        with store.RecordTransaction(root) as transaction:
-            print("held", flush=True)
-            assert sys.stdin.readline() == "proceed\n"
-            key = transaction.allocate_decision_id()
-            mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": key}))
-            transaction.write(*store.render_new_decision(mine))
-    else:
-        with WriteBoundary(root, FlowDecisionWriter()).write([product]) as session:
-            print("held", flush=True)
-            assert sys.stdin.readline() == "proceed\n"
-            text = session.state.files[product].decode() + f"# {slug}\n"
-            outcome = session.commit(source, {product: text})
-        if outcome.findings:
-            print("refused " + " ".join(finding.code for finding in outcome.findings), flush=True)
-            sys.exit(1)
-        key = outcome.decision_id
-    print("done " + json.dumps(key), flush=True)
-"""
 """A contender: for each `go` line it reads, it makes one new decision, through a record transaction that
 allocates or through the real write boundary. It says `blocked` when the project lock is held by another writer and
 it waits for it, `held` once it holds the lock, then waits for `proceed` before it allocates, and says `done` with
 the id once the lock is released."""
-
-
-def _send(process: subprocess.Popen[str], line: str) -> None:
-    assert process.stdin is not None
-    process.stdin.write(line)
-    process.stdin.flush()
-
-
-def _release_turn(process: subprocess.Popen[str]) -> None:
-    """Release `process` for one turn: it then takes the project lock, or says `blocked` and waits for it."""
-    _send(process, "go\n")
-
-
-@pytest.mark.parametrize("first", ["record", "boundary"])
-def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_share_a_decision_id(
-    lamp_arm: Path, first: str
-) -> None:
-    """PR #184 review r2, P2, r3 and r4 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write
-    boundary, each in its own process, take the project lock in turns, `first` first, four decisions in all. Each
-    order and each overlap is forced, not left to start-up or timing: a writer that holds the lock allocates only
-    once the next one says it is `blocked` on that lock, so the two always contend and the next takes the lock
-    only after the holder released it. Every decision gets the next id, held by one file, and none is reused."""
-    second = "boundary" if first == "record" else "record"
-    order = [first, second, first, second]
-    with contextlib.ExitStack() as stack:
-        processes = {}
-        for kind in (first, second):
-            plan = {"kind": kind, "source": SOURCE_DECISION}
-            command = [sys.executable, "-c", _CONTENDER, str(lamp_arm), json.dumps(plan)]
-            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-            stack.callback(process.wait, WAIT)
-            stack.callback(lambda process=process: process.poll() is None and process.kill())
-            processes[kind] = process
-        _release_turn(processes[order[0]])
-        assert _line(processes[order[0]]) == "held\n"
-        ids = []
-        for turn, kind in enumerate(order):
-            following = order[turn + 1] if turn + 1 < len(order) else None
-            if following is not None:
-                _release_turn(processes[following])
-                assert _line(processes[following]) == "blocked\n", (turn + 1, following)  # on `kind`'s lock
-            _send(processes[kind], "proceed\n")
-            line = _line(processes[kind])
-            assert line.startswith("done "), (turn, kind, line)
-            ids.append(json.loads(line.removeprefix("done ")))
-            if following is not None:
-                assert _line(processes[following]) == "held\n", (turn + 1, following)
-        for process in processes.values():
-            assert process.stdin is not None
-            process.stdin.close()
-            assert process.wait(WAIT) == 0
-
-    assert ids == ["DR-011", "DR-012", "DR-013", "DR-014"]
-    held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-9]-*.md"))
-    assert held == ids
-    assert store.read_record(lamp_arm).errors == []
 
 
 # --- round 3: a restore found already done is flushed before the journal is deleted -------------------------
@@ -1325,17 +1100,6 @@ def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refuse
 # --- round 3: a journal refusal is the boundary's one result ------------------------------------------------
 
 
-def exhaust_decision_ids(root: Path) -> None:
-    """Give the project a decision DR-999, so the next allocation would refuse with decision.ids_exhausted."""
-    source = store.read_decision(root, SOURCE_DECISION)
-    last = dataclasses.replace(source, slug="last", front=source.front.model_copy(update={"id": "DR-999"}))
-    path, text = store.render_new_decision(last)
-    (root / path).write_text(text, encoding="utf-8")
-    with pytest.raises(RecordError) as exhausted:
-        store.next_decision_id(root)
-    assert codes(exhausted) == ["decision.ids_exhausted"]
-
-
 def test_leftover_legacy_flow_commits_do_not_affect_decision_id_allocation(lamp_arm: Path) -> None:
     """Superseded by security cut S26 (bead bhn-5wqf.26): the allocator reads decision files only, so a
     `.benchhand/flow/commits/DR-999` entry left by an old build neither moves nor exhausts the ids."""
@@ -1350,51 +1114,3 @@ def test_leftover_legacy_flow_commits_do_not_affect_decision_id_allocation(lamp_
     commits.write_text("not a folder\n", encoding="utf-8")
 
     assert store.next_decision_id(lamp_arm) == NEXT_FREE
-
-
-def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Each record journal settle, snapshot read and decision-id allocation a write session runs, by its name."""
-    ran: list[str] = []
-    for name in ("settle_journal", "read_confined"):
-        real = getattr(boundary_module, name)
-
-        def spy(*args: Any, _real: Callable[..., Any] = real, _name: str = name, **kwargs: Any) -> Any:
-            ran.append(_name)
-            return _real(*args, **kwargs)
-
-        monkeypatch.setattr(boundary_module, name, spy)
-    real_allocate = store.RecordTransaction.allocate_decision_id
-
-    def allocate(self: store.RecordTransaction) -> str:
-        ran.append("allocate_decision_id")
-        return real_allocate(self)
-
-    monkeypatch.setattr(store.RecordTransaction, "allocate_decision_id", allocate)
-    return ran
-
-
-def test_a_publication_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_allocates(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
-    record transaction of assembly.yaml mid-way, with the project lock. A publication through the real write
-    boundary waits out the lock's bound, here shortened, and gives exactly one storage.busy, not
-    decision.ids_exhausted: the lock refuses first, and the session settles no journal, reads no file and
-    allocates no decision id. Every file is byte-identical."""
-    short_lock_wait(monkeypatch)
-    exhaust_decision_ids(lamp_arm)
-    writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
-    flow_text = (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n"
-    ran = session_reads(monkeypatch)
-
-    with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": ASSEMBLY}) as process:
-        assert _line(process) == "stopped\n"
-        before = tree(lamp_arm)
-        outcome, read, settled = boundary_write(lamp_arm, flow_text)
-        after = tree(lamp_arm)
-        assert finish(process).startswith("committed")
-
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
-    assert not outcome.written and read == {} and settled == ["storage.busy"]
-    assert ran == []
-    assert after == before

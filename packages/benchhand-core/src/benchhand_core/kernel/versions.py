@@ -2,14 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The version a kernel tool reads, resolved once per call (spec 016, FR-035, FR-037, FR-065).
+"""The version a kernel tool reads on the old layout, resolved once per call (spec 016, FR-035, FR-037, FR-065).
 
-``resolve`` turns the version a call names, a sealed label or ``{staged: job_id}``, into what the provider is sent:
-each built part's STEP and GLB with the sha256 the version's manifest lists, the declarations that the tool reads
-of its record, a part's colour, its material, its material's density and its process, and the assembly and parts its
-occurrences are placed from. No provider resolves a label, and nothing here reads the working tree for a sealed
-version: the geometry is the version's own outputs (spec 003's reader checks their bytes against the manifest) and
-the declarations and placements are its record snapshot's, so an edit after the seal changes none of them.
+``resolve`` turns ``{staged: job_id}`` into what the provider is sent: each built part's STEP and GLB with the
+sha256 its build lists, the declarations that the tool reads of its record, a part's colour, its material, its
+material's density and its process, and the assembly and parts its occurrences are placed from. A sealed label of
+the old layout names no version since M5.7 slice (e) deleted the sealed record reader: ``kernel.common.resolved``
+refuses it with ``kernel.version_unknown``. A v8 project's saved versions are ``kernel.built_version``'s.
 
 A staged build has no snapshot of the record. Its ``build.json`` lists the sha256 of each record file it read, so a
 part's declarations come from the working record only while the part's ``part.yaml`` (and, for its density,
@@ -21,24 +20,18 @@ Each of those files is read once, and the document used is parsed from the bytes
 two reads can't pair one file's hash with another's content. Nothing is guessed (never a wrong pass). The staged
 selectors and every record-file lookup stay here, so no tool body reads a record file's path.
 
-A tool decides whether its call fits a synchronous call before it reads in bulk (spec 011, FR-011). A sealed
-version's files are hashed as they are verified, so ``resolve`` takes the tool's ``preflight``: it is given the
-version as its manifest and record snapshot describe it, and ``hashed_bytes``, the size on disk of what the
-verification is about to hash, before the bundle verification reads any of it. A finding it returns refuses the call
-there, and a part whose STEP or GLB isn't on disk is refused with ``kernel.geometry_missing`` before it is asked.
-A known gap: the record snapshot the preflight is given is read through its verified reader, which hashes the
-version's listed files first; design v8 removes the seal. A staged build
-hashes only its record files, so its tool decides once it is resolved.
+A staged build hashes only its record files, so its tool decides whether its call fits a synchronous call (spec
+011, FR-011) once it is resolved. ``Preflight`` is the type of that decision, which ``kernel.built_version`` also
+takes.
 
-The refusals are ``VersionRefused`` with the findings of the call: spec 003's own for a sealed version that doesn't
-read, ``kernel.geometry_missing`` for a part with no built geometry, ``kernel.version_unknown`` for a staged build
+The refusals are ``VersionRefused`` with the findings of the call: ``kernel.geometry_missing`` for a part with no built geometry, ``kernel.version_unknown`` for a staged build
 that isn't complete. Nothing is written."""
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -46,19 +39,15 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.quantity_schema import Quantity
 from benchhand_contracts.models.provider.protocol_schema import ExportTree
 from benchhand_contracts.models.record.manufacturing_materials_schema import ManufacturingMaterials
-from benchhand_contracts.models.record.product_schema import SealedBinaries
-from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 
-from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.finding import Severity, error
+from benchhand_core.record.finding import Severity
 from benchhand_core.record.model import Assembly, Part, Record
 from benchhand_core.record.store import decoded_text, document_from_text, load_record
 from benchhand_core.record.units import Unknown, to_canonical
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.parts import PartsRefusedError, read_version_parts
 from benchhand_core.storage.staging import BUILD_FOLDER, CompletedBuild, StagingError, completed_build
 
 __all__ = [
@@ -223,86 +212,6 @@ def _current(root: Path) -> Record:
         raise VersionRefused(failure.findings()) from None
 
 
-def _geometry(payload: VersionPartsPayload, folder: Path, label: str) -> dict[str, PartFiles]:
-    geometry: dict[str, PartFiles] = {}
-    for part in payload.parts:
-        outputs = {
-            output.path.removeprefix("build/"): (output.sha256, output.present) for output in part.outputs
-        }
-        files = _files(part.pn, outputs, folder, "parts/", label)
-        if files is not None:
-            geometry[part.pn] = files
-    return geometry
-
-
-def _snapshot(root: Path, label: str) -> Record | None:
-    """The record snapshot of ``label``, or None when it doesn't read."""
-    return sealed_record(root, _current(root), label)
-
-
-def _sealed_version(
-    root: Path, label: str, payload: VersionPartsPayload, record: Record, hashed: int
-) -> ResolvedVersion:
-    folder = root / payload.path / BUILD_FOLDER
-    geometry = _geometry(payload, folder, label)
-    placements = Placements(record.assembly, record.parts)
-    exports = ProjectLayout(root).export(label)
-    return ResolvedVersion(
-        label, exports, geometry, _declarations(record, geometry), placements, hashed_bytes=hashed
-    )
-
-
-def _before_hashing(
-    root: Path, label: str, preflight: Preflight
-) -> Callable[[VersionPartsPayload, int], None]:
-    """The hook ``read_version_parts`` calls before it hashes the version's files: the tool's ``preflight`` of the
-    version as its manifest and snapshot describe it. A part whose STEP or GLB isn't on disk is refused there with
-    ``kernel.geometry_missing``, before the estimate, as the read would refuse it after the hashing. A version that
-    can't otherwise be described is left to the read's own refusal, after the hashing."""
-
-    def hook(payload: VersionPartsPayload, hashed: int) -> None:
-        try:
-            record = _snapshot(root, label)
-        except VersionRefused:
-            return
-        if record is None:
-            return
-        try:
-            version = _sealed_version(root, label, payload, record, hashed)
-        except VersionRefused as refused:
-            raise PartsRefusedError(*refused.findings) from None
-        refused = preflight(version)
-        if refused is not None:
-            raise PartsRefusedError(refused)
-
-    return hook
-
-
-def _sealed(
-    root: Path, label: str, choice: SealedBinaries | None, preflight: Preflight | None
-) -> ResolvedVersion:
-    layout = ProjectLayout(root)
-    hook = None if preflight is None else _before_hashing(root, label, preflight)
-    try:
-        read = read_version_parts(layout, version=label, sealed_binaries=choice, before_hashing=hook)
-    except PartsRefusedError as refused:
-        raise VersionRefused(list(refused.findings), refused.files_read) from None
-    record = _snapshot(root, label)
-    if record is None:
-        raise VersionRefused(
-            [
-                error(
-                    VERSION_UNKNOWN,
-                    read.payload.path,
-                    f"the record snapshot of {label} doesn't read, so its declarations aren't known",
-                )
-            ],
-            read.files_read,
-        )
-    version = _sealed_version(root, label, read.payload, record, read.hashed_bytes)
-    return replace(version, reads=read.files_read)
-
-
 def _staged_build(root: Path, job_id: str) -> CompletedBuild:
     layout = ProjectLayout(root)
     try:
@@ -459,16 +368,8 @@ def _staged(root: Path, job_id: str) -> ResolvedVersion:
     return ResolvedVersion(job_id, exports, geometry, found, placements, reads, findings)
 
 
-def resolve(
-    root: Path,
-    selector: str | Mapping[str, str],
-    choice: SealedBinaries | None,
-    preflight: Preflight | None = None,
-) -> ResolvedVersion:
-    """The version ``selector`` names, in the project at ``root``: a sealed label, or a mapping with the job id of a
-    staged build under ``staged``. ``choice`` is the storage choice of ``design/product.yaml``, which says whether
-    a sealed version's binaries are kept in this clone. ``preflight`` decides on a sealed version before its files
-    are hashed; its finding is the call's ``VersionRefused``."""
-    if isinstance(selector, str):
-        return _sealed(root, selector, choice, preflight)
+def resolve(root: Path, selector: Mapping[str, str]) -> ResolvedVersion:
+    """The staged build ``selector`` names by its job id under ``staged``, in the project at ``root``. A sealed
+    label of the old layout names no version a tool reads since M5.7 slice (e): ``kernel.common.resolved`` refuses
+    it before it gets here."""
     return _staged(root, selector["staged"])

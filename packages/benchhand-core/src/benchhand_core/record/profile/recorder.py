@@ -14,7 +14,7 @@ carries the subject `product.flow.profile` and the `subject_digest` of the profi
 that binds the profile, that decision is marked superseded by the new one: its `status` is spliced and its
 `superseded_by` added as text, so its comments and every other byte stay, and a front matter the editor can't change
 so refuses the recording (`profile.supersede_unsupported`), for a hand edit. All the files, and the decision
-index `design/decisions/index.md` (`flow.decision_index`, FR-006), are staged in one `RecordTransaction`, which
+index `design/decisions/index.md` (`record.profile.decision_index`, FR-006), are staged in one `RecordTransaction`, which
 allocates the decision id under the project lock, so a failure in any write leaves them all as they were. The recorder never writes `flow.profile.storage_results_in_git` or
 `storage.results_in_git` (FR-087). A second recording replaces `flow.profile` under its new decision (FR-005), field by
 field (`yaml_edit.merge_entry`): only the values that change are spliced and a stale field is removed, so the
@@ -50,14 +50,6 @@ import benchhand_contracts
 import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 
-from benchhand_core.flow.decision_index import (
-    INDEX_PATH,
-    IndexLinkedError,
-    decision_index,
-    index_linked,
-    refuse_unplain_index,
-)
-from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.flow.files import FlowFileError
 from benchhand_core.flow.findings import CONFLICT
 from benchhand_core.flow.records import safe_path
@@ -66,6 +58,13 @@ from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import FRONT_MATTER, FormatError
 from benchhand_core.record.model import PROFILE_SUBJECT, Decision, as_json, binds_profile, profile_digest
+from benchhand_core.record.profile.decision_index import (
+    INDEX_PATH,
+    IndexLinkedError,
+    decision_index,
+    index_linked,
+    refuse_unplain_index,
+)
 from benchhand_core.record.profile.questions import (
     PRODUCT_SCHEMA_ID,
     QUESTIONS,
@@ -82,6 +81,7 @@ from benchhand_core.record.store import (
     document_from_text,
     read_bytes,
     read_record,
+    render_new_decision,
 )
 from benchhand_core.record.yaml_edit import (
     BlockScalarError,
@@ -198,11 +198,11 @@ def _stage(
     text, digest = _product_text(
         decoded_text(documents.PRODUCT.path, source), profile, _value(recording, STORAGE)
     )
-    # The decision is AP-1's writer's rendering, staged in this transaction ahead of the product, so the
+    # The decision is the record store's rendering of a new decision, staged in this transaction ahead of the product, so the
     # transaction journals all of them, the retired decision and the decision index included, and restores the
     # product, both decision files and the index when any write fails (FR-081).
     written = _decision(decision, recording, questions, asked, digest)
-    path, rendered = FlowDecisionWriter().render(written)
+    path, rendered = render_new_decision(written)
     transaction.create(path, rendered)
     replaced = _cited(product)
     retired = _supersede(root, read, replaced, decision, transaction)

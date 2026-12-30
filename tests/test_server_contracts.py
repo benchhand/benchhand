@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.server import contracts_describe_schema, project_open_schema
-from benchhand_core.record.evidence.fingerprints import digest
+from benchhand_core.middleware.digest import sorted_json_sha256 as digest
 
 CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")

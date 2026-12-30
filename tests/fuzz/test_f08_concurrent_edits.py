@@ -104,8 +104,8 @@ UNSEEDED = {
         "packages/benchhand-core/tests/api/test_build_tools.py and packages/benchhand/tests/api/test_server_build.py"
     ),
     "model.export": (
-        "the seeded project is the prototype's layout and holds no sealed version, so the call ends in "
-        "version.not_sealed before it writes exports/; an export's own cases are in "
+        "the seeded project is the prototype's layout, whose sealed versions no tool reads after M5.7 slice (e), so "
+        "the call ends in kernel.version_unknown before it writes exports/; an export's own cases are in "
         "packages/benchhand-core/tests/api/test_model_tools.py"
     ),
     "record.edit": (
@@ -243,7 +243,6 @@ def edit_result(ordering: Ordering) -> Any:
     allowed = {
         Ordering.before: [("refused", [EDIT_CONFLICT])],
         Ordering.during: [("refused", [EDIT_CONFLICT])],
-        Ordering.recheck: [("refused", [EDIT_CONFLICT])],
         Ordering.after: [("ok", [])],
         Ordering.random: [("ok", []), ("refused", [EDIT_CONFLICT])],
     }[ordering]

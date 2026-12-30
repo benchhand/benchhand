@@ -41,7 +41,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import pydantic
 from benchhand_contracts import Envelope
@@ -60,7 +60,6 @@ from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
 from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, build
-from benchhand_core.flow.items import RecordItem
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.tools import relevant_tools
 from benchhand_core.record.finding import Finding, Severity
@@ -83,6 +82,18 @@ __all__ = [
     "guide",
     "render_fragment",
 ]
+
+ItemKind = Literal["part", "concept_variant"]
+
+
+@dataclass(frozen=True)
+class RecordItem:
+    """One item of the record that a unit can name: a part by its part number, or a concept variant by its
+    candidate id."""
+
+    kind: ItemKind
+    name: str
+
 
 FLOW_GUIDE = "flow.guide"
 LEAD = "lead"

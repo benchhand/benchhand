@@ -85,7 +85,7 @@ def category_findings(
     (FR-051). An occurrence whose part's sourcing is unknown is not categorised, and two faults leave it so:
 
     - the part number has no part record yet. An explicit occurrence has `assembly.unknown_part`; the template's
-      implicit placeholder is covered by `record.no_parts` from the parts stage on.
+      implicit placeholder is named by the stage-document check's `record.check_skipped` on parts/.
     - the part record exists but didn't read (its part number is in `unread`). No default stands in for a refused
       document, so this rule can't judge it, and the reader's finding on that part.yaml blocks.
     """
@@ -96,7 +96,7 @@ def category_findings(
         if found.pn in unread:
             continue  # the reader's finding on its part.yaml blocks; no default stands in for it
         if found.sourcing is None:
-            continue  # no part record: assembly.unknown_part or record.no_parts names the fault
+            continue  # no part record: assembly.unknown_part or the stage-document skip names it
         count = len(categories(found.role, found.context_group, found.sourcing, kept))
         if count != 1:
             message = "an occurrence maps to no filter category or to more than one"

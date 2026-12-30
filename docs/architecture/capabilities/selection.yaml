@@ -89,7 +89,6 @@ capabilities:
       - contracts/record/assembly.tsp
       - packages/benchhand-core/src/benchhand_core/record/rules/roles.py
       - packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py
-      - packages/benchhand-core/src/benchhand_core/record/evidence/obligations.py
       - packages/benchhand-core/tests/record/test_existing_parts.py
       - packages/benchhand-core/tests/record/test_assembly_roles.py
     source:

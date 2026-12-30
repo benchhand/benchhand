@@ -64,7 +64,8 @@ def missing_bom_row_message(pn: str) -> str:
 def _covered(read: RecordRead, placed: Inventory) -> frozenset[str]:
     """The placed part numbers with no part record whose fault another finding already names (FR-026): an explicit
     occurrence's `assembly.unknown_part`, or the reader's finding on a part.yaml that doesn't read. A record with no
-    part record at all is the project template's placeholder, which `record.no_parts` covers from its stage on."""
+    part record at all is the project template's placeholder, which the stage-document check's `record.check_skipped`
+    names on parts/."""
     unrecorded = {
         occurrence.pn for occurrence in placed.occurrences.values() if occurrence.pn not in read.parts
     }

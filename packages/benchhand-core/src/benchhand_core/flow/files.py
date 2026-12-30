@@ -20,10 +20,8 @@ compares to tell that the path still names the same folder.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -88,19 +86,6 @@ Root = Path | ProjectAnchor
 
 def root_path(root: Root) -> Path:
     return root.path if isinstance(root, ProjectAnchor) else root
-
-
-@contextlib.contextmanager
-def project_anchor(root: Root) -> Iterator[ProjectAnchor]:
-    """`root` opened once, or the anchor it already is."""
-    if isinstance(root, ProjectAnchor):
-        yield root
-        return
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        yield ProjectAnchor(root, fd)
-    finally:
-        os.close(fd)
 
 
 def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> bytes | None:

@@ -116,7 +116,6 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | assembly.MAX_SUBASSEMBLIES | 006 | 1,000 | entries |
 | assembly.MAX_STEPS | 006 | 2,000 | entries |
 | assembly.MAX_RETAINED_BY_IDS | 006 | 10,000 | entries |
-| impact.IMPACT_MAX_ENTRIES | 013 | 1,000 | entries |
 | envelope.QUOTE_MAX_CHARS | 008 | 200 | chars |
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
@@ -228,7 +227,6 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 
 **Not available** (the code or input to measure doesn't exist yet)
 
-- The impact payload cap (`IMPACT_MAX_ENTRIES`, 1,000): the payload isn't built.
 - CEL compile and evaluation (`bhn-fl87`), full `load_flow`, spec 008's `bound` (`bhn-ozek`), the provider runtime (`bhn-348m`), setup download and extraction (spec 015), the pending threshold.
 - A copy of the real test project (`BENCHHAND_TEST_PROJECT` is unset on w1).
 

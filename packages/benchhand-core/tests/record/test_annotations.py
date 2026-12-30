@@ -21,7 +21,6 @@ from benchhand_core.record.model import AnnotationEdits, AnnotationSet
 from benchhand_core.record.rules.annotations import Reference, check_set, identities
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.rules.roles import resolve_occurrences
-from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
 
@@ -416,7 +415,7 @@ def test_deleting_assembly_yaml_before_layout_leaves_every_assembly_id_dangling(
     _at_stage(lamp_arm, "concept")
     (lamp_arm / "design" / "assembly.yaml").unlink()
     shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
-    findings = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
+    findings = validate(lamp_arm)
     assert not [f for f in findings if f.path == "design/assembly.yaml" and f.severity.value == "error"]
     assert _at_annotations(findings) == [
         (DANGLING, "error", "arm_sub", "/sets/arm_sub"),
@@ -437,7 +436,7 @@ def test_deleting_interfaces_yaml_before_specify_leaves_every_interface_id_dangl
     _at_stage(lamp_arm, "intent")
     (lamp_arm / "design" / "interfaces.yaml").unlink()
     shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
-    findings = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
+    findings = validate(lamp_arm)
     assert not [f for f in findings if f.path == "design/interfaces.yaml" and f.severity.value == "error"]
     assert _at_annotations(findings) == [
         (
