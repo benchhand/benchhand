@@ -12,7 +12,6 @@ reads, and gives the reply's values or its findings."""
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
@@ -25,7 +24,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, P
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.kernel.staging import KernelStagingError
-from benchhand_core.kernel.version_reads import report_reads, storage_choice
+from benchhand_core.kernel.version_reads import report_reads
 from benchhand_core.kernel.versions import (
     EXPORT_REFUSED,
     VERSION_UNKNOWN,
@@ -42,7 +41,6 @@ from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import write_atomic_at
 from benchhand_core.storage.inside import open_folder_below
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "VersionReader",
@@ -89,7 +87,7 @@ def geometry_of(files: Sequence[PartFiles]) -> list[PartGeometry]:
 
 class VersionReader(Protocol):
     """How a tool reads the version a call names: the version resolved once, or the ``error`` envelope that ends
-    the call. :func:`resolved` reads the old layout's sealed versions and staged builds; ``kernel.built_version``
+    the call. :func:`resolved` reads the old layout's staged builds; ``kernel.built_version``
     reads a v8 project's saved versions from their build's job directory. ``parts`` are the parts the call needs
     geometry of, every part of the version when None, for a reader that picks one of several builds of a version.
     """
@@ -103,7 +101,11 @@ class VersionReader(Protocol):
     ) -> ResolvedVersion | Envelope: ...
 
 
-_SEALED_LABEL = re.compile(r"v[1-9][0-9]*")
+SEALED_UNREADABLE = "{selector} names no version a tool reads here: the old layout's sealed versions aren't readable since M5.7"
+SEALED_UNREADABLE_ACTION = (
+    "Name a staged build as {staged: <job id>}, or move the project to the v8 layout, save a version with "
+    "version.save and name it."
+)
 
 
 def resolved(
@@ -112,21 +114,24 @@ def resolved(
     preflight: Preflight | None = None,
     parts: Sequence[str] | None = None,
 ) -> ResolvedVersion | Envelope:
-    """The version ``selector`` names, resolved once, with the files its read took in reported to the call. A
-    refusal, ``preflight``'s among them, is the ``error`` envelope of its findings. A name that isn't a sealed
-    version's label, such as a v8 project's ``0.1.0``, names no version of the old layout. ``parts`` picks nothing:
-    an old-layout version has one set of files."""
-    del parts
+    """The version ``selector`` names on the old layout, resolved once, with the files its read took in reported
+    to the call. Only a staged build, ``{"staged": job_id}``, resolves: a name, a sealed version's label or a v8
+    project's ``0.1.0``, is ``kernel.version_unknown``, because M5.7 slice (e) deleted the reader of the old
+    layout's sealed versions. A refusal is the ``error`` envelope of its findings. ``preflight`` is the tool's own
+    once the staged build resolves, as before, and ``parts`` picks nothing: a staged build has one set of files."""
+    del preflight, parts
     root = call.context.project_root
     if root is None:
         return no_project()
-    if isinstance(selector, str) and not _SEALED_LABEL.fullmatch(selector):
-        message = f"{selector} is no sealed version of this project, so there is nothing to read"
-        return error_envelope(
-            [error(VERSION_UNKNOWN, documents.PRODUCT.path, message, subject=selector[:64])]
+    if isinstance(selector, str):
+        message = SEALED_UNREADABLE.format(selector=selector[:64])
+        subject = selector[:64]
+        finding = error(
+            VERSION_UNKNOWN, documents.PRODUCT.path, message, subject=subject, action=SEALED_UNREADABLE_ACTION
         )
+        return error_envelope([finding])
     try:
-        found = resolve(root, selector, storage_choice(call, ProjectLayout(root)), preflight)
+        found = resolve(root, selector)
     except RecordError as failure:
         return error_envelope(failure.findings())
     except VersionRefused as refused:

@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-relative-import-flow-gate-machinery
+valid:
+  - from . import advisory, findings
+  - from .loader import load_flow
+  - from .definition import Flow
+  - from .advisory import transition
+  - from . import loader as kept
+  - from .. import record
+  - from ..record import validate
+  - import benchhand_core.flow.advisory
+invalid:
+  - from . import transition
+  - from . import advisory, items
+  - from . import policy as flow_policy
+  - from .transition import transition
+  - from .transition_edges import declared
+  - from .decision_writer import FlowDecisionWriter
+  - from .snapshot.sub import sealed_record
+  - |
+    def late():
+        from . import gates

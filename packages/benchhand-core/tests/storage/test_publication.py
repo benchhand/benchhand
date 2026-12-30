@@ -22,7 +22,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,19 +34,9 @@ import pytest
 import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.version.seal_schema import RecoveredSeal, RecoveryStep
-from benchhand_core.record.evidence.paths import SEALED_ROOT
-from benchhand_core.record.evidence.reader import (
-    BuiltVersionError,
-    carried_checks,
-    collect_packets,
-    sealed_folder,
-)
-from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.storage import atomic, bundles, carry, cleanup, recovery, seal
 from benchhand_core.storage.hashing import snapshot
-from benchhand_core.storage.ignores import render_gitattributes, render_gitignore
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
@@ -72,13 +61,6 @@ def _example(name: str) -> Any:
 
 PACKET = json.dumps(_example("manufacturing-check-result"), sort_keys=True).encode()
 """A required-check packet the evidence reader collects once it is sealed and bound to its version."""
-
-
-@pytest.fixture(autouse=True)
-def _plain_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Git reads its repository from the environment first; a developer's own settings must not leak in."""
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
-        monkeypatch.delenv(name, raising=False)
 
 
 def _product(storage: dict[str, Any] | None = None) -> bytes:
@@ -158,11 +140,6 @@ def _killed(layout: ProjectLayout, kill_at: str, **options: Any) -> None:
     assert child.returncode == -signal.SIGKILL, (child.returncode, child.stdout, child.stderr)
 
 
-def _delete_state(layout: ProjectLayout) -> None:
-    for name in STATE_FILES:
-        (layout.machine / name).unlink(missing_ok=True)
-
-
 def _tree(folder: Path) -> dict[str, bytes | None]:
     """Every entry below `folder` by relative path: a file's bytes, None for a folder."""
     if not folder.exists():
@@ -190,37 +167,6 @@ def _codes(findings: Any) -> list[str]:
 def _check_folders(layout: ProjectLayout, label: str) -> list[str]:
     folder = layout.sealed(BundleKind.checks) / label
     return sorted(os.listdir(folder)) if folder.is_dir() else []
-
-
-def _version_folders_without_manifest(layout: ProjectLayout) -> list[str]:
-    versions = layout.sealed(BundleKind.versions)
-    if not versions.is_dir():
-        return []
-    return [
-        entry.name
-        for entry in versions.iterdir()
-        if entry.is_dir() and not (entry / "manifest.json").is_file()
-    ]
-
-
-def _bound_checks(layout: ProjectLayout, label: str) -> list[str] | None:
-    """What the evidence reader reads of version `label`: None when it isn't built, else the subjects of the check
-    bundles whose packets it binds to the version; a check that isn't there is not assessed."""
-    tree = WorkingTree(layout.root)
-    try:
-        folder = sealed_folder(tree, label)
-    except BuiltVersionError:
-        return None
-    carried = carried_checks(SEALED_ROOT, folder.manifest.data)
-    _, findings, bound, _ = collect_packets(tree, SEALED_ROOT, label, folder.manifest.sha256, carried)
-    bound_subjects = sorted(bundle.rsplit("/", 1)[1] for bundle in bound)
-    # A subject the manifest lists as carried whose bundle hasn't landed is stale (audit G2, bhn-nshgn): the one
-    # finding each, and nothing else.
-    gone = sorted(carried - set(bound_subjects))
-    assert sorted((finding.code, finding.path) for finding in findings) == [
-        ("packet.invalid", f"{SEALED_ROOT}/checks/{label}/{subject}/result.json") for subject in gone
-    ]
-    return bound_subjects
 
 
 @dataclass(frozen=True)
@@ -259,125 +205,6 @@ BOUNDARIES = {
 CASES = [(name, 0) for name in BOUNDARIES] + [("during_11", 1)]
 
 
-def _kill_point(boundary: Boundary, run: int) -> tuple[str, int]:
-    """The kill point of `run` and the carried checks standing there: during step 11, after 1 or 2 of the 3."""
-    if boundary.kill_at != "during_carried":
-        return boundary.kill_at, boundary.landed
-    landed = 1 + run % 2
-    return f"during_carried:{landed}", landed
-
-
-def _expected_verification(boundary: Boundary, landed: int) -> list[str]:
-    """What verification says at the kill point: never a pass while a claim or a listed check is missing."""
-    if not boundary.committed:
-        return ["version.not_sealed"]
-    return (["version.seal_incomplete"] if not boundary.claimed else []) + ["version.file_missing"] * (
-        3 - landed
-    )
-
-
-def _read_at_kill(layout: ProjectLayout, boundary: Boundary, landed: int) -> None:
-    assert _version_folders_without_manifest(layout) == []
-    assert _bound_checks(layout, "v1") == (list(SUBJECTS[:landed]) if boundary.committed else None)
-    assert _codes(verify_versions(layout)) == _expected_verification(boundary, landed)
-    with ProjectLock.hold(layout.root):  # the killed seal's lock ended with its process
-        pass
-
-
-def _assert_v1_complete(layout: ProjectLayout) -> None:
-    """Version v1 stands with its claim and exactly the three checks its intent listed, each holding the staged
-    packet, which the evidence reader binds to v1, and every version verifies, its claim included."""
-    assert _check_folders(layout, "v1") == list(SUBJECTS)
-    for subject in SUBJECTS:
-        assert (layout.sealed(BundleKind.checks) / "v1" / subject / "result.json").read_bytes() == PACKET
-    assert _bound_checks(layout, "v1") == list(SUBJECTS)
-    assert verify_versions(layout) == ()
-
-
-@contextlib.contextmanager
-def _judged() -> Iterator[list[str]]:
-    """The job ids of the builds that carry-forward judged meanwhile."""
-    judged: list[str] = []
-    real = carry.judge_results
-
-    def judge(layout: ProjectLayout, build: Any, *args: Any) -> Any:
-        judged.append(build.job_id)
-        return real(layout, build, *args)
-
-    with mock.patch.object(carry, "judge_results", judge):
-        yield judged
-
-
-def _next_seal_after_commit(layout: ProjectLayout, boundary: Boundary) -> None:
-    _build(layout, "job-2", minute=2)
-    with _judged() as judged:
-        outcome = _sealed(seal.seal(layout))
-
-    assert judged == ["job-2"]  # the interrupted seal's checks are carried from its intent, not judged again
-    assert outcome.version == "v2"
-    if boundary.completed is None:
-        assert (outcome.recovered, "version.recovered" in _codes(outcome.findings)) == (None, False)
-    else:
-        assert outcome.recovered == RecoveredSeal(version="v1", completed=list(boundary.completed))
-        assert [f.message for f in outcome.findings if f.code == "version.recovered"] == [
-            "The interrupted seal of v1 is completed; the steps this seal performed: "
-            + ", ".join(step.value for step in boundary.completed)
-            + "."
-        ]
-    assert outcome.staging_removed == ("job-1", "job-2")
-    _assert_v1_complete(layout)
-    assert os.listdir(layout.staging) == []
-
-
-def _next_seal_before_commit(layout: ProjectLayout, before: dict[str, bytes | None], database: str) -> None:
-    handed_back: list[dict[str, bytes | None]] = []
-    real = seal._eligible_build
-
-    def eligible(layout: ProjectLayout, *reads: Any) -> Any:
-        handed_back.append(_tree(layout.staging))
-        return real(layout, *reads)
-
-    with mock.patch.object(seal, "_eligible_build", eligible):
-        outcome = _sealed(seal.seal(layout))
-
-    assert handed_back == [before]  # byte-identical after recovery's hand-back, the intent and assembly gone
-    assert (outcome.version, outcome.recovered) == ("v1", None)
-    if database == "kept":
-        assert ([e.subject for e in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
-        _assert_v1_complete(layout)
-    else:
-        assert outcome.carried == ()
-        assert [(e.subject, e.reason.value) for e in outcome.not_carried] == [
-            (subject, "writer_unverified") for subject in SUBJECTS
-        ]
-    assert os.listdir(layout.staging) == []
-
-
-@pytest.mark.parametrize("database", ["kept", "deleted"])
-@pytest.mark.parametrize(("name", "variant"), CASES)
-def test_a_seal_killed_at_each_boundary_reads_as_never_passed_and_the_next_seal_completes_it(
-    tmp_path: Path, name: str, variant: int, database: str
-) -> None:
-    """SC-013, FR-060: at every kill point of research R6's table, in one run each, no reader sees a version
-    folder without its manifest, a missing claim or carried check is never a pass, and the next seal completes the
-    claim, exactly the checks its intent lists and the cleanup before it takes its own label, or, before the
-    commit point, hands staging back byte for byte."""
-    boundary = BOUNDARIES[name]
-    layout = _staged_project(tmp_path / "project")
-    before = _tree(layout.staging)
-    kill_at, landed = _kill_point(boundary, variant)
-
-    _killed(layout, kill_at)
-
-    _read_at_kill(layout, boundary, landed)
-    if database == "deleted":
-        _delete_state(layout)
-    if boundary.committed:
-        _next_seal_after_commit(layout, boundary)
-    else:
-        _next_seal_before_commit(layout, before, database)
-
-
 def _store(layout: ProjectLayout) -> dict[str, dict[str, bytes | None]]:
     return {"sealed": _tree(layout.sealed_root), "staging": _tree(layout.staging)}
 
@@ -386,69 +213,17 @@ def _finding(outcome: SealOutcome | SealRefused, code: str) -> list[tuple[str | 
     return [(f.subject, f.path, f.message) for f in outcome.findings if f.code == code]
 
 
-def test_a_full_disk_after_the_commit_point_is_seal_incomplete_and_a_retry_without_the_database_completes_it(
-    tmp_path: Path,
-) -> None:
-    """FR-060, FR-064: the version stands and verifies; the retry needs no new build and seals nothing twice."""
-    layout = _staged_project(tmp_path / "project")
-    full = OSError(errno.ENOSPC, "No space left on device")
-
-    with mock.patch.object(carry, "publish_bundle", side_effect=full):
-        refused = _refused(seal.seal(layout))
-
-    assert [(f.code, f.subject, f.message) for f in refused.findings] == [
-        (
-            "version.seal_incomplete",
-            "v1",
-            "The version v1 is published and stands, but these steps are left: carried_checks, managed_files.",
-        )
-    ]
-    assert _bound_checks(layout, "v1") == []  # the evidence reader reads v1 as built; no check has landed
-    _delete_state(layout)
-
-    outcome = _sealed(seal.seal(layout))
-
-    assert (outcome.version, outcome.recovered) == (
-        "v1",
-        RecoveredSeal(
-            version="v1",
-            completed=[RecoveryStep.carried_checks, RecoveryStep.managed_files, RecoveryStep.staging_cleanup],
-        ),
-    )
-    assert [entry.subject for entry in outcome.carried] == list(SUBJECTS)
-    assert outcome.staging_removed == ("job-1",)
-    assert [name for name in sorted(os.listdir(layout.sealed(BundleKind.versions)))][:1] == ["v1"]
-    assert (
-        len(os.listdir(layout.sealed(BundleKind.versions))) == 2
-    )  # v1 and its one claim: nothing sealed twice
-    _assert_v1_complete(layout)
+@pytest.fixture(autouse=True)
+def _plain_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git reads its repository from the environment first; a developer's own settings must not leak in."""
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
 
 
-def test_a_cancellation_after_the_commit_point_takes_effect_only_after_the_managed_files_are_restored(
-    tmp_path: Path,
-) -> None:
-    """FR-060: from the commit point on the seal isn't stopped by a cancellation before its managed files stand."""
-    layout = _staged_project(tmp_path / "project")
-    published: list[bool] = []
-    asked_after: list[bool] = []
-    real = seal.publish_bundle
-
-    def publish(*args: Any, **kwargs: Any) -> Any:
-        folder = real(*args, **kwargs)
-        published.append(True)
-        return folder
-
-    def cancelled() -> bool:
-        if published:
-            asked_after.append(True)
-        return bool(published)
-
-    with mock.patch.object(seal, "publish_bundle", publish):
-        outcome = _sealed(seal.seal(layout, cancelled=cancelled))
-
-    assert asked_after == []
-    assert outcome.managed_files_restored == (".benchhand/.gitignore", ".benchhand/.gitattributes")
-    _assert_v1_complete(layout)
+@pytest.fixture
+def unsynced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The durability syncs skipped for one race test's seal."""
+    monkeypatch.setattr(atomic, "_sync", _no_sync)
 
 
 def test_a_next_seal_refused_by_a_label_collision_leaves_the_interrupted_seal_unchanged(
@@ -544,18 +319,6 @@ def test_a_listed_check_whose_staged_manifest_changed_or_is_gone_is_carry_lost(
         ".benchhand/sealed/checks/v1/LMP-0002"
     ]
     assert _check_folders(layout, "v1") == ["LMP-0001", "LMP-0003"]
-
-
-def test_a_listed_check_already_at_its_target_with_the_same_bytes_is_accepted(tmp_path: Path) -> None:
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, "during_carried:1")
-    landed = _tree(layout.sealed(BundleKind.checks) / "v1/LMP-0001")
-
-    outcome = _sealed(seal.seal(layout))
-
-    assert outcome.recovered is not None
-    assert _tree(layout.sealed(BundleKind.checks) / "v1/LMP-0001") == landed
-    _assert_v1_complete(layout)
 
 
 def test_a_listed_check_already_at_its_target_with_other_bytes_is_check_conflict_and_changes_nothing(
@@ -682,108 +445,6 @@ def test_the_intent_and_its_folder_are_synced_before_the_version_rename_and_seal
     synced = events.index("folder .benchhand/staging/job-1", intent)
     renamed = events.index("rename v1")
     assert intent < synced < renamed < events.index("folder .benchhand/sealed/versions", renamed)
-
-
-def test_a_failed_sync_of_sealed_versions_is_durability_unconfirmed_and_a_seal_killed_after_it_is_committed(
-    tmp_path: Path,
-) -> None:
-    """FR-060: a failed fsync after the publishing rename doesn't undo the commit."""
-    layout = _staged_project(tmp_path / "first")
-    real = bundles.sync_folder
-
-    def sync(folder: Path) -> None:
-        if Path(folder) == layout.sealed(BundleKind.versions):
-            raise OSError(errno.EIO, "I/O error")
-        real(folder)
-
-    with mock.patch.object(bundles, "sync_folder", sync):
-        outcome = _sealed(seal.seal(layout))
-
-    assert "storage.durability_unconfirmed" in _codes(outcome.findings)
-    assert verify_versions(layout) == ()
-
-    killed = _staged_project(tmp_path / "killed")
-    _killed(killed, "after_publish", fail_versions_sync=True)
-    _delete_state(killed)
-
-    recovered = _sealed(seal.seal(killed))
-
-    assert recovered.recovered == RecoveredSeal(version="v1", completed=list(_ALL))
-    _assert_v1_complete(killed)
-
-
-@pytest.mark.parametrize("pause_at", ["publish", "claim"])
-def test_a_second_seal_while_a_live_seal_holds_the_lock_is_busy_changes_nothing_and_the_live_seal_finishes(
-    tmp_path: Path, pause_at: str
-) -> None:
-    """Re-check rulings 1 to 3, as ADR-0026 recut them: the live seal, paused after its intent and before its
-    commit point (`publish`) or after it (`claim`), holds the project lock, so a second seal gets `storage.busy`
-    (the history's `version.seal_busy`) and recovers nothing."""
-    layout = _staged_project(tmp_path / "project")
-    folder = tmp_path / "markers"
-    folder.mkdir()
-    holder = subprocess.Popen(
-        [
-            sys.executable,
-            str(SEAL_IN_PROCESS),
-            json.dumps(
-                {
-                    "root": str(layout.root),
-                    "folder": str(folder),
-                    "name": "holder",
-                    "rounds": 1,
-                    "role": "holder",
-                    "pause_at": pause_at,
-                }
-            ),
-        ]
-    )
-    try:
-        _wait(folder / "ready-holder-1", holder)
-        (folder / "go-holder-1").touch()
-        _wait(folder / "holding-1", holder)
-        assert layout.seal_intent("job-1").is_file()  # the live seal's intent, which the second seal leaves
-        before = _store(layout)
-        with mock.patch("benchhand_core.storage.lock.LOCK_WAIT_SECONDS", 0.5):
-            second = _refused(seal.seal(layout))
-        assert _codes(second.findings) == ["storage.busy"]
-        assert _store(layout) == before
-        (folder / "release-1").touch()
-        _wait(folder / "result-holder-1.json", holder)
-    finally:
-        holder.kill()
-        holder.wait(timeout=10)
-
-    assert json.loads((folder / "result-holder-1.json").read_text())["version"] == "v1"
-    _assert_v1_complete(layout)
-
-
-def _wait(marker: Path, child: subprocess.Popen[bytes]) -> None:
-    deadline = time.monotonic() + KILL_WAIT_SECONDS
-    while not marker.exists():
-        assert child.poll() is None or marker.exists(), (
-            f"the holder exited ({child.returncode}) before {marker.name}"
-        )
-        assert time.monotonic() < deadline, f"no {marker.name} within {KILL_WAIT_SECONDS} s"
-        time.sleep(0.005)
-
-
-def test_a_seal_killed_in_its_cleanup_is_finished_by_a_retry_with_no_new_build(tmp_path: Path) -> None:
-    """FR-060: a kill in step 13, after the intent's removal, leaves a sealed build with its taken results; the retry
-    finishes that cleanup instead of handing the results back and answering `version.no_staged_build`."""
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, "during_cleanup")
-
-    outcome = _sealed(seal.seal(layout))
-
-    assert (outcome.version, outcome.recovered, outcome.staging_removed) == (
-        "v1",
-        RecoveredSeal(version="v1", completed=[RecoveryStep.staging_cleanup]),
-        ("job-1",),
-    )
-    assert _codes(f for f in outcome.findings if f.code == "version.recovered") == ["version.recovered"]
-    assert os.listdir(layout.staging) == []
-    _assert_v1_complete(layout)
 
 
 @contextlib.contextmanager
@@ -1119,142 +780,6 @@ def test_an_eio_classifying_a_staged_check_subfolder_refuses_the_retry_and_remov
     assert _store(layout) == before
 
 
-def _watched(layout: ProjectLayout) -> tuple[Path, ...]:
-    """What steps 10 to 12 write from: the version folder, the taken results and the managed files."""
-    return (
-        layout.sealed_version("v1"),
-        layout.taken_results("job-1"),
-        layout.machine / ".gitignore",
-        layout.machine / ".gitattributes",
-    )
-
-
-@contextlib.contextmanager
-def _rereads_failing(watched: tuple[Path, ...], fired: list[Path]) -> Iterator[list[bool]]:
-    """While the switch it yields holds True, each open for reading of a regular file at or below one of `watched`
-    fails with EIO, and is noted in `fired`. An open relative to a folder handle, as `shutil.rmtree` makes, is
-    passed through: it removes, and reads nothing."""
-    switch = [False]
-    real = os.open
-
-    def failing(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
-        target = Path(os.fsdecode(path))
-        if (
-            switch[0]
-            and kwargs.get("dir_fd") is None
-            and target.is_absolute()
-            and not flags & (os.O_WRONLY | os.O_RDWR)
-            and target.is_file()
-            and any(target.is_relative_to(folder) for folder in watched)
-        ):
-            fired.append(target)
-            raise OSError(errno.EIO, "injected", str(path))
-        return real(path, flags, *args, **kwargs)
-
-    with mock.patch.object(os, "open", failing):
-        yield switch
-
-
-def _switched_on(switch: list[bool], real: Any) -> Any:
-    def run(*args: Any, **kwargs: Any) -> Any:
-        switch[0] = True
-        try:
-            return real(*args, **kwargs)
-        finally:
-            switch[0] = False
-
-    return run
-
-
-def test_recovery_reads_nothing_after_its_plan_so_an_eio_on_any_reread_never_stops_it(tmp_path: Path) -> None:
-    """bhn-mol-9jv.15, review of #598: recovery writes the claim from the version manifest its plan judged, the
-    listed checks from the staged bytes its plan read and the managed files its plan found to differ. An EIO on any
-    read of those files once recovery acts never fires, and the interrupted seal is completed. The plan's reads that
-    decide the cleanup and the restore are reported before it acts, by the bytes that stood (FR-051)."""
-    layout = _staged_project(tmp_path / "project")
-    _stale_managed_files(layout)
-    _killed(layout, "after_publish")
-    build_json = hashlib.sha256((layout.staged_build("job-1") / "build.json").read_bytes()).hexdigest()
-    fired: list[Path] = []
-    reported: dict[str, str] = {}
-    at_act: dict[str, str] = {}
-
-    def act(*args: Any, **kwargs: Any) -> Any:
-        at_act.update(reported)  # what recovery's plan had reported when it began to act
-        return real_act(*args, **kwargs)
-
-    real_act = recovery._act
-    with _rereads_failing(_watched(layout), fired) as switch:
-        with mock.patch.object(recovery, "_act", _switched_on(switch, act)):
-            outcome = seal.seal(layout, reads=reported.update)
-
-    assert fired == []
-    assert {path: at_act[path] for path in at_act if path.startswith(".benchhand/")} == {
-        ".benchhand/staging/job-1/build.json": build_json,
-        ".benchhand/.gitignore": hashlib.sha256(STALE).hexdigest(),
-        ".benchhand/.gitattributes": hashlib.sha256(STALE).hexdigest(),
-    }
-    assert _sealed(outcome).recovered == RecoveredSeal(version="v1", completed=list(_ALL))
-    assert _sealed(outcome).managed_files_restored == (".benchhand/.gitignore", ".benchhand/.gitattributes")
-    assert (layout.machine / ".gitignore").read_bytes() == render_gitignore(None)
-    assert (layout.machine / ".gitattributes").read_bytes() == render_gitattributes(None)
-    _assert_v1_complete(layout)
-
-
-def test_the_seal_reads_nothing_it_writes_from_after_its_commit_point(tmp_path: Path) -> None:
-    """bhn-mol-9jv.15: the seal's steps 10 to 12 write from the bytes it read before its commit point, so an EIO on
-    any read of the version folder, the taken results or the managed files after it never fires, and the seal
-    succeeds. The cleanup and collection of step 13 come after and may read."""
-    layout = _staged_project(tmp_path / "project")
-    _stale_managed_files(layout)
-    fired: list[Path] = []
-
-    with _rereads_failing(_watched(layout), fired) as switch:
-        real_clean = seal.clean_staging
-
-        def clean(*args: Any, **kwargs: Any) -> Any:
-            switch[0] = False
-            return real_clean(*args, **kwargs)
-
-        with (
-            mock.patch.object(seal, "_complete", _switched_on(switch, seal._complete)),
-            mock.patch.object(seal, "clean_staging", clean),
-        ):
-            outcome = seal.seal(layout)
-
-    assert fired == []
-    assert (_sealed(outcome).version, _sealed(outcome).managed_files_restored) == (
-        "v1",
-        (".benchhand/.gitignore", ".benchhand/.gitattributes"),
-    )
-    _assert_v1_complete(layout)
-
-
-@pytest.mark.parametrize("kill_at", ["after_removing", "during_removing"])
-def test_a_seal_killed_after_its_cleanup_renamed_the_build_to_removing_is_recovered_by_the_next_seal(
-    tmp_path: Path, kill_at: str
-) -> None:
-    """bhn-mol-9jv.15: a kill after step 13 renamed the sealed build to `.removing-<job-id>/`, before or during its
-    removal, leaves v1 complete, and the next seal's recovery removes what is left, so staging holds nothing of it
-    and the bytes staging retains are known again."""
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, kill_at)
-    assert os.listdir(layout.staging) == [".removing-job-1"]
-    assert verify_versions(layout) == ()  # v1 stands with its claim and every carried check
-    _build(layout, "job-2", minute=2)
-
-    outcome = _sealed(seal.seal(layout))
-
-    assert (outcome.version, outcome.recovered, outcome.staging_removed, outcome.staging_retained_bytes) == (
-        "v2",
-        None,
-        ("job-2",),
-        0,
-    )
-    assert os.listdir(layout.staging) == []
-    _assert_v1_complete(layout)
-
-
 def test_a_planned_cleanup_lists_no_staged_build_so_a_failing_listing_never_skips_it(tmp_path: Path) -> None:
     """Review of #598 (P2): the cleanup that recovery planned reads nothing of staging to count retained bytes, so a
     listing that would fail with EIO neither runs nor stops the removal."""
@@ -1306,133 +831,6 @@ def test_an_eio_on_a_version_manifest_in_the_label_preflight_refuses_the_seal_na
     assert _store(layout) == before
 
 
-def test_an_eio_capturing_a_verified_staged_check_refuses_the_seal_and_a_retry_carries_it(
-    tmp_path: Path,
-) -> None:
-    """bhn-mol-9jv.15, lead ruling of fix round 1 on #651 (P1): the seal verifies a staged check, then reads its
-    `result.json` again to capture the bytes it publishes. An EIO on that second open confirms no mismatch, so the
-    check isn't dropped as `manifest_unverified`: the seal refuses before its commit point, naming the path and the
-    errno, staging is byte for byte what it was, and a retry with no fault carries the check."""
-    layout = _staged_project(tmp_path / "project")
-    taken = layout.taken_results("job-1") / "checks/LMP-0002/result.json"
-    before = _store(layout)
-    real = os.open
-    opens: list[Path] = []
-
-    def failing(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
-        if Path(os.fsdecode(path)) == taken and kwargs.get("dir_fd") is None:
-            opens.append(taken)
-            if len(opens) == 2:
-                raise OSError(errno.EIO, "injected", str(path))
-        return real(path, flags, *args, **kwargs)
-
-    with mock.patch.object(os, "open", failing):
-        refused = _refused(seal.seal(layout))
-
-    path = _project_path(layout, taken)
-    assert [(f.code, f.subject, f.message) for f in refused.findings] == [
-        (
-            "version.seal_incomplete",
-            path,
-            f"{path} couldn't be read (EIO), so the staged results of build job-1 can't be judged; nothing was "
-            "changed.",
-        )
-    ]
-    assert _version_folders_without_manifest(layout) == []
-    assert not layout.sealed_version("v1").exists()
-    assert _store(layout) == before
-
-    outcome = _sealed(seal.seal(layout))
-    assert ([entry.subject for entry in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
-    _assert_v1_complete(layout)
-
-
-def test_an_eio_removing_a_cut_short_removal_is_a_cleanup_warning_and_the_next_build_is_sealed(
-    tmp_path: Path,
-) -> None:
-    """FR-060, lead ruling of fix round 1 on #651 (P2): nothing reads a `.removing-<job-id>/` folder, so an EIO
-    removing it in recovery is the warning `storage.cleanup_failed`, naming it; the folder stays for a later seal,
-    and recovery and the seal of the next build go on. A later seal with no fault removes it."""
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, "after_removing")
-    removing = layout.staging / ".removing-job-1"
-    _build(layout, "job-2", minute=2)
-    real = shutil.rmtree
-
-    def failing(path: Any, *args: Any, **kwargs: Any) -> None:
-        if Path(path) == removing:
-            raise OSError(errno.EIO, "injected", str(path))
-        real(path, *args, **kwargs)
-
-    with mock.patch.object(shutil, "rmtree", failing):
-        outcome = _sealed(seal.seal(layout))
-
-    shown = ".benchhand/staging/.removing-job-1"
-    assert (outcome.version, outcome.staging_removed) == ("v2", ("job-2",))
-    assert _finding(outcome, "storage.cleanup_failed") == [
-        (
-            "staging",
-            shown,
-            f"{shown}, left by a seal that stopped, couldn't be removed (EIO); it stays in staging.",
-        )
-    ]
-    assert os.listdir(layout.staging) == [".removing-job-1"]
-    _assert_v1_complete(layout)
-
-    _build(layout, "job-3", minute=3)
-    assert "storage.cleanup_failed" not in _codes(_sealed(seal.seal(layout)).findings)
-    assert os.listdir(layout.staging) == []
-
-
-def test_a_retry_with_no_new_build_after_a_kill_in_the_removal_answers_no_staged_build(
-    tmp_path: Path,
-) -> None:
-    """bhn-mol-9jv.15, known gap pinned by the lead ruling of fix round 1 on #651: a kill after step 13 renamed the
-    sealed build to `.removing-<job-id>/` leaves v1 complete; a retry with no new build removes what is left, and
-    answers `version.no_staged_build` today, not v1's seal. The answer isn't inferred from the newest label."""
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, "after_removing")
-
-    refused = _refused(seal.seal(layout))
-
-    assert _codes(refused.findings) == ["version.no_staged_build"]
-    assert os.listdir(layout.staging) == []
-    _assert_v1_complete(layout)
-
-
-def test_a_retry_with_no_new_build_that_cannot_remove_a_cut_short_removal_keeps_its_cleanup_warning(
-    tmp_path: Path,
-) -> None:
-    """FR-060, bhn-8w8sq: recovery keeps a `.removing-<job-id>/` folder it can't remove and warns
-    `storage.cleanup_failed`; a retry with no new build still answers `version.no_staged_build`, and the warning
-    naming the folder comes with that refusal instead of being lost."""
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, "after_removing")
-    removing = layout.staging / ".removing-job-1"
-    real = shutil.rmtree
-
-    def failing(path: Any, *args: Any, **kwargs: Any) -> None:
-        if Path(path) == removing:
-            raise OSError(errno.EIO, "injected", str(path))
-        real(path, *args, **kwargs)
-
-    with mock.patch.object(shutil, "rmtree", failing):
-        refused = _refused(seal.seal(layout))
-
-    shown = ".benchhand/staging/.removing-job-1"
-    assert _codes(refused.findings) == ["version.no_staged_build", "storage.cleanup_failed"]
-    assert [(f.severity.value, f.subject, f.path, f.message) for f in refused.findings[1:]] == [
-        (
-            "warning",
-            "staging",
-            shown,
-            f"{shown}, left by a seal that stopped, couldn't be removed (EIO); it stays in staging.",
-        )
-    ]
-    assert os.listdir(layout.staging) == [".removing-job-1"]
-    _assert_v1_complete(layout)
-
-
 def test_recovery_refuses_a_managed_file_linked_outside_the_project_before_it_reads_or_writes(
     tmp_path: Path,
 ) -> None:
@@ -1462,40 +860,6 @@ def test_recovery_refuses_a_managed_file_linked_outside_the_project_before_it_re
     assert followed == []
     assert _store(layout) | _managed(layout) == before
     assert (link.is_symlink(), shared.read_bytes()) == (True, STALE)
-
-
-def test_recovery_hands_back_the_results_its_plan_found_so_an_eio_on_a_later_look_never_stops_it(
-    tmp_path: Path,
-) -> None:
-    """bhn-mol-9jv.15, review of #651 (P2): whether an abandoned seal's `results.taken/` goes back to `results/` is
-    the plan's decision, so a look at either name that fails with EIO once recovery acts never skips the hand-back,
-    and the build is sealed with its checks."""
-    layout = _staged_project(tmp_path / "project")
-    _killed(layout, "after_intent")
-    looked = {layout.taken_results("job-1"), layout.staged_build("job-1") / "results"}
-    switch = [False]
-    fired: list[Path] = []
-    real_stat, real_lstat = os.stat, os.lstat
-
-    def failing(real: Any) -> Any:
-        def look(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-            if switch[0] and kwargs.get("dir_fd") is None and Path(os.fsdecode(path)) in looked:
-                fired.append(Path(os.fsdecode(path)))
-                raise OSError(errno.EIO, "injected", str(path))
-            return real(path, *args, **kwargs)
-
-        return look
-
-    with (
-        mock.patch.object(os, "stat", failing(real_stat)),
-        mock.patch.object(os, "lstat", failing(real_lstat)),
-        mock.patch.object(recovery, "_act", _switched_on(switch, recovery._act)),
-    ):
-        outcome = _sealed(seal.seal(layout))
-
-    assert fired == []
-    assert ([entry.subject for entry in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
-    _assert_v1_complete(layout)
 
 
 def _claims(layout: ProjectLayout) -> list[str]:
@@ -1570,12 +934,6 @@ def stopped(tmp_path_factory: pytest.TempPathFactory) -> _StoppedProjects:
     """Guards the contract that no credit goes to a bundle replaced between recovery's reads, which a PR touching
     recovery must catch."""
     return _StoppedProjects(tmp_path_factory.mktemp("stopped"))
-
-
-@pytest.fixture
-def unsynced(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The durability syncs skipped for one race test's seal."""
-    monkeypatch.setattr(atomic, "_sync", _no_sync)
 
 
 def _copied(stopped: Mapping[str, Path] | _StoppedProjects, kill_at: str, folder: Path) -> ProjectLayout:

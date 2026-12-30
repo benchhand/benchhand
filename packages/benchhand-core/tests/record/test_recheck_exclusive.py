@@ -14,21 +14,17 @@ stands on a recheck record alone, in validation and the evidence assessment (fix
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_contracts.models.record.decision_schema import DecisionFrontMatter
-from benchhand_core.flow.decision_writer import FlowDecisionWriter
-from benchhand_core.record.errors import RecordError
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
 from benchhand_core.record.validate import validate
 
 from .test_record_commitments import commitment, set_flow, write_freeze_decision
-from .test_record_validate import MATRIX, assessed, on_matrix, set_row, shown, write_decision
+from .test_record_validate import MATRIX, set_row, shown, write_decision
 
 RECHECK = {
     "from": "layout",
@@ -66,36 +62,8 @@ def _decision(**fields: Any) -> Decision:
     return Decision("test", DecisionFrontMatter.model_validate(_front(**fields)).root, "# Recheck\n")
 
 
-def _files(root: Path) -> dict[str, bytes]:
-    return {
-        p.relative_to(root).as_posix(): p.read_bytes() for p in (root / "design").rglob("*") if p.is_file()
-    }
-
-
 def _found(root: Path, *codes: str) -> list[tuple[str, str | None, str | None]]:
     return sorted((f.code, f.path, f.pointer) for f in validate(root) if f.code in codes)
-
-
-WRITES: dict[str, Callable[[Path, Decision], object]] = {
-    "save_decision": save_decision,
-    "the flow writer's new decision": lambda _root, decision: FlowDecisionWriter().render(decision),
-    "the flow writer's update": lambda _root, decision: FlowDecisionWriter().render_update(decision),
-}
-
-
-@pytest.mark.parametrize("write", sorted(WRITES))
-@pytest.mark.parametrize("field", sorted(PAIRINGS))
-def test_every_decision_write_refuses_a_recheck_decision_beside_accepts_confirms_or_migrated_gate(
-    lamp_arm: Path, field: str, write: str
-) -> None:
-    before = _files(lamp_arm)
-
-    with pytest.raises(RecordError) as refused:
-        WRITES[write](lamp_arm, _decision(**{field: PAIRINGS[field]}))
-
-    assert (refused.value.code, refused.value.path) == (EXCLUSIVE, RECHECK_FILE)
-    assert field in refused.value.message
-    assert _files(lamp_arm) == before
 
 
 def test_a_recheck_decision_alone_is_written_and_validates(lamp_arm: Path) -> None:
@@ -143,7 +111,7 @@ def test_a_stored_commitment_citing_a_recheck_record_is_not_approving(lamp_arm: 
     ],
     ids=["a recheck record alone", "an accepted decision alone", "a reason beside a recheck record"],
 )
-def test_a_not_applicable_row_on_a_recheck_record_alone_is_not_approving_in_validate_and_the_assessment(
+def test_a_not_applicable_row_on_a_recheck_record_alone_is_not_approving_in_validate(
     lamp_arm: Path, reason: str, decision: str, found: bool
 ) -> None:
     """The row contract lets a decision stand in for a reason; a recheck record approves nothing, so it can't."""
@@ -152,24 +120,3 @@ def test_a_not_applicable_row_on_a_recheck_record_alone_is_not_approving_in_vali
     expected = [("decision.not_approving", "error", MATRIX, None, "/2/decision", "DR-030")] if found else []
 
     assert [shown(f) for f in validate(lamp_arm) if f.path == MATRIX] == expected
-    assert on_matrix(assessed(lamp_arm)) == [(code, at, subject) for code, _, _, _, at, subject in expected]
-
-
-@pytest.mark.parametrize(("cited", "blocks"), [("DR-010", False), ("DR-030", True)])
-def test_validation_takes_no_auto_mode_from_a_relaxation_on_a_recheck_record(
-    lamp_arm: Path, cited: str, blocks: bool
-) -> None:
-    """Validation resolves a gate's mode as the decision writer does (`effective_gate_mode`): an `auto` entry on a
-    recheck record takes no effect, so the gate's approved decision needs its approval."""
-    save_decision(lamp_arm, _decision())
-    policy = {"policy_version": 1, "gates": {"parts": {"mode": "auto", "decision": cited}}}
-    (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
-    gate = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
-    write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **gate})
-
-    missing = ("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")
-    assert [
-        (f.code, f.path, f.pointer)
-        for f in validate(lamp_arm, asks_user={"parts": True})
-        if f.code == "decision.approval_missing"
-    ] == ([missing] if blocks else [])

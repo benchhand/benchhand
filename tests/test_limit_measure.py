@@ -49,7 +49,6 @@ def test_the_page_quotes_the_registry_and_the_fixed_constants_as_the_code_has_th
 @pytest.mark.parametrize(
     ("module", "pattern"),
     [
-        ("record.impact.limits", r"IMPACT_[A-Z_]+"),
         ("record.rules.assembly", r"MAX_[A-Z_]+"),
         ("record.formats", r"MAX_[A-Z_]+"),
         ("jobs.limits", r"(RESULT|JOB_HANDLE)_MAX_BYTES"),

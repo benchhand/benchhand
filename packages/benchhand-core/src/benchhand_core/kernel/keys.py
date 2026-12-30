@@ -5,7 +5,7 @@
 """The part key and the assembly key, and when a stored build may stand in for one (spec 016, FR-020, FR-058,
 FR-059; research R4, R17).
 
-A key is the ``fingerprints.digest`` of every input the build or the assembly reads, and never of an output path:
+A key is the ``middleware.digest.sorted_json_sha256`` of every input the build or the assembly reads, and never of an output path:
 
 - **The part key** covers the request a part is built from, with its ``model.py`` path and its output paths left
   out (the part number, the product name, the model frame, the kernel, the manufacturing state and tolerance, the
@@ -50,9 +50,9 @@ from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
 from benchhand_core.freecad.lock import PLACEHOLDER_VERSION, UNPUBLISHED_SHA256
 from benchhand_core.kernel.header import TargetEnvironment, applied_lock
+from benchhand_core.middleware.digest import sorted_json_sha256
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.host import PinnedDistribution, Preflight
-from benchhand_core.record.evidence.fingerprints import digest
 
 REUSE_UNKEYED = "kernel.reuse_unkeyed"
 PART_RECORD = "part.yaml"
@@ -282,7 +282,7 @@ def part_key(
     }
     if font_sha256 is not None:
         keyed["font_sha256"] = font_sha256
-    return digest(keyed)
+    return sorted_json_sha256(keyed)
 
 
 def assembly_key(
@@ -298,7 +298,9 @@ def assembly_key(
         key=lambda leaf: leaf["pn"],
     )
     trees_message = [tree.model_dump(mode="json", by_alias=True, exclude_none=True) for tree in trees]
-    return digest({"key": "assembly", "trees": trees_message, "geometry": leaves, "runtime": runtime.key})
+    return sorted_json_sha256(
+        {"key": "assembly", "trees": trees_message, "geometry": leaves, "runtime": runtime.key}
+    )
 
 
 def matches(stored: str | None, current: str | None) -> bool:

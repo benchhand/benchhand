@@ -138,34 +138,6 @@ def taken_labels(layout: ProjectLayout) -> Iterator[str]:
     yield from _legacy_labels(layout)
 
 
-def _confirmed_unsealed(manifest: Path) -> bool:
-    """Whether `manifest` is confirmed absent: `FileNotFoundError`, or `NotADirectoryError` for a folder that is
-    a file. Any other failure (`EACCES`, ...) is indeterminate, not absence."""
-    try:
-        os.lstat(manifest)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        pass
-    return False
-
-
-def published_labels(layout: ProjectLayout) -> frozenset[str]:
-    """Each label of `sealed/versions/` that a seal published: one a claim file names, or whose version folder holds
-    a `manifest.json` entry, whether or not it reads or can be probed (only a confirmed absence skips it). An empty or unsealed folder only reserves its label
-    (`taken_labels`), and publishes nothing. A damaged seal stays published, so a reader of it refuses it: a claim
-    whose folder is gone or doesn't verify (`check_label_collisions`), or a manifest that doesn't read. The prototype's
-    `hw/versions/` is not read. Only reads."""
-    versions = layout.sealed(BundleKind.versions)
-    found: set[str] = set()
-    for name in _names(versions):
-        if (parts := _claim_parts(layout, name)) is not None:
-            found.add(parts[0])
-        elif _is_label(layout, name) and not _confirmed_unsealed(versions / name / MANIFEST):
-            found.add(name)
-    return frozenset(found)
-
-
 def next_label(layout: ProjectLayout) -> str:
     """One more than the highest taken label, `v1` when none is taken (FR-016). Reads `sealed/versions/` and, with
     `legacy_record`, `hw/versions/`; a prototype folder that can't be opened or read is raised, not skipped."""

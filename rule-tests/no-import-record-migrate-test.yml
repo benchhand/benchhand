@@ -9,7 +9,7 @@ valid:
   - from benchhand_core.record import validate
   - from benchhand_core.record.migration_notes import note
   - from benchhand_core import record
-  # a function of the kept flow.migration module, not a module
+  # a function of a module, not a module (flow.migration itself went with M5.7 slice (e))
   - |
     from benchhand_core.flow.migration import (
         migrate,

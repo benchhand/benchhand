@@ -5,15 +5,16 @@
 """Decision references: every cited DR-### has a readable record, a freeze, change, flow profile or stored commitment
 cites an approving decision (`cites_approval`, which no recheck record satisfies), a design decision with `recheck`
 carries none of `accepts`, `confirms` or `migrated_gate` (`decision.recheck_exclusive`), a gate decision's
-`relaxation` and `accepts_intervals` cite an approving decision, the latter on the gate decision's own version, both versions known (FR-051), and an approved gate records its approval unless its resolved approval requirement says none
-(an agent-owned step, or design/policy.yaml setting its gate to auto).
+`relaxation` and `accepts_intervals` cite an approving decision, the latter on the gate decision's own version, both versions known
+(FR-051), and no key gate or void is recorded through channel auto. The gate-mode approval and declared-edge checks
+went with the old gate flow (M5.7 slice (e)).
 
 `unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
 assessment both call (FR-008)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Stage
@@ -24,13 +25,10 @@ from benchhand_contracts.models.record.decision_schema import (
     IntervalAcceptance,
 )
 
-from benchhand_core.flow.decision_writer import DeclaredEdges, edge_of, on_no_edge
-from benchhand_core.flow.policy import GateMode, effective_gate_mode, undeclared_gates
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, info, pointer, warning
+from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import (
     Decision,
-    Policy,
     Product,
     as_json,
     cites_approval,
@@ -333,25 +331,6 @@ def _citations(
         yield from _citation_findings(decision, front, field, decisions[ref])
 
 
-def _gate_approval(decision: Decision, front: GateDecision, mode: GateMode) -> Finding | None:
-    """Where the gate's step needs the user's approval, an approved gate records a person's approval; channel auto
-    is only for a step that needs none."""
-    path = documents.decision_path(decision.file_name)
-    gate = f"{decision.id} approves gate {front.gate}"
-    policy = f"{documents.POLICY.path} sets the gate to {mode.mode.value}"
-    if front.approval is None:
-        message = (
-            f"{gate} without an approval, but {policy}; record the channel, who approved and what they said"
-        )
-        return error("decision.approval_missing", path, message, pointer="/approval", subject=decision.id)
-    if front.approval.channel is Channel.auto:
-        message = f"{gate} through channel auto, but {policy}; record who approved and what they said"
-        return error(
-            "decision.approval_channel", path, message, pointer="/approval/channel", subject=decision.id
-        )
-    return None
-
-
 def _key_gate_auto(decision: Decision, front: GateDecision) -> Finding | None:
     """A gate decision on design freeze or release with channel auto: those gates need a person (FR-034)."""
     if front.gate not in KEY_GATES or front.approval is None or front.approval.channel is not Channel.auto:
@@ -378,48 +357,16 @@ def _auto_findings(decision: Decision, front: GateDecision) -> Finding | None:
     return _void_auto(decision, front) or _key_gate_auto(decision, front)
 
 
-GateModes = Callable[[str], GateMode]
-
-
-def _transition_finding(decision: Decision, front: GateDecision, edges: DeclaredEdges) -> Finding | None:
-    """The finding for a gate decision's transition (FR-016, FR-017, FR-063): an error when the loaded flow doesn't
-    declare the decision's gate on that edge, so a decision for one edge through a gate never stands for another;
-    a warning for a gate on an edge with no transition, which authorises none. The release decision has none."""
-    path = documents.decision_path(decision.file_name)
-    if front.transition is None:
-        if on_no_edge(front):
-            return None
-        message = f"{decision.id} approves gate {front.gate} with no transition, so it authorises no edge"
-        return warning(
-            "decision.transition_missing", path, message, pointer="/transition", subject=decision.id
-        )
-    gate, start, end = edge_of(front)
-    if (gate, start, end) in edges:
-        return None
-    message = f"{decision.id} names the edge {start} to {end} through gate {gate}, which the loaded flow doesn't declare"
-    return error("decision.transition_undeclared", path, message, pointer="/transition", subject=decision.id)
-
-
 def _gate_findings(
-    decision: Decision,
-    front: GateDecision,
-    decisions: dict[str, Decision],
-    modes: GateModes | None,
-    edges: DeclaredEdges,
+    decision: Decision, front: GateDecision, decisions: dict[str, Decision]
 ) -> Iterator[Finding]:
-    """The transition of a gate decision, its citations and its approval. An approved gate whose resolved requirement is the user's
-    approval records one. The requirement is the decision writer's own (`GateMode.needs_approval`): an agent-owned
-    step or an auto mode needs none. With no `modes` no gate's mode is known, and only the auto findings are made."""
-    if (finding := _transition_finding(decision, front, edges)) is not None:
-        yield finding
+    """The citations of a gate decision, and its channel auto where none is allowed. Gate modes and the edges a
+    flow declares went with the old gate flow (M5.7 slice (e)), so no gate's approval requirement or transition is
+    judged."""
     for field in CITATIONS:
         yield from _citations(decision, front, field, decisions)
     if (finding := _auto_findings(decision, front)) is not None:
         yield finding
-    elif modes is not None and status_of(front) == "approved":
-        mode = modes(front.gate)
-        if mode.needs_approval and (finding := _gate_approval(decision, front, mode)) is not None:
-            yield finding
 
 
 def _unreadable_decision(decision: Decision) -> Finding:
@@ -430,53 +377,22 @@ def _unreadable_decision(decision: Decision) -> Finding:
     return error("decision.reference", path, message, subject=decision.id)
 
 
-def _judged(
-    decision: Decision, decisions: dict[str, Decision], modes: GateModes | None, edges: DeclaredEdges
-) -> list[Finding]:
+def _judged(decision: Decision, decisions: dict[str, Decision]) -> list[Finding]:
     """The findings of one decision: a design decision's `decision.recheck_exclusive`, and a gate decision's
-    transition, citations and approval. Reading a gate decision may raise when it was built around the schema: that
+    citations and channel. Reading a gate decision may raise when it was built around the schema: that
     is one `decision.reference` finding for this decision, and the next is judged."""
     front = decision.front
     if not isinstance(front, GateDecision):
         return recheck_exclusive(decision)
     try:
-        return list(_gate_findings(decision, front, decisions, modes, edges))
+        return list(_gate_findings(decision, front, decisions))
     except UNREADABLE:
         return [_unreadable_decision(decision)]
 
 
-GATE_APPROVAL_CHECK = "gate-approval check"
-
-
-def _eligible(policy: Policy | None, asks_user: Mapping[str, bool]) -> Policy | None:
-    """`policy`, unless it holds an entry for a gate the flow doesn't declare: the decision writer refuses such a
-    policy, so it takes no policy and requires the approval, and Validate grants no exemption from it either."""
-    return None if policy is not None and undeclared_gates(policy, asks_user) else policy
-
-
-def _gate_modes(
-    policy: Policy | None, asks_user: Mapping[str, bool], decisions: Mapping[str, Decision]
-) -> GateModes:
-    """Each gate's mode as the decision writer resolves it: a relaxation whose decision doesn't approve takes no
-    effect (`cites_approval`), so a step under it needs the approval here too."""
-
-    def mode(gate: str) -> GateMode:
-        return effective_gate_mode(gate, asks_user.get(gate, True), policy, decisions)
-
-    return mode
-
-
-def check(
-    read: RecordRead, asks_user: Mapping[str, bool] | None = None, edges: DeclaredEdges | None = None
-) -> list[Finding]:
-    """The decision references and approvals. With design/policy.yaml past a work bound no gate's mode is known, and
-    no default stands in for it: the gate-approval check is named as skipped on the policy. `asks_user` is the loaded
-    flow's `asks_user` per gate (`flow.policy.asks_user_by_gate`); a gate it doesn't name asks. A policy with an entry
-    for a gate that map doesn't name, or any entry when no map is given, is no policy: the decision writer refuses it,
-    so it exempts nothing here either. `edges` are the loaded flow's edges through a gate (`declared_edges`); with none
-    given no edge is declared, so every gate decision that names a transition is `decision.transition_undeclared`."""
-    asks = asks_user or {}
-    declared = edges or frozenset()
+def check(read: RecordRead) -> list[Finding]:
+    """The decision references and approvals: each cited decision, each approval a product record's freeze, change,
+    profile or commitment needs, and each decision's own findings (`_judged`)."""
     findings = [
         finding
         for path, document in _cited(read)
@@ -485,14 +401,6 @@ def check(
     ]
     if read.product is not None:
         findings.extend(_approvals(read.product, read.decisions))
-    modes = (
-        None
-        if documents.POLICY.path in read.refused_paths
-        else _gate_modes(_eligible(read.policy, asks), asks, read.decisions)
-    )
-    if modes is None:
-        message = f"{GATE_APPROVAL_CHECK} skipped: {documents.POLICY.path} is past a work bound, so no gate's mode is known"
-        findings.append(info("record.check_skipped", documents.POLICY.path, message))
     for decision in read.decisions.values():
-        findings.extend(_judged(decision, read.decisions, modes, declared))
+        findings.extend(_judged(decision, read.decisions))
     return findings

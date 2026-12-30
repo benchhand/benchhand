@@ -42,54 +42,6 @@ modules = [
 ]
 
 [[deleted]]
-slice = "M5.7e"
-source = "flow/ except the loader group that flow.toml keeps, gateflow/ (the YAML gate flow's bounds, locator, constants and project rule-list loader, which M2.13 moved out of flow/), record/evidence/, record/impact/ and record/selection/ (section 13; cel/ stays under O3 (c))"
-modules = [
-  "benchhand_core.flow.activation",
-  "benchhand_core.flow.approval_scope",
-  "benchhand_core.flow.basis",
-  "benchhand_core.flow.boundary",
-  "benchhand_core.flow.commitment_facts",
-  "benchhand_core.flow.decision_index",
-  "benchhand_core.flow.decision_request",
-  "benchhand_core.flow.decision_writer",
-  "benchhand_core.flow.decisions",
-  "benchhand_core.flow.evidence_binding",
-  "benchhand_core.flow.expected",
-  "benchhand_core.flow.facts",
-  "benchhand_core.flow.freeze_check",
-  "benchhand_core.flow.gate_view",
-  "benchhand_core.flow.gates",
-  "benchhand_core.flow.interval_credit",
-  "benchhand_core.flow.invariant",
-  "benchhand_core.flow.item_states",
-  "benchhand_core.flow.items",
-  "benchhand_core.flow.listing",
-  "benchhand_core.flow.migration",
-  "benchhand_core.flow.migration_surface",
-  "benchhand_core.flow.next_actions",
-  "benchhand_core.flow.obligations",
-  "benchhand_core.flow.phase",
-  "benchhand_core.flow.recheck_threshold",
-  "benchhand_core.flow.routing",
-  "benchhand_core.flow.sealed_basis",
-  "benchhand_core.flow.sealed_bundles",
-  "benchhand_core.flow.snapshot",
-  "benchhand_core.flow.transition",
-  "benchhand_core.flow.transition_approval",
-  "benchhand_core.flow.transition_checks",
-  "benchhand_core.flow.transition_edges",
-  "benchhand_core.flow.transition_load",
-  "benchhand_core.flow.transition_state",
-  "benchhand_core.flow.unconfirmed",
-  "benchhand_core.flow.version_findings",
-  "benchhand_core.gateflow",
-  "benchhand_core.record.evidence",
-  "benchhand_core.record.impact",
-  "benchhand_core.record.selection",
-]
-
-[[deleted]]
 slice = "M5.7f"
 source = "the record store and the storage modules other than atomic, lock, inside, observed, served and ignores (section 13 storage/)"
 modules = [

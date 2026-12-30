@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",
     "freecad.extract_refused": "a FreeCAD download or an addon archive can't be extracted inside its staging folder within the fixed caps",
     "freecad.install_conflict": "a managed FreeCAD version folder has no valid install record, its executable leads out of its install, or its version lock is a link or not a regular file",
@@ -39,7 +38,6 @@ CODES: Mapping[str, str] = {
     "kernel.record_refused": "a part's build record doesn't name the staged outputs it was given, or breaks its contract or bound",
     "kernel.reply_too_large": "a kernel reply advertises an artifact over 1 GiB or artifacts over 4 GiB together, or a staged copy is over 1 GiB",
     "kernel.tree_refused": "a model's product and scene trees can't be built from its record, so nothing is dispatched",
-    "obligation.id_collision": "two evidence policy obligations have the same id",
     "save.files_changing": "a source file changed each time capture read it, so nothing was captured",
     "save.input_outside": "a [build.inputs] path is absolute or leads out of the project folder, so no version can bind it",
     "save.invalid": "a project file is unrepresentable: it isn't valid TOML, holds a value RFC 8785 can't, repeats an id, gives a key that can't name a file, or closes an assembly cycle",

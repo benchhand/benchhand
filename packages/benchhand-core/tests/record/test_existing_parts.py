@@ -21,7 +21,6 @@ from benchhand_core.record.finding import Severity
 from benchhand_core.record.model import Interfaces, Part
 from benchhand_core.record.rules import interfaces as rule
 from benchhand_core.record.rules.assembly import Inventory, Occurrence
-from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.validate import validate
 
 CODE = "existing.interface_missing"
@@ -224,7 +223,7 @@ def test_interface_missing_an_at_end_with_no_inventory_blocks_the_record_before_
     edit(
         lamp_arm, Path(documents.PRODUCT.path).name, lambda product: product["flow"].update(stage=stage.value)
     )
-    findings = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
+    findings = validate(lamp_arm)
     assert [(item.severity, item.subject) for item in findings if item.code == CODE] == [
         (Severity.error, MOUNT)
     ]

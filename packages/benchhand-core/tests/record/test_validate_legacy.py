@@ -13,21 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-from datetime import date
 from pathlib import Path
 
-import pytest
-import yaml
 from benchhand_core.record import documents
-from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_legacy_built_version, version_digest
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.rules.evidence_anchor import CHANGED, EVIDENCE_ANCHOR
-from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
-
-from .evidence.conftest import write_yaml
-from .evidence.digest_case import write_case
 
 
 def _tree(root: Path) -> dict[str, str]:
@@ -95,96 +85,30 @@ def test_validate_legacy_record_prefers_design_when_both_exist(lamp_arm: Path) -
     assert validate(lamp_arm, legacy_record=True) == validate(lamp_arm)
 
 
-def _frozen_hw_only(lamp_arm: Path, target: Path) -> Path:
-    """A project holding the lamp-arm record under hw/ and no design/, as the prototype lays it out: the case's
-    sealed v1 and capture beside it, frozen at v1 with the anchor the assessment forms over its hw/ files, which a
-    `from_legacy` read names there. The case's check packet is removed: no seal carried it, so with it the
-    assessment forms no anchor (audit G2, bhn-nshgn)."""
-    shutil.copytree(lamp_arm / "design", target / "hw")
-    write_case(target, "hw", built_as=3)
-    shutil.rmtree(target / "hw/checks")
-    read = read_record(target, from_legacy=True)
-    assert read.errors == []
-    built = read_legacy_built_version(target, read.record(), "v1", shipped_guidelines=None)
-    acceptance = assess(read.record(), built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
-    assert acceptance["status"] == "formed"
-    product = target / "hw" / "product.yaml"
-    data = yaml.safe_load(product.read_text(encoding="utf-8"))
-    manifest = target / "hw/versions/v1/manifest.json"
-    data["flow"]["frozen"] = {
-        "version": "v1",
-        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
-        "decision": "DR-001",
-        "evidence_sha256": acceptance["evidence_sha256"],
-    }
-    write_yaml(product, data)
-    return target
+def test_validate_names_a_missing_document_not_assessed_never_missing(lamp_arm: Path, tmp_path: Path) -> None:
+    """No flow is read since M5.7 slice (e), so no stage says whether a missing document is due: a missing
+    interfaces.yaml and BOM are one record.check_skipped naming both, never record.missing, on design/ and, with the
+    flag on, under hw/; a missing product.yaml, which every stage needs, stays record.missing."""
+    for name in ("interfaces.yaml", "bom.csv"):
+        (lamp_arm / "design" / name).unlink()
+    legacy_project = _legacy_only(lamp_arm, tmp_path / "legacy")
+    for found, prefix in (
+        (validate(lamp_arm), "design"),
+        (validate(legacy_project, legacy_record=True), "hw"),
+    ):
+        assert "record.missing" not in {finding.code for finding in found}, found
+        skipped = [
+            finding
+            for finding in found
+            if finding.code == "record.check_skipped" and finding.message.startswith("stage-document check")
+        ]
+        assert [finding.path for finding in skipped] == [f"{prefix}/interfaces.yaml"], skipped
+        assert "bom.csv" in skipped[0].message and "not assessed" in skipped[0].message
+    (lamp_arm / "design" / "product.yaml").unlink()
+    assert ("record.missing", documents.PRODUCT.path) in {(f.code, f.path) for f in validate(lamp_arm)}
 
 
-def _anchors(root: Path, *, legacy_record: bool = True) -> list[Finding]:
-    return [f for f in validate(root, legacy_record=legacy_record) if f.code == EVIDENCE_ANCHOR]
-
-
-def test_validate_legacy_record_frozen_hw_only_record_verifies_its_anchor_against_its_hw_files(
-    lamp_arm: Path, tmp_path: Path
-) -> None:
-    """A frozen prototype record under hw/ alone, with the flag on: the digest is formed over its own hw/ files, so
-    its anchor holds, and nothing under hw/ changes and nothing is made beside it."""
-    legacy_project = _frozen_hw_only(lamp_arm, tmp_path / "legacy")
-    before = _tree(legacy_project)
-    assert _anchors(legacy_project) == []
-    assert _tree(legacy_project) == before
-    assert sorted(entry.name for entry in legacy_project.iterdir()) == ["hw"]
-
-
-def test_validate_legacy_record_frozen_hw_only_record_digest_names_its_files_under_hw(
-    lamp_arm: Path, tmp_path: Path
-) -> None:
-    """The inventory behind the anchor holds the ledger files, sources and cited bundles at their hw/ paths."""
-    legacy_project = _frozen_hw_only(lamp_arm, tmp_path / "legacy")
-    read = read_record(legacy_project, from_legacy=True)
-    built = read_legacy_built_version(legacy_project, read.record(), "v1", shipped_guidelines=None)
-    inventory = assess(read.record(), built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"][
-        "inventory"
+def test_validate_reports_no_skip_for_a_complete_record(lamp_arm: Path) -> None:
+    assert not [
+        finding for finding in validate(lamp_arm) if finding.message.startswith("stage-document check")
     ]
-    assert sorted(inventory) == [
-        "hw/captures/v1/bench/manifest.json",
-        "hw/docs/readback.txt",
-        "hw/manufacturing/evidence.yaml",
-        "hw/manufacturing/sources/curves/creep.csv",
-        "hw/manufacturing/sources/datasheet.txt",
-        "hw/parts/LMP-0001/sources/coupon.txt",
-        "hw/parts/LMP-0010/sources/lampholder-insert-requirement.md",
-        "hw/verification.csv",
-    ]
-
-
-def test_validate_legacy_record_frozen_hw_only_record_refuses_a_changed_hw_file(
-    lamp_arm: Path, tmp_path: Path
-) -> None:
-    """The anchor is not vacuous: a source file edited under hw/ after the freeze changes the digest."""
-    legacy_project = _frozen_hw_only(lamp_arm, tmp_path / "legacy")
-    source = legacy_project / "hw/manufacturing/sources/curves/creep.csv"
-    source.write_text("hours,strain\n0,1\n", encoding="utf-8")
-    [anchor] = _anchors(legacy_project)
-    assert (anchor.severity.value, anchor.path, anchor.message) == (
-        "error",
-        "hw/product.yaml",
-        CHANGED,
-    )
-
-
-def test_validate_legacy_record_frozen_hw_only_record_with_the_flag_off_opens_no_hw_file(
-    lamp_arm: Path, tmp_path: Path, hw_opens: list[str]
-) -> None:
-    """With the flag off the project has no record, and neither validate nor the digest opens or lists a path
-    under hw/."""
-    legacy_project = _frozen_hw_only(lamp_arm, tmp_path / "legacy")
-    read = read_record(legacy_project, from_legacy=True)
-    record = read.record()
-    hw_opens.clear()
-    assert [(f.code, f.path) for f in validate(legacy_project)] == [("record.missing", documents.DESIGN)]
-    with pytest.raises(BuiltVersionError):
-        version_digest(legacy_project, record, "v1", from_legacy=True)
-    under_hw = (str((legacy_project / "hw").resolve()), str(legacy_project / "hw"))
-    assert [path for path in hw_opens if path.startswith(under_hw) or path in ("hw", "checks")] == []

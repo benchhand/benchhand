@@ -41,10 +41,7 @@ tests, in tests/record/evidence/ (SC-001):
 from __future__ import annotations
 
 import copy
-import json
-import shutil
 import types
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -52,10 +49,6 @@ import pytest
 import yaml
 from benchhand_contracts import violations
 from benchhand_core.record.contracts import schema
-from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.reader import read_built_version
-from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import Inventory, inventory
@@ -63,12 +56,10 @@ from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
 from .conftest import REFERENCE_ROOT
-from .evidence.conftest import build, seal_check
 
 COMMON = "https://benchhand.dev/contracts/record/common.schema.json"
 ASSEMBLY_SCHEMA = "https://benchhand.dev/contracts/record/assembly.schema.json"
 ASSEMBLY_YAML = "design/assembly.yaml"
-TODAY = date(2026, 6, 1)
 
 PRESS = {
     "id": "fit-bearing",
@@ -388,116 +379,6 @@ class TestNeverInstalled:
     def test_without_an_inventory_there_is_no_occurrence_to_miss(self) -> None:
         """test_assembly_operations.py:362 test_without_an_inventory_there_is_no_occurrence_to_miss."""
         assert self.check([self.SEAT], with_inventory=False).findings == ()
-
-
-# The packet cases' parts, in lamp-arm part numbers: TST-0101, TST-0102 and TST-0103.
-HOUSING, BEARING, COVER_PART = "LMP-0001", "LMP-0008", "LMP-0002"
-LMP = {"TST-0101": HOUSING, "TST-0102": BEARING, "TST-0103": COVER_PART}
-
-
-def in_lamp_arm(step: dict[str, Any]) -> dict[str, Any]:
-    """`step` with its TST part numbers replaced by the lamp-arm ones."""
-    return {**step, "part": LMP[step["part"]], "into": LMP[step["into"]]}
-
-
-def check_packet(expected: list[dict[str, Any]], report: ops.OrderReport) -> dict[str, Any]:
-    """The packet of `expected` from this run's outcomes and findings, as the pin's check_packet.build
-    (check_packet.py:38) writes it."""
-    outcomes = list(report.outcomes)
-    ids = {o["id"] for o in expected}
-    complete = ids <= {row["obligation"] for row in outcomes}
-    states = [row["outcome"] for row in outcomes if row["obligation"] in ids]
-    result = (
-        "fail"
-        if "fail" in states
-        else "unknown"
-        if ("unknown" in states or not complete)
-        else "not_assessed"
-        if "not_assessed" in states
-        else "pass"
-    )
-    scope = [o["subject"] for o in expected if not o["subject"].get("product")] or [{"product": True}]
-    unique_scope = [dict(s) for s in {json.dumps(s, sort_keys=True): s for s in scope}.values()]
-    return {
-        "schema_version": 1,
-        "record_version": 3,
-        "producer": "test producer",
-        "scope": unique_scope,
-        "expected": expected,
-        "outcomes": outcomes,
-        "findings": list(report.findings),
-        "dependencies": {},
-        "complete": complete,
-        "result": result,
-    }
-
-
-class TestNeverInstalledPacket:
-    """A missing installer reaches the user through the packet and the evidence assessment, not only check_order."""
-
-    PNS = (HOUSING, BEARING, COVER_PART)
-    SEAT = in_lamp_arm(TestNeverInstalled.SEAT)
-
-    def assessed(
-        self, root: Path, items: list[dict[str, Any]], pns: tuple[str, ...] = PNS
-    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """(the expected assembly.order obligations, the assessment) of the lamp-arm record reduced to `pns`
-        in one subassembly with `items` as its steps, built as v1 with check_order's packet."""
-        assembly = {
-            "subassemblies": [{"id": "main", "title": "Main", "parts": list(pns)}],
-            "joints": [],
-            "operations": items,
-        }
-        write_yaml(root, "assembly.yaml", assembly)
-        version_sha = build(root, carried=("assembly-access",))
-        record = load_record(root)
-        placed, _ = inventory(record.assembly, record.parts)
-        report = ops.check_order(ops.normalize(as_json(record.assembly)), placed)
-        obligations = required_checks(view(record)).obligations
-        expected = [as_json(o) for o in obligations if o.family == "assembly.order"]
-        bundle = root / ".benchhand" / "sealed" / "checks" / "v1" / "assembly-access"
-        bundle.mkdir(parents=True)
-        (bundle / "result.json").write_text(
-            json.dumps(check_packet(expected, report), indent=1), encoding="utf-8"
-        )
-        seal_check(bundle, version_manifest_sha256=version_sha)
-        built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-        result = assess(record, built, TODAY).model_dump(mode="json", by_alias=True, exclude_none=True)
-        return expected, result
-
-    @staticmethod
-    def results(result: dict[str, Any]) -> dict[str, str]:
-        return {status["obligation"]["id"]: status["result"] for status in result["statuses"]}
-
-    def test_the_product_order_obligation_is_required_and_fails_a_missing_installer(
-        self, lamp_arm: Path
-    ) -> None:
-        """test_assembly_operations.py:381
-        test_the_product_order_obligation_is_required_and_fails_a_missing_installer."""
-        expected, result = self.assessed(lamp_arm, [self.SEAT])
-        assert "assembly.order@product" in {o["id"] for o in expected}
-        assert self.results(result)["assembly.order@product"] == "fail"
-        assert "packet.invalid" not in {f["code"] for f in result["findings"]}
-
-    def test_removing_the_sole_installer_of_a_two_part_assembly_fails_the_product_order(
-        self, tmp_path: Path, lamp_arm: Path
-    ) -> None:
-        """test_assembly_operations.py:387
-        test_removing_the_sole_installer_of_a_two_part_assembly_fails_the_product_order. The operation is the
-        sole installer, so removing it empties the list. Each run takes its own copy, as the pin's does."""
-        pns = (HOUSING, BEARING)
-        again = tmp_path / "again"
-        shutil.copytree(lamp_arm / "design", again / "design")
-        full = self.assessed(lamp_arm, [self.SEAT], pns)[1]
-        assert self.results(full)["assembly.order@product"] == "pass"
-        _, result = self.assessed(again, [], pns)
-        assert self.results(result)["assembly.order@product"] == "fail"
-
-    def test_a_complete_sequence_passes_the_product_order_obligation(self, lamp_arm: Path) -> None:
-        """test_assembly_operations.py:395 test_a_complete_sequence_passes_the_product_order_obligation."""
-        cover = in_lamp_arm(TestNeverInstalled.COVER)
-        _, result = self.assessed(lamp_arm, [self.SEAT, cover])
-        assert self.results(result)["assembly.order@product"] == "pass"
 
 
 # A step kind the published schema has before this module knows it. None now: bhn-b120 taught `hold`, the last.

@@ -33,7 +33,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision
-from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.formats import FormatError
 from benchhand_core.record.profile import recorder
@@ -735,14 +734,13 @@ def test_of_two_overlapping_recordings_the_later_reports_that_it_replaced_the_ea
     committed profile, replaces it and says so: the two never both report a first recording (bhn-0x8nz)."""
     inside, resume = threading.Event(), threading.Event()
 
-    class Paused(FlowDecisionWriter):
-        def render(self, decision: Any) -> tuple[str, str]:
-            if threading.current_thread().name == "first":
-                inside.set()
-                assert resume.wait(30)
-            return super().render(decision)
+    def paused(decision: Any) -> tuple[str, str]:
+        if threading.current_thread().name == "first":
+            inside.set()
+            assert resume.wait(30)
+        return store.render_new_decision(decision)
 
-    monkeypatch.setattr(recorder, "FlowDecisionWriter", Paused)
+    monkeypatch.setattr(recorder, "render_new_decision", paused)
     results: dict[str, Recorded] = {}
     answers = {"first": {}, "second": {"/flow/profile/stack_up": "off"}}
 
