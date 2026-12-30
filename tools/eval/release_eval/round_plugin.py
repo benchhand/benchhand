@@ -11,8 +11,9 @@ lines reach the file as the cases run, so a step killed at the deadline leaves w
 and no result was started with its checks unobserved (``incomplete``), and a planned case with no line was never
 started (``unrun``). A case's result line is written once its teardown has reported: a failure in any phase is
 ``fail``, a skip in any phase, the teardown's included, is ``unrun`` (a skip is never a pass) unless its reason
-starts with ``results.RETIRED_SKIP``, the skip of a retired cell, which is ``retired``; ``pass`` needs a passed
-call. With no suite folder named the plugin does nothing."""
+starts with ``results.RETIRED_SKIP`` and names the retired cell the case stands for (``coverage.retired_cell``:
+the suite and the case id name the same cell ``coverage.uncovered`` retires), which is ``retired``; ``pass`` needs
+a passed call. With no suite folder named the plugin does nothing."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from release_eval.coverage import retired_cell
 from release_eval.results import DIGEST_VARIABLE, RETIRED_SKIP, result_line
 
 SUITE_DIR_VARIABLE = "BENCHHAND_EVAL_SUITE_DIR"
@@ -63,13 +65,12 @@ def pytest_runtest_logstart(nodeid: str, location: object) -> None:
 
 
 def _status(report: pytest.TestReport) -> str:
-    """The case's status for one phase: a skip whose reason is a retired cell's is ``retired``, not ``unrun``."""
-    if (
-        report.skipped
-        and isinstance(report.longrepr, tuple)
-        and str(report.longrepr[2]).startswith(f"Skipped: {RETIRED_SKIP}")
-    ):
-        return "retired"
+    """The case's status for one phase: a skip is ``retired`` only when its reason names the cell that the suite and
+    the case id stand for and ``coverage.uncovered`` retires it; any other skip is ``unrun``."""
+    if report.skipped and isinstance(report.longrepr, tuple):
+        cell = retired_cell(os.environ.get(SUITE_VARIABLE, "suite"), report.nodeid)
+        if cell is not None and str(report.longrepr[2]).startswith(f"Skipped: {RETIRED_SKIP}{cell} "):
+            return "retired"
     return _STATUS[report.outcome]
 
 

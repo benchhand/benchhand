@@ -104,8 +104,12 @@ def test_not_built_stands_only_outside_the_scope_with_its_phase(
     assert statuses(build_report(fixture.folder))["ui-1"] == expected
 
 
+RETIRED_CASE = "tests/fuzz/test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project[flow.advance]"
+
+
 def test_a_retired_cell_s_case_is_reported_retired_and_never_as_unrun(tmp_path: Path) -> None:
-    case = "tests/fuzz/test_f08.py::test_retired[F8/write/two_session]"
+    case = RETIRED_CASE
+    assert "F8/flow.advance/two_session" in uncovered()
     fixture = Round(tmp_path).write()
     fixture.append("fuzz/plan.jsonl", json.dumps({"case": case, "kind": "fuzz"}))
     fixture.append(
@@ -119,6 +123,36 @@ def test_a_retired_cell_s_case_is_reported_retired_and_never_as_unrun(tmp_path: 
     body = dict(report.sections)["Results by suite"]
     assert f"- retired: {case}" in body
     assert f"- unrun: {case}" not in body
+
+
+def test_a_retired_line_of_a_required_simple_case_is_unrun_and_blocks_the_verdict(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path, simple={SIMPLE_CASE: "retired"}).write().folder)
+
+    assert statuses(report)[SIMPLE_CASE] == "unrun"
+    assert report.verdict.conditions["suites_ran"] is False
+    assert report.verdict.state != "clean"
+
+
+@pytest.mark.parametrize(
+    ("kind", "case"),
+    [
+        ("simple", RETIRED_CASE),
+        ("fuzz", FUZZ_CASE),
+        ("fuzz", "tests/fuzz/test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]"),  # credited
+        ("fuzz", "tests/fuzz/test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project"),
+        ("fuzz", "tests/fuzz/test_other.py::test_f08_two_sessions_on_one_project[flow.advance]"),
+    ],
+)
+def test_a_retired_line_names_a_retired_cell_of_its_own_suite_or_reads_unrun(
+    tmp_path: Path, kind: str, case: str
+) -> None:
+    fixture = Round(tmp_path).write()
+    fixture.append(f"{kind}/plan.jsonl", json.dumps({"case": case, "kind": kind}))
+    fixture.append(
+        f"{kind}/results.jsonl", result_line(fixture.digest(), {"case": case, "kind": kind, "status": "retired"})
+    )
+
+    assert statuses(build_report(fixture.folder))[case] == "unrun"
 
 
 def test_a_capability_the_candidate_lacks_or_ships_disabled_fails_its_case(tmp_path: Path) -> None:

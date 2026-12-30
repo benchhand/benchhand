@@ -49,13 +49,14 @@ from jsonschema import Draft202012Validator
 from release_eval import findings as findings_module
 from release_eval.agent_tasks import RETIRED_TASKS
 from release_eval.budget import ROUND_BUDGETS
-from release_eval.coverage import uncovered
+from release_eval.coverage import retired_cell, uncovered
 from release_eval.install import MANIFEST_SCHEMA
 from release_eval.results import manifest_digest
 
 STATUSES = ("pass", "fail", "blocked", "incomplete", "not-built", "unrun", "retired")
-"""A case's status. ``retired`` is a case the round plugin saw skipped for a cell ``coverage.uncovered`` retires: it
-is named not covered, never a pass, and is not ``unrun``, a case that never ran."""
+"""A case's status. ``retired`` is a case the round plugin saw skipped for the cell that its suite and case id name
+and ``coverage.uncovered`` retires (``coverage.retired_cell``): it is named not covered, never a pass, and is not
+``unrun``, a case that never ran. A ``retired`` line for any other case reads as ``unrun``."""
 EXPECTED_STEPS = ("simple", "fuzz", "agents")
 """The steps whose completion item 1 needs; a step with no line in ``steps.jsonl`` didn't run."""
 REQUIRED_KINDS = ("simple", "fuzz", "agent", "journey")
@@ -287,6 +288,8 @@ def normalised_status(line: Mapping[str, Any], scope: Iterable[str]) -> str:
     status = line.get("status")
     if status not in STATUSES:
         return "fail"
+    if status == "retired" and retired_cell(line.get("kind"), line.get("case")) is None:
+        return "unrun"
     capability = line.get("capability")
     outside = isinstance(capability, str) and bool(capability) and capability not in set(scope)
     if status == "not-built" and not (outside and line.get("phase")):
