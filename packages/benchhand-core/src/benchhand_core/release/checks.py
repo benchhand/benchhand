@@ -14,8 +14,9 @@ The registry's six release checks always run, whatever ``flow.toml``'s ``[releas
   key doesn't recompute from the version's source [O19];
 - ``requirements_met`` is one result per ``must`` requirement (:mod:`~benchhand_core.release.requirements`), judged
   on the build-milestone results alone;
-- ``drift_accepted`` is ``unknown`` with ``check.not_built``: kernel drift (M4.4) isn't built, so nothing assesses
-  it, and the release waives it or waits;
+- ``drift_accepted`` is the build's own result (M4.4), such as ``not_applicable`` with ``drift.first_build``; a build
+  that holds none, made before kernel drift was built, gives ``unknown`` with ``check.not_built``, and the release
+  waives it or waits;
 - ``machine_resolved`` is one result per process of a made part that has a machine kind: ``pass`` when the version
   holds that process's machine snapshot at the sha256 its manifest records, else ``unknown`` with
   ``machine.missing``. A version with no such process gets one ``not_applicable`` result with
@@ -184,31 +185,34 @@ _RELEASE_IDS = frozenset(each.value for each in ReleaseCheckId)
 """A pair the receipt expected of a release check, which the release judges itself."""
 
 
+def _build_own(facts: ReleaseFacts, check: ReleaseCheckId, absent: str, *, covered: bool) -> ReleaseResult:
+    """The kept build's one result of the release check ``check`` on PROJECT, which the build computes itself. None
+    is ``unknown`` with the reason ``absent``, and more than one fails. ``covered`` lists a result that doesn't pass
+    as the pair a waiver names; else the release check is judged on its own."""
+    found = [each for each in facts.build_results if each.check == check.value and each.subject == PROJECT]
+    if len(found) != 1:
+        message = f"the build's checks.json holds {len(found)} {check.value} results, not one"
+        status = CheckResultStatus.fail if found else CheckResultStatus.unknown
+        return ReleaseResult(
+            check=check, subject=PROJECT, status=status, reason=absent, message=message, covers=[]
+        )
+    (result,) = found
+    return ReleaseResult(
+        check=check,
+        subject=PROJECT,
+        status=result.status,
+        reason=result.reason,
+        message=result.message,
+        covers=[] if result.status in PASSING or not covered else _pairs(found, CheckResultMilestone.release),
+    )
+
+
 def _outputs_present(facts: ReleaseFacts) -> list[ReleaseResult]:
     check = ReleaseCheckId.outputs_present
-    found = [each for each in facts.build_results if each.check == check.value and each.subject == PROJECT]
     if facts.reuse_unbound is not None:
         message = facts.reuse_unbound
         return [release_result(check, PROJECT, CheckResultStatus.fail, message, code=REUSE_UNBOUND)]
-    if len(found) != 1:
-        message = f"the build's checks.json holds {len(found)} outputs_present results, not one"
-        status = CheckResultStatus.fail if found else CheckResultStatus.unknown
-        return [
-            ReleaseResult(
-                check=check, subject=PROJECT, status=status, reason=CHECK_NOT_RUN, message=message, covers=[]
-            )
-        ]
-    (result,) = found
-    return [
-        ReleaseResult(
-            check=check,
-            subject=PROJECT,
-            status=result.status,
-            reason=result.reason,
-            message=result.message,
-            covers=[] if result.status in PASSING else _pairs(found, CheckResultMilestone.release),
-        )
-    ]
+    return [_build_own(facts, check, CHECK_NOT_RUN, covered=True)]
 
 
 def _requirements_met(facts: ReleaseFacts) -> list[ReleaseResult]:
@@ -216,20 +220,9 @@ def _requirements_met(facts: ReleaseFacts) -> list[ReleaseResult]:
 
 
 def _drift_accepted(facts: ReleaseFacts) -> list[ReleaseResult]:
-    del facts
-    message = (
-        "kernel drift isn't assessed by this benchhand yet (M4.4), so drift_accepted is unknown until waived"
-    )
-    return [
-        ReleaseResult(
-            check=ReleaseCheckId.drift_accepted,
-            subject=PROJECT,
-            status=CheckResultStatus.unknown,
-            reason=CHECK_NOT_BUILT,
-            message=message,
-            covers=[],
-        )
-    ]
+    """The build's own kernel drift result (M4.4): a build made before drift was built holds none, which is
+    ``unknown`` with ``check.not_built`` until waived."""
+    return [_build_own(facts, ReleaseCheckId.drift_accepted, CHECK_NOT_BUILT, covered=False)]
 
 
 def _machine(facts: ReleaseFacts, process: str) -> ReleaseResult:

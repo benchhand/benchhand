@@ -94,10 +94,13 @@ cut = "bhn-2hx1"
 
 [[candidate]]
 n = 10
-summary = ""
+summary = "docs/phases/phase-4.md"
 # M4's lamp reference sheets from installed wheels (bead bhn-hdcaj.36, batch K). It fails while KNOWN_UNSUPPORTED in
 # tests/_rc_sheets.py lists an item, so rc.10 can't be cut until both sheets draw with no drawing.unsupported.
 acceptance = "acceptance-rc10"
+# The M4 gate (design-v8.7 §14): M4's release flow on a copy of the same private gate-test record, run by the lead
+# from the release tooling's wheels with BENCHHAND_GATE_TEST naming the record's folder; without it the scenario fails.
+owner_scenario = "gate-m4"
 cut = "bhn-bn3w.10"
 
 [[candidate]]
@@ -180,3 +183,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovid
 id = "gate-m3"
 title = "M3 gate: the installed wheels build a copy of the owner's gate-test record, reuse its parts and miss an edited one (BENCHHAND_GATE_TEST)"
 run = ["uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovider"]
+
+[[scenario]]
+id = "gate-m4"
+title = "M4 gate: the installed wheels release a copy of the owner's gate-test record, verify it and open the zip as a recipient (BENCHHAND_GATE_TEST)"
+run = ["uv", "run", "--locked", "pytest", "-m", "m4_gate", "-p", "no:cacheprovider"]

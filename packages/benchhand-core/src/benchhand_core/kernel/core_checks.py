@@ -172,10 +172,16 @@ def feature_documents(
     return found
 
 
+STEP_PART = "it is a STEP part, and only a model's drawing_features emits features"
+"""Why a part with no ``model`` has no features to look up: its document is empty because nothing can emit one, not
+because the part lacks the feature (design-v8.7 §2 Features)."""
+
+
 def judge_features(evidence: Evidence, expected: ExpectedSet) -> list[Judged]:
     """The one ``features_present`` result, when the build dispatches the pair: each feature an interface end names,
-    looked up in the document of the part its end resolves to. A refused interfaces file gives ``unknown`` with its
-    findings."""
+    looked up in the document of the part its end resolves to. A STEP part's features can't be looked up
+    (``STEP_PART``), so a feature it is named for is unread, never missing. A refused interfaces file gives
+    ``unknown`` with its findings."""
     if (features.CHECK, "project") not in {pair.key for pair in expected.to_dispatch}:
         return []
     if evidence.interfaces is None:
@@ -183,4 +189,5 @@ def judge_features(evidence: Evidence, expected: ExpectedSet) -> list[Judged]:
     named = features.named_features(evidence.interfaces, evidence.assembly, evidence.parts)
     pns = {each.pn for each in named if each.pn is not None}
     documents = feature_documents(pns, evidence.features)
+    documents |= {pn: STEP_PART for pn in pns if pn in evidence.parts and evidence.parts[pn].model is None}
     return [Judged(features.features_result(named, documents), frozenset(pns))]

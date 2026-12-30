@@ -142,12 +142,12 @@ def test_an_entry_that_names_no_registry_check_adds_no_pair() -> None:
 
 
 def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_each_sweep_side() -> None:
-    """lamp-fdm has no load case, so its listed ``fea.*`` pairs are declared inapplicable, not ``not_built``."""
+    """lamp-fdm has no load case and no ``[drawing]`` table, so its listed ``fea.*`` and ``drawing.sheet`` pairs are
+    declared inapplicable, not ``not_built``."""
     expected = expected_set(fdm_registry(), lamp_record(), lamp_flow())
     deferred = sorted(pair.key for pair in expected.pairs if pair.gap == "not_built")
     on_project = (
         "features_present",
-        "drawing.sheet",
         "save_checks",
         "build_checks",
         "requirements_met",
@@ -407,6 +407,27 @@ def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_on_it_a
     )
     assert [key for key in found if key[0] == "drawing.sheet"] == [("drawing.sheet", "LMP-0001")]
     assert [key for key in found if key[0].startswith("fea.")] == []
+
+
+def test_a_list_naming_drawing_sheet_on_a_record_with_no_drawing_table_declares_it_inapplicable_on_the_project() -> (
+    None
+):
+    """A sheet is drawn per made part with a ``[drawing]`` table (design-v8.7 §10), so a record with none has no sheet
+    to draw: the pair a list adds is declared inapplicable with ``drawing.no_sheet`` and reads ``not_applicable``,
+    never ``check.not_built``, which a release would ask to waive (M4.R, on the owner's gate-test record)."""
+    lamp = lamp_record()
+
+    expected = expected_set(fdm_registry(), lamp, build_list("drawing.sheet"))
+
+    assert [
+        (pair.key, pair.inapplicable, pair.gap) for pair in expected.pairs if pair.check == "drawing.sheet"
+    ] == [(("drawing.sheet", "project"), "drawing.no_sheet", None)]
+    assert [pair.key for pair in expected.to_dispatch if pair.check == "drawing.sheet"] == []
+    assert [
+        (each.status.value, each.reason)
+        for each in match(expected, []).results
+        if each.check == "drawing.sheet"
+    ] == [("not_applicable", "drawing.no_sheet")]
 
 
 def test_a_family_wildcard_names_its_process_checks_and_never_a_bare_id() -> None:

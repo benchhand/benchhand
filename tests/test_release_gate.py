@@ -540,14 +540,14 @@ def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> N
     assert "acceptance-eval-smoke: run must be exactly" in result.evidence
 
 
-def test_the_committed_candidates_fail_closed_past_rc9() -> None:
+def test_the_committed_candidates_fail_closed_past_rc10() -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     cuts = [c.cut for c in gate.candidates(committed)]
     assert len(cuts) == 13 and all(cut.startswith("bhn-") for cut in cuts)
     assert len(set(cuts)) == len(cuts), "two candidates share a cut bead"
-    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 10)]:
+    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 11)]:
         assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.10", "rc/v0.3.0-rc.13", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.13", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
@@ -599,16 +599,22 @@ def test_the_committed_m3_candidate_names_its_owner_scenario_on_gate_test() -> N
     assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m3"]
 
 
-def test_the_committed_m4_candidate_runs_the_lamp_sheets_acceptance_and_still_fails_its_tag() -> None:
-    """rc.10's acceptance is set (bead bhn-hdcaj.36, batch K), pinned like every other, and its tag still fails: rc.10
-    has no phase summary yet."""
+def test_the_committed_m4_candidate_names_its_summary_acceptance_and_owner_scenario_on_gate_test() -> None:
+    """rc.10 names M4.R's phase summary, the lamp sheets' acceptance (bead bhn-hdcaj.36, batch K) and the M4 gate,
+    each pinned like every other, and its candidate item passes with the summary in the tree."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     rc10 = next(c for c in gate.candidates(committed) if c.n == 10)
-    assert rc10.acceptance == "acceptance-rc10"
+    assert (rc10.summary, rc10.acceptance, rc10.owner_scenario) == (
+        "docs/phases/phase-4.md",
+        "acceptance-rc10",
+        "gate-m4",
+    )
     command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc10")
     assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc10"]
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m4")
+    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m4"]
     result = gate.check_candidate(committed, "rc/v0.3.0-rc.10")
-    assert (result.status, "rc.10: no phase summary is set yet" in result.evidence) == (FAIL, True)
+    assert result.status == PASS, result.evidence
 
 
 def test_rc10_s_acceptance_runs_only_in_a_gate_that_covers_rc10_and_fails_it_there() -> None:
@@ -990,10 +996,10 @@ def test_check_config_passes_a_configured_candidate_and_fails_one_that_is_not(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # The two items of the gate that run no command: the release workflows' validate jobs call them on every tag.
-    assert main(["check-config", "rc/v0.3.0-rc.9"]) == 0
+    assert main(["check-config", "rc/v0.3.0-rc.10"]) == 0
     rows = [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
     assert rows == [["commands-configured", "pass"], ["candidate", "pass"]]
-    for tag in ("rc/v0.3.0-rc.10", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.11", "v0.3.0"):
         assert main(["check-config", tag]) == 1, tag
         assert ["candidate", "fail"] in [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
     assert main(["check-config", "v0.3"]) == 1

@@ -617,3 +617,69 @@ def test_a_reused_part_is_judged_from_its_entry_s_record_and_the_built_part_from
     assert masses["LMP-0001"]["measured"]["value"] == pytest.approx(317.5)
     assert _outcome(masses["LMP-0004"]) == ("fail", None)
     assert masses["LMP-0004"]["measured"]["value"] == pytest.approx(1.524)  # 1,200 mm³ at 1.27 g/cm³
+
+
+def _feature_evidence(made_holds: list[str]) -> core_checks.Evidence:
+    """A modelled part HEAD-0001, whose document holds ``made_holds``, joined by a fit to a STEP part BRG-0001, whose
+    build gives an empty document, as a STEP import's does: no drawing_features hook runs for it."""
+    import hashlib
+
+    from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
+    from benchhand_contracts.models.project.part_schema import PartFile
+    from benchhand_core.providers.artifacts import VerifiedArtifact
+
+    documents = _features(HEAD_0001=made_holds)
+
+    def document(pn: str) -> VerifiedArtifact:
+        data = documents(pn)
+        digest = hashlib.sha256(data).hexdigest()
+        return VerifiedArtifact(
+            f"parts/{pn}/features.json", "application/json", "features", len(data), digest, data
+        )
+
+    parts = {
+        "HEAD-0001": PartFile.model_validate(
+            {"title": "Head", "supply": "make", "material": "petg", "process": "fdm", "model": "model.py"}
+        ),
+        "BRG-0001": PartFile.model_validate({"title": "Bearing", "supply": "buy", "step": "BRG-0001.step"}),
+    }
+    fit = ProjectInterface.model_validate(
+        {
+            "kind": "fit",
+            "a": {"occ": "HEAD-0001", "feature": "seat"},
+            "b": {"occ": "BRG-0001", "feature": "bore"},
+        }
+    )
+    return core_checks.Evidence(
+        parts=parts,
+        assembly=None,
+        interfaces={"IF-001": fit},
+        flow=None,
+        done=set(parts),
+        records={},
+        steps={},
+        glbs={},
+        densities={},
+        features={"HEAD-0001": document("HEAD-0001"), "BRG-0001": document("BRG-0001")},
+    )
+
+
+def test_a_feature_named_on_a_step_part_is_unread_not_missing_and_a_modelled_part_s_missing_one_still_fails() -> (
+    None
+):
+    """A STEP part has no model, so nothing emits its features and its document is empty: a feature an interface
+    names on it can't be looked up, which is ``unknown`` with ``features.unread``, never ``fail`` (M4.R, on the
+    owner's gate-test record, all STEP parts). A modelled part's missing feature still fails (C-09)."""
+    from benchhand_core.checks.expected import ExpectedPair, ExpectedSet
+
+    expected = ExpectedSet((ExpectedPair("features_present", "project"),))
+
+    (found,) = core_checks.judge_features(_feature_evidence(["seat"]), expected)
+    assert (found.result.status, found.result.reason) == (CheckResultStatus.unknown, "features.unread")
+    assert "bore of BRG-0001 (IF-001)" in found.result.message
+    rows = {row["pn"]: row["status"] for row in (found.result.report or {})["features"]}
+    assert rows == {"HEAD-0001": "present", "BRG-0001": "unread"}
+
+    (missing,) = core_checks.judge_features(_feature_evidence([]), expected)
+    assert (missing.result.status, missing.result.reason) == (CheckResultStatus.fail, "features.missing")
+    assert "seat of HEAD-0001 (IF-001)" in missing.result.message
