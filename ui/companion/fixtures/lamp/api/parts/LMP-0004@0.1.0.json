@@ -1,0 +1,16 @@
+{
+  "version": "0.1.0",
+  "pn": "LMP-0004",
+  "part": {
+    "title": "Lamp head housing",
+    "supply": "make",
+    "material": "petg",
+    "process": "fdm",
+    "parameters": {
+      "cap_wall": 3,
+      "cap_r": 17,
+      "knuckle_r": 9
+    }
+  },
+  "entities": []
+}

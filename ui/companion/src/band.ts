@@ -35,10 +35,16 @@ function stage() {
 function live() {
   const l = copy.live;
   const c = state.connection;
-  const unavailable = c === "open" && state.degraded; // open, but the server can't tell what it reads no more
-  const words = unavailable ? l.degraded : { open: l.open, closed: l.closed, connecting: l.connecting }[c];
-  const tip = c === "closed" ? l.closedTip : unavailable ? l.degradedTip : null;
-  const dot = unavailable ? "degraded" : c;
+  // The more cautious state wins, so the band never says Live while what it shows may be old or may miss a change:
+  // a failed last read of the record first, then a stream that is open but can't tell what the server reads.
+  const unavailable = c === "open" && state.degraded;
+  const words = state.stale
+    ? l.stale
+    : unavailable
+      ? l.degraded
+      : { open: l.open, closed: l.closed, connecting: l.connecting }[c];
+  const tip = state.stale ? l.staleTip : c === "closed" ? l.closedTip : unavailable ? l.degradedTip : null;
+  const dot = state.stale ? "closed" : unavailable ? "degraded" : c;
   const bits = [
     h(`span.live-dot.live-${dot}`, { "aria-hidden": "true" }),
     tip ? term(words, tip) : h("span", {}, words),
@@ -121,7 +127,9 @@ export function drawBand(): void {
 export function initBand(record: RecordModel): void {
   rec = record;
   subscribe((_s, patch) => {
-    if (["connection", "degraded", "pending", "ready", "versions", "follow", "version"].some((k) => k in patch))
+    if (
+      ["connection", "degraded", "pending", "ready", "versions", "follow", "version", "stale"].some((k) => k in patch)
+    )
       drawBand();
     if (patch.ready) announce(copy.live.released(patch.ready));
   });

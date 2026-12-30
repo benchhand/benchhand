@@ -10,7 +10,7 @@
 
 import type { ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
-import { byId, fill, h, keepFocus } from "./dom";
+import { byId, errorState, fill, h, keepFocus } from "./dom";
 import { byLabel, hasModel, numberOf, previousModel, type RecordModel, versionStatus } from "./record";
 import { set, state, subscribe } from "./state";
 import { STATUS_KIND } from "./status";
@@ -23,7 +23,7 @@ const model = (): RecordModel => {
 const host = () => byId("timeline");
 
 /** A step's status shape: the same as its version's Checks rows (status.ts). */
-const stepKind = (v: ServeVersion) => STATUS_KIND[versionStatus(v)];
+const stepKind = (v: ServeVersion) => STATUS_KIND[state.stale ? "unavailable" : versionStatus(v)];
 
 /** Show a version, compared with the version before it that has a model, unless the owner turned the compare off. */
 export function show(label: string): void {
@@ -36,7 +36,7 @@ function stepName(v: ServeVersion): string {
   // A version gets the tally of its recorded checks, never a verdict word: a pass is one check's result.
   const bits = [
     hasModel(v) ? copy.timeline.model : copy.timeline.noModel,
-    v.build ? copy.timeline.tally(v.build.counts) : copy.timeline.noResult,
+    v.build ? (state.stale ? copy.timeline.unconfirmed : copy.timeline.tally(v.build.counts)) : copy.timeline.noResult,
   ];
   if (v.version === state.base) bits.push(copy.timeline.base);
   return copy.timeline.stepName(v.version, bits);
@@ -108,6 +108,9 @@ function onKey(e: KeyboardEvent): void {
 const keepShownInView = () =>
   host().querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
+/** What the stale notice button runs: read the record again. */
+let retry: () => void = () => {};
+
 export function drawTimeline(): void {
   const list = model().versions;
   keepFocus(host(), () =>
@@ -120,18 +123,21 @@ export function drawTimeline(): void {
         list.map(step),
         pendingStep(),
       ),
+      state.stale ? errorState(copy.load.record, state.stale, retry) : null,
     ),
   );
   // Under 1440 the steps can outrun the row: keep the shown version in view.
   keepShownInView();
 }
 
-export function initTimeline(record: RecordModel): void {
+export function initTimeline(record: RecordModel, reread: () => void): void {
   rec = record;
+  retry = reread;
   // The record column's handle and the window change the row's width: keep the shown version in view.
   new ResizeObserver(keepShownInView).observe(host());
   subscribe((_s, patch) => {
-    if ("version" in patch || "base" in patch || "pending" in patch || "versions" in patch) drawTimeline();
+    if ("version" in patch || "base" in patch || "pending" in patch || "versions" in patch || "stale" in patch)
+      drawTimeline();
   });
   drawTimeline();
 }

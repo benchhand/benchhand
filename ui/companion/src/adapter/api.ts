@@ -12,6 +12,7 @@ import type {
   ServeCompare,
   ServeFiles,
   ServeFlow,
+  ServePart,
   ServePartsIndex,
   ServeProject,
   ServeVersions,
@@ -22,6 +23,7 @@ import {
   filesBody,
   flowBody,
   type Parser,
+  partBody,
   partsIndexBody,
   projectBody,
   ShapeError,
@@ -77,6 +79,14 @@ export const getFlow = (): Promise<ServeFlow> => get("flow", flowBody);
 export const getParts = async (version: string): Promise<ServePartsIndex> => {
   const route = `parts/index?version=${segment(version)}`;
   const body = await get(route, partsIndexBody);
+  return about(body, `api/${route}`, body.version, version);
+};
+/** One part of a version: its part.toml, whose parameters the Parts tab lists. */
+export const getPart = async (version: string, pn: string): Promise<ServePart> => {
+  if (!/^[A-Z]{2,5}-\d{4}$/.test(pn)) throw new ShapeError(`${JSON.stringify(pn)} is not a part number`);
+  const route = `parts/${pn}?version=${segment(version)}`;
+  const body = await get(route, partBody);
+  about(body, `api/${route}`, body.pn, pn);
   return about(body, `api/${route}`, body.version, version);
 };
 export const getChecks = async (version: string): Promise<ServeChecks> => {

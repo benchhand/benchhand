@@ -3,77 +3,76 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Writes fixtures/: the record the companion's tests read, in the bodies `benchhand serve` answers with
-// (contracts/serve/). The project is a small latch: six saved versions, three with a kept build and a model. The data
-// sits here as plain objects, so a change to a fixture is a change to this file and a rerun, and the output is the
-// same bytes every time (no clock, no random numbers). Every body under fixtures/api/ is checked against its published
-// contract schema by packages/benchhand-core/tests/preview/test_companion_fixtures.py; a route's file is
-// `api/<route>.json` (the tests' server answers `/api/<route>` with it), and `api/parts/index.json` holds the parts of
-// the newest version, `api/parts/index@<V>.json` those of each other.
+// (contracts/serve/). There are two projects. The latch (fixtures/) is a small project of six saved versions, three
+// with a kept build and a model, whose checks cover every status. The lamp (fixtures/lamp/) is lamp-fdm's shape: its
+// part numbers, three saved versions each built, 0.2.0 with only LMP-0004's `cap_wall` changed and 0.3.0 with only the
+// spec's text changed and no STEP kept for LMP-0004 (packages/benchhand-core/tests/preview/test_serve_compare.py builds
+// the same three on the in-process kernel). The data sits here as plain objects, so a change to a fixture is a change
+// to this file and a rerun. Every body under fixtures/**/api/ is checked against its published contract schema by
+// packages/benchhand-core/tests/preview/test_companion_fixtures.py; a route's file is `api/<route>.json` (the tests'
+// server answers `/api/<route>` with it), `api/parts/index.json` holds the parts of the newest version,
+// `api/parts/index@<V>.json` those of each other, and `api/parts/<PN>@<V>.json` one part of one version.
 //
 // Usage: node scripts/make-fixtures.mjs [outdir]
 //
 // With no argument it replaces ui/companion/fixtures. `tests/unit/fixtures.test.ts` writes it to a scratch directory and
 // compares, so a fixture changed by hand, or a script changed without a rerun, fails.
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { generate, mm, row } from "./fixture-lib.mjs";
 
 const root = path.resolve(process.argv[2] ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures"));
+
+// ---- The latch ----
 
 const PARTS = {
   "DLT-0001": {
     title: "Base plate",
-    make: true,
-    material: "PETG, generic",
+    supply: "make",
     color: "#8a9bb0",
     size: [80, 6, 50],
     at: [0, 0, 0],
   },
   "DLT-0002": {
     title: "Hinge arm",
-    make: true,
-    material: "PETG, generic",
+    supply: "make",
     color: "#b08a8a",
     size: [60, 4, 12],
     at: [0, 12, -14],
   },
   "DLT-0003": {
     title: "Latch hook",
-    make: true,
-    material: "PETG, generic",
+    supply: "make",
     color: "#8ab09a",
     size: [14, 10, 12],
     at: [30, 12, 12],
   },
   "DLT-0004": {
     title: "Cover",
-    make: true,
-    material: "PETG, generic",
+    supply: "make",
     color: "#b0a78a",
     size: [76, 3, 46],
     at: [0, 24, 0],
   },
   "DLT-0101": {
     title: "M4 screw",
-    make: false,
-    material: "stainless steel A2",
+    supply: "buy",
     color: "#c4c4c4",
     size: [4, 12, 4],
     at: [-34, 8, 20],
   },
   "DLT-0102": {
     title: "Torsion spring",
-    make: false,
-    material: "spring steel",
+    supply: "buy",
     color: "#c4b4a0",
     size: [8, 8, 8],
     at: [24, 14, -4],
   },
   "DLT-0901": {
     title: "Customer rail",
-    make: false,
-    material: "aluminium",
+    supply: "existing",
     color: "#9a9a9a",
     size: [120, 6, 16],
     at: [0, -6, 0],
@@ -88,9 +87,6 @@ const VERSIONS = [
   { n: 5, parts: ["DLT-0001", "DLT-0002", "DLT-0003", "DLT-0004", "DLT-0101", "DLT-0102", "DLT-0901"] },
   { n: 6, parts: ["DLT-0001", "DLT-0002", "DLT-0003", "DLT-0004", "DLT-0102", "DLT-0901"], model: true },
 ];
-const labelOf = (n) => `0.${n}.0`;
-const hash = (n, digit) => `${n}${digit}`.repeat(20);
-
 // What a version changed in a part: the parameters each version holds, by part.
 const PARAMS = {
   "DLT-0001": { plate_l_mm: 80, plate_t_mm: 6, bolt_d_mm: 4 },
@@ -99,27 +95,10 @@ const PARAMS = {
   "DLT-0004": { cover_t_mm: 3 },
   "DLT-0102": { wire_d_mm: 1.2, turns: 5 },
 };
-const paramAt = (pn, n) =>
-  Object.fromEntries(Object.entries(PARAMS[pn] ?? {}).map(([k, v]) => [k, Array.isArray(v) ? v[n - 1] : v]));
 
-const round = (x) => Math.round(x * 1000) / 1000;
-
-// ---- Checks: the rows of each kept build's checks.json, and the counts the versions route tallies from them ----
-
-const row = (check, subject, status, message, extra = {}) => ({
-  milestone: "build",
-  check,
-  subject,
-  status,
-  ...extra,
-  message,
-});
-const mm = (quantity, value) => ({ quantity, value, unit: "mm" });
-
-function checkRows(n) {
-  const v = VERSIONS[n - 1];
+const latchChecks = (n, v) => {
   const rows = v.parts
-    .filter((pn) => PARTS[pn].make)
+    .filter((pn) => PARTS[pn].supply === "make")
     .map((pn) => row("cad.solid_valid", pn, "pass", `${pn} is a valid closed solid`));
   if (n === 2) {
     rows.push(
@@ -155,25 +134,7 @@ function checkRows(n) {
     );
   }
   return rows;
-}
-const countsOf = (rows) => {
-  const counts = { pass: 0, fail: 0, warn: 0, unknown: 0, not_applicable: 0 };
-  for (const r of rows) counts[r.status] += 1;
-  return counts;
 };
-
-const versions = VERSIONS.map((v) => ({
-  version: labelOf(v.n),
-  tag: `v${labelOf(v.n)}`,
-  tag_object: hash(v.n, "a"),
-  version_commit: hash(v.n, "b"),
-  previous: v.n === 1 ? null : labelOf(v.n - 1),
-  message: `Version ${labelOf(v.n)} of the latch`,
-  author: "agent",
-  created_at: `2026-12-2${v.n}T10:00:00Z`,
-  summary: `Version ${labelOf(v.n)} of the latch`,
-  build: v.model ? { build_commit: hash(v.n, "c"), counts: countsOf(checkRows(v.n)) } : null,
-}));
 
 const project = {
   project_id: "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
@@ -220,266 +181,132 @@ const flow = {
   ],
 };
 
-const partsIndex = (n) => ({
-  version: labelOf(n),
-  parts: VERSIONS[n - 1].parts.map((pn) => {
-    const p = PARTS[pn];
-    if (p.make) return { pn, title: p.title, supply: "make", material: "petg", process: "fdm" };
-    return { pn, title: p.title, supply: pn === "DLT-0901" ? "existing" : "buy" };
-  }),
-});
+// ---- The lamp ----
 
-const filesOf = (n) => ({
-  version: labelOf(n),
-  version_commit: hash(n, "b"),
-  files: [
-    { path: "benchhand.toml", size: 412 },
-    ...VERSIONS[n - 1].parts
-      .filter((pn) => PARTS[pn].make)
-      .flatMap((pn) => [
-        { path: `parts/${pn}/model.py`, size: 1800 + n * 10 },
-        { path: `parts/${pn}/part.toml`, size: 380 },
-      ]),
-  ],
-});
-
-/** The compare of versions a < b, as `/api/diff/<A>-<B>` gives it. A part of a version with no kept build is
- * `unknown`, never unchanged. */
-const compareOf = (a, b) => {
-  const va = VERSIONS[a - 1];
-  const vb = VERSIONS[b - 1];
-  const pa = new Set(va.parts);
-  const pb = new Set(vb.parts);
-  const built = Boolean(va.model && vb.model);
-  const rows = [];
-  for (const pn of Object.keys(PARTS)) {
-    if (pb.has(pn) && !pa.has(pn)) rows.push({ pn, state: "added" });
-    else if (pa.has(pn) && !pb.has(pn)) rows.push({ pn, state: "removed" });
-    else if (pa.has(pn) && pb.has(pn)) {
-      const from = paramAt(pn, a);
-      const to = paramAt(pn, b);
-      const changed = Object.keys(to).some((k) => from[k] !== to[k]);
-      if (!built) {
-        rows.push({
-          pn,
-          state: "unknown",
-          method: "unknown",
-          reason: "diff.no_geometry",
-          message:
-            `${built ? "" : "a version in this compare has no kept build, so"} ${pn} has no geometry to compare`.trim(),
-        });
-      } else if (changed) {
-        const [w, h, d] = PARTS[pn].size;
-        const volume = w * h * d;
-        rows.push({
-          pn,
-          state: "changed",
-          method: "exact",
-          shared_mm3: round(volume * 0.9),
-          a_only_mm3: round(volume * 0.02),
-          b_only_mm3: round(volume * 0.08),
-        });
-      } else rows.push({ pn, state: "unchanged", method: "hash" });
-    }
-  }
-  const side = (n) => ({
-    version: labelOf(n),
-    version_commit: hash(n, "b"),
-    build_commit: VERSIONS[n - 1].model ? hash(n, "c") : null,
-  });
-  return {
-    a: side(a),
-    b: side(b),
-    entities: { changes: [], machines: [], reasons: [], bump: null },
-    parts: rows,
-    budget_s: 25,
-    complete: built,
-  };
+const LAMP_PARTS = {
+  "LMP-0001": {
+    title: "Base plate and pivot boss",
+    supply: "make",
+    color: "#8a9bb0",
+    size: [100, 12, 100],
+    at: [0, 0, 0],
+  },
+  "LMP-0003": { title: "Upper link", supply: "existing", color: "#9a9a9a", size: [300, 10, 24], at: [160, 30, 0] },
+  "LMP-0004": {
+    title: "Lamp head housing",
+    supply: "make",
+    color: "#b0a78a",
+    size: [70, 60, 70],
+    at: [340, 30, 40],
+  },
+  "LMP-0008": {
+    title: "Bushing SPIROL CMPL 4 X 8 EK CL8000",
+    supply: "buy",
+    color: "#c4b4a0",
+    size: [8, 8, 8],
+    at: [10, 20, 0],
+  },
+  "LMP-0009": {
+    title: "Bushing SPIROL CMPL 4 X 6 EK CL8100",
+    supply: "buy",
+    color: "#c4b4a0",
+    size: [8, 6, 8],
+    at: [330, 30, 0],
+  },
+  "LMP-0010": {
+    title: "Heat-set insert M10x1 x 12.7 OD 12.6",
+    supply: "buy",
+    color: "#c4c4c4",
+    size: [12, 13, 12],
+    at: [340, 60, 40],
+  },
+};
+const LAMP_ALL = Object.keys(LAMP_PARTS);
+const LAMP_VERSIONS = [
+  { n: 1, parts: LAMP_ALL, model: true },
+  { n: 2, parts: LAMP_ALL, model: true },
+  { n: 3, parts: LAMP_ALL, model: true },
+];
+const LAMP_PARAMS = {
+  "LMP-0001": { base_t: 12, boss_r: 14 },
+  "LMP-0004": { cap_wall: [3, 3.25, 3.25], cap_r: 17, knuckle_r: 9 },
 };
 
-// ---- Models: one box per part, in a binary glTF. The node name is `<PN> <title>`, as the page reads it. ----
-
-const hex = (c) => [1, 3, 5].map((i) => round(Number.parseInt(c.slice(i, i + 2), 16) / 255));
-
-function boxGeometry([w, h, d]) {
-  const [x, y, z] = [w / 2, h / 2, d / 2];
-  const faces = [
-    [
-      [1, 0, 0],
-      [
-        [x, -y, z],
-        [x, -y, -z],
-        [x, y, -z],
-        [x, y, z],
-      ],
-    ],
-    [
-      [-1, 0, 0],
-      [
-        [-x, -y, -z],
-        [-x, -y, z],
-        [-x, y, z],
-        [-x, y, -z],
-      ],
-    ],
-    [
-      [0, 1, 0],
-      [
-        [-x, y, z],
-        [x, y, z],
-        [x, y, -z],
-        [-x, y, -z],
-      ],
-    ],
-    [
-      [0, -1, 0],
-      [
-        [-x, -y, -z],
-        [x, -y, -z],
-        [x, -y, z],
-        [-x, -y, z],
-      ],
-    ],
-    [
-      [0, 0, 1],
-      [
-        [-x, -y, z],
-        [x, -y, z],
-        [x, y, z],
-        [-x, y, z],
-      ],
-    ],
-    [
-      [0, 0, -1],
-      [
-        [x, -y, -z],
-        [-x, -y, -z],
-        [-x, y, -z],
-        [x, y, -z],
-      ],
-    ],
+/** The checks of each lamp build, as the lamp's own checks word them: a sampled wall is never a pass. 0.2.0's thicker
+ * cap leaves the head's thinnest wall nearer its limit, and 0.3.0 changed no part. The mass check carries a typed
+ * `measured`; `fdm.min_feature` carries none, so its figure and its limit are in its message. */
+const lampChecks = (n) => {
+  const wall =
+    n === 1
+      ? row("fdm.min_feature", "LMP-0004", "fail", "a sampled wall of 0.35 mm is under the 0.4 mm limit", {
+          basis: "calibrated",
+        })
+      : row("fdm.min_feature", "LMP-0004", "warn", "a sampled wall of 0.6 mm is under the 0.8 mm limit", {
+          basis: "machine",
+        });
+  return [
+    row("cad.solid_valid", "LMP-0001", "pass", "LMP-0001 is a valid closed solid"),
+    row("cad.solid_valid", "LMP-0004", "pass", "LMP-0004 is a valid closed solid"),
+    wall,
+    row(
+      "fdm.min_feature",
+      "LMP-0001",
+      "unknown",
+      "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 3 mm over 4096 samples",
+      {
+        basis: "machine",
+        reason: "wall.sampled",
+      },
+    ),
+    row(
+      "mass_target",
+      "LMP-0004",
+      "pass",
+      n === 1 ? "58.4 g, within the 62 g target" : "60.1 g, within the 62 g target",
+      {
+        basis: "generic",
+        measured: { quantity: "mass", value: n === 1 ? 58.4 : 60.1, unit: "g" },
+      },
+    ),
+    row("fea.safety_factor", "LMP-0004", "unknown", "no load simulation has run", { reason: "check.not_run" }),
+    row("drawing.sheet", "LMP-0001", "not_applicable", "no drawing is asked for", { reason: "check.not_requested" }),
   ];
-  const position = [];
-  const normal = [];
-  const index = [];
-  for (const [n, quad] of faces) {
-    const base = position.length / 3;
-    for (const p of quad) {
-      position.push(...p);
-      normal.push(...n);
-    }
-    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  return { position, normal, index, min: [-x, -y, -z], max: [x, y, z] };
-}
+};
 
-function glb(pns) {
-  const chunks = [];
-  const views = [];
-  const accessors = [];
-  const push = (typed, target) => {
-    const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
-    const offset = chunks.reduce((sum, c) => sum + c.length, 0);
-    chunks.push(bytes);
-    const pad = (4 - (bytes.length % 4)) % 4;
-    if (pad) chunks.push(Buffer.alloc(pad));
-    views.push({ buffer: 0, byteOffset: offset, byteLength: bytes.length, target });
-    return views.length - 1;
-  };
-  const meshes = [];
-  const nodes = [];
-  const materials = [];
-  for (const pn of pns) {
-    const part = PARTS[pn];
-    const g = boxGeometry(part.size);
-    const at = accessors.length;
-    accessors.push(
-      {
-        bufferView: push(new Float32Array(g.position), 34962),
-        componentType: 5126,
-        count: g.position.length / 3,
-        type: "VEC3",
-        min: g.min,
-        max: g.max,
-      },
-      {
-        bufferView: push(new Float32Array(g.normal), 34962),
-        componentType: 5126,
-        count: g.normal.length / 3,
-        type: "VEC3",
-      },
-      { bufferView: push(new Uint16Array(g.index), 34963), componentType: 5123, count: g.index.length, type: "SCALAR" },
-    );
-    materials.push({
-      pbrMetallicRoughness: { baseColorFactor: [...hex(part.color), 1], metallicFactor: 0.1, roughnessFactor: 0.7 },
-    });
-    meshes.push({
-      primitives: [{ attributes: { POSITION: at, NORMAL: at + 1 }, indices: at + 2, material: materials.length - 1 }],
-    });
-    nodes.push({ name: `${pn} ${part.title}`, mesh: meshes.length - 1, translation: part.at });
-  }
-  const bin = Buffer.concat(chunks);
-  const json = Buffer.from(
-    JSON.stringify({
-      asset: { version: "2.0", generator: "benchhand companion fixtures" },
-      scene: 0,
-      scenes: [{ nodes: nodes.map((_, i) => i) }],
-      nodes,
-      meshes,
-      materials,
-      accessors,
-      bufferViews: views,
-      buffers: [{ byteLength: bin.length }],
-    }),
-  );
-  const jsonPadded = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)]);
-  const binPadded = Buffer.concat([bin, Buffer.alloc((4 - (bin.length % 4)) % 4)]);
-  const header = Buffer.alloc(12);
-  header.write("glTF", 0, "ascii");
-  header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(12 + 8 + jsonPadded.length + 8 + binPadded.length, 8);
-  const chunkHead = (length, type) => {
-    const b = Buffer.alloc(8);
-    b.writeUInt32LE(length, 0);
-    b.write(type, 4, "ascii");
-    return b;
-  };
-  return Buffer.concat([
-    header,
-    chunkHead(jsonPadded.length, "JSON"),
-    jsonPadded,
-    chunkHead(binPadded.length, "BIN\0"),
-    binPadded,
-  ]);
-}
+const lamp = {
+  PARTS: LAMP_PARTS,
+  VERSIONS: LAMP_VERSIONS,
+  PARAMS: LAMP_PARAMS,
+  checkRows: (n) => lampChecks(n),
+  messageOf: (n) => ["the lamp", "a thicker cap", "the spec"][n - 1],
+  entityChanges: true,
+  partFiles: true,
+  noStep: { n: 3, pn: "LMP-0004" },
+  project: {
+    project_id: "01KDFZ8Q3M6V0R5T2N7XWJ4C9C",
+    root: "/home/dev/lamp-fdm",
+    units: "mm",
+    identity: { title: "Lamp arm" },
+  },
+  flow,
+};
 
 // ---- Write ----
 
-const out = async (file, body) => {
-  const target = path.join(root, file);
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, body);
-};
-const json = (file, value) => out(file, `${JSON.stringify(value, null, 2)}\n`);
-
-await rm(root, { recursive: true, force: true });
-await json("api/project.json", project);
-await json("api/versions.json", { versions, previous: labelOf(VERSIONS.length) });
-await json("api/flow.json", flow);
-await json("api/parts/index.json", partsIndex(VERSIONS.length));
-for (const v of VERSIONS) {
-  await json(`api/parts/index@${labelOf(v.n)}.json`, partsIndex(v.n));
-  await json(`api/files/${labelOf(v.n)}.json`, filesOf(v.n));
-  if (v.model) {
-    const rows = checkRows(v.n);
-    await json(`api/checks/${labelOf(v.n)}.json`, {
-      version: labelOf(v.n),
-      build_commit: hash(v.n, "c"),
-      checks: { format: "benchhand.checks/1", version_commit: hash(v.n, "b"), checks: rows },
-    });
-    await out(`data/glb/${labelOf(v.n)}.glb`, glb(v.parts));
-  }
-}
-for (let a = 1; a <= VERSIONS.length; a += 1)
-  for (let b = a + 1; b <= VERSIONS.length; b += 1)
-    await json(`api/diff/${labelOf(a)}-${labelOf(b)}.json`, compareOf(a, b));
+await rm(path.join(root, "api"), { recursive: true, force: true });
+await rm(path.join(root, "data"), { recursive: true, force: true });
+await rm(path.join(root, "lamp"), { recursive: true, force: true });
+await generate(
+  {
+    PARTS,
+    VERSIONS,
+    PARAMS,
+    checkRows: (n, v) => latchChecks(n, v),
+    messageOf: (n) => `Version 0.${n}.0 of the latch`,
+    entityChanges: false,
+    project,
+    flow,
+  },
+  root,
+);
+await generate(lamp, path.join(root, "lamp"));
