@@ -775,7 +775,7 @@ def test_an_editor_save_between_the_moves_write_and_the_hosts_take_is_not_taken(
     def write_then_edit(folder: Path, write: Any) -> Any:
         written = real_write(folder, write)
         with (folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
-            settings.write("\n[freecad]\naddon_fetch_timeout_s = 5\n")
+            settings.write("\n# a note an editor saved between the write and the take\n")
         return written
 
     _initialised(world, served)
