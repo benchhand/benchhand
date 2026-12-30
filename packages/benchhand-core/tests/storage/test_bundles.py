@@ -35,7 +35,6 @@ from benchhand_core.storage.bundles import (
     assemble_bundle,
     bundles_naming,
     publish_bundle,
-    rename_noreplace,
 )
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStoreRefusedError
@@ -228,7 +227,7 @@ def make_unsupported(
         ctypes.set_errno(code)
         return -1
 
-    monkeypatch.setattr(bundles, "_load", lambda: failing)
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: failing)
 
 
 @pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOTSUP])
@@ -261,54 +260,27 @@ def test_no_call_at_all_refuses_the_publish(
     layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     staged = stage(layout, store)
-    monkeypatch.setattr(bundles, "_load", lambda: None)
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None)
     with pytest.raises(PublishUnsupportedError) as raised:
-        rename_noreplace(0, "a", 0, "b")
+        atomic.rename_noreplace(0, "a", 0, "b")
     assert raised.value.code == "storage.publish_unsupported"
     assert refusal(lambda: publish_bundle(layout, staged)) == "storage.publish_unsupported"
     assert not (layout.root / RENDER_PATH).exists()
-
-
-def test_the_primitive_publishes_a_name_once_and_refuses_a_taken_one(tmp_path: Path) -> None:
-    """The flow write boundary's use: flow/commits/DR-001/ outside sealed/, and a design/ name only when free."""
-    root = tmp_path / "project"
-    (root / ".benchhand/flow/commits").mkdir(parents=True)
-    (root / "design").mkdir()
-    for name, text in (("a", b"first"), ("b", b"second")):
-        (root / ".benchhand/flow" / name).mkdir()
-        (root / ".benchhand/flow" / name / "decision.json").write_bytes(text)
-    source = os.open(root / ".benchhand/flow", os.O_RDONLY | os.O_DIRECTORY)
-    commits = os.open(root / ".benchhand/flow/commits", os.O_RDONLY | os.O_DIRECTORY)
-    design = os.open(root / "design", os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        rename_noreplace(source, "a", commits, "DR-001")
-        with pytest.raises(FileExistsError):
-            rename_noreplace(source, "b", commits, "DR-001")
-        (root / "design/free.txt").write_bytes(b"x")
-        with pytest.raises(FileExistsError):
-            rename_noreplace(source, "b", design, "free.txt")
-        rename_noreplace(source, "b", design, "second")
-    finally:
-        for fd in (source, commits, design):
-            os.close(fd)
-    assert (root / ".benchhand/flow/commits/DR-001/decision.json").read_bytes() == b"first"
-    assert (root / "design/free.txt").read_bytes() == b"x"
-    assert (root / "design/second/decision.json").read_bytes() == b"second"
 
 
 def test_the_primitive_is_called_with_the_platform_rename_and_folder_handles(
     layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[tuple[object, ...]] = []
-    real = bundles._load()
+    real = atomic._load_rename_new()
     assert real is not None
 
     def spy(src_fd: int, src: bytes, dst_fd: int, dst: bytes) -> int:
         calls.append((type(src_fd), src, type(dst_fd), dst))
         return real(src_fd, src, dst_fd, dst)
 
-    monkeypatch.setattr(bundles, "_load", lambda: spy)
-    staged = stage(layout, store)
+    staged = stage(layout, store)  # staging's own no-replace renames are not the publish's
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: spy)
     publish_bundle(layout, staged)
     assert calls == [(int, staged.folder.name.encode(), int, b"assembly")]
 

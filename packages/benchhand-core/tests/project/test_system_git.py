@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.env.probe import ProbeLimits
 from benchhand_core.project.store import Store, find_store
-from benchhand_core.storage.system_git import (
+from benchhand_core.project.system_git import (
     CONFIG_PREFIX,
     REPOSITORY_OVERRIDES,
     SystemGitFailed,

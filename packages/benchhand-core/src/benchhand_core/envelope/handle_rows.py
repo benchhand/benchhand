@@ -5,9 +5,10 @@
 """The ``result_handles`` table: the rows that let a refused handle offer to run its call again (spec 008, FR-040,
 FR-048; research R12; security review S5; bead bhn-z864).
 
-With a project open, each cut result gets one row in the project's state database (spec 003, FR-040, FR-043): the
-project, the session, the handle of its first part, the tool, the arguments and the time. The table is disposable:
-losing it only weakens a refusal, which then points to ``flow.guide`` as it does when there is no row.
+With a project open, each cut result gets one row in the project's handle cache, ``.benchhand/cache/handles.sqlite``
+(``envelope.handle_store``): the project, the session, the handle of its first part, the tool, the arguments and the
+time. The table is disposable: losing it only weakens a refusal, which then points to ``flow.guide`` as it does when
+there is no row.
 
 The arguments are kept only for a tool the caller's ``ReplayTools`` says is ``read`` on the call's surface, and
 as given: they aren't scanned for values (ADR-0026). A write or admin tool's row holds none, so the table never
@@ -39,9 +40,8 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.tool.descriptor_schema import Access
 
 from benchhand_core.config import in_force
+from benchhand_core.envelope.handle_store import CacheTable, readable, writable
 from benchhand_core.envelope.limits import ENTRIES
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.state import StateDatabase, TableRegistry, TableSchema, read_database
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.registry import ToolRegistry
@@ -51,7 +51,7 @@ log = logging.getLogger("benchhand.envelope")
 
 _SECONDS_PER_DAY = 86_400
 
-RESULT_HANDLES_TABLE = TableSchema(
+RESULT_HANDLES_TABLE = CacheTable(
     "result_handles",
     (
         "CREATE TABLE result_handles (handle TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL,"
@@ -123,8 +123,8 @@ def project_id(root: Path) -> str:
 
 
 class HandleRows:
-    """The ``result_handles`` table of the call's project. Each call opens the project's state database, uses it
-    and closes it, so no connection outlives a call and none is shared between threads."""
+    """The ``result_handles`` table of the call's project. Each call opens the project's handle cache, uses it and
+    closes it, so no connection outlives a call and none is shared between threads."""
 
     def __init__(
         self,
@@ -176,17 +176,15 @@ class HandleRows:
         if context.project_root is None:
             return None
         try:
-            found = self._found(context.project_root, context.state_dir, handle)
+            found = self._found(context.project_root, handle)
         except (sqlite3.Error, OSError, ValueError) as error:
             log.debug("result_handles read failed: %s", type(error).__name__)
             return None
         return None if found is None else _row(*found)
 
-    def _found(
-        self, root: Path, state_dir: Path | None, handle: str
-    ) -> tuple[str, str, str, str | None] | None:
-        """The columns of ``handle``'s row, read from the existing database without creating anything."""
-        connection = read_database(ProjectLayout(Path(os.path.abspath(root))), state_dir)
+    def _found(self, root: Path, handle: str) -> tuple[str, str, str, str | None] | None:
+        """The columns of ``handle``'s row, read from the existing cache without creating anything."""
+        connection = readable(Path(os.path.abspath(root)))
         if connection is None:
             return None
         try:
@@ -247,18 +245,11 @@ def _decoded(arguments: str | None) -> JsonObject | None:
 
 @contextmanager
 def _opened(context: CallContext) -> Iterator[sqlite3.Connection | None]:
-    """The open state database of the call's project as a connection, or None when none is open: the project
-    folder is missing, or spec 003 leaves the database unavailable (its findings stay with its own callers)."""
+    """The handle cache of the call's project, open with its table settled, or None when none is open: the project
+    folder is missing, or a folder or file of the cache is a link or not what it should be."""
     root = context.project_root
     if root is None or not root.is_dir():
         yield None
         return
-    registry = TableRegistry((RESULT_HANDLES_TABLE,))
-    opening = registry.open(ProjectLayout(Path(os.path.abspath(root))), context.state_dir)
-    if not isinstance(opening.state, StateDatabase):
-        yield None
-        return
-    try:
-        yield opening.state.connection
-    finally:
-        opening.state.close()
+    with writable(Path(os.path.abspath(root)), (RESULT_HANDLES_TABLE,)) as connection:
+        yield connection

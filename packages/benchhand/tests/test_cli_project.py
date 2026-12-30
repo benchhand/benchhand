@@ -57,7 +57,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.store import byte_limit
-from benchhand_core.storage import UserFolders
+from benchhand_core.storage.user_folders import UserFolders
 from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.flag_evaluation import FlagResolutionDetails

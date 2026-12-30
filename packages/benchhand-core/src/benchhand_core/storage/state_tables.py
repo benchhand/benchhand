@@ -13,7 +13,6 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-import platformdirs
 from benchhand_contracts import Finding
 
 from benchhand_core.storage.state_refusals import StateUnavailable, _kept_table_changed, _Location
@@ -116,29 +115,6 @@ STORAGE_TABLES = (
         ),
     ),
 )
-
-_APP_NAME = "benchhand"
-
-
-@dataclass(frozen=True)
-class UserFolders:
-    """The user state folder and the user cache folder (FR-042). Naming them creates nothing."""
-
-    state: Path  # the project subfolders (hex names) and spec 011's `logs/audit/`
-    cache: Path  # spec 010's provider environments and CLI output folders
-
-
-def user_folders(state_dir: Path | None = None, cache_dir: Path | None = None) -> UserFolders:
-    """Name the user state and cache folders: each is the folder the edge passes, else its platform default.
-
-    The edge reads the state and cache directory variables and passes them here; the core reads no
-    environment variable of its own. The two folders are independent: neither is derived from the other.
-    """
-    return UserFolders(
-        state=platformdirs.user_state_path(_APP_NAME) if state_dir is None else state_dir,
-        cache=platformdirs.user_cache_path(_APP_NAME) if cache_dir is None else cache_dir,
-    )
-
 
 @dataclass(frozen=True)
 class _Tables:

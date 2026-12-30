@@ -67,7 +67,6 @@ from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.version_diff import diff_payload, diff_tags
 from benchhand_core.storage.atomic import make_dirs, write_atomic_at
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below, read_regular_below
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["CACHE", "Kernel", "compare"]
 
@@ -273,7 +272,7 @@ def _partitioned(
         message = "serve runs with no kernel provider, so {pn}'s exact partition didn't run"
         return {pn: _unknown(pn, _PROVIDER, message.format(pn=pn)) for pn in pns}
     try:
-        with request_root(ProjectLayout(kept.opened.folder)) as out_dir:
+        with request_root(kept.opened.folder) as out_dir:
             pairs = [_staged(out_dir, pn, pending[pn]) for pn in pns]
             answer = diffing.partition(kernel.call(), kernel.link, pairs, budget, out_dir)
     except WorkRefusedError as refused:

@@ -28,21 +28,12 @@ from benchhand_core.record.model import (
     Trials,
     VerificationRow,
 )
-from benchhand_core.storage.layout import ProjectLayout
 
 # The authored record folder, `design/` (FR-001), relative to the project root.
-DESIGN = ProjectLayout(Path()).design.as_posix()
-
-
-def _legacy_folder() -> str:
-    folder = ProjectLayout(Path(), legacy_record=True).legacy_root
-    if folder is None:  # pragma: no cover - legacy_record=True always names the folder
-        raise AssertionError("the layout names no legacy record folder")
-    return folder.as_posix()
-
+DESIGN = "design"
 
 # The prototype record folder, `hw/`: read by migrate's dry run and the legacy read only, never written (FR-002).
-LEGACY = _legacy_folder()
+LEGACY = "hw"
 
 
 def legacy(path: str) -> str:

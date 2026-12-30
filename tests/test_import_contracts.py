@@ -40,6 +40,7 @@ LAYERS = "The packages keep their layers"
 GATE = "The edge reaches a tool body only through the gate"
 JOBS_STORAGE = "The jobs service imports neither storage.layout nor storage.state"
 MIGRATE_GONE = "Nothing imports the deleted record migrate code"
+MOVED_OFF_STORAGE = "The moved consumers import no old storage module directly"
 
 CLEAN = {
     "benchhand/__init__.py": "",
@@ -60,10 +61,21 @@ CLEAN = {
     "benchhand_core/kernel/__init__.py": "",
     "benchhand_core/kernel/inspecting.py": "",
     "benchhand_core/kernel/sweep_stage.py": "",
+    # The moved consumers' contract (M5.7 slice (f1)) names these modules, so the scratch workspace has them.
+    "benchhand_core/kernel/link.py": "",
+    "benchhand_core/kernel/diffing.py": "",
+    "benchhand_core/kernel/exporting.py": "",
+    "benchhand_core/envelope/__init__.py": "",
+    "benchhand_core/freecad/__init__.py": "",
+    "benchhand_core/release/__init__.py": "",
+    "benchhand_core/preview/__init__.py": "",
+    "benchhand_core/project/__init__.py": "",
     "benchhand_core/storage/__init__.py": "",
     "benchhand_core/storage/layout.py": "",
     "benchhand_core/storage/state.py": "",
+    "benchhand_core/storage/bundles.py": "",
     "benchhand_core/record/__init__.py": "",
+    "benchhand_core/record/documents.py": "",
     # The record store's layers contract (bhn-7fnsg) names its modules, so the scratch workspace has them.
     "benchhand_core/record/store/__init__.py": "",
     "benchhand_core/record/store/writing.py": "",
@@ -263,6 +275,23 @@ def test_a_jobs_module_that_imports_spec_003_s_layout_or_state_breaks_the_jobs_s
     result = lint_scratch(tmp_path, {"benchhand_core/jobs/bad.py": f"{statement}\n"})
 
     assert_only_broken(result, JOBS_STORAGE)
+
+
+@pytest.mark.parametrize(
+    ("module", "statement"),
+    [
+        ("benchhand_core/envelope/bad.py", "from benchhand_core.storage.state import StateDatabase"),
+        ("benchhand_core/release/bad.py", "from benchhand_core.storage import layout"),
+        ("benchhand_core/freecad/bad.py", "from benchhand_core.storage.bundles import rename_noreplace"),
+        ("benchhand_core/kernel/link.py", "import benchhand_core.storage.layout"),
+        ("benchhand_core/record/documents.py", "from benchhand_core.record.store import reading"),
+    ],
+    ids=["handle-rows", "release", "freecad", "kernel-link", "record-documents"],
+)
+def test_a_moved_consumer_that_imports_old_storage_again_breaks_its_contract(
+    tmp_path: Path, module: str, statement: str
+) -> None:
+    assert_only_broken(lint_scratch(tmp_path, {module: f"{statement}\n"}), MOVED_OFF_STORAGE)
 
 
 THROUGH_OTHER = {"benchhand_core/other.py": "import benchhand_core.record.migrate.service\n"}

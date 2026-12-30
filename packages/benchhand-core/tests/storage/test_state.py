@@ -16,7 +16,6 @@ from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 
-import platformdirs
 import pytest
 from benchhand_contracts import Finding
 from benchhand_core.jobs.database import JOBS_STATEMENTS
@@ -1617,66 +1616,3 @@ def test_a_confirmation_past_its_deadline_is_check_timeout_and_the_file_and_its_
     assert path.stat().st_ino == before and _kept_copies(path.parent) == set()
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT count(*) FROM filler").fetchone() == (400,)
-
-
-# The user folders (FR-042; ledger 003-M11, 010-M5).
-
-
-@pytest.fixture
-def user_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home and XDG folders under tmp_path, so no platform default can name the real home."""
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("XDG_STATE_HOME", str(home / "xdg-state"))
-    monkeypatch.setenv("XDG_CACHE_HOME", str(home / "xdg-cache"))
-    for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_CACHE_DIR"):
-        monkeypatch.delenv(name, raising=False)
-    return home
-
-
-def test_user_folders_default_to_the_platform_folders(user_home: Path) -> None:
-    folders = state.user_folders()
-
-    assert folders.state == platformdirs.user_state_path("benchhand")
-    assert folders.cache == platformdirs.user_cache_path("benchhand")
-    assert folders.state.is_relative_to(user_home)
-    assert folders.cache.is_relative_to(user_home)
-    assert folders.state != folders.cache
-
-
-def test_user_folders_take_the_folders_the_edge_passes(user_home: Path, tmp_path: Path) -> None:
-    state_dir = tmp_path / "chosen-state"
-    cache_dir = tmp_path / "chosen-cache"
-
-    assert state.user_folders(state_dir, cache_dir) == state.UserFolders(state=state_dir, cache=cache_dir)
-
-
-def test_user_folders_pass_each_folder_alone(user_home: Path, tmp_path: Path) -> None:
-    chosen = tmp_path / "chosen"
-
-    only_state = state.user_folders(state_dir=chosen)
-    only_cache = state.user_folders(cache_dir=chosen)
-
-    assert only_state.state == chosen
-    assert only_state.cache == platformdirs.user_cache_path("benchhand")
-    assert only_cache.state == platformdirs.user_state_path("benchhand")
-    assert only_cache.cache == chosen
-
-
-def test_user_folders_read_no_environment_variable_of_their_own(
-    user_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("BENCHHAND_STATE_DIR", str(tmp_path / "from-env-state"))
-    monkeypatch.setenv("BENCHHAND_CACHE_DIR", str(tmp_path / "from-env-cache"))
-
-    folders = state.user_folders()
-
-    assert folders.state == platformdirs.user_state_path("benchhand")
-    assert folders.cache == platformdirs.user_cache_path("benchhand")
-
-
-def test_user_folders_name_the_folders_without_creating_them(user_home: Path) -> None:
-    state.user_folders()
-
-    assert list(user_home.iterdir()) == []

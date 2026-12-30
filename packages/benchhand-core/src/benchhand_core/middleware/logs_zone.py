@@ -29,15 +29,12 @@ from pathlib import Path
 from benchhand_core.middleware.step import CallContext
 from benchhand_core.storage.atomic import make_dirs as make_dirs_synced
 from benchhand_core.storage.atomic import sync_fd
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.state import user_folders
+from benchhand_core.storage.user_folders import user_folders
 
-_LAYOUT = ProjectLayout(Path())
-"""A layout rooted at the empty path, so that its zone paths are the parts below any anchor."""
-PROJECT_LOGS = _LAYOUT.logs
-"""The logs zone, relative to the project root (spec 003's layout)."""
-AUDIT_LOGS = _LAYOUT.audit_logs
-"""The audit folder inside it, relative to the project root (spec 003's layout)."""
+PROJECT_LOGS = Path(".benchhand", "logs")
+"""The logs zone, relative to the project root."""
+AUDIT_LOGS = PROJECT_LOGS / "audit"
+"""The audit folder inside it, relative to the project root."""
 STATE_LOGS = Path("logs")  # FR-045: fixed at <state>/logs/audit/, independent of the project layout.
 """The logs zone of a call with no project, relative to the user state directory (FR-045)."""
 

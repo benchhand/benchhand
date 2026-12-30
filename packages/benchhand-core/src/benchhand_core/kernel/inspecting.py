@@ -98,7 +98,6 @@ from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Prefligh
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "INSPECT_TOOLS",
@@ -528,6 +527,6 @@ def inspect_body(tool: str, link: KernelLink, versions: VersionReader = resolved
             reply = link.send(call, _INSPECT, out_dir, wire)
             return _finish(call, tool, planned, (out_dir, reply))
 
-        return with_request_root(ProjectLayout(root), tool, run)
+        return with_request_root(root, tool, run)
 
     return body

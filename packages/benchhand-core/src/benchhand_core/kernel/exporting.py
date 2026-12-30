@@ -71,7 +71,6 @@ from benchhand_core.kernel.versions import GEOMETRY_MISSING, Preflight, Resolved
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "not_kept", "role_of"]
 
@@ -401,6 +400,6 @@ def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBod
             wire = request.model.model_dump(mode="json", by_alias=True, exclude_none=True)
             return _finish(call, version, request, out_dir, link.send(call, "export", out_dir, wire))
 
-        return with_request_root(ProjectLayout(root), TOOL, run)
+        return with_request_root(root, TOOL, run)
 
     return body

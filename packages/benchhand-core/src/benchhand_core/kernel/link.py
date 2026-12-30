@@ -48,7 +48,6 @@ from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, mis
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "CLEANUP_RESERVE_S",
@@ -65,7 +64,8 @@ __all__ = [
 KERNEL = "kernel"
 KERNEL_PROVIDERS = ("kernel-build123d", "kernel-cadquery")
 """The providers a kernel tool asks, in order: build123d is the default kernel (FR-010)."""
-_WORK_UNIT = "kernel"
+WORK_FOLDER = (".benchhand", "work", "kernel")
+"""The kernel work folder's names below the project folder."""
 CLEANUP_RESERVE_S = 1.0
 """What a call's 30 s keep after the body deadline for the cancel of a provider still working to end."""
 
@@ -92,40 +92,37 @@ class WorkRefusedError(Exception):
     """A folder on the way to the kernel work folder is a link or not a folder: ``kernel.work_refused``."""
 
 
-def _work_folder(layout: ProjectLayout) -> Path:
-    """``.benchhand/work/kernel/`` of the project, each folder from the project folder down opened with no link
+def _work_folder(root: Path) -> Path:
+    """``.benchhand/work/kernel/`` of the project folder ``root``, each folder from ``root`` down opened with no link
     followed and a missing one made. ``WorkRefusedError`` for a link or a file at one of the names, before anything
     is made below it."""
-    parent = layout.work(_WORK_UNIT)
     try:
-        fd = open_folder_below(
-            layout.root, parent.relative_to(layout.root).parts, create=True, sync_above=True
-        )
+        fd = open_folder_below(root, WORK_FOLDER, create=True, sync_above=True)
     except (ValueError, LinkedFolderError) as refused:
         message = f"the kernel work folder isn't a folder below the project, with no link: {refused}"
         raise WorkRefusedError(message[:4000]) from None
     if fd is not None:  # None only for a missing folder, and each one was made
         os.close(fd)
-    return parent
+    return root.joinpath(*WORK_FOLDER)
 
 
 @contextlib.contextmanager
-def request_root(layout: ProjectLayout) -> Iterator[Path]:
-    """A fresh, empty request root below ``.benchhand/work/kernel/``, removed on exit with what is in it.
-    ``WorkRefusedError`` when a folder on the way is a link."""
-    folder = Path(new_request_root(_work_folder(layout)))
+def request_root(root: Path) -> Iterator[Path]:
+    """A fresh, empty request root below the project folder ``root``'s ``.benchhand/work/kernel/``, removed on exit
+    with what is in it. ``WorkRefusedError`` when a folder on the way is a link."""
+    folder = Path(new_request_root(_work_folder(root)))
     try:
         yield folder
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def with_request_root(layout: ProjectLayout, tool: str, run: Callable[[Path], Envelope]) -> Envelope:
-    """``run`` over a fresh request root, or, when the work folder is a link, the error envelope of ``tool`` with
-    ``kernel.work_refused``: nothing was made and nothing is sent."""
+def with_request_root(root: Path, tool: str, run: Callable[[Path], Envelope]) -> Envelope:
+    """``run`` over a fresh request root of the project folder ``root``, or, when the work folder is a link, the error
+    envelope of ``tool`` with ``kernel.work_refused``: nothing was made and nothing is sent."""
     with contextlib.ExitStack() as stack:
         try:
-            out_dir = stack.enter_context(request_root(layout))
+            out_dir = stack.enter_context(request_root(root))
         except WorkRefusedError as refused:
             return error_envelope(
                 [error("kernel.work_refused", ".benchhand/work/kernel", str(refused), subject=tool)]
