@@ -184,6 +184,12 @@ class SessionHosts:
             ).start()
         return host
 
+    def made(self, root: Path) -> ProviderHost | None:
+        """The host made for ``root``, or None when none was: nothing is made here, so a write to a project whose host
+        doesn't exist yet leaves the host its next ask makes to read the file as it is then."""
+        with self._lock:
+            return self._hosts.get(root)
+
     def make_at_bind(self, root: Path) -> None:
         """Make the host of ``root``, a project that just bound, so its warm-up starts at the bind. A host that
         can't be made is logged and left to the next call that asks for it, which raises what it raises."""

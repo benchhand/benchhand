@@ -137,10 +137,15 @@ class ProjectLimits:
             return start
         return min(start, held)
 
+    def load(self, root: Path) -> LoadedConfig[BenchhandConfig]:
+        """A load of ``root``'s file with the user's, as the snapshot of its binding loads it: the files a host made
+        from that snapshot read, at the paths it read them."""
+        paths = replace(self._paths, project_file=root / CONFIG_FILE)
+        return load_config(paths, limit_paths=REGISTRY.key_paths())
+
     def _read(self, root: Path) -> Bound | tuple[Finding, ...]:
         """The snapshot of ``root``'s file with the user's and ``--limit``'s, or the findings that refuse it."""
-        paths = replace(self._paths, project_file=root / CONFIG_FILE)
-        loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
+        loaded = self.load(root)
         resolved = resolve_limits(loaded.layers, self.cli)
         refusals = (*loaded.unusable[:1], *limit_refusals(loaded.layers, resolved, resolved.values))
         if refusals:
