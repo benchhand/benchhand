@@ -30,8 +30,9 @@ DECISION = "https://benchhand.dev/contracts/record/decision.schema.json"
 PROTOTYPE_ROOTS = (
     "reference/",
     "tests/fixtures/replay/",
-    "tests/fixtures/prototype-lamp/",
 )
+# Fixtures that copy a prototype project whole, decision ids included: every file under them is a prototype file.
+PROTOTYPE_FIXTURES = ("tests/fixtures/prototype-lamp/",)
 
 
 def _tracked_decision_files() -> list[str]:
@@ -46,6 +47,8 @@ def _tracked_decision_files() -> list[str]:
 
 def _is_prototype_file(path: str) -> bool:
     """Whether `path` is a prototype file: under a prototype location, with front matter that holds no `id`."""
+    if path.startswith(PROTOTYPE_FIXTURES):
+        return True
     if not _in_prototype_location(path):
         return False
     try:
