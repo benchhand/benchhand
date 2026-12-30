@@ -12,17 +12,21 @@ steps:
     calls:
       - tool: project.open
         arguments: {folder: "${project}"}
+        request: {init: false, adopt_repository: false}
         oracle:
           - event: {status: error, finding: {code: project.old_layout, names: design}}
           - tree: unchanged
+          - state: untouched
           - unchanged: design/decisions/DR-001-print-the-head-in-petg.md
   - id: S2
     calls:
       - tool: project.open
         arguments: {folder: "${project}", init: true, adopt_repository: true}
+        request: {init: true, adopt_repository: true}
         oracle:
           - event: {status: error, finding: {code: project.old_layout, names: design}}
           - tree: unchanged
+          - state: untouched
           - unchanged: design/decisions/DR-001-print-the-head-in-petg.md
   - id: S3
     calls:

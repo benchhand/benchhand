@@ -12,11 +12,13 @@ steps:
     calls:
       - tool: project.open
         arguments: {folder: "${project}", init: true}
+        request: {init: true, adopt_repository: false}
         oracle:
           - event: {status: refused, finding: {code: git.enclosing_repo}}
           - unchanged: benchhand.toml
       - tool: project.open
         arguments: {folder: "${project}", init: true, adopt_repository: true}
+        request: {init: true, adopt_repository: true}
         oracle:
           - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
   - id: S2
@@ -39,6 +41,7 @@ steps:
                 - {pointer: /payload/checks, has: {check: assembly_order, subject: place_head, status: unknown, reason: order.undecided}}
                 - {pointer: /payload/checks, has: {check: references, status: unknown, reason: part.sourcing_unresolved}}
                 - {pointer: /payload/checks, lacks: '"status": "fail"'}
+                - {pointer: /payload/checks, lacks_item: {check: assembly_order, subject: place_head, status: pass}}
   - id: S3
     calls:
       - tool: model.build
@@ -78,6 +81,7 @@ steps:
                 - {pointer: /payload/parts/3/pn, equals: LMP-0008}
                 - {pointer: /payload/parts/4/pn, equals: LMP-0009}
                 - {pointer: /payload/parts/5/pn, equals: LMP-0010}
+                - {pointer: /payload/parts, every_positive: [mass_g]}
   - id: S5
     calls:
       - tool: model.interference
@@ -91,3 +95,4 @@ steps:
                 - {pointer: /payload/pairs, has: {a: head, b: head-bushing}}
                 - {pointer: /payload/pairs, has: {a: head, b: head-insert}}
                 - {pointer: /payload/pairs, lacks: upper-link}
+                - {pointer: /payload/pairs, every_positive: [overlap_mm3]}

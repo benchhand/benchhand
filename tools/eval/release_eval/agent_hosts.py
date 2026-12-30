@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from release_eval.agent_log import safe_tool
+from release_eval.agent_log import LoadedLog, append, load_log, safe_tool
 from release_eval.agent_tasks import registered_tool_ids
 
 SERVER_NAME = "benchhand"
@@ -56,9 +56,10 @@ _TOOL_NAME = re.compile(r"[A-Za-z][\w.:-]{0,79}")
 
 @dataclass(frozen=True)
 class RunPaths:
-    """One run's folders, all under its own root in the round's scratch."""
+    """One run's folders, all under its own root in the round's scratch, and the id its log entries carry."""
 
     root: Path
+    run: str = field(default_factory=lambda: uuid.uuid4().hex, kw_only=True)
 
     @property
     def project(self) -> Path:
@@ -89,6 +90,14 @@ class RunPaths:
     def session_id(self) -> str:
         """The id the harness gives the host's session, fixed by the run's folder."""
         return str(uuid.uuid5(uuid.NAMESPACE_URL, self.root.as_uri()))
+
+    def note(self, kind: str, **fields: Any) -> None:
+        """Append an entry of this run to its log."""
+        append(self.log, kind, run=self.run, **fields)
+
+    def load(self) -> LoadedLog:
+        """The log's entries of this run, with the digest of the bytes they were read from."""
+        return load_log(self.log, self.run)
 
     def make(self) -> None:
         for folder in (self.root, self.home, self.raw, self.tmp):

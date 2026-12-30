@@ -45,6 +45,7 @@ from release_eval.conditions import (
     resolve_pointer,
 )
 from release_eval.journeys import FIXTURES_DIR, REPO_ROOT, RUNS_DIR, Journey, journey_chain
+from release_eval.oracles import in_state
 
 POLL_SECONDS = 2.0
 JOB_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "interrupted")
@@ -207,6 +208,45 @@ def _tree(tool: str, entry: Mapping[str, Any]) -> str | None:
     return None if before == after else f"{tool} changed the project's tree"
 
 
+def _state(tool: str, entry: Mapping[str, Any]) -> str | None:
+    """The call wrote nothing under ``.benchhand/``: the relay's own record of what it changed lists none. The tree
+    digests leave that folder out, so a refused call's trace there shows only here."""
+    changed = entry.get("changed")
+    if not isinstance(changed, dict):
+        return f"the relay logged no changes around {tool}"
+    touched = sorted(path for path in changed if in_state(path))
+    return f"{tool} changed {', '.join(touched)}" if touched else None
+
+
+def request_problems(call: Mapping[str, Any], entry: Mapping[str, Any]) -> list[str]:
+    """The request fields of ``call`` that the logged call doesn't hold at the expected boolean: a flag left out
+    counts as false. A call that names none has no problem; a relay that logged no flag for one it names has."""
+    wanted = call.get("request", {})
+    logged = entry.get("request")
+    problems = []
+    for name, expected in wanted.items():
+        if not isinstance(logged, dict) or name not in logged:
+            problems.append(f"{call['tool']}: the relay logged no request field {name}")
+        elif logged[name] is not expected:
+            problems.append(
+                f"{call['tool']}: the request's {name} was {logged[name]}, the step needs {expected}"
+            )
+    return problems
+
+
+def request_fields(chain: Sequence[Journey]) -> list[str]:
+    """Every request field a call of ``chain`` names, which the relay is told to log."""
+    return sorted(
+        {
+            name
+            for journey in chain
+            for step in journey.steps["steps"]
+            for call in step["calls"]
+            for name in call.get("request", {})
+        }
+    )
+
+
 Witness = Callable[[str], str | None]
 """What says whether a file ``unchanged`` names held the same bytes across the call: its problem, or None."""
 
@@ -220,6 +260,8 @@ def _check(
         return _record(check["record"], project)
     if "tree" in check:
         return _tree(str(entry.get("tool")), entry)
+    if "state" in check:
+        return _state(str(entry.get("tool")), entry)
     return unchanged(check["unchanged"])
 
 
@@ -326,7 +368,7 @@ class JourneyRun:
             oracle = substitute(call["oracle"], self.bindings)
         except CallFailedError as error:
             return [*problems, str(error)]
-        return [*judge(oracle, entry, self.project, before), *problems]
+        return [*request_problems(call, entry), *judge(oracle, entry, self.project, before), *problems]
 
     def stop(self) -> None:
         """End the client's session: the relay and the server stop, and the relay logs ``relay_end``."""
@@ -466,22 +508,35 @@ def server_environment(folder: RunFolder, venv: Path, uv: str) -> dict[str, str]
     }
 
 
+@dataclass(frozen=True)
+class RelayOptions:
+    """How the relay is started: a scripted client wants the server's exit status passed on (``propagate_exit``); an
+    agent host, like the agent suite's, doesn't, and the relay logs the exit instead. ``fields`` are the request
+    fields it logs, and ``run`` the id its entries hold."""
+
+    propagate_exit: bool = True
+    fields: Sequence[str] = ()
+    run: str | None = None
+
+
 def relay_argv(
-    folder: RunFolder, venv: Path, server_env: Mapping[str, str], *, propagate_exit: bool = True
+    folder: RunFolder, venv: Path, server_env: Mapping[str, str], options: RelayOptions | None = None
 ) -> list[str]:
-    """The relay in front of the checkout's ``benchhand mcp``. A scripted client wants the server's exit status
-    passed on (``--propagate-exit``); an agent host, like the agent suite's, doesn't."""
+    """The relay in front of the checkout's ``benchhand mcp``, started as ``options`` say."""
+    chosen = options or RelayOptions()
+    propagate_exit, fields, run = chosen.propagate_exit, chosen.fields, chosen.run
     environment = folder.root / "server-env.json"
     environment.write_text(json.dumps(dict(server_env)), encoding="utf-8")
     return [
         sys.executable, "-m", "release_eval.agent_relay",
         "--log", str(folder.log), "--project", str(folder.project), "--raw", str(folder.raw),
         "--server-env", str(environment), *(["--propagate-exit"] if propagate_exit else []),
+        *(["--run", run] if run else []), *(a for name in fields for a in ("--request-field", name)),
         "--", str(venv / "bin" / "benchhand"), "mcp",
     ]  # fmt: skip
 
 
-def _sha256(path: Path) -> str | None:
+def file_sha256(path: Path) -> str | None:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
@@ -506,6 +561,8 @@ class Outcome:
     preconditions: dict[str, list[StepResult]]
     problems: list[str]
     manifest: Path
+    log_sha256: str | None = None
+    """The digest of the relay log's bytes the run was judged from."""
 
     def report(self) -> str:
         lines = [f"result {self.result}; manifest {self.manifest}", *self.problems]
@@ -530,6 +587,11 @@ def _relay_problems(log: Path, made: int) -> list[str]:
         )
     if "crash" in kinds:
         problems.append("the server's stderr holds a traceback")
+    exits = sorted(
+        {str(item["exit"]) for item in entries if item["kind"] == "relay_end" and item["exit"] != 0}
+    )
+    if exits:
+        problems.append(f"the server exited {', '.join(exits)}, not 0")
     if kinds.count("call") != made:
         problems.append(f"the relay logged {kinds.count('call')} calls; the client made {made}")
     return problems
@@ -539,7 +601,7 @@ def input_digests(journey: Journey) -> dict[str, str | None]:
     """The sha256 of the journey's two files as ``load_journey`` read them, so an edit during the run changes
     nothing; a journey built by hand holds none, and then the files as they are now."""
     return {
-        name: journey.digests.get(name) or _sha256(journey.folder / name)
+        name: journey.digests.get(name) or file_sha256(journey.folder / name)
         for name in ("steps.yaml", "journey.md")
     }
 
@@ -562,8 +624,9 @@ def write_manifest(
     outcome: Outcome,
     header: Mapping[str, Any],
 ) -> None:
-    """``manifest.json`` of the run: its result and steps, the sha256 of the relay log, and each call with its tree
-    digests; ``header`` says how the run was made (``manifest_header``)."""
+    """``manifest.json`` of the run: its result and steps, the outcome's ``log_sha256`` (the digest of the relay log's
+    bytes the run was judged from), and each call with its tree digests; ``header`` says how the run was made
+    (``manifest_header``)."""
     digests = sorted({digest for call in calls for digest in (call["before"], call["after"]) if digest})
     listed = [*(step for each in outcome.preconditions.values() for step in each), *outcome.steps]
     manifest = {
@@ -579,7 +642,7 @@ def write_manifest(
         },
         "problems": outcome.problems
         + [f"{step.id}: {problem}" for step in listed for problem in step.problems],
-        "relay_log": {"path": folder.log.name, "sha256": _sha256(folder.log)},
+        "relay_log": {"path": folder.log.name, "sha256": outcome.log_sha256},
         "tree_digests": digests,
         "calls": calls,
     }
@@ -606,7 +669,8 @@ def run_journey(
         if uv is None:
             raise RuntimeError("no uv on PATH")
         prepare(folder, journey.steps["project"], uv)
-        argv = relay_argv(folder, venv, server_environment(folder, venv, uv))
+        options = RelayOptions(fields=request_fields(chain))
+        argv = relay_argv(folder, venv, server_environment(folder, venv, uv), options)
         run = JourneyRun(start(argv, folder), folder.log, folder.project)
     except (RuntimeError, OSError, subprocess.SubprocessError, AssertionError, TimeoutError) as error:
         outcome.problems.append(f"the run couldn't start: {error}")
@@ -620,6 +684,7 @@ def run_journey(
     outcome.problems += run.problems
     outcome.problems += _relay_problems(folder.log, run.logged.made)
     outcome.result = run_result(outcome.steps, journey.step_ids, outcome.problems)
+    outcome.log_sha256 = file_sha256(folder.log)
     write_manifest(folder, journey, run.calls, outcome, manifest_header(inputs))
     return outcome
 

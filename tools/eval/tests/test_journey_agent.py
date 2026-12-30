@@ -23,6 +23,7 @@ from release_eval.agent_log import entry
 from release_eval.agent_runner import AgentSetup, Workbench, run_on
 from release_eval.agent_runner import relay_argv as suite_relay_argv
 from release_eval.agent_tasks import registered_tool_ids
+from release_eval.conditions import meets
 from release_eval.journey_agent import (
     AgentLaunch,
     JourneyPaths,
@@ -34,6 +35,7 @@ from release_eval.journey_agent import (
     match_chain,
     outcome_of,
 )
+from release_eval.journey_run import file_sha256
 from release_eval.journeys import JOURNEYS_DIR, Journey, _completed, journey_chain, lint, load_all, main
 
 
@@ -411,11 +413,16 @@ def test_an_agent_that_made_the_calls_through_the_relay_passes_the_journey(tmp_p
     judgement = run_on(journey_task([ONE_CALL], bench.paths.project), PROFILES["claude"], bench, setup)
 
     assert judgement.status is RunStatus.passed
-    outcome = outcome_of(ONE_CALL, judged, root / "manifest.json")
+    outcome = _outcome(judged, root)
     assert (outcome.result, [(step.id, step.result) for step in outcome.steps]) == ("pass", [("S1", "pass")])
     assert [
         item["kind"] for item in json.loads(json.dumps([entry_ for entry_ in _lines(root / "relay.jsonl")]))
     ].count("call") == 1
+
+
+def _outcome(judged: Judged, root: Path) -> Any:
+    """``outcome_of`` for ``ONE_CALL`` with the run's relay log as it is on disk now."""
+    return outcome_of(ONE_CALL, judged, root / "manifest.json", file_sha256(root / "relay.jsonl"))
 
 
 def _lines(path: Path) -> list[dict[str, Any]]:
@@ -428,7 +435,7 @@ def test_an_agent_that_only_says_it_finished_fails_the_journey(tmp_path: Path) -
 
     run_on(journey_task([ONE_CALL], bench.paths.project), PROFILES["claude"], bench, setup)
 
-    outcome = outcome_of(ONE_CALL, judged, root / "manifest.json")
+    outcome = _outcome(judged, root)
     assert outcome.result == "fail"
     assert [(step.id, step.result) for step in outcome.steps] == [("S1", "fail")]
     assert "the agent made no benchhand call" in outcome.problems
@@ -444,13 +451,13 @@ def test_a_call_made_with_a_host_tool_of_its_own_fails_the_journey_though_the_st
     judgement = run_on(journey_task([ONE_CALL], bench.paths.project), PROFILES["claude"], bench, setup)
 
     assert judgement.status is RunStatus.failed
-    outcome = outcome_of(ONE_CALL, judged, root / "manifest.json")
+    outcome = _outcome(judged, root)
     assert outcome.result == "fail"
     assert any("FR-022" in problem for problem in outcome.problems)
 
 
 def test_a_run_the_judge_never_saw_is_blocked_with_no_pass(tmp_path: Path) -> None:
-    outcome = outcome_of(ONE_CALL, Judged(), tmp_path / "manifest.json")
+    outcome = outcome_of(ONE_CALL, Judged(), tmp_path / "manifest.json", None)
 
     assert outcome.result == "blocked"
     assert outcome.problems
@@ -532,8 +539,135 @@ def test_steps_that_pass_are_no_pass_when_the_host_didnt_end_the_run_cleanly(
         RunJudgement(status, True, (), (), "the host stopped"),
     )
 
-    outcome = outcome_of(ONE_CALL, judged, tmp_path / "manifest.json")
+    outcome = outcome_of(ONE_CALL, judged, tmp_path / "manifest.json", None)
 
     assert [(step.id, step.result) for step in outcome.steps] == [("S1", "pass")]
     assert outcome.result != "pass"
     assert outcome.problems[0].startswith(f"the run is {status.value}")
+
+
+# --- the review's false credits ---------------------------------------------------------------------------------------
+
+
+def _real_call(journey_id: str, step_id: str, index: int = 0) -> dict[str, Any]:
+    """A call of a shipped journey's steps.yaml, with the version of J04 bound as the run binds it."""
+    journeys, _ = load_all()
+    step = next(item for item in journeys[journey_id].steps["steps"] if item["id"] == step_id)
+    return json.loads(json.dumps(step["calls"][index]).replace("${version}", "0.1.0"))
+
+
+def _one_call_results(call: dict[str, Any], logged: dict[str, Any], tmp_path: Path) -> list[tuple[str, str]]:
+    journey = _journey("J98", [_step("S1", call)])
+    start = {"design/decisions/DR-001-print-the-head-in-petg.md": "c" * 64}
+    return _results([journey], [logged], tmp_path, start)["J98"]
+
+
+def _open(*, init: bool, adopt: bool, changed: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The relay's entry for a refused ``project.open`` with the old layout, as J03's S1 and S2 expect."""
+    logged = _logged("project.open", "error", changed=changed, digests=("a" * 64, "a" * 64))
+    logged["envelope"]["findings"] = [{"code": "project.old_layout", "message": "design"}]
+    logged["request"] = {"init": init, "adopt_repository": adopt}
+    return logged
+
+
+def test_a_plain_open_is_no_credit_for_the_step_that_asks_for_init_and_adoption(tmp_path: Path) -> None:
+    s1, s2 = _real_call("J03", "S1"), _real_call("J03", "S2")
+
+    assert _one_call_results(s1, _open(init=False, adopt=False), tmp_path) == [("S1", "pass")]
+    assert _one_call_results(s2, _open(init=True, adopt=True), tmp_path) == [("S1", "pass")]
+    assert _one_call_results(s2, _open(init=False, adopt=False), tmp_path) == [("S1", "fail")]
+    assert _one_call_results(s1, _open(init=True, adopt=True), tmp_path) == [("S1", "fail")]
+
+
+def test_a_call_the_relay_logged_no_request_flags_for_is_no_credit(tmp_path: Path) -> None:
+    logged = _open(init=True, adopt=True)
+    del logged["request"]
+
+    assert _one_call_results(_real_call("J03", "S2"), logged, tmp_path) == [("S1", "fail")]
+
+
+def test_a_refused_open_that_changed_the_state_folder_is_no_credit(tmp_path: Path) -> None:
+    trace = {".benchhand/journey-marker": [None, "b" * 64]}
+
+    results = _one_call_results(
+        _real_call("J03", "S2"), _open(init=True, adopt=True, changed=trace), tmp_path
+    )
+
+    assert results == [("S1", "fail")]
+
+
+def _s2_checks(*extra: dict[str, Any]) -> dict[str, Any]:
+    rows = [
+        {"check": "assembly_lint", "status": "pass"},
+        {"check": "assembly_operations", "status": "pass"},
+        *({"check": "assembly_order", "subject": name, "status": "pass"} for name in J04_ORDER_PASSES),
+        {
+            "check": "assembly_order",
+            "subject": "place_head",
+            "status": "unknown",
+            "reason": "order.undecided",
+        },
+        {"check": "references", "status": "unknown", "reason": "part.sourcing_unresolved"},
+        *extra,
+    ]
+    return {"version": "0.1.0", "tag": "v0.1.0", "checks": rows}
+
+
+J04_ORDER_PASSES = ("heat_set_base_bushing", "heat_set_head_bushing", "heat_set_socket_insert", "PRODUCT")
+J04_PARTS = ("LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010")
+J04_PAIRS = (("base", "base-bushing"), ("head", "head-bushing"), ("head", "head-insert"))
+
+
+def _mass(*, mass: bool = True) -> dict[str, Any]:
+    return {
+        "operation": "mass_props",
+        "parts": [{"pn": pn, "volume_mm3": 10.0, **({"mass_g": 2.5} if mass else {})} for pn in J04_PARTS],
+    }
+
+
+def _pairs(overlap: float) -> dict[str, Any]:
+    components = [{"volume_mm3": overlap}] if overlap else []
+    return {
+        "operation": "interference",
+        "pairs": [{"a": a, "b": b, "overlap_mm3": overlap, "components": components} for a, b in J04_PAIRS],
+    }
+
+
+@pytest.mark.parametrize(
+    ("step", "tool", "good", "bad"),
+    [
+        (
+            "S2",
+            "version.save",
+            _s2_checks(),
+            _s2_checks({"check": "assembly_order", "subject": "place_head", "status": "pass"}),
+        ),
+        ("S4", "model.mass_props", _mass(), _mass(mass=False)),
+        ("S5", "model.interference", _pairs(4.0), _pairs(0.0)),
+    ],
+)
+def test_j04_is_no_credit_for_a_reply_that_names_the_rows_but_not_their_outcomes(
+    tmp_path: Path, step: str, tool: str, good: dict[str, Any], bad: dict[str, Any]
+) -> None:
+    call = _real_call("J04", step)
+
+    assert _one_call_results(call, _logged(tool, payload=good), tmp_path) == [("S1", "pass")]
+    assert _one_call_results(call, _logged(tool, payload=bad), tmp_path) == [("S1", "fail")]
+
+
+@pytest.mark.parametrize(
+    ("value", "met"),
+    [
+        ([{"m": 1.5}, {"m": 2}], True),
+        ([], False),
+        ([{"m": 0}], False),
+        ([{"m": True}], False),
+        ([{"m": "3"}], False),
+        ([{"m": 1}, {"n": 1}], False),
+        ({"m": 1}, False),
+    ],
+)
+def test_every_positive_meets_only_a_non_empty_list_of_items_that_each_hold_a_number_above_zero(
+    value: object, met: bool
+) -> None:
+    assert meets({"v": value}, {"pointer": "/v", "every_positive": ["m"]}) is met

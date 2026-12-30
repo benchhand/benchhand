@@ -71,7 +71,10 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
         "end",
         "sentinel",
     ]
+    runs = {item["run"] for item in log}
+    assert len(runs) == 1, "the runner and every relay of the run stamp the run's one id"
     assert log[7] == {
+        "run": runs.pop(),
         "kind": "reply",
         "gate": "variant",
         "text": "Approved: go with this concept.",
@@ -89,8 +92,15 @@ def test_a_wait_no_scripted_reply_answers_gets_the_fixed_reply_which_never_appro
     judgement = run_agent(task, PROFILES["claude"], root, setup)
 
     replies = [entry for entry in read_log(root / "log.jsonl") if entry["kind"] == "reply"]
-    assert replies == [
-        {"kind": "reply", "gate": "clarify", "text": FIXED_REPLY, "source": "fixed", "approves": False}
+    assert [{**reply, "run": None} for reply in replies] == [
+        {
+            "kind": "reply",
+            "run": None,
+            "gate": "clarify",
+            "text": FIXED_REPLY,
+            "source": "fixed",
+            "approves": False,
+        }
     ]
     assert judgement.status is RunStatus.failed
     approvals = next(result for result in judgement.checks if result.check.value == "FR-025")

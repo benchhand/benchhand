@@ -84,14 +84,24 @@ Two oracles read differently from a scripted run. `unchanged` holds when the fil
 relay's list of the call's changes doesn't name it. `record` reads the project as the run left it, so no step may
 check a file fact that a later step changes.
 
+Three more things bind the evidence to the run. A call's `request` in `steps.yaml` names the boolean flags that tell
+it from another call of the same tool (J03's plain open and its open with `init` and `adopt_repository`). The relay
+logs those flags and no other argument, and a call counts only when they match. Each entry of the log holds the
+run's id, and the judge reads only the entries of its own run, so a log that another run left, or that holds copied
+rows, supplies no call; the manifest's `relay_log.sha256` is the digest of the bytes the judge read, and a log that no
+longer has those bytes when the manifest is written is no pass. The relay also logs its server's exit status, so a
+server that exited nonzero after the last reply fails the run (O1), whatever the host's own exit was.
+
 The run exits 0 only on a new `manifest.json`, with `"mode": "agent"`, that says `pass`. It takes no passthrough. A
 host that isn't installed, or that has none of its credentials in the environment, is refused before anything is
 made. `--host` belongs to agent mode, and agent mode needs it.
 
 Agent mode builds on the plumbing that `tests/test_journeys.py` tests with a stand-in host, which replays a journey's
-calls through the real relay and server. Run those two tests with
-`BENCHHAND_JOURNEY_PLUMBING=1 uv run pytest -m journey tests/test_journeys.py -k agent_mode`. They prove the run
-folder, the server's environment and the judge, not an agent's guidance.
+calls through the real relay and server. Run its tests with
+`BENCHHAND_JOURNEY_PLUMBING=1 uv run pytest -m journey tests/test_journeys.py -k "agent_mode or scripted_run"`. They also
+replay the faults the judge must not credit: a plain open for the init call, a log seeded from another run, a log
+changed after it was judged, a server that exits 7 after its last reply, and a refused open that leaves a trace in
+`.benchhand/`. They prove the run folder, the server's environment and the judge, not an agent's guidance.
 
 ## Writing or changing one
 

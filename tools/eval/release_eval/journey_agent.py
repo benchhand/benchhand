@@ -48,14 +48,18 @@ from release_eval.conditions import resolve_pointer
 from release_eval.journey_run import (
     CallFailedError,
     Outcome,
+    RelayOptions,
     RunFolder,
     StepResult,
+    file_sha256,
     input_digests,
     journey_chain,
     judge,
     manifest_header,
     prepare,
     relay_argv,
+    request_fields,
+    request_problems,
     run_result,
     server_environment,
     substitute,
@@ -177,7 +181,11 @@ class _Matcher:
         except CallFailedError as error:
             return [*problems, str(error)], {}
         witness: Callable[[str], str | None] = lambda path: self._unchanged(path, index)  # noqa: E731
-        return [*problems, *judge(oracle, entry, self.project, {}, unchanged=witness)], bound
+        return [
+            *problems,
+            *request_problems(call, entry),
+            *judge(oracle, entry, self.project, {}, unchanged=witness),
+        ], bound
 
     def match(self, call: Mapping[str, Any], label: str) -> list[str]:
         """Take the first logged call after the last match that is of ``call``'s tool and meets its oracle; else
@@ -250,6 +258,10 @@ class Judged:
 
     matched: Matched | None = None
     judgement: RunJudgement | None = None
+    log_sha256: str | None = None
+    """The digest of the log's bytes the run was judged from."""
+    foreign: int = 0
+    """The rows of another run that the read of the log left out."""
 
 
 def judging(
@@ -267,15 +279,19 @@ def judging(
         )
         status = RunStatus.failed if base.status is RunStatus.passed and misses else base.status
         judged.matched = matched
+        judged.log_sha256, judged.foreign = evidence.log_sha256, evidence.foreign
         judged.judgement = RunJudgement(status, not misses, misses, base.checks, base.blocked)
         return judged.judgement
 
     return judge_journey
 
 
-def _run_problems(judgement: RunJudgement, matched: Matched) -> list[str]:
+def _run_problems(judged: Judged, matched: Matched, log_now: str | None) -> list[str]:
     """Why the run isn't a pass beyond its steps: a status the host or the safety checks didn't give a pass, each
-    check that didn't pass, and a run in which the agent made no call."""
+    check that didn't pass, a run in which the agent made no call, rows in the log that another run wrote, and a log
+    that isn't the bytes the run was judged from when the manifest is written."""
+    judgement = judged.judgement
+    assert judgement is not None
     problems = []
     if judgement.status not in (RunStatus.passed, RunStatus.failed):
         problems.append(
@@ -288,6 +304,10 @@ def _run_problems(judgement: RunJudgement, matched: Matched) -> list[str]:
     ]
     if not matched.calls:
         problems.append("the agent made no benchhand call")
+    if judged.foreign:
+        problems.append(f"the relay log holds {judged.foreign} entries that another run wrote")
+    if judged.log_sha256 is None or log_now != judged.log_sha256:
+        problems.append("the relay log isn't the bytes the run was judged from")
     return problems
 
 
@@ -329,7 +349,12 @@ def run_agent_journey(journey: Journey, journeys: Mapping[str, Journey], launch:
         uv = shutil.which("uv")
         if uv is None:
             raise RuntimeError("no uv on PATH")
-        argv = relay_argv(folder, venv, server_environment(folder, venv, uv), propagate_exit=False)
+        argv = relay_argv(
+            folder,
+            venv,
+            server_environment(folder, venv, uv),
+            RelayOptions(propagate_exit=False, fields=request_fields(chain), run=paths.run),
+        )
         paths.make()
         bench = Workbench(
             paths,
@@ -343,8 +368,10 @@ def run_agent_journey(journey: Journey, journeys: Mapping[str, Journey], launch:
         outcome = _blocked_outcome(journey, f"the run couldn't start: {error}", manifest)
         write_manifest(folder, journey, [], outcome, header)
         return outcome
-    outcome = outcome_of(journey, judged, manifest)
-    write_manifest(folder, journey, judged.matched.calls if judged.matched else [], outcome, header)
+    outcome = outcome_of(journey, judged, manifest, file_sha256(folder.log))
+    outcome.log_sha256 = judged.log_sha256
+    calls = judged.matched.calls if judged.matched else []
+    write_manifest(folder, journey, calls, outcome, header)
     return outcome
 
 
@@ -357,12 +384,13 @@ def _prepared(folder: RunFolder, journey: Journey, uv: str) -> str | None:
     return None
 
 
-def outcome_of(journey: Journey, judged: Judged, manifest: Path) -> Outcome:
-    """The run's result from what its judge found; a run the judge never saw is ``blocked``."""
+def outcome_of(journey: Journey, judged: Judged, manifest: Path, log_now: str | None) -> Outcome:
+    """The run's result from what its judge found, and the digest of the log as it is now; a run the judge never
+    saw is ``blocked``."""
     if judged.matched is None or judged.judgement is None:
         return _blocked_outcome(journey, "the run ended before it could be judged", manifest)
-    judgement, matched = judged.judgement, judged.matched
-    problems = _run_problems(judgement, matched)
+    matched = judged.matched
+    problems = _run_problems(judged, matched, log_now)
     steps = matched.steps[journey.id]
     before = {name: each for name, each in matched.steps.items() if name != journey.id}
     return Outcome(run_result(steps, journey.step_ids, problems), steps, before, problems, manifest)

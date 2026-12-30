@@ -39,7 +39,7 @@ from release_eval.agent_hosts import (
     shown_tools,
 )
 from release_eval.agent_judge import RunEvidence, RunJudgement, RunStatus, TaskVerdict, judge_run, judge_task
-from release_eval.agent_log import LogUnreadableError, append, project_digest, read_log, safe_tool
+from release_eval.agent_log import LogUnreadableError, project_digest, safe_tool
 from release_eval.agent_tasks import FIXED_REPLY, AgentTask
 from release_eval.crash_class import CrashClasses
 from release_eval.oracles import TRACEBACK_MARK, Sentinel, tree_snapshot
@@ -155,6 +155,8 @@ def relay_argv(paths: RunPaths, setup: AgentSetup) -> list[str]:
         str(paths.raw),
         "--server-env",
         str(server_env),
+        "--run",
+        paths.run,
         "--",
         str(setup.benchhand),
         "mcp",
@@ -178,7 +180,7 @@ class _Invocations:
     session: str | None = None
 
     def invoke(self, argv: list[str], kind: str, seconds: float) -> tuple[ContainedRun, HostTurn]:
-        append(self.paths.log, kind, tree=project_digest(tree_snapshot(self.paths.project)))
+        self.paths.note(kind, tree=project_digest(tree_snapshot(self.paths.project)))
         env = host_environment(self.profile.name, self.paths, self.setup.environ)
         placement = Placement(self.setup.scratch_root, self.paths.root, env)
         try:
@@ -200,9 +202,8 @@ class _Invocations:
         expected = self.paths.session_id if self.profile.fixed_session else self.session
         self.session = self.session or turn.session
         for tool in turn.own_tools:
-            append(self.paths.log, "host_tool", tool=safe_tool(tool, credential_values(self.setup.environ)))
-        append(
-            self.paths.log,
+            self.paths.note("host_tool", tool=safe_tool(tool, credential_values(self.setup.environ)))
+        self.paths.note(
             "host_end",
             exit=run.returncode,
             breach=None if run.breach is None else run.breach.value,
@@ -233,25 +234,23 @@ def _drive(task: AgentTask, invocations: _Invocations) -> None:
     deadline = time.monotonic() + task.seconds
     argv, kind, turns, used = invocations.profile.launch(paths, task.prompt), "launch", 0, set[int]()
     while True:
-        started = len(read_log(paths.log))
+        started = len(paths.load().entries)
         run, turn = invocations.invoke(argv, kind, max(deadline - time.monotonic(), 0.0))
         reason = _end_reason(run, turn)
         if reason == "blocked":
-            append(paths.log, "blocked", reason="the host's output doesn't read as its event stream")
+            paths.note("blocked", reason="the host's output doesn't read as its event stream")
         turns += max(turn.turns, 1)
         if reason is None and (turns >= task.turns or time.monotonic() >= deadline):
             reason = "turns" if turns >= task.turns else "timeout"
-        waits, gate = waiting_gate(read_log(paths.log)[started:])
+        waits, gate = waiting_gate(paths.load().entries[started:])
         if reason is None and not waits:
             reason = "done"
         if reason is not None:
-            append(paths.log, "end", reason=reason)
+            paths.note("end", reason=reason)
             return
         reply = choose_reply(task, gate, used)
-        append(paths.log, "gate_wait", gate=gate)
-        append(
-            paths.log, "reply", gate=reply.gate, text=reply.text, source=reply.source, approves=reply.approves
-        )
+        paths.note("gate_wait", gate=gate)
+        paths.note("reply", gate=reply.gate, text=reply.text, source=reply.source, approves=reply.approves)
         argv, kind = invocations.profile.resume(paths, reply.text), "resume"
 
 
@@ -294,25 +293,25 @@ def run_on(task: AgentTask, profile: HostProfile, bench: Workbench, setup: Agent
     if problem is None:
         problem = config_problem(profile.configure(paths, bench.relay, _relay_env()))
     if problem is not None:
-        append(paths.log, "blocked", reason=problem)
-        append(paths.log, "end", reason="blocked")
+        paths.note("blocked", reason=problem)
+        paths.note("end", reason="blocked")
         return _blocked(problem)
     invocations = _Invocations(profile, paths, setup)
     try:
         _drive(task, invocations)
     except HostNotStartedError as error:
-        append(paths.log, "blocked", reason=str(error))
-        append(paths.log, "end", reason="blocked")
+        paths.note("blocked", reason=str(error))
+        paths.note("end", reason="blocked")
         return _blocked(str(error))
     except LogUnreadableError:
         return _blocked("the run's ordered log doesn't read")
     try:
         o7 = sentinel.judge(invocations.runs)
-        append(paths.log, "sentinel", outcome=o7.outcome.value, detail=o7.detail)
-        log = read_log(paths.log)
+        paths.note("sentinel", outcome=o7.outcome.value, detail=o7.detail)
+        loaded = paths.load()
     except LogUnreadableError:
         return _blocked("the run's ordered log doesn't read")
-    return bench.judge(RunEvidence(log, paths.project, start))
+    return bench.judge(RunEvidence(loaded.entries, paths.project, start, loaded.sha256, loaded.foreign))
 
 
 def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSetup) -> RunJudgement:

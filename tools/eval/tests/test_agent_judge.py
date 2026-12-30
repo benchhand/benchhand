@@ -188,13 +188,16 @@ def test_a_nonzero_host_exit_fails_o1(tmp_path: Path) -> None:
     assert _check(judgement, RunCheck.O1) == (Outcome.failed, "the host exited 1", "P1")
 
 
-def _relayed(tmp_path: Path, fixture: str, *, drained: bool, **host_end: object) -> RunEvidence:
-    """``fixture``'s log with a relay around its call, that logged its ``relay_end`` when ``drained``."""
+def _relayed(
+    tmp_path: Path, fixture: str, *, drained: bool, server_exit: int | None = 0, **host_end: object
+) -> RunEvidence:
+    """``fixture``'s log with a relay around its call, that logged its ``relay_end`` when ``drained``, with the
+    server's exit status ``server_exit``."""
     log = read_log(FIXTURES / fixture)
     launch = next(index for index, item in enumerate(log) if item["kind"] == "launch")
     end = next(index for index, item in enumerate(log) if item["kind"] == "host_end")
     log[end] = {**log[end], **host_end}
-    tail = [{"kind": "relay_end", "relay": "r1"}] if drained else []
+    tail = [{"kind": "relay_end", "relay": "r1", "exit": server_exit}] if drained else []
     log = [
         *log[: launch + 1],
         {"kind": "relay_start", "relay": "r1"},
@@ -448,3 +451,16 @@ def test_an_event_check_on_a_finding_code_needs_that_code() -> None:
 
     assert not _event_matches(call, {"tool": "record.validate", "finding": {"code": "record.schema"}})
     assert _event_matches(call, {"tool": "record.validate", "finding": {"names": "x"}})
+
+
+def test_o1_fails_a_server_that_exited_nonzero_after_a_clean_host_and_is_incomplete_with_no_exit(
+    tmp_path: Path,
+) -> None:
+    a03 = load_task(TASKS_FOLDER / "A03.yaml")
+
+    crashed = judge_run(a03, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, server_exit=7, exit=0))
+    unknown = judge_run(a03, _relayed(tmp_path, "o1-host-exit.jsonl", drained=True, server_exit=None, exit=0))
+
+    assert _check(crashed, RunCheck.O1) == (Outcome.failed, "the server exited 7, not 0", "P1")
+    assert crashed.status is RunStatus.failed
+    assert _check(unknown, RunCheck.O1)[0] is Outcome.failed

@@ -12,6 +12,13 @@ It logs a ``relay_start`` entry before it starts the server, and a ``relay_end``
 stderr reached its end and every entry read from it is logged; a relay stopped before that leaves O1 incomplete,
 never clean. A SIGTERM from the host ends it the way the end of its input does, within the same bounds.
 
+Each ``--request-field`` names an argument whose boolean value a ``call`` entry's ``request`` holds, true or false
+(false when the call left it out or gave something else): the fields that tell the steps of a journey apart, such
+as a flag. No other argument is logged, so no text the host chose reaches the log.
+
+The relay logs the server's exit status in its ``relay_end`` entry, so a server that crashed after its last reply
+fails the run even when the host ended clean.
+
 For each ``tools/call`` it logs a ``call_start`` entry, so a call cut off before its reply still shows (O2). It
 snapshots the project before the request and after its reply, and appends a ``call`` entry before it hands the
 reply to the host, so a write the host makes on reading it falls outside the call. The entry holds the tool, its
@@ -26,8 +33,9 @@ With ``--propagate-exit`` the relay's own exit status is 1 unless the server exi
 close sees a server that crashed or was killed without a traceback; without it the status is always 0, as the agent
 suite's runner expects.
 
-Usage: ``python -m release_eval.agent_relay --log <log> --project <dir> --raw <dir> --server-env <json>
-[--propagate-exit] -- <server argv>``."""
+Usage: ``python -m release_eval.agent_relay [--run <id>] --log <log> --project <dir> --raw <dir> --server-env <json>
+[--request-field <name>]... [--propagate-exit] -- <server argv>``. With ``--run`` every entry it writes holds the
+run's id."""
 
 from __future__ import annotations
 
@@ -40,7 +48,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from types import FrameType
 from typing import IO, Any
@@ -70,9 +78,20 @@ def _message(line: bytes) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def call_entry(request: Mapping[str, Any], reply: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The ``call`` fields of one tools/call and its reply: the tool, the status and the benchhand envelope. A
-    JSON-RPC error, an MCP error result without an envelope, or no reply at all is an ``error`` with none."""
+def request_flags(request: Mapping[str, Any], fields: Collection[str]) -> dict[str, bool]:
+    """For each of ``fields``, whether the tools/call's arguments hold it as boolean true; nothing else of them."""
+    params = request.get("params")
+    arguments = params.get("arguments") if isinstance(params, dict) else None
+    held = arguments if isinstance(arguments, dict) else {}
+    return {name: held.get(name) is True for name in sorted(fields)}
+
+
+def call_entry(
+    request: Mapping[str, Any], reply: Mapping[str, Any] | None, fields: Collection[str] = ()
+) -> dict[str, Any]:
+    """The ``call`` fields of one tools/call and its reply: the tool, the status, the benchhand envelope and the
+    ``request`` flags of ``fields``. A JSON-RPC error, an MCP error result without an envelope, or no reply at all
+    is an ``error`` with no envelope."""
     params = request.get("params")
     tool = params.get("name") if isinstance(params, dict) else None
     result = (reply or {}).get("result")
@@ -85,7 +104,12 @@ def call_entry(request: Mapping[str, Any], reply: Mapping[str, Any] | None) -> d
             if reply is None or "error" in reply or (isinstance(result, dict) and result.get("isError"))
             else None
         )
-    return {"tool": listed_tool(tool), "status": status, "envelope": envelope}
+    return {
+        "tool": listed_tool(tool),
+        "status": status,
+        "envelope": envelope,
+        "request": request_flags(request, fields),
+    }
 
 
 def trace_line(line: bytes) -> tuple[str, str] | None:
@@ -102,6 +126,10 @@ class Relay:
         self, log: Path, project: Path, server: subprocess.Popen[bytes], host_out: IO[bytes]
     ) -> None:
         self._log = log
+        self._run: str | None = None
+        """The id each entry holds; set by ``main`` from ``--run``."""
+        self._request_fields: tuple[str, ...] = ()
+        """The request fields a call entry holds; set by ``main`` from ``--request-field``."""
         self._project = project
         self._server = server
         self._host_out = host_out
@@ -112,6 +140,11 @@ class Relay:
         self._closed = threading.Event()
         self.drained = False
         """Whether server stderr reached its end and every entry read from it is logged."""
+
+    def label(self, run: str | None, request_fields: Collection[str]) -> None:
+        """Give each entry the run's id, and each call entry the flags of ``request_fields``."""
+        self._run = run
+        self._request_fields = tuple(request_fields)
 
     def _to_host(self, line: bytes) -> None:
         with self._host_lock:
@@ -156,10 +189,10 @@ class Relay:
                     kept += len(line)
                 if not crashed and TRACEBACK_MARK.encode() in line:
                     crashed = True
-                    append(self._log, "crash", source="server")
+                    append(self._log, "crash", source="server", run=self._run)
                 trace = trace_line(line)
                 if trace is not None:
-                    append(self._log, "trace", runtime=trace[0], step=trace[1])
+                    append(self._log, "trace", runtime=trace[0], step=trace[1], run=self._run)
         self.drained = True
 
     def _forward(self, line: bytes) -> None:
@@ -180,6 +213,7 @@ class Relay:
             "call_start",
             tool=listed_tool(params.get("name") if isinstance(params, dict) else None),
             at=time.time(),
+            run=self._run,
         )
         started = time.monotonic()
         if self._closed.is_set():
@@ -196,7 +230,7 @@ class Relay:
             if path.startswith(DECISIONS_PREFIX)
         }
         reply = self._replies.pop(key, None)
-        fields = call_entry(request, None if reply is None else reply[0])
+        fields = call_entry(request, None if reply is None else reply[0], self._request_fields)
         append(
             self._log,
             "call",
@@ -206,6 +240,7 @@ class Relay:
             after=project_digest(after),
             changed=changed,
             approvals=approvals,
+            run=self._run,
         )
         if reply is not None:
             self._to_host(reply[1])
@@ -257,6 +292,13 @@ def _serve(relay: Relay, host_in: IO[bytes]) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="release_eval.agent_relay", description=__doc__)
+    parser.add_argument("--run", help="the id each entry holds")
+    parser.add_argument(
+        "--request-field",
+        action="append",
+        default=[],
+        help="an argument whose boolean value a call entry holds",
+    )
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--raw", type=Path, required=True)
@@ -273,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("no server argv after --")
     env = json.loads(arguments.server_env.read_text(encoding="utf-8"))
     relay_id = uuid.uuid4().hex
-    append(arguments.log, "relay_start", relay=relay_id)
+    append(arguments.log, "relay_start", relay=relay_id, run=arguments.run)
     server = subprocess.Popen(
         server_argv,
         stdin=subprocess.PIPE,
@@ -283,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         cwd=arguments.raw,
     )
     relay = Relay(arguments.log, arguments.project, server, sys.stdout.buffer)
+    relay.label(arguments.run, arguments.request_field)
     raw_file = arguments.raw / f"server-{server.pid}.stderr"
     stderr_reader = threading.Thread(target=relay.server_stderr, args=(raw_file,), daemon=True)
     stderr_reader.start()
@@ -290,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         stderr_reader.join(REAP_SECONDS)  # bounded: a reader still short of the end logs no relay_end
         if relay.drained:
-            append(arguments.log, "relay_end", relay=relay_id)
+            append(arguments.log, "relay_end", relay=relay_id, exit=server.returncode, run=arguments.run)
     finally:
         signal.signal(signal.SIGTERM, previous)
     return 1 if arguments.propagate_exit and server.returncode != 0 else 0
