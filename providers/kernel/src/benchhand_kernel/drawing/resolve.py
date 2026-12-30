@@ -924,12 +924,13 @@ def _trims(cylinders: list[bd.Face]) -> list[bd.Edge]:
 
 
 def _bare_spans(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """The intervals along the axis, between the lowest and the highest of ``ranges``, that none of them covers and
-    that are longer than ``AXIS_MM``."""
+    """The intervals along the axis, between the lowest and the highest of ``ranges``, that none of them covers: every
+    positive gap, however short. A gap too short to certify is still counted, so that a second band, however thin,
+    makes the band ambiguous rather than vanishing before the count (``_full_diameter``)."""
     ordered = sorted(ranges)
     spans, reach = [], ordered[0][1]
     for low, high in ordered[1:]:
-        if low - reach > AXIS_MM:
+        if low > reach:
             spans.append((reach, low))
         reach = max(reach, high)
     return spans
@@ -957,26 +958,32 @@ def _full_diameter(dimension: str, faces: list[bd.Face], feature: Feature) -> Fe
     """The axis feature with ``rims`` the two complete circumferences that bound the axial interval over which its
     wall keeps its full diameter, for the length ``dimension`` on that basis (the lead's ruling D10): from the first
     complete circumference past one end to the last before the other. Each trim of the wall (``_trims``) covers an
-    interval along the axis, from its exact geometry (``_extent``); the one interval none covers, between them, is the
-    band no trim crosses, so it is wall all round or none, and its middle must lie on the faces (``_held``). No trim
-    gap, or more than one, is ``drawing.unsupported``: a window, a groove or a side hole would leave several, and no
-    one of them is the length. A plane feature is left as it is, for the length's own refusal."""
+    interval along the axis, from its exact geometry (``_extent``) in the cylinder's own unrounded frame
+    (``_one_cylinder``), so a rounded axis direction never tilts the projection; the one interval none covers,
+    between them, is the band no trim crosses, so it is wall all round or none, and its middle must lie on the faces
+    (``_held``). No trim gap, a gap no longer than ``AXIS_MM``, or more than one gap of any length is
+    ``drawing.unsupported``: a window, a groove or a side hole would leave several, and no one of them is the length.
+    A plane feature is left as it is, for the length's own refusal."""
     if not isinstance(feature, AxisFeature):
         return feature
     cylinders = [faces[number] for number in feature.faces]
-    axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
+    origin, direction, radius = _one_cylinder(feature.id, cylinders)
+    axis = (origin, direction)
     trims = _trims(cylinders)
     spans = _bare_spans([_extent(edge, axis) for edge in trims]) if trims else []
     prefix = f"dimension {dimension}: length: basis full_diameter: {feature.id}'s wall"
     if len(spans) > 1:
         message = f"{prefix} keeps its full diameter over {len(spans)} intervals between its trims, so no one is its length"
         raise _Unresolved(UNSUPPORTED, message)
-    if not spans or not _held(cylinders, axis, feature.radius, sum(spans[0]) / 2):
+    if (
+        not spans
+        or spans[0][1] - spans[0][0] <= AXIS_MM
+        or not _held(cylinders, axis, radius, sum(spans[0]) / 2)
+    ):
         message = (
             f"{prefix} keeps its full diameter over no interval between its trims, so it has no such length"
         )
         raise _Unresolved(UNSUPPORTED, message)
-    origin, direction = axis
     low, high = spans[0]
     stations = (_vector(origin + direction * low), _vector(origin + direction * high))
     return replace(feature, rims=stations, full_diameter=True)
