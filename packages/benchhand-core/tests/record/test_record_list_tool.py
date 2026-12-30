@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,10 +40,12 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import new_ulid
 from benchhand_core.tools import record_list, wiring
 from git_support import LAMP_FDM
+from project.save_support import branched, killed_at, pending
 from recheck_support import FLAGS_FILE
 
 PROJECT = '[project]\r\ntitle = "Desk lamp"\n# kept as written\n'
@@ -376,6 +379,125 @@ def test_a_walk_past_the_entry_bound_is_incomplete(root: Path, monkeypatch: pyte
     assert shown(result)["payload"]["complete"] is False
     assert warned(result) == [("record.list_capped", "warning", ".")]
     assert "more files may be left out" in result.findings[0].message
+
+
+def test_a_save_killed_with_the_gitignore_in_its_slot_leaves_the_list_incomplete_until_it_is_settled(
+    tmp_path: Path,
+) -> None:
+    """A named save killed after it moved the committed ``.gitignore`` aside: the walk no longer sees the rule that
+    hides ``lib/scratch.py``, so only the pending-save record says the list isn't the record. The list settles
+    nothing; the next open does, and the rule hides the file again."""
+    bracket = branched(tmp_path, lamp=True)
+    (bracket.folder / "lib").mkdir()
+    (bracket.folder / "lib/helper.py").write_bytes(b"x = 1\n")
+    (bracket.folder / ".gitignore").write_bytes(b"lib/scratch.py\n")
+    bracket.git("add", "-A")
+    bracket.git("commit", "-qm", "a helper and an ignore rule")
+    (bracket.folder / "lib/scratch.py").write_bytes(b"y = 2\n")
+    killed_at(tmp_path, bracket.save, "displaced(.gitignore)")
+    assert not (bracket.folder / ".gitignore").exists()
+
+    result = call(bracket.folder, {})
+
+    assert result.status == EnvelopeStatus.ok
+    assert shown(result)["payload"]["complete"] is False
+    assert ("record.write_pending", "warning", ".") in warned(result)
+    assert pending(bracket.root) != []  # the list settled nothing
+    bracket.open()
+    after = call(bracket.folder, {})
+    assert shown(after)["payload"]["complete"] is True
+    assert "lib/scratch.py" not in listed(after)
+    assert "lib/helper.py" in listed(after)
+
+
+def _killed_edit(root: Path, path: str, text: str, point: str) -> None:
+    """``record.edit`` of ``path`` through the shipped chain, in a forked child that stops itself with SIGKILL at
+    the fault point ``point``."""
+    pid = os.fork()
+    if pid == 0:
+
+        def kill(name: str) -> None:
+            if name == point:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        try:
+            with fault_hook(kill):
+                start = sha((root / path).read_bytes())
+                call(root, {"path": path, "start": start, "text": text}, "record.edit")
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+
+
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+def test_an_edit_killed_with_its_file_in_a_slot_leaves_the_list_incomplete_until_the_open_puts_it_back(
+    root: Path,
+) -> None:
+    """A ``record.edit`` killed after it moved ``requirements.toml`` aside: the file is in a recovery slot, so a walk
+    can't see it, and only the plan the kill left says the list isn't the record. The open puts the original back."""
+    requirements = root / "requirements.toml"
+    _killed_edit(root, "requirements.toml", "# none yet\n", "displaced")
+    assert not requirements.exists()
+
+    result = call(root, {})
+
+    assert result.status == EnvelopeStatus.ok
+    assert "requirements.toml" not in listed(result)
+    assert shown(result)["payload"]["complete"] is False
+    assert ("record.write_pending", "warning", ".") in warned(result)
+    assert sorted((root / ".benchhand" / "tmp").glob("write-*")) != []  # the list settled nothing
+    assert isinstance(open_project(root), Opened)
+    assert requirements.read_bytes() == b""
+    after = call(root, {})
+    assert (listed(after), shown(after)["payload"]["complete"]) == (FILES, True)
+
+
+def _plan(root: Path) -> None:
+    """The ``plan.json`` of a one-path write, as a kill, or a write that still runs, leaves it."""
+    plan = root / ".benchhand" / "tmp" / f"write-{new_ulid()}" / "plan.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_bytes(b"{}")
+
+
+@pytest.mark.parametrize("before", [0, 1])
+def test_a_one_path_write_that_begins_during_the_walk_leaves_the_list_incomplete(
+    root: Path, monkeypatch: pytest.MonkeyPatch, before: int
+) -> None:
+    """The check runs again after the walk, so a write whose plan appears while the files are read is seen, also
+    when the check before the walk had found one already."""
+    walk = record_list.source_inventory
+    for _ in range(before):
+        _plan(root)
+
+    def walked(*arguments: Any) -> Any:
+        found = walk(*arguments)
+        _plan(root)
+        return found
+
+    monkeypatch.setattr(record_list, "source_inventory", walked)
+
+    result = call(root, {})
+
+    assert listed(result) == FILES
+    assert shown(result)["payload"]["complete"] is False
+    assert warned(result) == [("record.write_pending", "warning", ".")] * (before + 1)
+    assert ("2 one-path writes" in result.findings[-1].message) is (before == 1)
+
+
+def test_a_recovery_folder_the_system_wont_list_leaves_the_list_incomplete(root: Path) -> None:
+    tmp = root / ".benchhand" / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    tmp.chmod(0)
+    try:
+        result = call(root, {})
+    finally:
+        tmp.chmod(0o755)
+
+    assert listed(result) == FILES
+    assert shown(result)["payload"]["complete"] is False
+    assert warned(result) == [("record.write_pending", "warning", ".")]
+    assert "can't be read" in result.findings[0].message
 
 
 def test_the_stamp_names_each_listed_file_with_the_digest_of_its_bytes(root: Path) -> None:

@@ -21,7 +21,9 @@ regular file, one past the save's limit for it, one the system won't read, one b
 walk can't list are left out, each named by a warning. The call lists at most :data:`MOST_FILES` files, the first in
 path order, looks at no more than :data:`MOST_ENTRIES` folder entries and reads no more than :data:`MOST_BYTES`
 bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
-folder was left out, no bound was reached and no interrupted write leaves the folder mid-plan. Each listed file is
+folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or after it
+(``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs, can hold
+a source file aside. The list reads those records only, and settles none. Each listed file is
 reported through the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051)."""
 
 from __future__ import annotations
@@ -45,7 +47,9 @@ from benchhand_core.project.capture import (
     Widened,
     source_inventory,
 )
+from benchhand_core.project.onepath import pending_paths
 from benchhand_core.project.open import Opened, handle_site, inspect_project
+from benchhand_core.project.pending_save import read_pending
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.read import too_large_finding
@@ -66,6 +70,16 @@ MOST_ENTRIES: Final = 100_000
 _NOT_LISTED = "record.path_refused"
 _UNREADABLE = "record.unreadable"
 _NO_PROJECT = "the call names no project, so there is no record to list"
+_PENDING = "record.write_pending"
+_PENDING_SAVE = (
+    "a named save of this worktree hasn't finished: a kill left its record, <W>/pending-save, or it still runs, and "
+    "it may hold a source file such as .gitignore aside or have written only some of its files, so the files listed "
+    "may not be the record's; the next open or mutator of the project finishes it"
+)
+_EDITS_UNREAD = (
+    "the one-path writes a kill may have left in .benchhand/tmp/ can't be read, so the files listed may not be the "
+    "record's"
+)
 
 
 def _site(root: Path) -> PlanSite | Finding:
@@ -159,15 +173,64 @@ def _error(finding: Finding) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
+def _unfinished(site: PlanSite) -> list[Finding]:
+    """A warning for each kind of write that hasn't finished in the site's worktree, each read by the module that
+    writes its record and none settled: a write plan's ``<W>/intent`` (``write.interrupted``), a named save's
+    ``<W>/pending-save``, and the ``plan.json`` of a one-path write, such as a ``record.edit`` or a decision write,
+    in ``.benchhand/tmp/write-*/``. Each may hold a source file aside, or have written some of its files, whether a
+    kill left it or it still runs, so the walk may not see the record. A record that can't be read counts too."""
+    findings: list[Finding] = []
+    planned = interrupted(site)
+    if planned is not None:
+        findings.append(planned)
+    saving = read_pending(site)
+    if isinstance(saving, Finding):
+        findings.append(saving)
+    elif saving is not None:
+        findings.append(warning(_PENDING, ".", _PENDING_SAVE))
+    try:
+        edits = len(pending_paths(site.folder))
+    except OSError as failed:
+        findings.append(warning(_PENDING, ".", f"{_EDITS_UNREAD}: {failed.strerror or 'refused'}"))
+    else:
+        if edits:
+            findings.append(warning(_PENDING, ".", _pending_edits(edits)))
+    return [finding.model_copy(update={"severity": Severity.warning}) for finding in findings]
+
+
+def _pending_edits(count: int) -> str:
+    writes = (
+        "a one-path write of this folder, such as a record.edit, hasn't"
+        if count == 1
+        else f"{count} one-path writes of this folder, such as a record.edit, haven't"
+    )
+    return (
+        f"{writes} finished: a kill left the plan in .benchhand/tmp/, or the write still runs, and a file may be in "
+        "a recovery slot, so the files listed may not be the record's; the next open of the project finishes each "
+        "or puts the file back"
+    )
+
+
+def _distinct(findings: list[Finding]) -> list[Finding]:
+    """``findings`` without a repeat of an earlier one's code and message, in order."""
+    seen: set[tuple[str, str]] = set()
+    kept: list[Finding] = []
+    for finding in findings:
+        if (finding.code, finding.message) not in seen:
+            seen.add((finding.code, finding.message))
+            kept.append(finding)
+    return kept
+
+
 def _list(call: CallState, site: PlanSite) -> Envelope:
+    unsettled = _unfinished(site)
     bounds = InventoryBounds(files=MOST_FILES, bytes=MOST_BYTES, entries=MOST_ENTRIES)
     widened = Widened((GITIGNORE,), save_history(site))
     found = source_inventory(site.store.repo, site.folder, site.project_path, widened, bounds)
     if isinstance(found, Finding):
         return _error(found)
     files, unstamped = _entries(call, found.files)
-    pending = interrupted(site)
-    unsettled = [] if pending is None else [pending.model_copy(update={"severity": Severity.warning})]
+    unsettled = _distinct([*unsettled, *_unfinished(site)])  # and a write that began during the walk
     findings = [*(_named(left) for left in found.left_out), *unstamped, *_bounds(found), *unsettled]
     payload = RecordListPayload(files=files, complete=found.complete and not unstamped and not unsettled)
     return build(
