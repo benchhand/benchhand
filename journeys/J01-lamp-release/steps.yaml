@@ -164,16 +164,27 @@ steps:
     calls:
       - tool: release.compose
         arguments: {version: "${version}"}
-        bind: {zip: /payload/zip}
+        bind: {zip: /payload/zip, zip_sha256: /payload/zip_sha256}
         oracle:
           - event:
               status: ok
               finding: {code: release.unsigned}
               where: [{pointer: /payload/release_tag, equals: refs/tags/release/v0.1.0}, {pointer: /payload/zip, matches: "^exports/.+-v0\\.1\\.0-[0-9a-f]+\\.zip$"}]
-          - record: {glob: "exports/*-v0.1.0-*.zip"}
+          - record: {glob: "${zip}"}
   - id: S12
     calls:
       - tool: version.verify
         arguments: {version: "${version}"}
         oracle:
-          - event: {status: ok}
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: "${version}"}
+                - {pointer: /verdict, equals: pass}
+                - {pointer: /payload/checks, has: {check: manifest, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: build, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: release_tag, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: zip, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: entries, verdict: pass}}
+                - {pointer: /payload/zip/present, equals: true}
+                - {pointer: /payload/zip/sha256, equals: "${zip_sha256}"}

@@ -20,12 +20,11 @@ from pathlib import Path
 import pytest
 from _rc_mcp import Served
 from release_eval.journey_run import RunFolder, run_journey
-from release_eval.journeys import REPO_ROOT, load_all
+from release_eval.journeys import REPO_ROOT, SELECTED, load_all
 
 pytestmark = [pytest.mark.journey]
 
 VENV = Path(sys.prefix)
-SELECTED = "BENCHHAND_JOURNEY"
 
 
 def _selected() -> list[str]:

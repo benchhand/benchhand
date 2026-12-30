@@ -35,7 +35,14 @@ J02 runs J01 first.
 
 A run passes only when every step of `journey.md` passed. After the first step that fails, the later steps are
 `blocked`. Each oracle reads the envelope the relay logged for its call, or the project copy after it, never the
-client's copy. An oracle with nothing to read fails.
+client's copy. An oracle with nothing to read fails. An `ok` envelope is no pass: an oracle that names no status
+needs `ok`, and the verifies read their rows (`release_tag`, `zip` and `entries` must pass, on the zip that compose
+named). A job poll that errors or reports no known state fails the call, and so does a server that exits non-zero
+after its last reply.
+
+`task journeys` takes no pytest argument and drops `PYTEST_ADDOPTS` and the other pytest variables of your
+environment. It exits 0 only when pytest passed and the run wrote a `manifest.json` that says `pass`, so a
+collect-only run, a deselected one or a run that never started exits non-zero.
 
 The run folder keeps these files:
 
@@ -59,10 +66,11 @@ order. Then run:
 task journeys-lint
 ```
 
-`task lint` runs it too. First it runs the format's own structural lint, `journeys/journeys.py`. Then it checks
+`task check` runs it too. First it runs the format's own structural lint, `journeys/journeys.py`. Then it checks
 each `steps.yaml` against the schema and against its `journey.md`:
 
 - the same step ids, in the same order;
+- a pair of files for each journey folder;
 - a fixture that exists;
 - tools that the registry lists.
 

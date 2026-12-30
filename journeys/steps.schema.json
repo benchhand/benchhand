@@ -94,17 +94,23 @@
         "equals": {},
         "matches": { "description": "A regular expression the string value must contain a match of.", "type": "string" },
         "contains": { "description": "Text the value's JSON must hold.", "type": "string", "minLength": 1 },
-        "lacks": { "description": "Text the value's JSON must not hold.", "type": "string", "minLength": 1 }
+        "lacks": { "description": "Text the value's JSON must not hold.", "type": "string", "minLength": 1 },
+        "length": { "description": "The value must be a list of exactly this many items.", "type": "integer", "minimum": 0 },
+        "has": {
+          "description": "The value must be a list with one item that is a mapping holding every key here at the value given, so the keys are matched on the same item.",
+          "type": "object",
+          "minProperties": 1
+        }
       }
     },
     "event": {
-      "description": "The call's entry in the relay log: its status, conditions on its envelope, and a finding it holds or must not hold.",
+      "description": "The call's entry in the relay log: its status (ok when none is named, so a call that came back refused, pending or error never passes an oracle that names no status), conditions on its envelope, and a finding it holds or must not hold.",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
         "status": { "enum": ["ok", "refused", "pending", "error"] },
-        "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "where": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
         "finding": { "$ref": "#/$defs/finding" },
         "no_finding": { "$ref": "#/$defs/finding" }
       }
@@ -132,7 +138,7 @@
           "required": ["glob"],
           "properties": {
             "glob": { "type": "string", "minLength": 1 },
-            "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } }
+            "where": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } }
           }
         },
         "unchanged": {

@@ -37,10 +37,18 @@ from typing import Any, Protocol
 from benchhand_core.project.ulid import new_ulid
 
 from release_eval.agent_log import LogUnreadableError, read_log
-from release_eval.conditions import finding_matches, meets, read_document, resolve_pointer
-from release_eval.journeys import FIXTURES_DIR, REPO_ROOT, RUNS_DIR, Journey
+from release_eval.conditions import (
+    DocumentUnreadableError,
+    finding_matches,
+    load_document,
+    meets,
+    resolve_pointer,
+)
+from release_eval.journeys import FIXTURES_DIR, REPO_ROOT, RUNS_DIR, Journey, JourneyError
 
 POLL_SECONDS = 2.0
+JOB_STATES = ("queued", "running", "succeeded", "failed", "cancelled", "interrupted")
+"""The states ``jobs.status`` reports (``jobs.job.JobStatus``); the first two are not final."""
 BUILD_TIMEOUT_SECONDS = 600
 """The longest the wheelhouse build may take."""
 GIT_IDENTITY = {
@@ -134,20 +142,33 @@ def _record(check: Mapping[str, Any], project: Path) -> str | None:
     root = project.resolve()
     paths = [path for path in sorted(root.glob(check["glob"])) if path.resolve().is_relative_to(root)]
     for path in paths:
-        if path.is_file() and not path.is_symlink():
-            document = read_document(path) if check.get("where") else None
-            if all(meets(document, condition) for condition in check.get("where", [])):
-                return None
+        if path.is_file() and not path.is_symlink() and _meets_all(path, check.get("where", [])):
+            return None
     return f"no project file {check['glob']} meets {check.get('where', [])}"
+
+
+def _meets_all(path: Path, conditions: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the record ``path`` meets every condition; a record that doesn't read or parse meets none, a
+    parsed null included in none that names a pointer."""
+    if not conditions:
+        return True
+    try:
+        document = load_document(path)
+    except DocumentUnreadableError:
+        return False
+    return all(meets(document, condition) for condition in conditions)
 
 
 def _event(check: Mapping[str, Any], entry: Mapping[str, Any]) -> str | None:
     envelope = entry.get("envelope")
     if not isinstance(envelope, dict):
         return f"the relay logged no envelope for {entry.get('tool')}"
-    if "status" in check and entry.get("status") != check["status"]:
+    if not any(check.get(name) for name in ("status", "where", "finding", "no_finding")):
+        return f"the event check of {entry.get('tool')} holds no status, condition or finding"
+    expected = check.get("status", "ok")
+    if entry.get("status") != expected:
         codes = [finding.get("code") for finding in envelope.get("findings", []) if isinstance(finding, dict)]
-        return f"{entry.get('tool')} is {entry.get('status')}, not {check['status']} (findings {codes})"
+        return f"{entry.get('tool')} is {entry.get('status')}, not {expected} (findings {codes})"
     for condition in check.get("where", []):
         if not meets(envelope, condition):
             found, value = resolve_pointer(envelope, condition["pointer"])
@@ -179,6 +200,10 @@ def judge(
     """Each check of ``oracle`` that doesn't hold for the call the relay logged as ``entry``, with ``before``
     holding the bytes each ``unchanged`` file had before the call."""
     problems = []
+    if not any("event" in check for check in oracle) and entry.get("status") != "ok":
+        problems.append(
+            f"{entry.get('tool')} is {entry.get('status')}, and the oracle names no status for it"
+        )
     for check in oracle:
         if "event" in check:
             problem = _event(check["event"], entry)
@@ -210,8 +235,8 @@ class JourneyRun:
         self.logged = _Logged()
         self.calls: list[dict[str, Any]] = []
 
-    def _make(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Make one call and give the relay's ``call`` entry for it."""
+    def _make(self, tool: str, arguments: dict[str, Any], step: str) -> dict[str, Any]:
+        """Make one call of ``step`` and give the relay's ``call`` entry for it; the manifest lists it."""
         self.logged.made += 1
         try:
             self.client.call(tool, arguments)
@@ -226,14 +251,29 @@ class JourneyRun:
         if entry["tool"] != tool:
             raise CallFailedError(f"the relay logged {entry['tool']} for the call of {tool}")
         self.logged.calls.append(entry)
+        self.calls.append(
+            {
+                "step": step,
+                "tool": tool,
+                "status": entry["status"],
+                "before": entry["before"],
+                "after": entry["after"],
+            }
+        )
         return entry
 
-    def _wait(self, arguments: Mapping[str, Any], seconds: int) -> None:
+    def _wait(self, arguments: Mapping[str, Any], seconds: int, step: str) -> None:
+        """Poll ``jobs.status`` until the job is final. A poll that isn't ``ok`` with a state the contract names
+        fails the call: a job that can't be read is no job that finished."""
         job = arguments.get("job_id")
         deadline = time.monotonic() + seconds
         while True:
-            entry = self._make("jobs.status", {"job_id": job})
-            _, status = resolve_pointer(entry.get("envelope"), "/payload/status")
+            entry = self._make("jobs.status", {"job_id": job}, step)
+            found, status = resolve_pointer(entry.get("envelope"), "/payload/status")
+            if entry["status"] != "ok" or not found or status not in JOB_STATES:
+                raise CallFailedError(
+                    f"jobs.status of {job} is {entry['status']} with state {status!r}, not ok with one of {JOB_STATES}"
+                )
             if status not in ("queued", "running"):
                 return
             if time.monotonic() > deadline:
@@ -243,30 +283,27 @@ class JourneyRun:
     def _call(self, step: str, call: Mapping[str, Any]) -> list[str]:
         arguments = _arguments(call, self.bindings)
         if "wait_job" in call:
-            self._wait(arguments, call["wait_job"])
+            self._wait(arguments, call["wait_job"], step)
         before = {
             check["unchanged"]: _read_bytes(self.project, check["unchanged"])
             for check in call["oracle"]
             if "unchanged" in check
         }
-        entry = self._make(call["tool"], arguments)
-        self.calls.append(
-            {
-                "step": step,
-                "tool": call["tool"],
-                "status": entry["status"],
-                "before": entry["before"],
-                "after": entry["after"],
-            }
-        )
-        problems = judge(substitute(call["oracle"], self.bindings), entry, self.project, before)
-        for name, pointer in call.get("bind", {}).items():
+        entry = self._make(call["tool"], arguments, step)
+        problems = []
+        for name, pointer in call.get(
+            "bind", {}
+        ).items():  # first, so the call's own oracle may use what it binds
             found, value = resolve_pointer(entry.get("envelope"), pointer)
             if not found:
                 problems.append(f"{call['tool']}: nothing at {pointer} to bind {name}")
             else:
                 self.bindings[name] = value
-        return problems
+        try:
+            oracle = substitute(call["oracle"], self.bindings)
+        except CallFailedError as error:
+            return [*problems, str(error)]
+        return [*judge(oracle, entry, self.project, before), *problems]
 
     def stop(self) -> None:
         """End the client's session: the relay and the server stop, and the relay logs ``relay_end``."""
@@ -422,7 +459,7 @@ def relay_argv(folder: RunFolder, venv: Path, server_env: Mapping[str, str]) -> 
     return [
         sys.executable, "-m", "release_eval.agent_relay",
         "--log", str(folder.log), "--project", str(folder.project), "--raw", str(folder.raw),
-        "--server-env", str(environment), "--", str(venv / "bin" / "benchhand"), "mcp",
+        "--server-env", str(environment), "--propagate-exit", "--", str(venv / "bin" / "benchhand"), "mcp",
     ]  # fmt: skip
 
 
@@ -480,7 +517,22 @@ def _relay_problems(log: Path, made: int) -> list[str]:
     return problems
 
 
-def write_manifest(folder: RunFolder, journey: Journey, run: JourneyRun | None, outcome: Outcome) -> None:
+def input_digests(journey: Journey) -> dict[str, str | None]:
+    """The sha256 of the journey's two files as ``load_journey`` read them, so an edit during the run changes
+    nothing; a journey built by hand holds none, and then the files as they are now."""
+    return {
+        name: journey.digests.get(name) or _sha256(journey.folder / name)
+        for name in ("steps.yaml", "journey.md")
+    }
+
+
+def write_manifest(
+    folder: RunFolder,
+    journey: Journey,
+    run: JourneyRun | None,
+    outcome: Outcome,
+    inputs: Mapping[str, str | None],
+) -> None:
     calls = [] if run is None else run.calls
     digests = sorted({digest for call in calls for digest in (call["before"], call["after"]) if digest})
     manifest = {
@@ -496,8 +548,8 @@ def write_manifest(folder: RunFolder, journey: Journey, run: JourneyRun | None, 
         },
         "problems": outcome.problems
         + [f"{step.id}: {problem}" for step in outcome.steps for problem in step.problems],
-        "steps_sha256": _sha256(journey.folder / "steps.yaml"),
-        "journey_sha256": _sha256(journey.folder / "journey.md"),
+        "steps_sha256": inputs["steps.yaml"],
+        "journey_sha256": inputs["journey.md"],
         "relay_log": {"path": folder.log.name, "sha256": _sha256(folder.log)},
         "tree_digests": digests,
         "calls": calls,
@@ -517,7 +569,10 @@ def run_journey(
     the relay argv it gets."""
     chain = [journey]
     while (after := chain[0].steps.get("after")) is not None:
+        if after not in journeys or any(after == each.id for each in chain):
+            raise JourneyError(f"{journey.id}: after names no journey, or comes back to {after}")
         chain.insert(0, journeys[after])
+    inputs = input_digests(journey)
     folder = RunFolder.new(journey.id, journey.steps["project"], runs_dir)
     outcome = Outcome("blocked", blocked(journey, "not started"), {}, [], folder.root / "manifest.json")
     run: JourneyRun | None = None
@@ -531,7 +586,7 @@ def run_journey(
     except (RuntimeError, OSError, subprocess.SubprocessError, AssertionError, TimeoutError) as error:
         outcome.problems.append(f"the run couldn't start: {error}")
         outcome.steps = blocked(journey, f"the run couldn't start: {error}")
-        write_manifest(folder, journey, run, outcome)
+        write_manifest(folder, journey, run, outcome, inputs)
         return outcome
     try:
         outcome = _drive(run, chain, outcome)
@@ -540,7 +595,7 @@ def run_journey(
     outcome.problems += run.problems
     outcome.problems += _relay_problems(folder.log, run.logged.made)
     outcome.result = run_result(outcome.steps, journey.step_ids, outcome.problems)
-    write_manifest(folder, journey, run, outcome)
+    write_manifest(folder, journey, run, outcome, inputs)
     return outcome
 
 

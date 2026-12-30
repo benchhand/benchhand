@@ -47,7 +47,8 @@ def resolve_pointer(document: Any, pointer: str) -> tuple[bool, Any]:
 def meets(document: Any, condition: Mapping[str, Any]) -> bool:
     """Whether ``document`` holds a value at the condition's ``pointer`` that meets each of its other keys:
     ``equals`` a value, ``matches`` a regular expression in a string, and, as a journey's steps use them, JSON text
-    that ``contains`` or ``lacks`` a string. A pointer the document doesn't hold never meets."""
+    that ``contains`` or ``lacks`` a string, a list of exactly ``length`` items, or a list with an item that ``has``
+    every key and value of a mapping. A pointer the document doesn't hold never meets."""
     found, value = resolve_pointer(document, condition["pointer"])
     if not found:
         return False
@@ -58,7 +59,21 @@ def meets(document: Any, condition: Mapping[str, Any]) -> bool:
     text = json.dumps(value, sort_keys=True, default=str) if {"contains", "lacks"} & condition.keys() else ""
     if "contains" in condition and condition["contains"] not in text:
         return False
+    if "length" in condition and not (isinstance(value, list) and len(value) == condition["length"]):
+        return False
+    if "has" in condition and not _has_item(value, condition["has"]):
+        return False
     return not ("lacks" in condition and condition["lacks"] in text)
+
+
+def _has_item(value: Any, wanted: Mapping[str, Any]) -> bool:
+    """Whether ``value`` is a list with one mapping that holds every key of ``wanted`` at that value, so the keys
+    are matched on the same item."""
+    return isinstance(value, list) and any(
+        isinstance(item, dict)
+        and all(key in item and plain(item[key]) == want for key, want in wanted.items())
+        for item in value
+    )
 
 
 def finding_matches(envelope: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
@@ -73,8 +88,13 @@ def finding_matches(envelope: Mapping[str, Any], spec: Mapping[str, Any]) -> boo
     )
 
 
-def read_document(path: Path) -> Any:
-    """A record file as data: TOML, YAML or JSON, or a Markdown file's front matter. None when it doesn't read."""
+class DocumentUnreadableError(ValueError):
+    """A record file that doesn't read or doesn't parse, which is no document that holds null."""
+
+
+def load_document(path: Path) -> Any:
+    """A record file as data: TOML, YAML or JSON, or a Markdown file's front matter. A file that doesn't read or
+    parse raises ``DocumentUnreadableError``; one that parses to null gives None."""
     try:
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".toml":
@@ -83,5 +103,13 @@ def read_document(path: Path) -> Any:
             parts = text.split("---\n", 2)
             text = parts[1] if len(parts) == 3 and parts[0] == "" else ""
         return yaml.safe_load(text)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, tomllib.TOMLDecodeError) as error:
+        raise DocumentUnreadableError(f"{path.name} doesn't read: {error}") from error
+
+
+def read_document(path: Path) -> Any:
+    """``load_document``'s data, None when the file doesn't read."""
+    try:
+        return load_document(path)
+    except DocumentUnreadableError:
         return None

@@ -16,7 +16,7 @@ matter and the guidance below.
 
 Each journey folder holds `journey.md`, the intent in the pi-user-journeys format, and `steps.yaml` beside it. Both
 use the same step ids. `steps.yaml` holds each step's MCP calls, their arguments and the oracles that judge them
-(`steps.schema.json`). `task lint` checks that the two agree. `task journeys -- <id>` runs one (docs/journeys.md).
+(`steps.schema.json`). `task journeys-lint` (part of `task check`) checks that the two agree. `task journeys -- <id>` runs one (docs/journeys.md).
 
 ## Interface profiles
 

@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check companion-check typecheck lint-ui test-ui reuse lint lint-ast lint-links spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check companion-check typecheck lint-ui test-ui reuse lint lint-ast lint-links spell lint-toml lint-workflows dead-code complexity import-lint journeys-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -129,12 +129,11 @@ tasks:
 
   # The Python lint (ruff) and the Go lint of tools/celcheck/ (`lint-go`).
   lint:
-    desc: The Python lint (ruff), the Go lint of tools/celcheck/ (`lint-go`) and the journeys' lint (`journeys-lint`).
+    desc: The Python lint (ruff) and the Go lint of tools/celcheck/ (`lint-go`).
     cmds:
       - task: lint-go
       - uv run ruff check .
       - uv run ruff format --check .
-      - task: journeys-lint
 
   # The CEL compile tool, tools/celcheck/ (ADR-0020), is a Go module. GOTOOLCHAIN=local keeps `go` from fetching
   # another toolchain than the one mise.toml pins.
@@ -1188,8 +1187,8 @@ tasks:
       - PYTHONPATH=tools/eval uv run python -m release_eval.journeys run {{.CLI_ARGS}}
 
   # The journeys' lint: the pi-user-journeys format's structural lint of journeys/, and each journey.md and its
-  # steps.yaml in step (same step ids in the same order, the schema, known tools and fixtures). Static; `task lint`
-  # runs it.
+  # steps.yaml in step (same step ids in the same order, the schema, known tools and fixtures, a pair of files for
+  # each journey). Static; `task check` runs it beside the other lints.
   journeys-lint:
     desc: Lint journeys/ and keep each journey.md and steps.yaml in step.
     cmds:

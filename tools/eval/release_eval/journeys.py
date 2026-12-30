@@ -13,13 +13,15 @@ ids must be the ``journey.md`` step ids, each once and in the same order. Its pr
 static, so CI may run the lint; it never runs a journey.
 
 ``python -m release_eval.journeys lint`` exits 1 on any problem. ``python -m release_eval.journeys run <id>
-[--mode scripted|agent]`` runs one journey as pytest under the ``journey`` marker. Agent mode isn't built and is
-refused."""
+[--mode scripted|agent]`` runs one journey as pytest under the ``journey`` marker, with no pytest argument passed on
+and none of the user's pytest environment left in; it exits 0 only when the run wrote a manifest that says
+``pass``. Agent mode isn't built and is refused."""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -27,8 +29,8 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from types import ModuleType
@@ -55,6 +57,7 @@ AGENT_REFUSAL = (
     "through the agent suite's relay; run --mode scripted"
 )
 PYTEST_TARGET = "tests/test_journeys.py"
+SELECTED = "BENCHHAND_JOURNEY"
 
 
 class JourneyError(ValueError):
@@ -70,6 +73,8 @@ class Journey:
     version: str
     step_ids: tuple[str, ...]
     steps: Mapping[str, Any]
+    digests: Mapping[str, str] = field(default_factory=dict)
+    """The sha256 of each file's bytes as ``load_journey`` read them, which the run's manifest names."""
 
 
 @cache
@@ -89,13 +94,20 @@ def _validator(journeys_dir: Path) -> Draft202012Validator:
 
 
 def journey_folders(journeys_dir: Path = JOURNEYS_DIR) -> list[Path]:
-    """Each journey folder: a directory that holds a ``journey.md``."""
-    return sorted(path.parent for path in journeys_dir.glob(f"*/{JOURNEY_FILE}") if path.is_file())
+    """Each journey folder: a directory that holds a ``journey.md`` or a ``steps.yaml``, so a folder with one of
+    the two files is found, and refused by ``load_journey``, not skipped."""
+    return sorted(
+        {
+            path.parent
+            for name in (JOURNEY_FILE, STEPS_FILE)
+            for path in journeys_dir.glob(f"*/{name}")
+            if path.is_file()
+        }
+    )
 
 
-def _intent(folder: Path, helper: ModuleType) -> tuple[str, str, tuple[str, ...]]:
-    """The id, version and step ids, in order, of ``folder``'s ``journey.md``."""
-    text = (folder / JOURNEY_FILE).read_text(encoding="utf-8")
+def _intent(text: str, helper: ModuleType) -> tuple[str, str, tuple[str, ...]]:
+    """The id, version and step ids, in order, of a ``journey.md``'s text."""
     front = helper.parse_frontmatter(text) or {}
     ids = tuple(match[1] for line in text.splitlines() if (match := helper.STEP_HEADING.match(line)))
     return str(front.get("id", "")), str(front.get("version", "")), ids
@@ -104,12 +116,14 @@ def _intent(folder: Path, helper: ModuleType) -> tuple[str, str, tuple[str, ...]
 def load_journey(folder: Path, journeys_dir: Path = JOURNEYS_DIR) -> Journey:
     """The journey in ``folder``, refused when its ``steps.yaml`` is missing, doesn't read or breaks the schema."""
     helper = format_helper(journeys_dir)
-    journey_id, version, step_ids = _intent(folder, helper)
-    steps_path = folder / STEPS_FILE
-    if not steps_path.is_file():
-        raise JourneyError(f"{folder.name}: no {STEPS_FILE} beside {JOURNEY_FILE}")
+    for name in (JOURNEY_FILE, STEPS_FILE):
+        if not (folder / name).is_file():
+            other = STEPS_FILE if name == JOURNEY_FILE else JOURNEY_FILE
+            raise JourneyError(f"{folder.name}: no {name} beside {other}")
     try:
-        steps = yaml.safe_load(steps_path.read_text(encoding="utf-8"))
+        raw = {name: (folder / name).read_bytes() for name in (JOURNEY_FILE, STEPS_FILE)}
+        journey_id, version, step_ids = _intent(raw[JOURNEY_FILE].decode("utf-8"), helper)
+        steps = yaml.safe_load(raw[STEPS_FILE].decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise JourneyError(f"{folder.name}/{STEPS_FILE} doesn't read: {error}") from error
     problems = sorted(
@@ -118,7 +132,8 @@ def load_journey(folder: Path, journeys_dir: Path = JOURNEYS_DIR) -> Journey:
     if problems:
         where = "/".join(str(part) for part in problems[0].absolute_path) or "the file"
         raise JourneyError(f"{folder.name}/{STEPS_FILE}: {where} breaks the schema: {problems[0].message}")
-    return Journey(journey_id, folder, version, step_ids, steps)
+    digests = {name: hashlib.sha256(content).hexdigest() for name, content in raw.items()}
+    return Journey(journey_id, folder, version, step_ids, steps, digests)
 
 
 def _calls(journey: Journey) -> list[Mapping[str, Any]]:
@@ -204,7 +219,41 @@ def lint(journeys_dir: Path = JOURNEYS_DIR, fixtures_dir: Path = FIXTURES_DIR) -
     return problems + _after_problems(journeys)
 
 
-def _run(journey_id: str, mode: str, pytest_args: Sequence[str]) -> int:
+PYTEST_ENVIRONMENT = (
+    "PYTEST_ADDOPTS",
+    "PYTEST_PLUGINS",
+    "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+    "PYTEST_DEBUG_TEMPROOT",
+)
+"""The variables of the user's environment that change what pytest collects, runs or loads: a run drops them."""
+
+
+def _manifests(journey_id: str, runs_dir: Path) -> set[Path]:
+    return set((runs_dir / journey_id).glob("*/manifest.json"))
+
+
+def _completed(journey_id: str, known: set[Path], runs_dir: Path) -> str | None:
+    """Why no new run of ``journey_id`` passed, or None when one wrote a manifest that says ``pass``: pytest's exit
+    status alone is no proof that a journey ran, as a collect-only or a deselected run exits 0 too."""
+    written = sorted(_manifests(journey_id, runs_dir) - known)
+    if not written:
+        return f"pytest exited 0 but no run of {journey_id} wrote a manifest, so no journey ran"
+    try:
+        manifest = json.loads(written[-1].read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return f"{written[-1]} doesn't read: {error}"
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("journey") != journey_id
+        or manifest.get("result") != "pass"
+    ):
+        return f"{written[-1]} doesn't say that {journey_id} passed"
+    return None
+
+
+def _run(journey_id: str, mode: str, runs_dir: Path = RUNS_DIR) -> int:
+    """Run one journey as pytest, with no argument of the user's passed on and no option of their environment left
+    in: the exit status is 0 only when pytest passed and the run it made wrote a manifest that says ``pass``."""
     if mode == "agent":
         print(f"refused: {AGENT_REFUSAL}", file=sys.stderr)
         return 2
@@ -214,15 +263,23 @@ def _run(journey_id: str, mode: str, pytest_args: Sequence[str]) -> int:
         print(f"refused: no journey {journey_id} loads (journeys: {known})", file=sys.stderr)
         return 2
     problems += sync_problems(journeys[journey_id])
+    problems += _after_problems(journeys)
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
         return 1
     command = [sys.executable, "-m", "pytest", "-m", "journey", "-p", "no:randomly", "--timeout=0", "-rA"]
-    environ = {**os.environ, "BENCHHAND_JOURNEY": journey_id}
-    return subprocess.run(
-        [*command, *pytest_args, PYTEST_TARGET], cwd=REPO_ROOT, env=environ, check=False
-    ).returncode
+    environ = {name: value for name, value in os.environ.items() if name not in PYTEST_ENVIRONMENT}
+    environ[SELECTED] = journey_id
+    before = _manifests(journey_id, runs_dir)
+    status = subprocess.run([*command, PYTEST_TARGET], cwd=REPO_ROOT, env=environ, check=False).returncode
+    if status != 0:
+        return status
+    why = _completed(journey_id, before, runs_dir)
+    if why is not None:
+        print(f"refused: {why}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -232,7 +289,6 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="run one journey on demand")
     run.add_argument("journey")
     run.add_argument("--mode", choices=MODES, default="scripted")
-    run.add_argument("pytest_args", nargs="*", help="passed on to pytest, after --")
     arguments = parser.parse_args(argv)
     if arguments.command == "lint":
         problems = lint()
@@ -241,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if problems else 0
     if not JOURNEY_ID.fullmatch(arguments.journey):
         parser.error(f"a journey id is J<n>, not {arguments.journey!r}")
-    return _run(arguments.journey, arguments.mode, arguments.pytest_args)
+    return _run(arguments.journey, arguments.mode)
 
 
 if __name__ == "__main__":

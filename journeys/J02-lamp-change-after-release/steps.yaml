@@ -48,6 +48,7 @@ steps:
               status: ok
               where:
                 - {pointer: /payload/bump, equals: patch}
+                - {pointer: /payload/changes, length: 1}
                 - {pointer: /payload/changes/0/key, equals: LMP-0001/radius}
                 - {pointer: /payload/changes/0/before, equals: 80}
                 - {pointer: /payload/changes/0/after, equals: 85}
@@ -90,8 +91,7 @@ steps:
               where:
                 - {pointer: /payload/view/version, equals: "${changed}"}
                 - {pointer: /payload/view_sha256, lacks: "${view_sha256}"}
-                - {pointer: /payload/view/failed, contains: mass_target}
-                - {pointer: /payload/view/failed, contains: LMP-0001}
+                - {pointer: /payload/view/failed, has: {check: mass_target, subject: LMP-0001}}
       - tool: release.approve
         arguments:
           version: "${changed}"
@@ -163,14 +163,37 @@ steps:
     calls:
       - tool: release.compose
         arguments: {version: "${retargeted}"}
+        bind: {retargeted_zip: /payload/zip, retargeted_zip_sha256: /payload/zip_sha256}
         oracle:
           - event: {status: ok, where: [{pointer: /payload/release_tag, equals: "refs/tags/release/v${retargeted}"}]}
-          - record: {glob: "exports/*-v${retargeted}-*.zip"}
+          - record: {glob: "${retargeted_zip}"}
       - tool: version.verify
         arguments: {version: "${retargeted}"}
         oracle:
-          - event: {status: ok}
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: "${retargeted}"}
+                - {pointer: /verdict, equals: pass}
+                - {pointer: /payload/checks, has: {check: manifest, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: build, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: release_tag, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: zip, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: entries, verdict: pass}}
+                - {pointer: /payload/zip/present, equals: true}
+                - {pointer: /payload/zip/sha256, equals: "${retargeted_zip_sha256}"}
       - tool: version.verify
         arguments: {version: "${version}"}
         oracle:
-          - event: {status: ok}
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: "${version}"}
+                - {pointer: /verdict, equals: pass}
+                - {pointer: /payload/checks, has: {check: manifest, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: build, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: release_tag, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: zip, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: entries, verdict: pass}}
+                - {pointer: /payload/zip/present, equals: true}
+                - {pointer: /payload/zip/sha256, equals: "${zip_sha256}"}

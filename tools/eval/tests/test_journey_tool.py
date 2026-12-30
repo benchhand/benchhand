@@ -9,16 +9,20 @@ relay and server run only in ``task journeys`` (tests/test_journeys.py)."""
 
 from __future__ import annotations
 
+import json
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+import release_eval.journeys as journeys_module
 import yaml
 from release_eval.agent_log import append
-from release_eval.journey_run import JourneyRun, StepResult, judge, run_result
-from release_eval.journeys import JOURNEYS_DIR, Journey, lint, load_journey, main
+from release_eval.journey_run import JourneyRun, RunFolder, StepResult, judge, run_journey, run_result
+from release_eval.journeys import JOURNEYS_DIR, Journey, JourneyError, lint, load_journey, main
 
 J01 = "J01-lamp-release"
 
@@ -286,3 +290,406 @@ def test_the_committed_steps_files_load() -> None:
     for name in (J01, "J02-lamp-change-after-release"):
         journey = load_journey(JOURNEYS_DIR / name)
         assert [step["id"] for step in journey.steps["steps"]] == list(journey.step_ids)
+
+
+# --- an ok envelope is never a pass; an oracle reads real evidence ----------------------------------------------------
+
+J02 = "J02-lamp-change-after-release"
+ZIP_SHA = "ab" * 32
+
+
+def _oracle(folder: str, step: str, tool: str, nth: int = 0) -> list[dict[str, Any]]:
+    """The oracle of the ``nth`` call of ``tool`` in step ``step`` of a committed journey."""
+    steps = load_journey(JOURNEYS_DIR / folder).steps["steps"]
+    (found,) = [step_ for step_ in steps if step_["id"] == step]
+    return [call for call in found["calls"] if call["tool"] == tool][nth]["oracle"]
+
+
+def _verified(**changes: Any) -> dict[str, Any]:
+    """The envelope version.verify gives a sound release of 0.1.0, changed by ``changes``."""
+    rows = ["manifest", "machines", "build", "reuse", "release_tag", "zip", "entries"]
+    payload: dict[str, Any] = {
+        "version": "0.1.0",
+        "checks": [{"check": name, "verdict": "pass"} for name in rows],
+        "findings": [],
+        "untagged": [],
+        "zip": {"name": "lamp-fdm-v0.1.0-abababab.zip", "present": True, "sha256": ZIP_SHA},
+    }
+    envelope = {"status": "ok", "verdict": "pass", "payload": payload, "findings": []}
+    for name, value in changes.items():
+        if name in payload:
+            payload[name] = value
+        else:
+            envelope[name] = value
+    return envelope
+
+
+def _logged(envelope: dict[str, Any], tool: str = "version.verify") -> dict[str, Any]:
+    return {"tool": tool, "status": envelope["status"], "envelope": envelope}
+
+
+def _judge_verify(envelope: dict[str, Any], tmp_path: Path) -> list[str]:
+    oracle = _oracle(J01, "S12", "version.verify")
+    # the oracle's own text, with the bindings a run holds at S12
+    bound = json.loads(json.dumps(oracle).replace("${version}", "0.1.0").replace("${zip_sha256}", ZIP_SHA))
+    return judge(bound, _logged(envelope), tmp_path, {})
+
+
+def test_a_sound_verification_passes_the_verify_oracle(tmp_path: Path) -> None:
+    assert _judge_verify(_verified(), tmp_path) == []
+
+
+def _row(name: str, verdict: str) -> list[dict[str, str]]:
+    rows = _verified()["payload"]["checks"]
+    return [{**row, "verdict": verdict} if row["check"] == name else row for row in rows]
+
+
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        _verified(checks=_row("zip", "fail"), verdict="fail"),  # a corrupted zip: ok envelope, failed row
+        _verified(checks=_row("entries", "not_assessed")),
+        _verified(checks=[row for row in _verified()["payload"]["checks"] if row["check"] != "release_tag"]),
+        _verified(checks=_row("release_tag", "fail")),
+        _verified(version="0.1.1"),
+        _verified(zip={"name": "other.zip", "present": False, "sha256": ZIP_SHA}),
+        _verified(zip={"name": "other.zip", "present": True, "sha256": "cd" * 32}),
+        _verified(verdict="fail"),
+    ],
+    ids=[
+        "corrupt-zip",
+        "unassessed-entries",
+        "no-release-tag-row",
+        "failed-tag",
+        "version",
+        "zip-absent",
+        "zip-other",
+        "verdict",
+    ],
+)
+def test_an_ok_verification_with_a_failed_or_missing_row_fails_the_verify_oracle(
+    tmp_path: Path, envelope: dict[str, Any]
+) -> None:
+    assert envelope["status"] == "ok"
+    assert _judge_verify(envelope, tmp_path), envelope
+
+
+def test_every_verify_of_the_journeys_holds_the_release_rows_and_the_composed_zip() -> None:
+    for folder, step in ((J01, "S12"), (J02, "S11")):
+        for oracle in (
+            _oracle(folder, step, "version.verify", nth) for nth in range(1 if folder == J01 else 2)
+        ):
+            text = json.dumps(oracle)
+            assert all(name in text for name in ("release_tag", "zip", "entries", "/payload/zip/sha256")), (
+                text
+            )
+
+
+def test_an_event_oracle_with_no_condition_refuses_at_load(journeys: Path) -> None:
+    _edit_steps(
+        journeys / J01,
+        lambda steps: steps["steps"][1]["calls"][0]["oracle"].__setitem__(0, {"event": {"where": []}}),
+    )
+
+    with pytest.raises(JourneyError, match="breaks the schema"):
+        load_journey(journeys / J01, journeys)
+
+
+def test_a_record_oracle_with_an_empty_where_refuses_at_load(journeys: Path) -> None:
+    def change(steps: dict[str, Any]) -> None:
+        steps["steps"][1]["calls"][0]["oracle"] = [{"record": {"glob": "benchhand.toml", "where": []}}]
+
+    _edit_steps(journeys / J01, change)
+
+    with pytest.raises(JourneyError, match="breaks the schema"):
+        load_journey(journeys / J01, journeys)
+
+
+ERRORED = {"tool": "flow.guide", "status": "error", "envelope": {"status": "error", "findings": []}}
+
+
+@pytest.mark.parametrize(
+    "oracle",
+    [
+        [{"event": {"where": []}}],
+        [{"event": {}}],
+        [{"record": {"glob": "benchhand.toml"}}],
+        [{"unchanged": "benchhand.toml"}],
+        [{"event": {"finding": {"code": "x"}}}],
+    ],
+    ids=["empty-where", "empty-event", "record-only", "unchanged-only", "no-status"],
+)
+def test_an_oracle_that_names_no_status_fails_a_tool_error(
+    tmp_path: Path, oracle: list[dict[str, Any]]
+) -> None:
+    (tmp_path / "benchhand.toml").write_text("a = 1\n", encoding="utf-8")
+
+    problems = judge(oracle, ERRORED, tmp_path, {"benchhand.toml": b"a = 1\n"})
+
+    assert problems
+
+
+def test_a_named_status_still_lets_an_expected_error_pass(tmp_path: Path) -> None:
+    assert judge([{"event": {"status": "error"}}], ERRORED, tmp_path, {}) == []
+
+
+def test_a_root_pointer_does_not_meet_a_record_that_doesnt_parse(tmp_path: Path) -> None:
+    (tmp_path / "broken.toml").write_text("a = = 1\n", encoding="utf-8")
+    (tmp_path / "empty.yaml").write_text("", encoding="utf-8")
+    check = {"record": {"glob": "broken.toml", "where": [{"pointer": ""}]}}
+
+    assert judge([check], LOGGED, tmp_path, {}) != []
+    parsed_null = {"record": {"glob": "empty.yaml", "where": [{"pointer": "", "equals": None}]}}
+    assert judge([parsed_null], LOGGED, tmp_path, {}) == []
+
+
+# --- J02 proves its two stated expectations --------------------------------------------------------------------------
+
+
+def _change(key: str, before: int, after: int) -> dict[str, Any]:
+    return {"key": key, "before": before, "after": after}
+
+
+def _diff(*changes: dict[str, Any]) -> dict[str, Any]:
+    return {"status": "ok", "payload": {"bump": "patch", "changes": list(changes)}, "findings": []}
+
+
+def test_the_diff_of_j02_holds_exactly_the_one_change(tmp_path: Path) -> None:
+    oracle = _oracle(J02, "S3", "version.diff")
+    one = _diff(_change("LMP-0001/radius", 80, 85))
+    two = _diff(_change("LMP-0001/radius", 80, 85), _change("LMP-0002/radius", 40, 41))
+
+    assert judge(oracle, _logged(one, "version.diff"), tmp_path, {}) == []
+    assert judge(oracle, _logged(two, "version.diff"), tmp_path, {}) != []
+
+
+def _prepared(*failed: dict[str, str]) -> dict[str, Any]:
+    payload = {"view": {"version": "0.1.1", "failed": list(failed)}, "view_sha256": "n" * 64}
+    return {"status": "ok", "payload": payload, "findings": []}
+
+
+def test_the_failed_row_of_j02_names_the_check_and_its_subject_together(tmp_path: Path) -> None:
+    oracle = json.loads(
+        json.dumps(_oracle(J02, "S7", "release.prepare"))
+        .replace("${changed}", "0.1.1")
+        .replace("${view_sha256}", "o" * 64)
+    )
+    same = _prepared({"check": "mass_target", "subject": "LMP-0001"})
+    split = _prepared(
+        {"check": "mass_target", "subject": "LMP-0009"}, {"check": "other", "subject": "LMP-0001"}
+    )
+
+    assert judge(oracle, _logged(same, "release.prepare"), tmp_path, {}) == []
+    assert judge(oracle, _logged(split, "release.prepare"), tmp_path, {}) != []
+
+
+# --- the lint reads both files of a journey ---------------------------------------------------------------------------
+
+
+def test_the_lint_catches_a_steps_file_whose_journey_md_is_gone(journeys: Path) -> None:
+    (journeys / J02 / "journey.md").unlink()
+
+    problems = lint(journeys)
+
+    assert any(f"{J02}: no journey.md beside steps.yaml" in problem for problem in problems), problems
+
+
+def test_the_lint_catches_a_journey_md_whose_steps_file_is_gone(journeys: Path) -> None:
+    (journeys / J02 / "steps.yaml").unlink()
+
+    assert any("no steps.yaml beside journey.md" in problem for problem in lint(journeys))
+
+
+# --- a job that can't be polled is no job that finished ---------------------------------------------------------------
+
+
+def _poll_run(tmp_path: Path, replies: list[dict[str, Any]]) -> list[tuple[str, str, list[str]]]:
+    class Polled(FakeClient):
+        def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            self.made.append((tool, arguments))
+            envelope = replies.pop(0) if tool == "jobs.status" else self.replies[tool]
+            append(
+                self.log,
+                "call",
+                tool=tool,
+                status=envelope["status"],
+                envelope=envelope,
+                before="a",
+                after="b",
+            )
+            return envelope
+
+    client = Polled(tmp_path / "relay.jsonl", _ok("jobs.result", job={"status": "succeeded"}))
+    result = {
+        "tool": "jobs.result",
+        "arguments": {"job_id": "J"},
+        "wait_job": 5,
+        "oracle": [{"event": {"status": "ok"}}],
+    }
+    return _run(tmp_path, client, [{"id": "S1", "calls": [result]}])
+
+
+def _state(state: str) -> dict[str, Any]:
+    return {"status": "ok", "payload": {"status": state}, "findings": []}
+
+
+def test_a_job_poll_that_errors_fails_the_wait_even_when_the_result_is_ok(tmp_path: Path) -> None:
+    errored = {"status": "error", "findings": [{"code": "jobs.not_found"}]}
+
+    ((_, result, problems),) = _poll_run(tmp_path, [errored])
+
+    assert result == "fail"
+    assert "jobs.status of J is error" in problems[0]
+
+
+def test_a_job_poll_with_no_state_or_an_unknown_one_fails_the_wait(tmp_path: Path) -> None:
+    (tmp_path / "other").mkdir()
+
+    assert _poll_run(tmp_path, [{"status": "ok", "payload": {}, "findings": []}])[0][1] == "fail"
+    assert _poll_run(tmp_path / "other", [_state("vanished")])[0][1] == "fail"
+
+
+def test_a_job_poll_that_reads_a_final_state_lets_the_result_judge(tmp_path: Path) -> None:
+    assert _poll_run(tmp_path, [_state("succeeded")]) == [("S1", "pass", [])]
+
+
+# --- a server that dies after its last reply is no pass ---------------------------------------------------------------
+
+
+def _relay(tmp_path: Path, *extra: str) -> subprocess.CompletedProcess[bytes]:
+    log, project, raw, env = (
+        tmp_path / "log.jsonl",
+        tmp_path / "project",
+        tmp_path / "raw",
+        tmp_path / "env.json",
+    )
+    project.mkdir()
+    raw.mkdir()
+    env.write_text("{}", encoding="utf-8")
+    server = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.exit(3)"]
+    return subprocess.run(  # noqa: S603 - the harness's own relay over a stub server
+        [sys.executable, "-m", "release_eval.agent_relay", "--log", str(log), "--project", str(project),
+         "--raw", str(raw), "--server-env", str(env), *extra, "--", *server],
+        input=b"", capture_output=True, timeout=60, check=False,
+        env={"PYTHONPATH": str(Path(__file__).resolve().parents[1]), "PATH": "/usr/bin:/bin"},
+    )  # fmt: skip
+
+
+def test_a_relay_propagates_a_server_that_exited_nonzero_only_when_asked(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
+    plain = _relay(tmp_path / "a")
+    asked = _relay(tmp_path / "b", "--propagate-exit")
+
+    assert plain.returncode == 0, plain.stderr
+    assert asked.returncode == 1, asked.stderr
+
+
+def test_a_client_that_fails_to_close_fails_the_run_with_a_problem(tmp_path: Path) -> None:
+    class Dies(FakeClient):
+        def close(self) -> None:
+            raise AssertionError("exit status 3")
+
+    client = Dies(tmp_path / "relay.jsonl", {})
+    run = JourneyRun(lambda: client, client.log, tmp_path)
+
+    run.stop()
+
+    assert run.problems == ["the relay didn't stop cleanly: exit status 3"]
+    assert run_result([StepResult("S1", "pass")], ["S1"], run.problems) == "fail"
+
+
+# --- task journeys never exits 0 without a completed run --------------------------------------------------------------
+
+
+class _Pytest:
+    """Stands in for the pytest child: records its command and environment, exits ``status``, and writes the manifest
+    ``manifest`` gives of the run folder, when it does."""
+
+    def __init__(self, runs: Path, status: int = 0, manifest: dict[str, Any] | None = None) -> None:
+        self.runs, self.status, self.manifest, self.seen = runs, status, manifest, []
+
+    def __call__(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        self.seen.append((command, kwargs["env"]))
+        if self.manifest is not None:
+            folder = self.runs / "J01" / "2026-01-01T00-00-00Z-aaaaaa"
+            folder.mkdir(parents=True)
+            (folder / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        return subprocess.CompletedProcess(command, self.status)
+
+
+def _journeys_run(monkeypatch: pytest.MonkeyPatch, child: _Pytest) -> int:
+    monkeypatch.setattr(journeys_module.subprocess, "run", child)
+    return journeys_module._run("J01", "scripted", child.runs)  # noqa: SLF001
+
+
+def test_a_pytest_that_exits_zero_without_a_run_is_no_pass(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    child = _Pytest(tmp_path)
+
+    assert _journeys_run(monkeypatch, child) == 1
+    assert "no run of J01 wrote a manifest" in capsys.readouterr().err
+    assert "PYTEST_ADDOPTS" not in child.seen[0][1]
+    assert child.seen[0][1]["BENCHHAND_JOURNEY"] == "J01"
+
+
+def test_a_run_whose_manifest_isnt_a_pass_is_no_pass(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert _journeys_run(monkeypatch, _Pytest(tmp_path, manifest={"journey": "J01", "result": "fail"})) == 1
+
+
+def test_a_run_that_wrote_a_passing_manifest_exits_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert _journeys_run(monkeypatch, _Pytest(tmp_path, manifest={"journey": "J01", "result": "pass"})) == 0
+
+
+def test_pytests_own_failure_is_passed_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert _journeys_run(monkeypatch, _Pytest(tmp_path, status=1)) == 1
+
+
+def test_no_pytest_argument_passes_through_the_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran = []
+    monkeypatch.setattr(journeys_module.subprocess, "run", lambda *args, **kwargs: ran.append(args))
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["run", "J01", "--", "--collect-only"])
+
+    assert stopped.value.code == 2
+    assert ran == []
+    assert "unrecognized arguments: --collect-only" in capsys.readouterr().err
+
+
+def _never_started(argv: list[str], folder: RunFolder) -> FakeClient:
+    raise AssertionError("a cyclic chain starts no run")
+
+
+def test_a_journey_chain_that_comes_back_on_itself_is_refused_before_it_runs(tmp_path: Path) -> None:
+    loaded = {name: load_journey(JOURNEYS_DIR / folder) for name, folder in (("J01", J01), ("J02", J02))}
+    cyclic = Journey(
+        "J01", loaded["J01"].folder, "1", loaded["J01"].step_ids, {**loaded["J01"].steps, "after": "J02"}
+    )
+
+    with pytest.raises(JourneyError, match="comes back"):
+        run_journey(cyclic, {"J01": cyclic, "J02": loaded["J02"]}, _never_started, tmp_path, tmp_path)
+
+
+def test_a_calls_oracle_may_use_what_the_call_binds(tmp_path: Path) -> None:
+    client = FakeClient(tmp_path / "relay.jsonl", _ok("release.compose", zip="exports/a.zip"))
+    (tmp_path / "project" / "exports").mkdir(parents=True)
+    (tmp_path / "project" / "exports" / "a.zip").write_bytes(b"zip")
+    compose = {
+        "tool": "release.compose",
+        "arguments": {},
+        "bind": {"zip": "/payload/zip"},
+        "oracle": [{"event": {"status": "ok"}}, {"record": {"glob": "${zip}"}}],
+    }
+
+    assert _run(tmp_path, client, [{"id": "S1", "calls": [compose]}]) == [("S1", "pass", [])]
+    (tmp_path / "project" / "exports" / "a.zip").unlink()
+    again = FakeClient(tmp_path / "again.jsonl", _ok("release.compose", zip="exports/a.zip"))
+    assert _run(tmp_path, again, [{"id": "S1", "calls": [compose]}])[0][1] == "fail"
