@@ -104,6 +104,23 @@ def test_not_built_stands_only_outside_the_scope_with_its_phase(
     assert statuses(build_report(fixture.folder))["ui-1"] == expected
 
 
+def test_a_retired_cell_s_case_is_reported_retired_and_never_as_unrun(tmp_path: Path) -> None:
+    case = "tests/fuzz/test_f08.py::test_retired[F8/write/two_session]"
+    fixture = Round(tmp_path).write()
+    fixture.append("fuzz/plan.jsonl", json.dumps({"case": case, "kind": "fuzz"}))
+    fixture.append(
+        "fuzz/results.jsonl",
+        result_line(fixture.digest(), {"case": case, "kind": "fuzz", "status": "retired"}),
+    )
+
+    report = build_report(fixture.folder)
+
+    assert statuses(report)[case] == "retired"
+    body = dict(report.sections)["Results by suite"]
+    assert f"- retired: {case}" in body
+    assert f"- unrun: {case}" not in body
+
+
 def test_a_capability_the_candidate_lacks_or_ships_disabled_fails_its_case(tmp_path: Path) -> None:
     fixture = Round(tmp_path, capabilities={"record-store": "missing", "job-service": "disabled"}).write()
 
@@ -539,6 +556,18 @@ def test_the_report_names_every_retired_cell_not_covered(tmp_path: Path) -> None
     body = dict(report.sections)["Fuzz budgets spent"]
     assert all(f"- Not covered: {name}: " in body for name in uncovered())
     assert "- Not covered: F6/truncate/version" not in body
+
+
+def test_a_retired_cell_with_a_budget_line_shows_as_not_covered_and_never_as_a_counted_row(
+    tmp_path: Path,
+) -> None:
+    retired = "F7/no_repository/project"
+    report = build_report(Round(tmp_path, budget={**CELLS, retired: spent_cell(1)}).write().folder)
+
+    body = dict(report.sections)["Fuzz budgets spent"]
+    assert f"- Not covered: {retired}: {uncovered()[retired]}" in body
+    assert f"- {retired}: " not in body
+    assert "- F1/cell: 1000 of 1000 counted, 0 unspent, 0 incomplete, 0 failed" in body
 
 
 def test_a_manifest_without_a_frozen_plan_is_never_clean(tmp_path: Path) -> None:

@@ -284,6 +284,24 @@ def test_record_validate_reports_the_loaded_flow_under_the_package_root(lamp_arm
     assert (None, "design/product.yaml") in stamped
 
 
+def test_record_validate_attaches_the_provenance_entry_of_the_flow_and_the_record_to_its_result_and_audit(
+    lamp_arm: Path,
+) -> None:
+    """The call's result carries a provenance whose inputs hold the packaged flow and the record's product document,
+    each with the sha256 of the file as it stands, and the audit entry of the call holds that same provenance."""
+    flow = PACKAGE_ROOT / "benchhand_core" / "flow" / "data" / "flow.yaml"
+    product = lamp_arm / "design" / "product.yaml"
+
+    result = call(lamp_arm, VALIDATE)
+
+    assert result.status is EnvelopeStatus.ok
+    stamped = reported(result)
+    assert stamped[FLOW_FILE] == hashlib.sha256(flow.read_bytes()).hexdigest()
+    assert stamped[(None, "design/product.yaml")] == hashlib.sha256(product.read_bytes()).hexdigest()
+    (entry,) = entries_in(lamp_arm / AUDIT_PATH)
+    assert (entry["tool"], entry["provenance"]) == (VALIDATE, wire(result)["provenance"])
+
+
 @pytest.mark.parametrize("tool", ALL_TOOLS)
 def test_a_packaged_file_outside_the_call_s_package_root_is_refused_by_the_report_and_never_stamped(
     lamp_arm: Path, tmp_path: Path, tool: str

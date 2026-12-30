@@ -53,6 +53,9 @@ def skips_before():
 
 def test_setup_skips(skips_before):
     pass
+
+def test_retired_cell():
+    pytest.skip("retired: F8/write/two_session is not covered: its tool is gone")
 """
 
 
@@ -111,6 +114,7 @@ def test_the_plan_lists_every_case_and_each_ends_with_its_status_under_the_manif
             "test_teardown_fails",
             "test_teardown_skips",
             "test_setup_skips",
+            "test_retired_cell",
         )
     ]
     ended: dict[str, str] = {}
@@ -125,6 +129,7 @@ def test_the_plan_lists_every_case_and_each_ends_with_its_status_under_the_manif
         "test_suite.py::test_teardown_fails": "fail",
         "test_suite.py::test_teardown_skips": "unrun",
         "test_suite.py::test_setup_skips": "unrun",
+        "test_suite.py::test_retired_cell": "retired",
     }
 
 
@@ -149,4 +154,4 @@ def test_without_a_suite_folder_the_plugin_writes_nothing(
 def test_each_case_ends_with_one_result_line_written_after_its_teardown(recorded: Path) -> None:
     ended = [line["case"] for line in lines(recorded / "results.jsonl") if "status" in line]
 
-    assert len(ended) == len(set(ended)) == 6
+    assert len(ended) == len(set(ended)) == 7

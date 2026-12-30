@@ -481,7 +481,7 @@ def test_a_backup_by_the_rule_restored_into_a_clean_folder_keeps_the_recovered_e
     assert envelope["payload"]["zip"]["present"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="needs bhn-hdcaj.36: lamp part sheets")
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="needs bhn-hdcaj.36: lamp part sheets")
 def test_the_lamp_fdm_full_release_holds_its_steps_sheets_and_document_and_the_recipient_opens_it(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> None:

@@ -61,6 +61,7 @@ from release_eval.concurrent_edits import (
 from release_eval.coverage import F8_REACHING, uncovered
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
 from release_eval.oracles import CallLimit, CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
+from release_eval.results import RETIRED_SKIP
 from release_eval.runner import ContainedRun, Lane
 from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, V8_PROJECT, seed_arguments, stdio_caller
 
@@ -328,7 +329,7 @@ def skip_or_fail(tool: str, offered: list[str], kind: str) -> None:
         pytest.skip(f"{tool}: {UNSEEDED[tool]}")
     case = f"F8/{tool}/{kind}"
     if case in uncovered():
-        pytest.skip(f"{case} is not covered: {uncovered()[case]}")
+        pytest.skip(f"{RETIRED_SKIP}{case} is not covered: {uncovered()[case]}")
     pytest.fail(f"the write tool {tool} has no F8 {kind} seed and no reason it needs none")
 
 
@@ -847,6 +848,18 @@ def test_a_two_session_example_in_which_both_calls_refuse_spends_no_write_budget
     assert judged.results[OracleId.O4].outcome is Outcome.incomplete
     assert judged.results[OracleId.O4].detail == "neither session's call wrote, so no write raced the save"
     assert (budget.counted, budget.incomplete) == (0, 1)
+
+
+def test_the_skip_of_a_retired_f08_cell_starts_with_the_retired_mark_so_the_round_records_it_retired() -> (
+    None
+):
+    tool, kind = "project.open", "interleaving"
+    assert f"F8/{tool}/{kind}" in uncovered()
+
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        skip_or_fail(tool, [tool], kind)
+
+    assert str(skipped.value).startswith(f"{RETIRED_SKIP}F8/{tool}/{kind} is not covered: ")
 
 
 @pytest.mark.parametrize(

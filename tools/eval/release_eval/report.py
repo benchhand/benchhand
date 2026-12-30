@@ -53,7 +53,9 @@ from release_eval.coverage import uncovered
 from release_eval.install import MANIFEST_SCHEMA
 from release_eval.results import manifest_digest
 
-STATUSES = ("pass", "fail", "blocked", "incomplete", "not-built", "unrun")
+STATUSES = ("pass", "fail", "blocked", "incomplete", "not-built", "unrun", "retired")
+"""A case's status. ``retired`` is a case the round plugin saw skipped for a cell ``coverage.uncovered`` retires: it
+is named not covered, never a pass, and is not ``unrun``, a case that never ran."""
 EXPECTED_STEPS = ("simple", "fuzz", "agents")
 """The steps whose completion item 1 needs; a step with no line in ``steps.jsonl`` didn't run."""
 REQUIRED_KINDS = ("simple", "fuzz", "agent", "journey")
@@ -674,7 +676,7 @@ def _budget_body(report: RoundReport) -> str:
     rows = [
         f"- {name}: {cell.get('counted')} of {cell.get('budget')} counted, {cell.get('unspent')} unspent, {cell.get('incomplete')} incomplete, {cell.get('failed')} failed"
         for name, cell in sorted(report.budgets.items())
-        if isinstance(cell, dict)
+        if isinstance(cell, dict) and name not in uncovered()
     ]
     rows += [f"- Problem: {problem}" for problem in report.evidence.budget_problems()]
     rows += [f"- Not covered: {name}: {why}" for name, why in sorted(uncovered().items())]
