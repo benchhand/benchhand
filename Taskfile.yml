@@ -764,6 +764,13 @@ tasks:
     cmds:
       - uv run pytest --timeout=0 -m wheel -n 4 --dist loadgroup --durations=25
 
+  # `test-wheel` without the `heavy` tests (tests/heavy-tests.txt): the `wheels` job on a run without the heavy tier,
+  # which is a pull request without `ci:heavy`, a merge group, or a nightly run of an unchanged `main`.
+  test-wheel-no-heavy:
+    desc: The wheel tests without the heavy ones, 4 at once.
+    cmds:
+      - uv run pytest --timeout=0 -m "wheel and not heavy" -n 4 --dist loadgroup --durations=25
+
   # The conformance kit's provider half against every built-in provider (each manifest under
   # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
   # (spec 010 FR-060, SC-001). Prints every case of each provider. The script exits 0 when each case passes or doesn't

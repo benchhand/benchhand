@@ -50,13 +50,13 @@ permissions:
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check, in two parallel parts) runs beside them. A pull request gets an answer fast and
 # leaves the slower jobs to the queue (bead bhn-3ea2p): six shards without the `heavy` tests, the fuzz corpus replay only, and
-# no shard coverage check, and `wheels` only when the pull request changes what the wheels build or their tests read. The queue
+# no shard coverage check, and `wheels` only when the pull request changes what the wheels build or their tests read, or has the heavy tier. The queue
 # adds the check and `wheels` before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and `check` judges the
 # shards, with the retry, for the gate.
 #
 # The heavy tier (T3 of sjors-agentic/ci-workflows docs/test-tiers.md) holds the line coverage of the shards, the
-# generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
+# generated and random examples of the fuzz targets, the `heavy` wheel tests, and `provider-conformance` with the spec 016 kernel suites. It
 # runs on a dispatch, on a pull request with the `ci:heavy` label, nightly when `main` has a commit since the last
 # green nightly, and in a `workflow_call` run on a push, which no workflow makes since #1458 (release.yml runs no tests).
 # The shared plan action decides it (the first steps of `changes`). An unlabelled pull
@@ -172,7 +172,8 @@ jobs:
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
         run: |
           set -euo pipefail
-          # `wheels` runs on a pull request that changes one of its inputs (WHEEL_INPUTS, #674), and on every other event.
+          # `wheels` runs on a pull request that changes one of its inputs (WHEEL_INPUTS, #674) or has the heavy tier, and
+          # on every other event.
           # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
           # (tests/heavy-tests.txt): that is about 5,100 of the 9,300 recorded test-seconds (tests/.test_durations), in
           # the same six shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
@@ -197,7 +198,7 @@ jobs:
             # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
             # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-            if grep -zEq "$WHEEL_INPUTS" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
+            if [ "$HEAVY" = true ] || grep -zEq "$WHEEL_INPUTS" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             if grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; then verapdf=true; kernel_lock=true; fi
             if grep -zEq "$VERAPDF" "$RUNNER_TEMP/changed.txt"; then verapdf=true; fi
@@ -516,8 +517,13 @@ jobs:
       # so the release smoke has the runner's uv provide it, as a user's own uv does.
       - name: CPython 3.12, which the kernel providers' environments need
         run: uv python install 3.12
+      # A heavy-tier run runs every wheel test. Any other run leaves out the `heavy` ones (tests/heavy-tests.txt): the
+      # two lamp-fdm builds on the real kernels.
       - name: Built wheels run outside the checkout
-        run: task test-wheel
+        env:
+          HEAVY: ${{ needs.changes.outputs.heavy }}
+        run: |
+          if [ "$HEAVY" = true ]; then task test-wheel; else task test-wheel-no-heavy; fi
 
   # The CEL compile tool's platform wheel (ADR-0020; spec 009, research R9; bead bhn-mol-rk7c.6): `task celcheck-wheel`
   # builds `benchhand-celcheck`'s wheel and sdist from tools/celcheck/, checks what they ship with ci-workflows'
