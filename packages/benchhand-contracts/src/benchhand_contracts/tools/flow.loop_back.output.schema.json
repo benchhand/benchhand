@@ -4,7 +4,7 @@
   "x-version": "0.1.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
-    "version": "0.9.1"
+    "version": "0.9.2"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/flow/loop-back.schema.json#/$defs/FlowLoopBackPayload",

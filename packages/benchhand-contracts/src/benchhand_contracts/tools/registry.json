@@ -278,7 +278,7 @@
       "descriptor": {
         "name": "flow.impact",
         "title": "Assess a change's impact",
-        "description": "Compares the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
+        "description": "Unavailable: no tool body exists yet, so benchhand lists and runs no tool of this name on any surface. The tool will compare the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -292,7 +292,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/flow/impact.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/change-impact.schema.json",
@@ -1430,7 +1430,7 @@
       "descriptor": {
         "name": "selection.assess",
         "title": "Assess the selection",
-        "description": "Assesses the record's use case and compares each part's material, process and architecture candidates against its hard constraints and requirements. Gives each candidate's result, the use-case facts still missing with their questions, the recommendation, and whether the assessment recorded in design/manufacturing/selection.yaml is current. Reads the record and changes nothing.",
+        "description": "Unavailable: no tool body exists yet, so benchhand lists and runs no tool of this name on any surface. The tool will assess the record's use case and compares each part's material, process and architecture candidates against its hard constraints and requirements. Gives each candidate's result, the use-case facts still missing with their questions, the recommendation, and whether the assessment recorded in design/manufacturing/selection.yaml is current. Reads the record and changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1444,7 +1444,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/selection/assess.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/selection-assessment.schema.json",

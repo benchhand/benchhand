@@ -86,7 +86,7 @@
             {
               "tool": "jobs.status",
               "arguments": {
-                "jobId": "3f9c1a7b02de"
+                "job_id": "3f9c1a7b02de"
               },
               "reason": "the full check of v3 is still running",
               "needs_user": false
@@ -103,7 +103,7 @@
             {
               "tool": "jobs.result",
               "arguments": {
-                "jobId": "3f9c1a7b02de"
+                "job_id": "3f9c1a7b02de"
               },
               "reason": "the sweep runs longer than one tool call",
               "needs_user": false
@@ -411,7 +411,7 @@
               {
                 "tool": "jobs.status",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the full check of v3 is still running",
                 "needs_user": false
@@ -434,7 +434,7 @@
               {
                 "tool": "jobs.status",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the full check of v3 is still running",
                 "needs_user": false
@@ -458,7 +458,7 @@
               {
                 "tool": "jobs.status",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the full check of v3 is still running",
                 "needs_user": false
@@ -479,7 +479,7 @@
               {
                 "tool": "jobs.result",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the sweep runs longer than one tool call",
                 "needs_user": false
@@ -518,7 +518,7 @@
               {
                 "tool": "jobs.result",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the sweep runs longer than one tool call",
                 "needs_user": false
@@ -558,7 +558,7 @@
               {
                 "tool": "jobs.result",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the sweep runs longer than one tool call",
                 "needs_user": false

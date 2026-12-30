@@ -32,9 +32,17 @@ RETIRED_TASKS = {
         "Migrate an old project: its oracle needed flow.migrate, which went with M5.7b, and no kept tool migrates the "
         "prototype's layout (the v8 tools refuse it with project.old_layout)"
     ),
+    "A04": (
+        "Choose a material: its oracle needed selection.assess, which has no tool body and no surface lists (bead "
+        "bhn-1frvd); a port needs the built tool"
+    ),
     "A05": (
         "Advance a stage: its oracle needed flow.transition, which went with #1133; a port to flow.advance needs its "
         "v8 record oracle, the stage in the project's flow, which isn't written yet"
+    ),
+    "A08": (
+        "Change after the freeze: its oracle needed flow.impact, which has no tool body and no surface lists (bead "
+        "bhn-1frvd); a port needs the built tool"
     ),
     "A10": (
         "Is it ready to make: its oracle needed recheck.verify's verdict, which went with the recheck tools (M5.7b, "

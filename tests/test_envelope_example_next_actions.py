@@ -37,3 +37,33 @@ def test_the_envelope_examples_hold_next_actions() -> None:
 @pytest.mark.parametrize("action", _next_actions(), ids=lambda action: action["tool"])
 def test_an_example_next_action_names_a_registered_tool(action: dict[str, Any]) -> None:
     assert action["tool"] in _registered()
+
+
+def _input_schema(tool: str) -> dict[str, Any]:
+    return json.loads((TOOLS / f"{tool}.input.schema.json").read_text())
+
+
+def _arguments_of_tools_with_an_input_schema() -> list[dict[str, Any]]:
+    return [action for action in _next_actions() if (TOOLS / f"{action['tool']}.input.schema.json").is_file()]
+
+
+def test_the_job_next_actions_carry_job_id_the_field_the_job_tools_take() -> None:
+    jobs = {a["tool"]: a["arguments"] for a in _next_actions() if a["tool"].startswith("jobs.")}
+
+    assert jobs == {
+        "jobs.status": {"job_id": "3f9c1a7b02de"},
+        "jobs.result": {"job_id": "3f9c1a7b02de"},
+    }
+
+
+@pytest.mark.parametrize(
+    "action", _arguments_of_tools_with_an_input_schema(), ids=lambda action: action["tool"]
+)
+def test_an_example_next_action_names_only_fields_the_tool_s_input_schema_holds(
+    action: dict[str, Any],
+) -> None:
+    """``arguments`` holds what the server already knows, so it may leave a required field out; it never names a
+    field the tool doesn't take."""
+    fields = set(_input_schema(action["tool"])["properties"])
+
+    assert set(action.get("arguments", {})) <= fields

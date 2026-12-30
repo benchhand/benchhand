@@ -19,8 +19,8 @@ from release_eval.agent_hosts import PROFILES, HostConfig, RunPaths, host_enviro
 from release_eval.agent_judge import RunStatus
 from release_eval.agent_log import read_log
 from release_eval.agent_runner import AgentSetup, host_check, run_agent, run_suite
-from release_eval.agent_tasks import FIXED_REPLY, task_from_data
-from release_eval.cli import main
+from release_eval.agent_tasks import FIXED_REPLY, RETIRED_TASKS, task_from_data
+from release_eval.cli import main, unrunnable_tasks
 from release_eval.oracles import Outcome
 from release_eval.runner import ChildLimits
 
@@ -483,6 +483,37 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
     assert (code, capsys.readouterr().out) == (1, "A01: incomplete (claude 1 fail)\n")
     log = read_log(round_folder / "agents" / "A01" / "claude" / "run-1" / "log.jsonl")
     assert [entry["kind"] for entry in log if entry["kind"] in ("call", "end")] == ["call", "end"]
+
+
+@pytest.mark.parametrize(
+    "requested", [["A04"], ["A08"], ["A01", "A04"], ["A99"]], ids=["A04", "A08", "A01+A04", "unknown"]
+)
+def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requested: list[str]
+) -> None:
+    bin_folder, _ = fake_tools(tmp_path / "tools", {"launch": ["inspect"], "resume": []})
+    round_folder = tmp_path / "rc10"
+    round_folder.mkdir()
+    benchhand = (tmp_path / "tools" / "bin" / "benchhand").resolve()
+    (round_folder / "manifest.json").write_text(json.dumps({"round": "rc10", "benchhand": str(benchhand)}))
+    monkeypatch.setenv("PATH", harness_environ(bin_folder)["PATH"])
+    tasks = [part for task in requested for part in ("--task", task)]
+
+    code = main(["agents", str(round_folder / "manifest.json"), "--benchhand", str(benchhand), *tasks])
+
+    assert code == 2
+    assert not (round_folder / "agents").exists()
+
+
+def test_a_task_that_cannot_run_is_named_with_its_retirement_reason_or_as_unknown() -> None:
+    lines = unrunnable_tasks(["A01", "A04", "A08", "A04", "A99"], {"A01", "A03"})
+
+    assert len(lines) == 3
+    assert lines[0].startswith("task A04 is retired") and RETIRED_TASKS["A04"] in lines[0]
+    assert lines[1].startswith("task A08 is retired") and RETIRED_TASKS["A08"] in lines[1]
+    assert lines[2] == "task A99 is unknown; the runnable tasks are A01, A03"
+    assert unrunnable_tasks(["A01"], {"A01"}) == []
+    assert unrunnable_tasks([], {"A01"}) == []
 
 
 def test_a_zero_exit_host_that_prints_a_traceback_fails_o1(tmp_path: Path) -> None:
