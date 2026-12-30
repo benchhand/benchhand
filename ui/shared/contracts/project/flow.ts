@@ -9,6 +9,10 @@ export type FlowCheckId = string;
  * A stage id or rule-list name
  */
 export type FlowName = string;
+/**
+ * The phase a stage belongs to: one of the five the companion's band groups the stages under, in order (design-v8.8-m6 §M6.2, O31 (b)). brief is the brief, design choosing a design, develop developing and verifying it, issue issuing a revision and make making and testing it
+ */
+export type FlowStagePhase = "brief" | "design" | "develop" | "issue" | "make";
 
 /**
  * Provisional: one flow.toml. The save and build checks only record; the release checks are what release.approve reviews, and the approval is the one step that blocks. No flow condition refuses anything. The object is closed (design-v8.3 §§2, 5)
@@ -70,11 +74,15 @@ export interface FlowFileMilestone2 {
   checks: FlowCheckId[];
 }
 /**
- * One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
+ * One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5). phase is the stage's phase, which the companion's band shows it under (design-v8.8-m6 §M6.2)
  */
 export interface FlowFileStage {
   id: FlowName;
   title: string;
+  /**
+   * The phase the stage belongs to
+   */
+  phase: "brief" | "design" | "develop" | "issue" | "make";
   /**
    * The guides flow.guide serves at this stage, by audience, each a path in the flow's guides
    */

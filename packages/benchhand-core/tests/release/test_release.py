@@ -275,12 +275,14 @@ _OWN_FLOW = """
 [[stages]]
 id = "concept"
 title = "Concept"
+phase = "design"
 guides = {}
 outputs = []
 
 [[stages]]
 id = "layout"
 title = "Layout"
+phase = "design"
 guides = {}
 outputs = []
 

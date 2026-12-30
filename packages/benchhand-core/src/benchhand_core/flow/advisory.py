@@ -64,7 +64,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     FlowVersionFacts,
 )
 from benchhand_contracts.models.flow.guide_schema import GuideCondition, Result
-from benchhand_contracts.models.project.flow_schema import FlowFile
+from benchhand_contracts.models.project.flow_schema import FlowFile, FlowStagePhase
 from benchhand_contracts.models.record.common_schema import Stage
 from pydantic import BaseModel, ValidationError
 
@@ -188,6 +188,11 @@ class FlowFacts:
     @property
     def stages(self) -> list[str]:
         return stage_ids(self.flow.flow)
+
+    @property
+    def phase(self) -> FlowStagePhase | None:
+        """The phase of the current stage, as the flow in force gives it; None when the flow holds no such stage."""
+        return next((each.phase for each in self.flow.flow.stages or () if each.id == self.stage), None)
 
 
 @functools.cache

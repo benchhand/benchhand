@@ -171,7 +171,7 @@ def file_bound(name: str, raw: bytes) -> object:
 def flow_bounds() -> dict[str, str]:
     """The flow loader's own bound checks on synthetic input, named with the input's exact size: the times
     observed."""
-    row = '[[stages]]\nid = "s000000"\ntitle = "S"\nguides = {}\noutputs = []\n\n'
+    row = '[[stages]]\nid = "s000000"\ntitle = "S"\nphase = "develop"\nguides = {}\noutputs = []\n\n'
     at_cap = (row * (MAX_TEXT_BYTES // len(row))).encode()
     one_mib = (row * ((1 << 20) // len(row))).encode()
     nested = ("a = " + "[" * MAX_YAML_DEPTH + "]" * MAX_YAML_DEPTH).encode()

@@ -7,6 +7,7 @@ export declare const validate: ValidateFunction;
 export declare const validateFlowCheckId: ValidateFunction;
 export declare const validateFlowName: ValidateFunction;
 export declare const validateFlowFileMilestone: ValidateFunction;
+export declare const validateFlowStagePhase: ValidateFunction;
 export declare const validateFlowFileStage: ValidateFunction;
 export declare const validateFlowFileTransition: ValidateFunction;
 export declare const validateFlowFileCondition: ValidateFunction;

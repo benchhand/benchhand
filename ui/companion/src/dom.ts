@@ -90,7 +90,7 @@ export const icon = (name: string) => h(`span.icon.icon-${name}`, { "aria-hidden
 export const iconButton = (name: string, label: string, attrs: Attrs = {}) =>
   h("button.btn.btn-icon", { type: "button", "aria-label": label, title: label, ...attrs }, icon(name));
 
-export type StatusKind = "fail" | "caution" | "warn" | "pass" | "nodata" | "na";
+export type StatusKind = "fail" | "caution" | "warn" | "pass" | "nodata" | "na" | "waived";
 const STATUS_ICON: Record<StatusKind, string> = {
   fail: "circle-x",
   caution: "triangle-alert",
@@ -98,6 +98,7 @@ const STATUS_ICON: Record<StatusKind, string> = {
   pass: "circle-check",
   nodata: "circle-minus",
   na: "circle-dot",
+  waived: "circle-minus",
 };
 const STATUS_WORDS: Record<string, string> = copy.status;
 

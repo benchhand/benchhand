@@ -100,7 +100,7 @@ def _own_flow(folder: Path, cel: str = CREDITED) -> None:
     with (folder / "flow.toml").open("a", encoding="utf-8") as flow:
         flow.write(
             "".join(
-                f'\n[[stages]]\nid = "{each}"\ntitle = "{each.title()}"\nguides = {{}}\noutputs = []\n'
+                f'\n[[stages]]\nid = "{each}"\ntitle = "{each.title()}"\nphase = "develop"\nguides = {{}}\noutputs = []\n'
                 for each in ("parts", "detail")
             )
             + '\n[[transitions]]\nfrom = "parts"\nto = "detail"\n'

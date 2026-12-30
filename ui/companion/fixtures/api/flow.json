@@ -4,6 +4,7 @@
     {
       "id": "concept",
       "title": "Concept",
+      "phase": "design",
       "guides": {
         "lead": "guides/concept.md"
       },
@@ -12,6 +13,7 @@
     {
       "id": "develop",
       "title": "Develop and verify",
+      "phase": "develop",
       "guides": {
         "lead": "guides/develop.md"
       },
@@ -22,6 +24,7 @@
     {
       "id": "release",
       "title": "Release",
+      "phase": "issue",
       "guides": {
         "lead": "guides/release.md"
       },

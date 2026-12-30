@@ -93,6 +93,7 @@
   --color-warn: #7a5000;
   --color-pass: #1d6a2b;
   --color-nodata: #5c5c5c;
+  --color-waived: #5a3d8a;
   --color-stale: #7a5000;
 
   /* Model paint. */
@@ -129,6 +130,7 @@
     --color-warn: #e8bd63;
     --color-pass: #8ad694;
     --color-nodata: #a8a8a8;
+    --color-waived: #c7aef0;
     --color-stale: #e8bd63;
     --color-changed: #ff7070;
     --color-added: #8ad694;
@@ -159,6 +161,7 @@
   --color-warn: #e8bd63;
   --color-pass: #8ad694;
   --color-nodata: #a8a8a8;
+  --color-waived: #c7aef0;
   --color-stale: #e8bd63;
   --color-changed: #ff7070;
   --color-added: #8ad694;
