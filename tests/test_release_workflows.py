@@ -128,10 +128,13 @@ def test_release_yml_runs_on_a_tag_of_either_kind_and_a_dispatch_only() -> None:
 # What GitHub puts where an expression names a context, for a step's env or a concurrency group. A context a test
 # does not list raises KeyError, so a workflow that starts to read another one fails the test that expands it.
 def fill(text: str, context: dict[str, str]) -> str:
-    return re.sub(r"\$\{\{\s*([\w.\-]+)\s*\}\}", lambda found: context[found.group(1)], text)
+    filled = re.sub(r"\$\{\{\s*([\w.\-]+)\s*\}\}", lambda found: context[found.group(1)], text)
+    # A compound expression (`a || b`, a function call) is not a context; GitHub would evaluate it, this would not.
+    assert "${{" not in filled, f"an expression this test cannot evaluate: {text}"
+    return filled
 
 
-def test_each_tag_gets_a_concurrency_group_of_its_own_and_a_run_is_never_cancelled() -> None:
+def test_each_tag_gets_a_concurrency_group_of_its_own_and_a_run_does_not_cancel_one_in_progress() -> None:
     # A pushed tag runs with github.ref a tag ref and no input; a dispatch runs on a branch with the tag as input.
     group = WORKFLOW["concurrency"]["group"]
     runs = [(f"refs/tags/{tag}", "") for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2", "v0.3.0")]
@@ -263,12 +266,23 @@ def schemas_check(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = f"""#!{sys.executable}
-import json, pathlib, shutil, sys
+import fnmatch, json, os, pathlib, shutil, sys
 args = sys.argv[1:]
 pathlib.Path({str(tmp_path / "args")!r}).write_text(json.dumps(args))
+# This fake models only GH_REPO; -R and --repo would name another repository, so they fail.
+if any(a in ("-R", "--repo") or a.startswith(("-R=", "--repo=")) for a in args):
+    sys.exit("the repository flags are not modelled")
+# Like `gh release download`: the assets are those of the release in GH_REPO, and only the files that match a
+# --pattern come down; a download that matches nothing fails.
+if os.environ.get("GH_REPO") != {RUN_REPO!r}:
+    sys.exit("release not found in " + os.environ.get("GH_REPO", "the current directory's repository"))
+patterns = [args[i + 1] for i, arg in enumerate(args) if arg == "--pattern"]
+wanted = [f for f in sorted(pathlib.Path({str(offered)!r}).iterdir()) if any(fnmatch.fnmatchcase(f.name, p) for p in patterns)]
+if not wanted:
+    sys.exit("no assets match the file pattern")
 target = pathlib.Path(args[args.index("--dir") + 1])
 target.mkdir()
-for file in pathlib.Path({str(offered)!r}).iterdir():
+for file in wanted:
     shutil.copy(file, target)
 """
     (bin_dir / "gh").write_text(fake, encoding="utf-8")
@@ -278,7 +292,8 @@ for file in pathlib.Path({str(offered)!r}).iterdir():
         "github.token": "token",
         "github.repository": RUN_REPO,
     }
-    env = {k: fill(v, context) for k, v in job["env"].items()} | {
+    # The step's env wins over the job's, as on GitHub: that is the repository `gh` uses.
+    env = {k: fill(v, context) for k, v in (job.get("env", {}) | check.get("env", {})).items()} | {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
     }
     done = subprocess.run(
