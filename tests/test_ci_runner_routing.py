@@ -20,6 +20,7 @@ import coverage
 import pytest
 import taskfile_support
 import yaml
+from test_release_workflows import evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
@@ -876,6 +877,31 @@ def test_the_shards_check_fails_on_a_test_only_the_shard_runs_deselect(tmp_path:
     assert "< tests/test_scratch.py::test_c" in done.stderr
 
 
+def expression_body(value: str) -> str:
+    """The expression inside `${{ ... }}`."""
+    matched = re.fullmatch(r"\$\{\{ (.+) \}\}", value)
+    assert matched is not None, value
+    return matched[1]
+
+
+def saving_matrix_entries(action: dict[str, Any], savers: list[tuple[str, str]], ref: str) -> list[str]:
+    """The matrix entries of the jobs passing `save-uv-cache` whose setup-uv step would save the cache on `ref`, with
+    the action's `save-cache` and each job's input evaluated by the Actions expression evaluator."""
+    (setup_uv,) = [
+        step for step in action["runs"]["steps"] if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+    saving = []
+    for name, passed in savers:
+        matrix = JOBS[name]["strategy"]["matrix"]
+        assert set(matrix) == {"part"}, "an include or exclude would change the entries this expands"
+        for part in matrix["part"]:
+            given = str(evaluate(expression_body(passed), {"matrix.part": part}, {})).lower()
+            context = {"inputs.save-uv-cache": given, "github.ref": ref}
+            if evaluate(expression_body(setup_uv["with"]["save-cache"]), context, {}):
+                saving.append(f"{name} ({part})")
+    return saving
+
+
 def test_the_uv_cache_keys_on_the_root_lock_and_one_job_saves_it_on_main_only() -> None:
     action = yaml.safe_load(
         (ROOT / ".github" / "actions" / "setup-ci" / "action.yml").read_text(encoding="utf-8")
@@ -892,14 +918,12 @@ def test_the_uv_cache_keys_on_the_root_lock_and_one_job_saves_it_on_main_only() 
 
     # A glob that hashes every pyproject.toml changes the key with most merges, so `main`'s entry never matched.
     assert setup_uv["with"]["cache-dependency-glob"] == "uv.lock"
-    assert (
-        setup_uv["with"]["save-cache"]
-        == "${{ inputs.save-uv-cache == 'true' && github.ref == 'refs/heads/main' }}"
-    )
     assert action["inputs"]["save-uv-cache"]["default"] == "false"
     # The saver syncs every workspace package and runs on the nightly run, which tests `main`.
-    assert savers == [("lint", "${{ matrix.part == 'contracts' }}")]
     assert "uv sync --all-packages --locked" in run_scripts(JOBS["lint"])
+    assert saving_matrix_entries(action, savers, "refs/heads/main") == ["lint (contracts)"]
+    assert saving_matrix_entries(action, savers, "refs/pull/1/merge") == []
+    assert saving_matrix_entries(action, savers, "refs/heads/gh-readonly-queue/main/pr-1") == []
 
 
 def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
