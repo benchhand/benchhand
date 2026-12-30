@@ -23,6 +23,7 @@ from _rc_sheets import (
     StripError,
     check_round,
     check_verbatim,
+    clearance_unpainted,
     hidden,
     item_of,
     known,
@@ -227,6 +228,46 @@ def test_a_note_s_reference_is_painted_by_its_flag_and_a_profile_intent_never_is
     assert unpainted("LMP-0004", referenced, numbered)[:1] == ["note 1"]
     painted = painting(table, "LMP-0004")
     assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, painted))
+
+
+_IF_006 = "IF-006: 0.2 mm clearance to LMP-0003 head_clevis"
+
+
+def _with_if_006(sheet: dict[str, Any], printed: str = "5", flagged: str = "5") -> dict[str, Any]:
+    """``sheet`` with the head's IF-006 clearance note painted after the verbatim block's three: row ``printed`` and
+    the number ``flagged`` in ``note_flag_4``'s frame."""
+    added = [
+        {"kind": "text", "role": "note", "owner": "notes", "text": f"{printed}. {_IF_006}"},
+        {"kind": "rect", "role": "frame", "owner": "note_flag_4"},
+        {"kind": "text", "role": "note", "owner": "note_flag_4", "text": flagged},
+    ]
+    return {**sheet, "items": [*sheet["items"], *added]}
+
+
+def test_the_head_s_sheet_paints_if_006_s_clearance_note_as_note_5_flagged_by_note_flag_4() -> None:
+    """The build adds IF-006's note after the head's three (ruling D14), which no block holds: the installed-wheel
+    check holds the sheet to it as printed note 5 with its flag ``note_flag_4`` (PR #1627 review r1), so a sheet
+    that drops it, prints it at another number, flags another or contradicts it at 5 isn't drawn with it."""
+    table = block("LMP-0004")
+    painted = painting(table, "LMP-0004")
+    contradicted = _with_if_006(painted)
+    contradicted["items"].append(
+        {
+            "kind": "text",
+            "role": "note",
+            "owner": "notes",
+            "text": "5. IF-006: 2 mm clearance to LMP-0003 head_clevis",
+        }
+    )
+    missing = [f"clearance note 5. {_IF_006}"]
+
+    assert len(table["notes"]) == 3
+    assert clearance_unpainted("LMP-0004", table, _with_if_006(painted)) == []
+    assert clearance_unpainted("LMP-0001", block("LMP-0001"), painting(block("LMP-0001"))) == []
+    assert clearance_unpainted("LMP-0004", table, painted) == missing
+    assert clearance_unpainted("LMP-0004", table, _with_if_006(painted, printed="6", flagged="6")) == missing
+    assert clearance_unpainted("LMP-0004", table, _with_if_006(painted, flagged="4")) == missing
+    assert clearance_unpainted("LMP-0004", table, contradicted) == missing
 
 
 def test_a_finding_names_its_item_and_the_plan_s_refusal_names_its_interface() -> None:

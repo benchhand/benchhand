@@ -65,6 +65,24 @@ FIXTURES = CHECKOUT / "tests" / "fixtures"
 BRACKET = FIXTURES / "bracket-sheet"
 FIT = FIXTURES / "bracket-sheet-fit"
 SHEET = json.loads((Path(__file__).parents[1] / "drawing" / "fixtures" / "BRK-0001.sheet.json").read_text())
+_BRACKET_CQ = json.loads(
+    (
+        CHECKOUT / "providers" / "kernel" / "tests" / "fixtures" / "bracket-sheet-cq" / "features.json"
+    ).read_bytes()
+)
+"""The features document kernel-cadquery wrote for ``bracket-sheet``'s BRK-0002, the solid BRK-0001 is too."""
+
+
+def _bracket_features(pn: str) -> bytes:
+    """``pn``'s features document: kernel-cadquery's for the bracket under ``pn``, each face held as a plane, so the
+    build finds every feature id the bracket's model emits and no bore or shaft, as the stand-in's text gave none."""
+    (entry,) = copy.deepcopy(_BRACKET_CQ["parts"]).values()
+    for feature in entry["features"].values():
+        for patch in feature["locator"]["patches"]:
+            patch["support_type"] = "plane"
+    return json.dumps({"format": _BRACKET_CQ["format"], "parts": {pn: entry}}).encode()
+
+
 ADVANCE_EM = 1233 / 2048
 """DejaVu Sans Mono's advance, which the layout's text boxes are built from."""
 _PAINTED = {"pn": "BRK-0001", "revision": "v0.1.0", "date": "2026-12-23"}
@@ -140,6 +158,16 @@ class Drawing(Launching):
         )
         return replace(reply, features=self.negotiated)
 
+    def _files(self, kernel: Any, out_dir: Path, part: Any) -> list[Any]:
+        """The stand-in's files, with each bracket's features document (:func:`_bracket_features`): the build looks
+        a clearance note's feature up in it."""
+        files = super()._files(kernel, out_dir, part)
+        if part.pn not in ("BRK-0001", "BRK-0002"):
+            return files
+        path = part.outputs.model_dump(by_alias=True, exclude_none=True)["features"]
+        features = artifact(out_dir, path, "features", _bracket_features(part.pn))
+        return [features if each.role == "features" else each for each in files]
+
     @property
     def drawn_parts(self) -> list[str]:
         return [request.pn for _, request in self.drawings]
@@ -155,11 +183,15 @@ def _project(tmp_path: Path, *overlays: Path) -> World:
 
 
 def _build(
-    project: World, version: str, kernel: Drawing | None = None, paint: Callable[..., bytes] = paint_sheet
+    project: World,
+    version: str,
+    kernel: Drawing | None = None,
+    paint: Callable[..., bytes] = paint_sheet,
+    parts: Sequence[str] | None = None,
 ) -> tuple[BuildDone, Drawing]:
     kernel = kernel or Drawing()
     processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
-    call = BuildCall(version, new_ulid(), processes=processes, sheets=Sheets(kernel, paint))
+    call = BuildCall(version, new_ulid(), parts, processes=processes, sheets=Sheets(kernel, paint))
     done = build_version(project.open(), kernel, call, Accessor())
     assert isinstance(done, BuildDone), done
     return done, kernel
@@ -850,6 +882,24 @@ def _twice(items: list[dict[str, Any]]) -> None:
         items.append(again)
 
 
+def _contradicted(items: list[dict[str, Any]]) -> None:
+    """The note painted as before, and a second row at its number, 3, stating another clearance, in clear space."""
+    for each in [each for each in items if each["owner"] == "notes"]:
+        text = "3. IF-001: 2 mm clearance to BRK-0003 shank"
+        items.append(_text("notes", "note", text, (120.0, each["box"]["y0"] + 40.0)))
+
+
+def _moved(kind: str, owner: str, dx: float, grow: float = 0.0) -> Callable[[list[dict[str, Any]]], None]:
+    """The ``kind`` item of ``owner`` moved ``dx`` mm across the sheet, and widened by ``grow`` mm."""
+
+    def change(items: list[dict[str, Any]]) -> None:
+        for each in items:
+            if (each["kind"], each["owner"]) == (kind, owner):
+                each["box"] |= {"x0": each["box"]["x0"] + dx, "x1": each["box"]["x1"] + dx + grow}
+
+    return change
+
+
 _MISNOTED = {
     "no_note": _without("text", "notes"),
     "no_frame": _without("rect", "note_flag_2"),
@@ -859,9 +909,12 @@ _MISNOTED = {
     "another_mate": _retext("note", "notes", "3. IF-001: 1 mm clearance to BRK-0002 shank"),
     "another_number": _retext("note", "notes", f"4. {_CLEARANCE_NOTE}"),
     "painted_twice": _twice,
+    "a_contradicting_note_at_its_number": _contradicted,
+    "its_number_outside_its_frame": _moved("text", "note_flag_2", 30.0),
+    "an_oblong_frame": _moved("rect", "note_flag_2", 0.0, grow=7.0),
 }
 """Each way a sheet can lose or misstate IF-001's clearance note, the request's second note, which the notes list
-paints as 3, or its flag."""
+paints as 3, or its flag: the number in one square frame that holds it (PR #1627 review r1, P0s 1 and 2)."""
 
 
 @pytest.mark.parametrize("case", sorted(_MISNOTED))
@@ -908,6 +961,26 @@ def test_a_clearance_only_fit_no_note_can_state_plans_no_sheet_and_names_the_fit
     assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
     assert sheet["report"] == {"interface": "IF-001", "feature": "hole"}
     assert "IF-001" in sheet["message"]
+
+
+def test_a_clearance_only_fit_whose_mate_occurrence_places_no_part_of_the_version_plans_no_sheet(
+    tmp_path: Path,
+) -> None:
+    """IF-001's mate is the occurrence ``pin``, but the assembly places ``BRK-0099`` there, a part the version doesn't
+    hold. The save records the dangling reference without refusing the version, and a build of BRK-0001 alone sends
+    no assembly, so the sheet is what holds it back: no note names that part as the mate (PR #1627 review r1, P0 4).
+    BRK-0001 plans no sheet, and its ``drawing.sheet`` is ``drawing.unsupported`` naming IF-001."""
+    project = _edited(tmp_path, [("assembly.toml", ('pn = "BRK-0003"', 'pn = "BRK-0099"'))])
+    outcome = saved(project.save("the pin places no part"))
+
+    done, kernel = _build(project, outcome.version, parts=["BRK-0001"])
+
+    assert "BRK-0001" not in kernel.drawn_parts
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    sheet = _sheet_result(done, "BRK-0001")
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
+    assert sheet["report"] == {"interface": "IF-001", "feature": "hole"}
+    assert "occurrence pin names no part of the version" in sheet["message"]
 
 
 def test_a_kernel_refusal_of_the_clearance_note_names_the_fit(tmp_path: Path) -> None:
@@ -1478,6 +1551,32 @@ def test_the_lamp_head_s_reference_block_draws_if_006_as_its_clearance_note(
     sheet = _lamp_checks(done, "drawing.sheet")["LMP-0004"]
     assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.texture_open")
     assert (done.job.folder / "drawings" / "LMP-0004.pdf").read_bytes().startswith(b"%PDF-")
+
+
+def _if_006_on_datum_a(folder: Path) -> None:
+    _edit_file(
+        folder / "interfaces.toml",
+        'b = { occ = "head", feature = "knuckle_seating_face" }',
+        'b = { occ = "head", feature = "A" }',
+    )
+
+
+def test_a_clearance_note_on_a_feature_the_part_s_features_document_doesn_t_hold_is_never_sent(
+    tmp_path: Path,
+) -> None:
+    """IF-006 names the head's feature ``A``, which no feature id can be, but LMP-0004's block labels datum A: the
+    kernel reads a note's ``reference`` as a datum label first, so it would flag the note by
+    ``knuckle_seating_face`` (PR #1627 review r1, P0 3). The build looks the literal feature up in the head's verified
+    features document first, so the sheet isn't asked for: it is ``drawing.unsupported`` naming IF-006 and ``A``,
+    with no PDF."""
+    done, kernel = _lamp(tmp_path, _if_006_on_datum_a)
+
+    assert "LMP-0004" not in kernel.drawn_parts
+    sheet = _lamp_checks(done, "drawing.sheet")["LMP-0004"]
+    assert (sheet["status"], sheet["reason"]) == ("unknown", "drawing.unsupported")
+    assert sheet["report"] == {"interface": "IF-006", "feature": "A"}
+    assert "IF-006" in sheet["message"]
+    assert not (done.job.folder / "drawings" / "LMP-0004.pdf").exists()
 
 
 def _reused_with_sheets(tmp_path: Path) -> tuple[World, BuildDone]:

@@ -203,8 +203,8 @@ def clearance_notes(
             mate = part_of(other.occ)
             if mate is None:
                 why = (
-                    f"it states only its clearance, and its end {other_side}'s occurrence {other.occ} names no part "
-                    "for the clearance note to name"
+                    f"it states only its clearance, and its end {other_side}'s occurrence {other.occ} names no part of "
+                    "the version for the clearance note to name"
                 )
                 held.setdefault(end.feature, (interface_id, why))
             elif not (math.isfinite(clearance) and clearance > 0):
