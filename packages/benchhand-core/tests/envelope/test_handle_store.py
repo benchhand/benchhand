@@ -99,3 +99,14 @@ def test_a_reset_that_cannot_take_the_lock_in_time_fails_and_removes_nothing(
         with writable(tmp_path, (_PROBE,)):
             pytest.fail("a reset that holds no lock must not open the cache")
     assert database.read_bytes() == _DAMAGED
+
+
+def test_a_reset_lock_that_is_a_link_is_refused_and_creates_nothing_outside_the_project(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    database = _damage(project)
+    outside = tmp_path / "outside.lock"
+    (database.parent / RESET_LOCK_NAME).symlink_to(outside)
+    with pytest.raises(OSError), writable(project, (_PROBE,)):
+        pytest.fail("a reset through a linked lock must not open the cache")
+    assert not outside.exists()
+    assert database.read_bytes() == _DAMAGED

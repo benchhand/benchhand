@@ -22,8 +22,10 @@ that contains it (ADR-0026 decision 5).
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import os
+import stat
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -133,7 +135,11 @@ def hold_file_lock(path: Path) -> Iterator[Path]:
     yields the file. The file is created when missing and its folder never is: a missing folder raises
     `FileNotFoundError`. A wait past the bound raises `StorageBusyError` naming the file. For a file of its own
     beside a disposable one, such as a cache's reset lock; a step never takes it while it holds it."""
-    with _held(os.open(path, _OPEN, _LOCK_FILE_MODE), path):
+    fd = os.open(path, _OPEN | os.O_NOFOLLOW, _LOCK_FILE_MODE)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, "lock file is not a regular file", str(path))
+    with _held(fd, path):
         yield path
 
 
