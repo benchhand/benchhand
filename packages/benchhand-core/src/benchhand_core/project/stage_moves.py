@@ -19,7 +19,12 @@ past its cap (``record.too_large``), before anything is written.
   the stage, in one write plan run as a decision retitle is: draft D, T a draft of D's tree with both files
   changed, the intent ``flow.loop_back``, the paths (the decision first, then ``benchhand.toml``), the result, and
   ``<W>/head`` moved from D to T. ``--resume`` and ``--abort`` finish a killed one. A retry of its ``op_id``
-  returns the stored reply, the decision and the stage included, before anything else is read."""
+  returns the stored reply, the decision and the stage included, before anything else is read.
+
+A move that wrote ``benchhand.toml`` tells ``written`` the folder and the write while it still holds the store lock,
+as ``project.open`` tells its own, so a server's provider host that read the file takes the moves' bytes in the
+order they were written and its providers' calls in the same session aren't refused as changed settings (bead
+bhn-l33a3)."""
 
 from __future__ import annotations
 
@@ -68,7 +73,7 @@ from benchhand_core.project.onepath import (
     sha256_of,
     write_one_path,
 )
-from benchhand_core.project.open import recheck_handle
+from benchhand_core.project.open import SettingsWrite, SettingsWritten, recheck_handle
 from benchhand_core.project.pending_save import SYNC_FAILED, settle_pending
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_held, interrupted
 from benchhand_core.project.plan import stored_reply as finished_reply
@@ -104,22 +109,25 @@ _UNSYNCED = (
 
 @dataclass(frozen=True)
 class Moved:
-    """A move's outcome: the payload, with its warnings, or None with the findings that refused it."""
+    """A move's outcome: the payload, with its warnings, or None with the findings that refused it. ``written`` is
+    the move's own write of ``benchhand.toml``, from the bytes it read to the ones it installed, for a move that made
+    one in this call; None for a refusal, an abort and a retry that returned the stored reply (bead bhn-l33a3)."""
 
     payload: dict[str, Any] | None
     findings: tuple[Finding, ...] = ()
+    written: SettingsWrite | None = None
 
 
 def _refused(*findings: Finding) -> Moved:
     return Moved(None, tuple(findings))
 
 
-def _settled(call: DecisionSite, run: Callable[[], Moved]) -> Moved:
+def _settled(call: DecisionSite, run: Callable[[], Moved], written: SettingsWritten | None = None) -> Moved:
     """``run`` under the project's store lock, once a one-path write a kill left and a pending save are settled;
     the settlement's warnings come first. A held lock, a folder that is a link and a ref that can't be synced are
     refused with nothing written, and so is a handle whose folder became another worktree's while the call waited
     for the lock (:func:`~benchhand_core.project.open.recheck_handle`, as ``write.replay`` checks it), before any
-    recovery reads that worktree."""
+    recovery reads that worktree. A move that wrote ``benchhand.toml`` tells ``written`` before the lock is let go."""
     try:
         with locked(call):
             if (stale := recheck_handle(call.opened)) is not None:
@@ -131,6 +139,8 @@ def _settled(call: DecisionSite, run: Callable[[], Moved]) -> Moved:
             if isinstance(settled, Finding):
                 return _refused(settled)
             moved = run()
+            if moved.written is not None and written is not None:
+                written(call.opened.folder, moved.written)
     except StorageBusyError as busy:
         return _refused(busy.finding())
     except PathOutsideError as outside:
@@ -193,10 +203,17 @@ def _blocked(call: DecisionSite) -> Finding | None:
 # --- flow.advance -----------------------------------------------------------------------------------------------
 
 
-def advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None = None) -> Moved:
+def advance(
+    call: DecisionSite,
+    op_id: str,
+    to: str,
+    builds: BuildChecks | None = None,
+    written: SettingsWritten | None = None,
+) -> Moved:
     """Move the stage of the project ``call`` names to ``to``, along a transition out of the current stage. The
-    reply's conditions read the newest version's build with ``builds``; None leaves ``build`` unknown."""
-    return _settled(call, lambda: _advance(call, op_id, to, builds))
+    reply's conditions read the newest version's build with ``builds``; None leaves ``build`` unknown. The write is
+    told to ``written``."""
+    return _settled(call, lambda: _advance(call, op_id, to, builds), written)
 
 
 def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None) -> Moved:
@@ -226,7 +243,9 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
         "stage": to,
         "conditions": [each.model().model_dump(mode="json", exclude_none=True) for each in evaluated],
     }
-    return Moved(payload, (*unmet, *result.findings))
+    return Moved(
+        payload, (*unmet, *result.findings), SettingsWrite(sha256_of(settings.data), sha256_of(goal))
+    )
 
 
 # --- flow.loop_back ---------------------------------------------------------------------------------------------
@@ -240,11 +259,12 @@ class LoopBack:
     today: datetime.date
 
 
-def loop_back(call: DecisionSite, move: LoopBack) -> Moved:
-    """Move the stage of the project ``call`` names back to ``move.stage`` and record why as a proposed decision."""
+def loop_back(call: DecisionSite, move: LoopBack, written: SettingsWritten | None = None) -> Moved:
+    """Move the stage of the project ``call`` names back to ``move.stage`` and record why as a proposed decision;
+    the write of ``benchhand.toml`` is told to ``written``."""
     if not move.reason.strip():
         return _refused(error(REASON_MISSING, CONFIG_FILE, _REASON_MISSING, pointer="/reason"))
-    return _settled(call, lambda: _stored(call, move.op_id) or _loop_back(call, move))
+    return _settled(call, lambda: _stored(call, move.op_id) or _loop_back(call, move), written)
 
 
 def _stored(call: DecisionSite, op_id: str) -> Moved | None:
@@ -370,7 +390,10 @@ def _planned(call: DecisionSite, move: LoopBack, settings: _Settings, current: s
         written=[t, *trees, *blobs],
         recheck=lambda: _changed(call, decision, settings),
     )
-    return _answer(begin_held(call.site, plan))
+    moved = _answer(begin_held(call.site, plan))
+    if moved.payload is None or moved.payload["direction"] != "resume":
+        return moved
+    return replace(moved, written=SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
 
 
 def _changed(call: DecisionSite, decision: _Decision, settings: _Settings) -> Finding | None:

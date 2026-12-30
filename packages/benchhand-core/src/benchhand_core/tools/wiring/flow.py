@@ -28,10 +28,12 @@ def _flow_guide(inputs: RunInputs) -> ToolBody:
 def _flow_advance(inputs: RunInputs) -> ToolBody:
     """``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph),
     on the project the run's session bound. The run's job service starts before the move takes the store lock, which
-    its start may take too, so the reply's build facts never wait for it."""
+    its start may take too, so the reply's build facts never wait for it. A move tells the edge's
+    ``settings_written``, when it has one, of its write of ``benchhand.toml`` (bead bhn-l33a3)."""
 
     def made() -> ToolBody:
-        advance = flow_advance_body(inputs.session, build_reader(inputs.jobs))
+        written = getattr(inputs, "settings_written", None)
+        advance = flow_advance_body(inputs.session, build_reader(inputs.jobs), written)
 
         def body(call: CallState) -> Envelope:
             open_jobs(inputs.jobs)
@@ -44,8 +46,10 @@ def _flow_advance(inputs: RunInputs) -> ToolBody:
 
 def _flow_loop_back(inputs: RunInputs) -> ToolBody:
     """``flow.loop_back``: back to an earlier stage, with a proposed decision, in one write plan (§5 Loop back), on
-    the project the run's session bound."""
-    return built_factory(lambda: flow_loop_back_body(inputs.session))(inputs)
+    the project the run's session bound, telling the edge's ``settings_written``, when it has one, of its write of
+    ``benchhand.toml`` (bead bhn-l33a3)."""
+    written = getattr(inputs, "settings_written", None)
+    return built_factory(lambda: flow_loop_back_body(inputs.session, written=written))(inputs)
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(

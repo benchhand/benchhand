@@ -846,7 +846,9 @@ def build_edge(
             _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
-        settings_written=_settings_written(paths, project, providers) if server else None,
+        settings_written=_settings_written(paths, (project, providers), runtime, bound_limits)
+        if server
+        else None,
         settle_binding=settle,
     )
     try:
@@ -985,20 +987,30 @@ def _runtime_inputs(
 
 
 def _settings_written(
-    paths: ConfigPaths, project: Path | None, providers: ProviderHost | None
-) -> SettingsWritten | None:
-    """What a server's ``project.open`` tells once it wrote ``benchhand.toml`` in ``folder``: for the project bound at
-    start, whose provider host read the file before, the files ``paths`` names are loaded again and offered to the
-    host with the digests of the bytes the write started from and installed, and the host takes them only when that
-    write is the one change. A server with no start host has nothing to tell: the host of a project bound later is
-    made after the open."""
-    if providers is None or project is None:
-        return None
+    paths: ConfigPaths,
+    start: tuple[Path | None, ProviderHost | None],
+    runtime: ServerRuntime | None,
+    limits: ProjectLimits,
+) -> SettingsWritten:
+    """What a server's ``project.open``, ``flow.advance`` and ``flow.loop_back`` tell once they wrote
+    ``benchhand.toml`` in ``folder``: the provider host that read the file before, the start's for the project bound
+    at start or the one made for a project bound later, is offered the files it read, loaded again as it loaded them,
+    with the digests of the bytes the write started from and installed, and takes them only when that write is the one
+    change (``ProviderHost.adopt_settings``; beads bhn-9v7xw, bhn-l33a3). A folder with no host made yet has nothing
+    to tell: its host is made later from the file as it is then."""
+    project, providers = start
 
     def written(folder: Path, write: SettingsWrite) -> None:
-        if folder == project:
-            loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
-            providers.adopt_settings(loaded, start=write.start, installed=write.installed)
+        if providers is not None and folder == project:
+            providers.adopt_settings(
+                load_config(paths, limit_paths=REGISTRY.key_paths()),
+                start=write.start,
+                installed=write.installed,
+            )
+            return
+        host = None if runtime is None or providers is not None else runtime.hosts.made(folder)
+        if host is not None:
+            host.adopt_settings(limits.load(folder), start=write.start, installed=write.installed)
 
     return written
 
