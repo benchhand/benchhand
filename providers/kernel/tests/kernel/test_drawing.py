@@ -1211,8 +1211,30 @@ def test_a_title_value_that_differs_from_the_request_is_missing(sheet: Sheet) ->
             lambda t: t.update(views=[dict(t["views"][0], id=f"v{n}") for n in range(17)]),
             ("drawing.over_budget", "the drawing names 17 views; a sheet holds 16"),
         ),
+        (
+            lambda t: t.update(
+                features={
+                    **t.get("features", {}),
+                    **{name: {"profile": "controlled_model"} for name in ("skin_a", "skin_b")},
+                },
+                geometric_tolerances=[
+                    {
+                        "id": f"profile_{n}",
+                        "characteristic": "profile_surface",
+                        "features": ["skin_a", "skin_b"],
+                        "zone_mm": 0.4,
+                    }
+                    for n in range(501)
+                ],
+            ),
+            (
+                "drawing.over_budget",
+                "the drawing's tolerances paint 1002 frames, one on each surface a profile controls; "
+                "a sheet holds 1000",
+            ),
+        ),
     ],
-    ids=["coordinate-frame", "view-scale-on-auto", "scale-digits", "scale-small", "views"],
+    ids=["coordinate-frame", "view-scale-on-auto", "scale-digits", "scale-small", "views", "profile-frames"],
 )
 def test_the_stated_refusals_and_bounds_draw_no_sheet(
     brk_0001: Built, tmp_path: Path, change, expected: tuple[str, str]

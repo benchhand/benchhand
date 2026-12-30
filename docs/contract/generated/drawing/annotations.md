@@ -83,6 +83,56 @@ Example:
 }
 ```
 
+Example:
+
+```json
+{
+  "format": "benchhand.annotations/1",
+  "dimensions": [],
+  "frames": [
+    {
+      "id": "form_profile_on_neck_transition",
+      "characteristic": "profile_surface",
+      "feature": "neck_transition",
+      "zone_mm": 0.4,
+      "zone": "0.4",
+      "datums": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "form_profile_on_shade_profile",
+      "characteristic": "profile_surface",
+      "feature": "shade_profile",
+      "zone_mm": 0.4,
+      "zone": "0.4",
+      "datums": [
+        "A",
+        "B",
+        "C"
+      ]
+    }
+  ],
+  "datums": [
+    {
+      "label": "A",
+      "feature": "knuckle_seating_face"
+    },
+    {
+      "label": "B",
+      "feature": "seat"
+    },
+    {
+      "label": "C",
+      "feature": "cap"
+    }
+  ],
+  "notes": []
+}
+```
+
 ## Definitions
 
 ### `AnnotationDimension`

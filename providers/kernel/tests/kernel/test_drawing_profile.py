@@ -136,7 +136,8 @@ def _other_surface_point(sheet: Sheet) -> Point:
 def test_the_reconciliation_holds_each_profile_frame_to_its_own_surface_its_record_and_the_note(
     profiled: Sheet,
 ) -> None:
-    """A neck frame whose leader ends on the shade, or 1 mm off its surface, or with no dot; its zone painted as
+    """A neck frame whose leader ends on the shade, or 1 mm off its surface, or with no dot or a dot of three coincident
+    points that encloses nothing; its zone painted as
     another; its symbol another characteristic's; its frame lost from the painted list or from the model too; or the
     note lost, each fails the reconciliation, which reads what it expects from the record."""
     neck = OWNERS["neck_transition"]
@@ -149,9 +150,16 @@ def test_the_reconciliation_holds_each_profile_frame_to_its_own_surface_its_reco
     flat = symbol("flatness", cell.grown(0.0), neck)
     unsymbolled = [p for p in profiled.annotations if not (p.owner == neck and p.role == "symbol")]
     painted = {
+        "real": list(profiled.annotations),
         "on the shade": _moved_tip(profiled, neck, _other_surface_point(profiled)),
         "off its surface": _moved_tip(profiled, neck, tip + Point(1.0, 0.0)),
         "no dot": [p for p in profiled.annotations if not (p.owner == neck and p.role == "arrow")],
+        "a point dot": [
+            replace(p, points=(tip, tip, tip))
+            if isinstance(p, Polygon) and p.owner == neck and p.filled
+            else p
+            for p in profiled.annotations
+        ],
         "zone": zone,
         "symbol": unsymbolled + flat,
         "lost": [p for p in profiled.annotations if p.owner != neck],
@@ -172,11 +180,13 @@ def test_the_reconciliation_holds_each_profile_frame_to_its_own_surface_its_reco
     }
     where = "tolerance form_profile: its frame on neck_transition"
     assert found == {
+        "real": [],
         "on the shade": [f"{where}: its leader doesn't end on a point of neck_transition that a view sees"],
         "off its surface": [
             f"{where}: its leader doesn't end on a point of neck_transition that a view sees"
         ],
         "no dot": [f"{where}: its leader doesn't end with one dot on the surface"],
+        "a point dot": [f"{where}: its leader doesn't end with one dot on the surface"],
         "zone": [f"{where}: the sheet paints no frame reading 0.4 | A | B | C"],
         "symbol": [
             f"{where}: its frame doesn't paint the profile_surface symbol and every compartment's strokes"

@@ -9,6 +9,7 @@ gate runs, can't credit an item it never saw drawn."""
 from __future__ import annotations
 
 import copy
+import json
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,7 @@ import pytest
 from _rc_sheets import (
     DIAMETERS,
     MODEL_NOTE_PREFIX,
+    PROFILE,
     PROFILE_NOTE,
     SHEETS,
     Known,
@@ -38,6 +40,15 @@ from _rc_sheets import (
 )
 
 LAMP_SHEETS = Path(__file__).resolve().parent / "fixtures" / "lamp-fdm-sheets"
+DRAWN = Path(__file__).resolve().parent / "fixtures" / "lamp-fdm-sheets-drawn" / "LMP-0004"
+HEAD_SHEET: dict[str, Any] = json.loads((DRAWN / "sheet.json").read_text(encoding="utf-8"))
+"""LMP-0004's painted list as the rc.10 acceptance's verbatim build drew it from the installed wheels at 0e44feae,
+each view's SVG cut to a stub (tests/fixtures/lamp-fdm-sheets-drawn/README.md)."""
+HEAD_FEATURES: dict[str, Any] = json.loads((DRAWN / "features.json").read_text(encoding="utf-8"))["parts"][
+    "LMP-0004"
+]["features"]
+"""The features that sheet was drawn from: the copy of the build's `features.json` in `sheets/LMP-0004/`."""
+FEATURES: dict[str, dict[str, Any]] = {"LMP-0001": {}, "LMP-0004": HEAD_FEATURES}
 
 
 def block(pn: str) -> dict[str, Any]:
@@ -56,14 +67,24 @@ def _items(table: dict[str, Any]) -> set[str]:
 
 def painting(table: dict[str, Any], pn: str = "LMP-0001") -> dict[str, Any]:
     """A painted list that paints every item of ``pn``'s ``table`` as `unpainted` looks for it: the general sizes
-    the model defines by the model note, an interface size and each of `DIAMETERS` by the diameter the layer adds."""
+    the model defines by the model note, an interface size and each of `DIAMETERS` by the diameter the layer adds,
+    and each profile tolerance's frames, with the views they stand in, as LMP-0004's real sheet paints them
+    (`HEAD_SHEET`)."""
+    profiles = {
+        owner
+        for each in table.get("geometric_tolerances", [])
+        if each["characteristic"] == PROFILE
+        for owner in frame_owners(each)
+    }
     items: list[dict[str, Any]] = [
         *({"owner": each["id"], "role": "value"} for each in table.get("dimensions", [])),
         *(
             {"owner": owner, "role": "frame"}
             for each in table.get("geometric_tolerances", [])
+            if each["characteristic"] != PROFILE
             for owner in frame_owners(each)
         ),
+        *(copy.deepcopy(each) for each in HEAD_SHEET["items"] if each["owner"] in profiles),
         *({"owner": f"datum_{label}", "role": "datum"} for label in table.get("datum_features", {})),
         *(
             {"kind": "text", "role": "note", "owner": "notes", "text": f"{n + 2}. {note['text']}"}
@@ -93,7 +114,9 @@ def painting(table: dict[str, Any], pn: str = "LMP-0001") -> dict[str, Any]:
         {"owner": "edges", "role": "note"},
         {"owner": "texture", "role": "note"},
     ]
-    return {"views": [{"id": each["id"]} for each in table.get("views", [])], "items": items}
+    real = {each["id"]: each for each in HEAD_SHEET["views"]} if profiles else {}
+    views = [copy.deepcopy(real.get(each["id"], {"id": each["id"]})) for each in table.get("views", [])]
+    return {"scale": HEAD_SHEET["scale"], "views": views, "items": items}
 
 
 @pytest.mark.parametrize("pn", SHEETS)
@@ -165,7 +188,7 @@ def test_a_painted_list_that_paints_every_item_of_the_stripped_block_leaves_noth
 ) -> None:
     stripped = strip(block(pn), [entry.item for entry in known(pn)])
 
-    assert unpainted(pn, stripped, painting(stripped, pn)) == []
+    assert unpainted(pn, stripped, painting(stripped, pn), FEATURES[pn]) == []
 
 
 def _lose(painted: dict[str, Any], owner: str) -> dict[str, Any]:
@@ -229,33 +252,133 @@ def test_a_note_s_reference_is_painted_by_its_flag() -> None:
         if each.get("owner") == "note_flag_1" and each.get("kind") == "text":
             each["text"] = "3"
 
-    assert "note 1" not in unpainted("LMP-0004", referenced, flagged)
-    assert unpainted("LMP-0004", referenced, _lose(flagged, "note_flag_1"))[:1] == ["note 1"]
-    assert unpainted("LMP-0004", referenced, numbered)[:1] == ["note 1"]
+    assert "note 1" not in unpainted("LMP-0004", referenced, flagged, HEAD_FEATURES)
+    assert unpainted("LMP-0004", referenced, _lose(flagged, "note_flag_1"), HEAD_FEATURES)[:1] == ["note 1"]
+    assert unpainted("LMP-0004", referenced, numbered, HEAD_FEATURES)[:1] == ["note 1"]
 
 
-def test_a_profile_is_painted_by_its_own_frame_and_the_profile_note_only() -> None:
-    """A profile the model defines counts as painted only with the profile tolerance's frame on that surface and the
-    profile note once (ruling D6). The frame on the other surface, or the tolerance's own id, doesn't paint it."""
+NECK, SHADE = "form_profile_on_neck_transition", "form_profile_on_shade_profile"
+
+
+def _tip(sheet: dict[str, Any], owner: str) -> tuple[float, float]:
+    (leader,) = [each for each in sheet["items"] if each["owner"] == owner and each["role"] == "leader"]
+    return leader["b"][0], leader["b"][1]
+
+
+def _neck(change: Any) -> dict[str, Any]:
+    """`HEAD_SHEET` with each item of the neck's profile frame passed through ``change``, which drops it on None."""
+    sheet = copy.deepcopy(HEAD_SHEET)
+    kept = []
+    for each in sheet["items"]:
+        if each["owner"] == NECK:
+            each = change(each)
+        if each is not None:
+            kept.append(each)
+    sheet["items"] = kept
+    return sheet
+
+
+def _one_divider() -> Any:
+    """Keep the first compartment line of the neck's frame only: a `frame`-role item with its owner and nothing else."""
+    seen: list[int] = []
+
+    def change(each: dict[str, Any]) -> dict[str, Any] | None:
+        if each["kind"] == "line" and each["role"] == "frame" and not seen:
+            seen.append(1)
+            return each
+        return None
+
+    return change
+
+
+def _tip_to(to: tuple[float, float]) -> Any:
+    """Move the neck leader's tip to ``to`` and its dot with it, the frame and the leader's start intact."""
+    tip = _tip(HEAD_SHEET, NECK)
+    dx, dy = to[0] - tip[0], to[1] - tip[1]
+
+    def change(each: dict[str, Any]) -> dict[str, Any]:
+        if each["role"] == "leader":
+            return {**each, "b": [to[0], to[1]]}
+        if each["role"] == "arrow":
+            return {**each, "points": [[x + dx, y + dy] for x, y in each["points"]]}
+        return each
+
+    return change
+
+
+def _point_dot(each: dict[str, Any]) -> dict[str, Any]:
+    tip = list(_tip(HEAD_SHEET, NECK))
+    return {**each, "points": [tip, tip, tip]} if each["role"] == "arrow" else each
+
+
+def _zone(each: dict[str, Any]) -> dict[str, Any]:
+    return {**each, "text": "0.5"} if each.get("text") == "0.4" else each
+
+
+def _flat_symbol(each: dict[str, Any]) -> dict[str, Any]:
+    if each["role"] != "symbol":
+        return each
+    (x0, y0), (x1, _) = each["points"][0], each["points"][-1]
+    return {**each, "points": [[x0, y0], [(x0 + x1) / 2, y0 - 0.01], [x1, y0]]}
+
+
+def test_lmp_0004_s_real_sheet_paints_each_profile_by_its_frame_on_a_witness_of_its_own_surface() -> None:
+    """LMP-0004's painted list as the installed wheels drew it paints its whole verbatim block: each profile by
+    `form_profile`'s frame on it, reading 0.4 | A | B | C with the profile symbol, its leader ending with one dot on a
+    witness of that surface a view projects, and the profile note once (ruling D6). Without the `features.json` it was
+    drawn from no profile is painted, and without the note, or with it twice, neither profile is."""
     table = block("LMP-0004")
-    painted = painting(table, "LMP-0004")
-    assert frame_owners(next(t for t in table["geometric_tolerances"] if t["id"] == "form_profile")) == [
-        "form_profile_on_neck_transition",
-        "form_profile_on_shade_profile",
+    (form,) = [each for each in table["geometric_tolerances"] if each["id"] == "form_profile"]
+    unnoted = copy.deepcopy(HEAD_SHEET)
+    unnoted["items"] = [
+        each for each in unnoted["items"] if not str(each.get("text", "")).endswith(PROFILE_NOTE)
     ]
-    assert not {"feature neck_transition", "feature shade_profile", "tolerance form_profile"} & set(
-        unpainted("LMP-0004", table, painted)
-    )
+    twice = copy.deepcopy(HEAD_SHEET)
+    twice["items"].append({"kind": "text", "role": "note", "owner": "notes", "text": f"10. {PROFILE_NOTE}"})
+    profiles = ["feature neck_transition", "feature shade_profile"]
 
-    lost = _lose(painted, "form_profile_on_neck_transition")
-    lost["items"].append({"owner": "form_profile", "role": "frame"})
-    assert {"feature neck_transition", "tolerance form_profile"} <= set(unpainted("LMP-0004", table, lost))
-    assert "feature shade_profile" not in unpainted("LMP-0004", table, lost)
-    unnoted = _lose(painted, "profile")
-    assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, unnoted))
-    twice = copy.deepcopy(painted)
-    twice["items"].append({"kind": "text", "role": "note", "owner": "notes", "text": f"9. {PROFILE_NOTE}"})
-    assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, twice))
+    assert frame_owners(form) == [NECK, SHADE]
+    assert unpainted("LMP-0004", table, HEAD_SHEET, HEAD_FEATURES) == []
+    assert clearance_unpainted("LMP-0004", table, HEAD_SHEET) == []
+    assert unpainted("LMP-0004", table, HEAD_SHEET) == ["tolerance form_profile", *profiles]
+    assert unpainted("LMP-0004", table, unnoted, HEAD_FEATURES) == profiles
+    assert unpainted("LMP-0004", table, twice, HEAD_FEATURES) == profiles
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _one_divider(),
+        _tip_to(_tip(HEAD_SHEET, SHADE)),
+        _tip_to((_tip(HEAD_SHEET, NECK)[0] + 0.5, _tip(HEAD_SHEET, NECK)[1])),
+        _point_dot,
+        lambda each: None if each["role"] == "arrow" else each,
+        _zone,
+        _flat_symbol,
+        lambda each: None if each["kind"] == "rect" else each,
+    ],
+    ids=[
+        "one-divider",
+        "on-a-shade-witness",
+        "off-its-surface",
+        "point-dot",
+        "no-dot",
+        "zone",
+        "symbol",
+        "no-outline",
+    ],
+)
+def test_a_neck_frame_that_isn_t_its_record_s_on_its_own_surface_paints_neither_the_neck_nor_the_tolerance(
+    change: Any,
+) -> None:
+    """One predicate credits the neck's profile and `form_profile` (PR #1642 review r1): LMP-0004's real list with only
+    one compartment line of the neck's frame left; its intact leader and dot moved to a witness of the shade, or
+    0.5 mm off the neck; its dot three coincident points, or gone; its zone 0.5; its symbol flattened; or its outline
+    gone, paints neither, and the shade's own frame still paints the shade."""
+    assert unpainted("LMP-0004", block("LMP-0004"), _neck(change), HEAD_FEATURES) == [
+        "tolerance form_profile",
+        "feature neck_transition",
+    ]
 
 
 _IF_006 = "IF-006: 0.2 mm clearance to LMP-0003 head_clevis"
@@ -371,7 +494,7 @@ def test_a_size_the_layer_draws_as_its_diameter_is_unpainted_without_it_whatever
     painted = _lose(painting(stripped, pn), f"{feature}_diameter")
     assert any(MODEL_NOTE_PREFIX in each.get("text", "") for each in painted["items"])
 
-    assert unpainted(pn, stripped, painted) == [f"feature {feature}"]
+    assert unpainted(pn, stripped, painted, FEATURES[pn]) == [f"feature {feature}"]
 
 
 @pytest.mark.parametrize("pn", SHEETS)

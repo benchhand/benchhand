@@ -39,6 +39,7 @@ features are, and the painted list decides whether it is there and attached.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -738,10 +739,22 @@ def _value(item: object) -> str:
     return str(getattr(item, "value", item))
 
 
+DOT_AREA_MIN_MM2 = 0.5 * math.pi * DOT_MM**2
+"""The least area a surface dot encloses: half the nominal dot's disc, so a polygon of points that all coincide, or
+that lie on one line, which a fill with no stroke leaves invisible, is no dot (``layout.surface_dot``)."""
+
+
+def _area(points: Sequence[Point]) -> float:
+    """The area a closed polygon encloses (the shoelace formula)."""
+    pairs = zip(points, (*points[1:], points[0]), strict=True)
+    return abs(sum(a.x * b.y - b.x * a.y for a, b in pairs)) / 2
+
+
 def _dotted(sheet: Sheet, owner: str, tip: Point) -> bool:
-    """Whether the owner paints exactly one dot, a filled terminator, and it is centred on ``tip``."""
+    """Whether the owner paints exactly one dot, a filled terminator that encloses at least ``DOT_AREA_MIN_MM2`` and
+    no wider than the nominal dot, and it is centred on ``tip``."""
     dots = [p for p in _owned(sheet.annotations, owner, Polygon, "arrow") if p.filled]
-    if len(dots) != 1:
+    if len(dots) != 1 or _area(dots[0].points) < DOT_AREA_MIN_MM2:
         return False
     xs, ys = [q.x for q in dots[0].points], [q.y for q in dots[0].points]
     centre = Point(sum(xs) / len(xs), sum(ys) / len(ys))

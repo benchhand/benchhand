@@ -95,6 +95,7 @@ from benchhand_kernel.drawing.primitives import (
 from benchhand_kernel.drawing.profile import (
     PROFILE_NOTE,
     profile_frames,
+    profile_tolerances,
     profiled,
     refuse_shared_faces,
 )
@@ -164,6 +165,7 @@ protocol's default maxMessageBytes), and this leaves 6 MiB for the painted items
 MAX_SHEET_SVG_BYTES = 8 * 1024 * 1024
 """Every view's SVG together: well inside the reply that ``serve.MAX_REPLY_BYTES`` bounds."""
 MAX_COUNTS = {"dimensions": 1000, "geometric_tolerances": 1000, "datum_features": 26, "notes": 100}
+MAX_FRAMES = 1000  # drawing/annotations' bound on the frames the annotation model holds
 FIRST_NOTE = "Dimensions in mm."  # the notes list's note 1, before the record's
 """drawing/annotations' bounds on what the annotation model holds."""
 MAX_SCALE = 100  # neither side of n:d past 100:1 or 1:100
@@ -226,7 +228,9 @@ def _view_scales(drawing: ProjectPartDrawing, scale: float | None) -> None:
 
 
 def _budget(drawing: ProjectPartDrawing) -> None:
-    """The bounds on the record that hold before any view is drawn or any annotation placed."""
+    """The bounds on the record that hold before any view is drawn, any surface resolved or any annotation placed:
+    the frames the tolerances paint are counted as the annotation model holds them, one on each surface a profile
+    controls (``profile.profile_frames``)."""
     if len(drawing.views or ()) > MAX_VIEWS:
         raise refused(
             OVER_BUDGET, f"the drawing names {len(drawing.views or ())} views; a sheet holds {MAX_VIEWS}"
@@ -235,6 +239,15 @@ def _budget(drawing: ProjectPartDrawing) -> None:
         count = len(getattr(drawing, field) or ())
         if count > bound:
             raise refused(OVER_BUDGET, f"the drawing names {count} {field}; a sheet holds {bound}")
+    frames = len(drawing.geometric_tolerances or ()) + sum(
+        len(t.features) - 1 for t in profile_tolerances(drawing)
+    )
+    if frames > MAX_FRAMES:
+        raise refused(
+            OVER_BUDGET,
+            f"the drawing's tolerances paint {frames} frames, one on each surface a profile controls; "
+            f"a sheet holds {MAX_FRAMES}",
+        )
 
 
 def _limits(policy: dict[str, Any]) -> str:
