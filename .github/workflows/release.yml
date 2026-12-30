@@ -200,7 +200,8 @@ jobs:
     needs: [validate]
     if: needs.validate.outputs.kind == 'rc' || needs.validate.outputs.kind == 'stable'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # benchhand-celcheck's three Go builds take a few minutes, cold.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -230,13 +231,24 @@ jobs:
         with:
           enable-cache: false
           version: ${{ steps.uv-pin.outputs.version }}
+      # The Go that builds benchhand-celcheck's wheels: mise.toml's exact version, each asset checked against
+      # mise.lock, no cache. tools/celcheck/hatch_build.py refuses any other Go.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        env:
+          MISE_LOCKED: "1"
+        with:
+          version: 2026.12.7
+          install_args: go
+          cache: false
       # The stamp changes this checkout only; no commit carries a release version. Each PyPI project that is a uv project of its own (pypi-inventory, kind `own`: a provider
       # outside the workspace, such as benchhand-flatmat) is built from its folder at its own version; the stamp
       # pinned the wheel of each own provider (benchhand-flatmat, benchhand-solver-calculix, benchhand-topopt-scikit,
       # benchhand-dynamics-mujoco), and the two it needs, in its built-in lock (design-v8.7 §6, C-15; bhn-mlgww). check-dist then checks the
       # workspace packages at the release version, each own project at its own and each of those locks against the
       # built wheels, and check-pypi refuses a file of a project with no
-      # benchhand PyPI project before any release.
+      # benchhand PyPI project before any release. A project of `release_gate wheel-platforms` (benchhand-celcheck, a
+      # pure Go binary) gets its sdist and then one wheel per platform, cross-compiled here with BENCHHAND_WHEEL_PLATFORM
+      # set, as `release_gate check-published` builds it.
       - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -251,11 +263,19 @@ jobs:
           # No UV_PYTHON: each project's .python-version decides, as in check-published. The log shows which interpreter.
           echo "interpreter at the root: $(uv python find)"
           uv build --all-packages --out-dir dist
-          own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { print $3 }')"
-          while read -r folder; do
+          own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { print $1, $3 }')"
+          while read -r project folder; do
             if [ -n "${folder}" ]; then
               echo "interpreter in ${folder}: $(cd "${folder}" && uv python find)"
-              uv build "${folder}" --out-dir dist
+              platforms="$(python3 -m release_gate wheel-platforms "${project}")"
+              if [ -z "${platforms}" ]; then
+                uv build "${folder}" --out-dir dist
+              else
+                uv build "${folder}" --sdist --out-dir dist
+                while read -r platform; do
+                  BENCHHAND_WHEEL_PLATFORM="${platform}" uv build "${folder}" --wheel --out-dir dist
+                done <<< "${platforms}"
+              fi
             fi
           done <<< "${own}"
           rm -f dist/.gitignore
@@ -804,8 +824,8 @@ jobs:
       # The inventory, by kind. A stable tag's files must be every PyPI project of benchhand, each with its sdist
       # and wheels at its version, and nothing else (`--complete`). A candidate's are checked as its build checked
       # them, without `--complete`: each file a wheel or sdist of a benchhand PyPI project at its expected version.
-      # While benchhand-celcheck is build-only no tag builds it, and `--complete` names it as missing, so a candidate
-      # uploads the projects it built and pypi-confirm checks exactly those. A kind that is neither stops here.
+      # benchhand-celcheck is among them, with one wheel per platform of `release_gate wheel-platforms`. A kind that is
+      # neither stops here.
       #
       # The files must also be exactly the published release's wheels and sdists, each with the sha256 digest
       # GitHub holds for it, on a release that is immutable, so its assets can't change after this check, and a

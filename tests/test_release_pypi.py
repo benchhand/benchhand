@@ -60,11 +60,25 @@ def test_the_inventory_says_where_each_package_comes_from(tree: Path) -> None:
     assert sources["benchhand-celcheck"].why == "tools/celcheck/pyproject.toml doesn't exist"
 
 
-def test_the_celcheck_project_on_this_tree_is_build_only_never_released() -> None:
+def test_the_celcheck_project_on_this_tree_is_released_with_a_wheel_per_linux_and_apple_silicon_platform() -> (
+    None
+):
+    # bhn-qffyw: every release builds and publishes benchhand-celcheck, one wheel per platform benchhand supports.
     [celcheck] = [source for source in pypi.inventory(ROOT) if source.project == "benchhand-celcheck"]
-    assert celcheck.kind == pypi.BUILD_ONLY
+    assert celcheck.kind == pypi.OWN
     assert celcheck.folder == Path("tools/celcheck")
-    assert "Phase 7" in celcheck.why
+    assert pypi.WHEEL_PLATFORMS == {
+        "benchhand-celcheck": ("linux-x86_64", "linux-aarch64", "macosx-12.0-arm64"),
+    }
+
+
+def test_the_wheel_platforms_command_prints_each_platform_of_a_project_and_none_of_another(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cli.main(["wheel-platforms", "benchhand-celcheck"]) == 0
+    assert capsys.readouterr().out.split() == list(pypi.WHEEL_PLATFORMS["benchhand-celcheck"])
+    assert cli.main(["wheel-platforms", "benchhand-flatmat"]) == 0
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize(
@@ -86,12 +100,14 @@ def test_a_build_only_project_is_never_released_and_a_complete_check_still_needs
     put(tmp_path, release_files(VERSION, without="benchhand-celcheck"))
     assert pypi.check_pypi(tmp_path / "dist", VERSION, tree) == []
     assert pypi.check_pypi(tmp_path / "dist", VERSION, tree, complete=True) == [
-        f"benchhand-celcheck: expected one sdist and a wheel, found []: build-only on this tree, {why}"
+        f"benchhand-celcheck: expected one sdist and 3 wheels, one per platform, found []: build-only on this tree, "
+        f"{why}"
     ]
-    put(tmp_path, project_files("benchhand-celcheck", OWN_VERSIONS["benchhand-celcheck"]))
+    celcheck = project_files("benchhand-celcheck", OWN_VERSIONS["benchhand-celcheck"])
+    put(tmp_path, celcheck)
     assert pypi.check_pypi(tmp_path / "dist", VERSION, tree) == [
-        f"benchhand_celcheck-1.0.0-py3-none-any.whl: benchhand-celcheck is build-only on this tree, never released: {why}",
-        f"benchhand_celcheck-1.0.0.tar.gz: benchhand-celcheck is build-only on this tree, never released: {why}",
+        f"{name.rsplit('/', 1)[1]}: benchhand-celcheck is build-only on this tree, never released: {why}"
+        for name in sorted(celcheck)
     ]
 
 
@@ -126,7 +142,7 @@ def test_the_complete_check_names_a_project_with_no_package_on_the_tree(tmp_path
     tree = write_tree(tmp_path / "src", without="benchhand-celcheck")
     put(tmp_path, release_files(VERSION, without="benchhand-celcheck"))
     assert pypi.check_pypi(tmp_path / "dist", VERSION, tree, complete=True) == [
-        "benchhand-celcheck: expected one sdist and a wheel, found []: no package on this tree, "
+        "benchhand-celcheck: expected one sdist and 3 wheels, one per platform, found []: no package on this tree, "
         "tools/celcheck/pyproject.toml doesn't exist"
     ]
 

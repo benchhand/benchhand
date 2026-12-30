@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 import taskfile_support
 import yaml
-from release_gate.pypi import BUILD_ONLY, OWN, inventory
+from release_gate.pypi import OWN, WHEEL_PLATFORMS, inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -89,8 +89,13 @@ def test_the_package_check_blocks_in_ci_yml_alone() -> None:
 
 def test_the_package_check_lists_the_inventorys_own_projects_and_the_taskfile_the_same() -> None:
     paths = call("ci.yml", "package-contents")["with"]["package-contents-paths"].split()
-    # The root is the uv workspace, whose members the check finds itself; the own projects are listed.
-    own = {str(source.folder) for source in inventory(ROOT) if source.kind == OWN}
+    # The root is the uv workspace, whose members the check finds itself; the own projects are listed, but those of
+    # WHEEL_PLATFORMS: benchhand-celcheck's wheel needs Go, so `task celcheck-wheel` scans its archives instead.
+    own = {
+        str(source.folder)
+        for source in inventory(ROOT)
+        if source.kind == OWN and source.project not in WHEEL_PLATFORMS
+    }
     assert own
     assert paths[0] == "."
     assert set(paths[1:]) == own
@@ -111,14 +116,14 @@ def load_wheel_smoke(monkeypatch: pytest.MonkeyPatch) -> Any:
     return module
 
 
-def test_the_build_only_celcheck_archives_are_scanned_at_the_commit_and_date_release_yml_and_ci_yml_pin(
+def test_the_celcheck_archives_are_scanned_at_the_commit_and_date_release_yml_and_ci_yml_pin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # No tag build builds tools/celcheck (kind build-only, not own), so neither the package-contents job nor the
-    # release's check before PyPI reads its archives: `task celcheck-wheel` scans them with the scanner that
-    # wheel_smoke.py pins, which must be the commit and resolution date release.yml and ci.yml's package check use.
+    # Every release builds tools/celcheck (kind own), and release.yml's check before PyPI scans the whole dist folder,
+    # its archives with it. The package-contents job doesn't: `task celcheck-wheel` scans them in CI with the scanner
+    # that wheel_smoke.py pins, which must be the commit and resolution date release.yml and ci.yml's package check use.
     [celcheck] = [source for source in inventory(ROOT) if source.project == "benchhand-celcheck"]
-    assert celcheck.kind == BUILD_ONLY
+    assert celcheck.kind == OWN
     assert (
         str(celcheck.folder)
         not in call("ci.yml", "package-contents")["with"]["package-contents-paths"].split()

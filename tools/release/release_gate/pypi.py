@@ -57,6 +57,16 @@ the folder its package is built from. A file of any other project would fail at 
 went up, so ``check_pypi`` refuses it first."""
 
 WORKSPACE, OWN, BUILD_ONLY, NONE = "workspace", "own", "build-only", "none"
+WHEEL_PLATFORMS: dict[str, tuple[str, ...]] = {
+    "benchhand-celcheck": ("linux-x86_64", "linux-aarch64", "macosx-12.0-arm64"),
+}
+"""The projects of their own that ship one wheel per platform, each with its platforms in
+``sysconfig.get_platform()``'s form: benchhand's Linux on x86-64 and arm64, and macOS on Apple silicon. A build of
+one (release.yml's build job, ``published.build_project``) makes its sdist, then one wheel per platform with
+WHEEL_PLATFORM_ENV set to it, which tools/celcheck/hatch_build.py cross-compiles for. Every other project builds one
+wheel on the building host."""
+WHEEL_PLATFORM_ENV = "BENCHHAND_WHEEL_PLATFORM"
+"""The variable that picks the platform of a WHEEL_PLATFORMS project's wheel (tools/celcheck/hatch_build.py)."""
 BUILD_ONLY_KEY = ("tool", "benchhand", "release", "build-only")
 """The key of a project's ``pyproject.toml`` that keeps it out of a release while CI builds it: its value says why.
 A project that has it is kind BUILD_ONLY, so the tag builds, which select kind OWN, never build it, ``check_pypi``
@@ -160,16 +170,19 @@ def _artifact_problems(artifact: Artifact, expected: dict[str, Source], version:
 
 
 def _missing(sources: list[Source], seen: dict[str, list[str]]) -> list[str]:
-    """What a complete upload lacks: each project needs one sdist and at least one wheel."""
+    """What a complete upload lacks: each project needs one sdist and at least one wheel, a project of
+    WHEEL_PLATFORMS one wheel per platform."""
     problems = []
     for source in sources:
         kinds = seen.get(source.project, [])
-        if kinds.count("sdist") == 1 and "wheel" in kinds:
+        wheels = len(WHEEL_PLATFORMS.get(source.project, ())) or 1
+        if kinds.count("sdist") == 1 and kinds.count("wheel") >= wheels:
             continue
         reason = f": no package on this tree, {source.why}" if source.kind == NONE else ""
         if source.kind == BUILD_ONLY:
             reason = f": build-only on this tree, {source.why}"
-        problems.append(f"{source.project}: expected one sdist and a wheel, found {sorted(kinds)}{reason}")
+        expected = "a wheel" if wheels == 1 else f"{wheels} wheels, one per platform"
+        problems.append(f"{source.project}: expected one sdist and {expected}, found {sorted(kinds)}{reason}")
     return problems
 
 

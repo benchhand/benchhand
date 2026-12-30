@@ -479,10 +479,17 @@ def _artifact_problems(
     return _normalise(name), problems + _pin_problems(path.name, requires, version, internal)
 
 
-def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str] | None = None) -> list[str]:
+def check_dist(
+    dist: Path,
+    version: str,
+    packages: set[str],
+    own: dict[str, str] | None = None,
+    platforms: dict[str, tuple[str, ...]] | None = None,
+) -> list[str]:
     """What is wrong with `dist`: it must hold exactly one wheel and one sdist of each package, nothing else, each
     at `version` and pinning the other packages to it, and of each project of `own` (built from a folder of its own,
-    such as benchhand-flatmat), at its own version there. An empty list means the directory is right."""
+    such as benchhand-flatmat), at its own version there. A project of `platforms` (pypi.WHEEL_PLATFORMS) has one
+    wheel per platform instead. An empty list means the directory is right."""
     own = {_normalise(name): found for name, found in (own or {}).items()}
     internal = {_normalise(name) for name in packages}
     problems: list[str] = []
@@ -497,9 +504,12 @@ def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str]
         problems += found
         if name is not None:
             seen.setdefault(name, []).append("wheel" if path.suffix == ".whl" else "sdist")
+    wheels = {_normalise(name): len(found) for name, found in (platforms or {}).items()}
     for name in sorted(internal | set(own)):
-        if sorted(seen.get(name, [])) != ["sdist", "wheel"]:
-            problems.append(f"{name}: expected one wheel and one sdist, found {sorted(seen.get(name, []))}")
+        count = wheels.get(name) or 1
+        if sorted(seen.get(name, [])) != ["sdist", *["wheel"] * count]:
+            expected = "one wheel" if count == 1 else f"{count} wheels, one per platform,"
+            problems.append(f"{name}: expected {expected} and one sdist, found {sorted(seen.get(name, []))}")
     return problems
 
 

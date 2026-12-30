@@ -44,7 +44,7 @@ import pytest
 import yaml
 from _pypi_tree import WORKSPACE, project_files, put, release_files, write_tree
 from release_gate.published import SOURCE_DATE_EPOCH
-from release_gate.pypi import BUILD_ONLY_KEY, PROJECTS
+from release_gate.pypi import WHEEL_PLATFORM_ENV, WHEEL_PLATFORMS
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -1264,16 +1264,22 @@ if "--all-packages" in args:
     folders = [pathlib.Path(m) for m in members]
 else:
     folders = [pathlib.Path(args[1])]
+with (here / "uv-platforms").open("a") as log:
+    log.write(json.dumps(os.environ.get("BENCHHAND_WHEEL_PLATFORM")) + "\\n")
+platform = os.environ.get("BENCHHAND_WHEEL_PLATFORM")
+tag = platform.replace("-", "_").replace(".", "_") if platform else "any"
 for folder in folders:
     project = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
     name, version = project["name"], project["version"]
     stem, meta = name.replace("-", "_"), f"Name: {name}\\nVersion: {version}\\n".encode()
-    with zipfile.ZipFile(out / f"{stem}-{version}-py3-none-any.whl", "w") as wheel:
-        wheel.writestr(f"{stem}-{version}.dist-info/METADATA", meta)
-    with tarfile.open(out / f"{stem}-{version}.tar.gz", "w:gz") as sdist:
-        info = tarfile.TarInfo(f"{stem}-{version}/PKG-INFO")
-        info.size = len(meta)
-        sdist.addfile(info, io.BytesIO(meta))
+    if "--sdist" not in args:
+        with zipfile.ZipFile(out / f"{stem}-{version}-py3-none-{tag}.whl", "w") as wheel:
+            wheel.writestr(f"{stem}-{version}.dist-info/METADATA", meta)
+    if "--wheel" not in args:
+        with tarfile.open(out / f"{stem}-{version}.tar.gz", "w:gz") as sdist:
+            info = tarfile.TarInfo(f"{stem}-{version}/PKG-INFO")
+            info.size = len(meta)
+            sdist.addfile(info, io.BytesIO(meta))
 """
 
 
@@ -1329,7 +1335,7 @@ def test_the_build_makes_every_pypi_project_the_tree_has_a_package_of(tmp_path: 
     assert done.returncode == 0, done.stdout + done.stderr
     assert [call[1] for call in calls] == [
         "--all-packages",
-        "tools/celcheck",
+        *["tools/celcheck"] * (1 + len(WHEEL_PLATFORMS["benchhand-celcheck"])),
         "providers/flatmat",
         "providers/solver-calculix",
         "providers/topopt-scikit",
@@ -1456,23 +1462,48 @@ def test_the_build_logs_the_interpreter_uv_finds_at_the_root_and_in_each_own_fol
     tree = built_tree(tmp_path)
     done, calls = run_build(tree, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
-    own = [call[1] for call in calls if call[1] != "--all-packages"]
+    own = list(dict.fromkeys(call[1] for call in calls if call[1] != "--all-packages"))
     found = re.findall(r"/fake/python-of-\S+", done.stdout)
     assert found == ["/fake/python-of-" + tree.name, *("/fake/python-of-" + Path(f).name for f in own)]
 
 
 @pytest.mark.parametrize("version", [RC_VERSION, STABLE_VERSION], ids=["rc", "stable"])
-def test_neither_tag_build_builds_the_build_only_celcheck_project(version: str, tmp_path: Path) -> None:
-    # The real tools/celcheck/pyproject.toml: CI builds the wheel, but it is build-only until Phase 7, so a candidate
-    # attaches no celcheck file and the stable release sends none to PyPI.
+def test_both_tag_builds_build_celchecks_sdist_and_one_wheel_per_platform(
+    version: str, tmp_path: Path
+) -> None:
+    # The real tools/celcheck/pyproject.toml (bhn-qffyw): every release builds and publishes benchhand-celcheck, its
+    # sdist and then one wheel per platform of WHEEL_PLATFORMS, each with BENCHHAND_WHEEL_PLATFORM set to it.
     tree = built_tree(tmp_path)
     shutil.copy(
         ROOT / "tools" / "celcheck" / "pyproject.toml", tree / "tools" / "celcheck" / "pyproject.toml"
     )
     done, calls = run_build(tree, tmp_path, version)
     assert done.returncode == 0, f"{version}: {done.stdout}{done.stderr}"
-    assert "tools/celcheck" not in [call[1] for call in calls]
-    assert not sorted((tree / "dist").glob("benchhand_celcheck-*"))
+    platforms = WHEEL_PLATFORMS["benchhand-celcheck"]
+    celcheck = [call[2] for call in calls if call[1] == "tools/celcheck"]
+    assert celcheck == ["--sdist", *["--wheel"] * len(platforms)]
+    seen = [json.loads(line) for line in (tmp_path / "uv-bin" / "uv-platforms").read_text().splitlines()]
+    assert [platform for platform in seen if platform is not None] == list(platforms)
+    assert sorted(path.name for path in (tree / "dist").glob("benchhand_celcheck-*")) == sorted(
+        name.rsplit("/", 1)[1] for name in project_files("benchhand-celcheck", celcheck_version())
+    )
+
+
+def celcheck_version() -> str:
+    """The version of the real tools/celcheck/pyproject.toml."""
+    document = tomllib.loads((ROOT / "tools" / "celcheck" / "pyproject.toml").read_text(encoding="utf-8"))
+    return document["project"]["version"]
+
+
+def test_the_build_sets_up_the_go_that_mise_pins_with_its_lock_and_no_cache() -> None:
+    [go] = [s for s in steps(JOBS["build"]) if str(s.get("uses", "")).startswith("jdx/mise-action@")]
+    assert go["with"] == {"version": "2026.12.7", "install_args": "go", "cache": False}
+    assert go["env"] == {"MISE_LOCKED": "1"}
+
+
+def test_the_build_names_the_wheel_platform_variable_of_release_gate_and_the_celcheck_hook() -> None:
+    build = next(s for s in steps(JOBS["build"]) if "uv build --all-packages" in str(s.get("run", "")))
+    assert f'{WHEEL_PLATFORM_ENV}="${{platform}}" uv build' in build["run"]
 
 
 def test_the_build_refuses_a_package_with_no_benchhand_pypi_project_before_any_release(
@@ -1715,7 +1746,11 @@ def test_a_stable_release_missing_a_pypi_project_stops_before_the_draft_is_creat
     bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), stable_release(draft=False)))
     failed, _, used = run_job(STABLE_RELEASE, cwd, bin_dir)
     assert failed == "inventory"
-    assert f"{missing}: expected one sdist and a wheel, found []" in (cwd / "log").read_text(encoding="utf-8")
+    wheels = len(WHEEL_PLATFORMS.get(missing, ()))
+    expected = f"{wheels} wheels, one per platform" if wheels else "a wheel"
+    assert f"{missing}: expected one sdist and {expected}, found []" in (cwd / "log").read_text(
+        encoding="utf-8"
+    )
     assert logged_calls(bin_dir) == []
     assert "actions/attest" not in used
 
@@ -2426,14 +2461,6 @@ def rc_release(draft: bool = False, prerelease: bool = True, immutable: bool | N
     return release(draft, prerelease) | {"id": int(RUN_ID), "immutable": fixed}
 
 
-def build_only_celcheck(src: Path) -> None:
-    """Mark tools/celcheck build-only in the tree at `src`, as the real tree does until Phase 7."""
-    pyproject = src / PROJECTS["benchhand-celcheck"] / "pyproject.toml"
-    table = ".".join(BUILD_ONLY_KEY[:-1])
-    text = pyproject.read_text(encoding="utf-8") + f'\n[{table}]\n{BUILD_ONLY_KEY[-1]} = "until Phase 7"\n'
-    pyproject.write_text(text, encoding="utf-8")
-
-
 def verify_kind(
     tmp_path: Path,
     kind: str,
@@ -2441,10 +2468,9 @@ def verify_kind(
     record: dict,
     assets: list[dict] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
-    """Run the pypi job's verify step for a tag of `kind` against the fake API, on a tree whose celcheck is
-    build-only."""
+    """Run the pypi job's verify step for a tag of `kind` against the fake API, on a tree with every project."""
     tag, version = (RUN_TAG, RC_VERSION) if kind == "rc" else (STABLE_TAG, STABLE_VERSION)
-    build_only_celcheck(write_tree(tmp_path / "src"))
+    write_tree(tmp_path / "src")
     put(tmp_path, files)
     routes = {
         f"GET {BY_RUN_ID}": record,
@@ -2464,8 +2490,8 @@ def verify_kind(
 
 
 def candidate_files() -> dict[str, bytes]:
-    """What a candidate builds: every project but the build-only celcheck."""
-    return release_files(RC_VERSION, without="benchhand-celcheck")
+    """What a candidate builds: every project, celcheck with one wheel per platform."""
+    return release_files(RC_VERSION)
 
 
 @needs_jq
@@ -2502,20 +2528,34 @@ def test_nothing_of_a_candidate_goes_to_pypi_unless_it_is_the_immutable_prerelea
     assert "nothing goes to PyPI" in done.stdout
 
 
+def without_a_celcheck_wheel(version: str) -> dict[str, bytes]:
+    """A release's files at `version` with one of benchhand-celcheck's wheels left out."""
+    files = release_files(version)
+    del files[
+        next(
+            name
+            for name in sorted(files)
+            if name.startswith("dist/benchhand_celcheck-") and name.endswith(".whl")
+        )
+    ]
+    return files
+
+
 @needs_jq
 def test_a_candidate_uploads_the_projects_it_built_and_a_stable_release_needs_every_one(
     tmp_path: Path,
 ) -> None:
-    # While benchhand-celcheck is build-only, no tag builds it: a candidate's check takes the files it has, and a
-    # stable release's complete check names celcheck as missing.
-    rc, _ = verify_kind(tmp_path / "rc", "rc", candidate_files(), rc_release())
+    # A candidate's check takes the files it has; a stable release's complete check needs every project, and
+    # benchhand-celcheck with one wheel per platform.
+    rc, _ = verify_kind(tmp_path / "rc", "rc", without_a_celcheck_wheel(RC_VERSION), rc_release())
     assert rc.returncode == 0, rc.stdout + rc.stderr
-    files = release_files(STABLE_VERSION, without="benchhand-celcheck")
+    files = without_a_celcheck_wheel(STABLE_VERSION)
     stable, calls = verify_kind(tmp_path / "stable", "stable", files, stable_release(draft=False))
     assert stable.returncode == 1
+    wheels = len(WHEEL_PLATFORMS["benchhand-celcheck"])
     assert (
-        "benchhand-celcheck: expected one sdist and a wheel, found [] : build-only"
-        in stable.stderr.replace("[]: ", "[] : ")
+        f"benchhand-celcheck: expected one sdist and {wheels} wheels, one per platform, found"
+        in stable.stderr
     )
     assert calls == []
 

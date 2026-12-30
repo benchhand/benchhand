@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from release_gate.pypi import WHEEL_PLATFORM_ENV, WHEEL_PLATFORMS
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "tools" / "celcheck" / "hatch_build.py"
@@ -120,11 +121,11 @@ def test_an_inherited_goarch_never_picks_the_binary_under_the_wheels_tag(
 
     data = build(hook, "linux-x86_64", monkeypatch)
 
-    assert data["tag"] == "py3-none-manylinux2014_x86_64"
+    assert data["tag"] == "py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64"
     assert data["pure_python"] is False
     version, compile_ = calls(go)
     assert version["argv"] == ["env", "GOVERSION"]
-    assert compile_["argv"][:3] == ["build", "-trimpath", "-buildvcs=false"]
+    assert compile_["argv"][:4] == ["build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid="]
     for call in (version, compile_):
         assert call["env"] == {
             "GOOS": "linux",
@@ -151,8 +152,16 @@ def test_a_go_other_than_the_pinned_one_builds_nothing(
 @pytest.mark.parametrize(
     ("platform", "machine", "target"),
     [
-        ("linux-x86_64", None, ("manylinux2014_x86_64", "linux", "amd64")),
-        ("linux-aarch64", None, ("manylinux2014_aarch64", "linux", "arm64")),
+        (
+            "linux-x86_64",
+            None,
+            ("manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64", "linux", "amd64"),
+        ),
+        (
+            "linux-aarch64",
+            None,
+            ("manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64", "linux", "arm64"),
+        ),
         ("macosx-11.0-arm64", None, ("macosx_12_0_arm64", "darwin", "arm64")),
         ("macosx-14.2-x86_64", None, ("macosx_14_2_x86_64", "darwin", "amd64")),
         # A universal2 interpreter builds one architecture, the machine's, and the tag says which.
@@ -182,3 +191,33 @@ def test_a_platform_outside_the_supported_targets_is_refused(
 ) -> None:
     with pytest.raises(hook.TargetError):
         hook.target(platform, machine)
+
+
+def test_the_wheel_platform_variable_cross_compiles_for_the_platform_it_names(
+    hook: types.ModuleType, go: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A Linux x86-64 host building release.yml's Apple silicon wheel (bhn-qffyw): the variable, not the interpreter,
+    # picks the tag and Go's target.
+    monkeypatch.setenv("STANDIN_GOVERSION", f"go{hook.GO_VERSION}")
+    monkeypatch.setenv(hook.PLATFORM_ENV, "macosx-12.0-arm64")
+
+    data = build(hook, "linux-x86_64", monkeypatch)
+
+    assert data["tag"] == "py3-none-macosx_12_0_arm64"
+    _, compile_ = calls(go)
+    assert (compile_["env"]["GOOS"], compile_["env"]["GOARCH"], compile_["env"]["CGO_ENABLED"]) == (
+        "darwin",
+        "arm64",
+        "0",
+    )
+
+
+def test_the_hook_reads_the_variable_release_gate_sets_and_builds_every_release_platform(
+    hook: types.ModuleType,
+) -> None:
+    assert hook.PLATFORM_ENV == WHEEL_PLATFORM_ENV
+    assert [hook.target(platform).tag for platform in WHEEL_PLATFORMS["benchhand-celcheck"]] == [
+        "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
+        "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64",
+        "macosx_12_0_arm64",
+    ]

@@ -17,7 +17,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from release_gate.pypi import PROJECTS
+from release_gate.pypi import PROJECTS, WHEEL_PLATFORMS
 
 WORKSPACE = (
     "benchhand",
@@ -80,15 +80,22 @@ def sdist_bytes(name: str, version: str, epoch: int | None = None) -> bytes:
     return buffer.getvalue()
 
 
+def platform_tag(platform: str) -> str:
+    """The stand-in wheel tag of a platform of WHEEL_PLATFORMS: its name with `-` and `.` as `_`."""
+    return platform.replace("-", "_").replace(".", "_")
+
+
 def project_files(
     name: str, version: str, folder: str = "dist", epoch: int | None = None
 ) -> dict[str, bytes]:
-    """The wheel and the sdist of `name` at `version`, by their path under `folder`."""
+    """The wheel (one per platform for a project of WHEEL_PLATFORMS) and the sdist of `name` at `version`, by their
+    path under `folder`."""
     stem = name.replace("-", "_")
-    return {
-        f"{folder}/{stem}-{version}-py3-none-any.whl": wheel_bytes(name, version, epoch),
-        f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version, epoch),
+    tags = [platform_tag(platform) for platform in WHEEL_PLATFORMS.get(name, ())] or ["any"]
+    wheels = {
+        f"{folder}/{stem}-{version}-py3-none-{tag}.whl": wheel_bytes(name, version, epoch) for tag in tags
     }
+    return wheels | {f"{folder}/{stem}-{version}.tar.gz": sdist_bytes(name, version, epoch)}
 
 
 def release_files(version: str, without: str | None = None, folder: str = "dist") -> dict[str, bytes]:

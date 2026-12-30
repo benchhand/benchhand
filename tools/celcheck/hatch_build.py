@@ -8,15 +8,18 @@ Hatch runs this hook for the wheel target. It compiles ``tools/celcheck/`` with 
 as ``task cel-tool`` does (``CGO_ENABLED=0``, ``-trimpath``, ``GOTOOLCHAIN=local``), into a scratch folder, and ships
 the executable as the wheel's script ``benchhand-celcheck``, so an installer puts it in the environment's ``bin/``
 and lists it in the distribution's ``RECORD``, where spec 002's lookup reads it. The wheel is a platform wheel:
-``py3-none-<platform>``, since the binary is static and links no Python. It builds for the host's platform only; the
-release's wheel matrix (Phase 7) builds one per target on a host of each. An editable build ships no files.
+``py3-none-<platform>``, since the binary is static and links no Python. It builds for the host's platform, or for
+the one ``BENCHHAND_WHEEL_PLATFORM`` names: the tool is pure Go (``CGO_ENABLED=0``), so any host cross-compiles it, and
+release.yml's build makes one wheel per platform of ``release_gate.pypi.WHEEL_PLATFORMS`` on Linux. An editable build
+ships no files.
 
-One validated target gives both the wheel's tag and Go's ``GOOS`` and ``GOARCH``: the building interpreter's platform
-(``sysconfig.get_platform()``), with a ``universal2`` macOS interpreter narrowed to the machine it runs on, since the
+One validated target gives both the wheel's tag and Go's ``GOOS`` and ``GOARCH``: ``BENCHHAND_WHEEL_PLATFORM`` or the
+building interpreter's platform (``sysconfig.get_platform()``), in the same form, with a ``universal2`` macOS interpreter narrowed to the machine it runs on, since the
 binary holds one architecture. Every Go setting that picks the target or the bytes is set here, never inherited, so
 an inherited ``GOARCH`` can't put another architecture's binary under this tag, and a platform outside the supported
 targets is refused. The Go must be ``GO_VERSION``, the version ``mise.toml`` pins, so a build from a checkout and from
-its sdist give the same bytes; ``-buildvcs=false`` keeps the checkout's Git state out of them.
+its sdist give the same bytes; ``-buildvcs=false`` keeps the checkout's Git state out of them, and an empty build ID
+keeps a rebuild on another host byte for byte the same (``release_gate check-published`` compares it with PyPI's).
 """
 
 from __future__ import annotations
@@ -47,6 +50,8 @@ GO_KEPT = frozenset(
 )
 """The Go settings a build keeps from its environment: where Go and its files are (``check_go`` holds that Go to
 ``GO_VERSION``), and where modules come from, which ``go.sum`` checks. None of them changes the binary."""
+PLATFORM_ENV = "BENCHHAND_WHEEL_PLATFORM"
+"""Names the platform to build for, in ``sysconfig.get_platform()``'s form; release_gate.pypi.WHEEL_PLATFORM_ENV."""
 DARWIN_MINIMUM = (12, 0)
 """The oldest macOS the binary runs on: Go 1.25 and later need macOS 12, whatever the interpreter was built for."""
 
@@ -83,9 +88,10 @@ class Target(NamedTuple):
 
 def target(platform: str | None = None, machine: str | None = None) -> Target:
     """The target of ``platform`` (``sysconfig.get_platform()``'s form, such as ``linux-x86_64`` or
-    ``macosx-11.0-arm64``), with ``machine`` (``platform.machine()``) choosing the architecture of a ``universal2``
-    one. Raises TargetError for any other platform."""
-    raw = platform or sysconfig.get_platform()
+    ``macosx-11.0-arm64``; by default PLATFORM_ENV's value, else the building interpreter's), with ``machine``
+    (``platform.machine()``) choosing the architecture of a ``universal2`` one. Raises TargetError for any other
+    platform."""
+    raw = platform or os.environ.get(PLATFORM_ENV) or sysconfig.get_platform()
     if raw.startswith("linux-"):
         return _linux(raw)
     parts = raw.split("-")
@@ -95,13 +101,15 @@ def target(platform: str | None = None, machine: str | None = None) -> Target:
 
 
 def _linux(raw: str) -> Target:
-    """A static Go binary needs only glibc's oldest baseline, so Linux is tagged ``manylinux2014``."""
+    """A static Go binary links no libc, so one wheel serves glibc and musl: it is tagged ``manylinux_2_17`` (with its
+    legacy alias ``manylinux2014``) and ``musllinux_1_1``, tags PyPI accepts, where a plain ``linux_*`` one is refused."""
     arch = raw.removeprefix("linux-")
     if arch not in LINUX_ARCHES:
         raise TargetError(
             f"benchhand-celcheck builds no wheel for {raw}: Linux on {', '.join(LINUX_ARCHES)} only"
         )
-    return Target(f"manylinux2014_{arch}", "linux", LINUX_ARCHES[arch])
+    tag = f"manylinux_2_17_{arch}.manylinux2014_{arch}.musllinux_1_1_{arch}"
+    return Target(tag, "linux", LINUX_ARCHES[arch])
 
 
 def _darwin(raw: str, release: str, arch: str) -> Target:
@@ -153,7 +161,7 @@ class BuildToolHook(BuildHookInterface):
         self._scratch = Path(tempfile.mkdtemp(prefix="benchhand-celcheck-build-"))
         binary = self._scratch / EXECUTABLE
         subprocess.run(  # noqa: S603  (the Go toolchain found on PATH, building this folder)
-            [go, "build", "-trimpath", "-buildvcs=false", "-o", str(binary), "."],
+            [go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", str(binary), "."],
             cwd=self.root,
             env=environment,
             check=True,

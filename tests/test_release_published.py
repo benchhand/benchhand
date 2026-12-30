@@ -97,7 +97,9 @@ def index(socket_enabled: None) -> Iterator[Server]:
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     root = write_tree(tmp_path / "src")
-    celcheck = root / "tools" / "celcheck" / "pyproject.toml"  # build-only on the real tree
+    celcheck = (
+        root / "tools" / "celcheck" / "pyproject.toml"
+    )  # build-only here; the per-platform tests release it
     celcheck.write_text(
         celcheck.read_text(encoding="utf-8") + '[tool.benchhand.release]\nbuild-only = "until Phase 7"\n',
         encoding="utf-8",
@@ -330,6 +332,40 @@ def test_the_preflight_with_the_fixed_epoch_matches_the_fixture_through_the_real
     problems = published.check(tree, pypi.json_api(index.url), published.build_project)[1]
     assert [problem.split(" ")[0] for problem in problems] == ["benchhand-flatmat", "benchhand-topopt-scikit"]
     assert {env["SOURCE_DATE_EPOCH"] for _, env, _ in uv.runs} == {published.SOURCE_DATE_EPOCH}
+
+
+def test_a_project_of_wheel_platforms_builds_its_sdist_then_one_wheel_per_platform_as_the_tag_build_does(
+    tree: Path, uv: FakeUv, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # bhn-qffyw: release.yml's build runs the same uv builds for benchhand-celcheck, so a rebuild here compares every
+    # wheel PyPI holds, not only the building host's.
+    monkeypatch.setenv(pypi.WHEEL_PLATFORM_ENV, "linux-x86_64")  # an inherited value never picks the sdist's
+    folder = tree / "tools/celcheck"
+    published.build_project(folder, tmp_path)
+    head = ["/pinned/mise", "exec", "--", "uv", "build", str(folder)]
+    platforms = pypi.WHEEL_PLATFORMS["benchhand-celcheck"]
+    assert [command for command, _, _ in uv.runs] == [
+        [*head, flag, "--out-dir", str(tmp_path)] for flag in ["--sdist", *["--wheel"] * len(platforms)]
+    ]
+    assert [env.get(pypi.WHEEL_PLATFORM_ENV) for _, env, _ in uv.runs] == [None, *platforms]
+    assert {env["SOURCE_DATE_EPOCH"] for _, env, _ in uv.runs} == {published.SOURCE_DATE_EPOCH}
+
+
+def test_a_build_of_a_wheel_platforms_project_needs_a_wheel_per_platform(tree: Path, index: Server) -> None:
+    pyproject = tree / "tools/celcheck/pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").split("[tool.benchhand.release]")[0], encoding="utf-8"
+    )
+    source = next(s for s in pypi.inventory(tree) if s.project == "benchhand-celcheck")
+    assert source.kind == pypi.OWN
+
+    def one_wheel_short(folder: Path, out: Path) -> None:
+        write_build(folder, out, EPOCH)
+        next(out.glob("*.whl")).unlink()
+
+    problem = published.check_project(source, tree, pypi.json_api(index.url), one_wheel_short)
+    assert problem is not None
+    assert "expected one sdist and 3 wheels, one per platform" in problem
 
 
 def test_a_missing_mise_is_never_a_pass_and_the_uv_on_path_is_not_used(
