@@ -687,7 +687,9 @@ def _result(**changes: object) -> CheckResult:
 
 
 _BROKEN_RESULTS = [
-    pytest.param({"measured": None}, "/1", "dependentRequired isn't met", id="a limit with no measured value"),
+    pytest.param(
+        {"measured": None}, "/1", "dependentRequired isn't met", id="a limit with no measured value"
+    ),
     pytest.param(
         {"measured": CheckResultMeasured(quantity="mass", value=float("nan"), unit=Units.g)},
         "/1/measured/value",
@@ -703,9 +705,7 @@ def test_a_save_check_that_breaks_the_check_result_contract_is_refused_before_th
 ) -> None:
     """Bead bhn-po3d4: the save writes each result into ``checks.json`` as it is, so a result its readers refuse,
     which the generated model lets through, makes no version: no tag, no record, no lock."""
-    monkeypatch.setattr(
-        named_save, "run_save_checks", lambda project: (_result(), _result(**changes))
-    )
+    monkeypatch.setattr(named_save, "run_save_checks", lambda project: (_result(), _result(**changes)))
 
     refused = stopped(bracket.save())
 
@@ -735,7 +735,11 @@ def test_a_save_whose_checks_keep_the_check_result_contract_writes_them_as_they_
         pygit2.Blob
     )
     [written] = json.loads(stored.data)
-    assert (written["check"], written["measured"]["value"], written["limit"]["upper"]) == ("mass_target", 10.0, 11.0)
+    assert (written["check"], written["measured"]["value"], written["limit"]["upper"]) == (
+        "mass_target",
+        10.0,
+        11.0,
+    )
 
 
 def _failing_blob(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Callable[[], None]:
