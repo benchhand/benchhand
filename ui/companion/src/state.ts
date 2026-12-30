@@ -58,6 +58,7 @@ export interface State {
   connection: Connection;
   degraded: boolean; // the server can't read the project's tags or refs: no live updates, no build shown as running
   stale: string | null; // why the last read of the record failed: what the page holds is no longer current
+  pageError: string | null; // why the open page's last read failed, or null: the band says no Live while it did
 }
 
 /** A change to the state. `versions` announces that the record gained a version. */
@@ -82,6 +83,7 @@ export const state: State = {
   connection: "connecting",
   degraded: false,
   stale: null,
+  pageError: null,
 };
 
 /** Write the hash from the state. */

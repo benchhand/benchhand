@@ -10,7 +10,8 @@
 
 import { copy } from "./copy";
 import { announce, byId, fill, h, icon, keepFocus, term } from "./dom";
-import { CONDITION_UNMET, currentStage, type Phase, phasesOf, stageTitle, unmet } from "./flow";
+import { CONDITION_UNMET, currentStage, evaluated, type Phase, phasesOf, stageTitle, unmet } from "./flow";
+import { pageTitle } from "./pages";
 import { projectName, type RecordModel } from "./record";
 import { type Page, set, state, subscribe } from "./state";
 import { show } from "./timeline";
@@ -43,12 +44,13 @@ function closeUnmet(refocus: boolean): void {
 
 /** "N conditions unmet", which opens a popover of each condition out of the current stage that fails or is unknown:
  * its code, the stage it leads to, its message and its next action, as flow.guide gave them. Nothing shows when every
- * condition is met. */
+ * condition is met, and "Conditions not known" when the read didn't evaluate each of them (flow.ts `evaluated`). */
 function unmetItem() {
   const { flow } = model();
+  const u = copy.unmet;
+  if (!evaluated(flow)) return h("p.unmet-item.unmet-unknown", {}, term(u.notEvaluated, u.notEvaluatedTip, "unmet"));
   const list = unmet(flow);
   if (!list.length) return null;
-  const u = copy.unmet;
   const pop = h(
     "div.unmet-pop",
     { id: "unmet-pop", role: "dialog", "aria-labelledby": "unmet-pop-title", hidden: !unmetOpen },
@@ -170,15 +172,23 @@ function live() {
   const l = copy.live;
   const c = state.connection;
   // The more cautious state wins, so the band never says Live while what it shows may be old or may miss a change:
-  // a failed last read of the record first, then a stream that is open but can't tell what the server reads.
+  // a failed last read of the record first, then a failed last read of the open page, then a stream that is open but
+  // can't tell what the server reads.
   const unavailable = c === "open" && state.degraded;
+  const pageFailed = state.page && state.pageError ? copy.load.error(pageTitle(state.page)) : null;
   const words = state.stale
     ? l.stale
-    : unavailable
-      ? l.degraded
-      : { open: l.open, closed: l.closed, connecting: l.connecting }[c];
-  const tip = state.stale ? l.staleTip : c === "closed" ? l.closedTip : unavailable ? l.degradedTip : null;
-  const dot = state.stale ? "closed" : unavailable ? "degraded" : c;
+    : (pageFailed ?? (unavailable ? l.degraded : { open: l.open, closed: l.closed, connecting: l.connecting }[c]));
+  const tip = state.stale
+    ? l.staleTip
+    : pageFailed
+      ? l.pageFailedTip
+      : c === "closed"
+        ? l.closedTip
+        : unavailable
+          ? l.degradedTip
+          : null;
+  const dot = state.stale || pageFailed ? "closed" : unavailable ? "degraded" : c;
   const bits = [
     h(`span.live-dot.live-${dot}`, { "aria-hidden": "true" }),
     tip ? term(words, tip) : h("span", {}, words),
@@ -264,9 +274,18 @@ export function initBand(record: RecordModel): void {
   rec = record;
   subscribe((_s, patch) => {
     if (
-      ["connection", "degraded", "pending", "ready", "versions", "follow", "version", "stale", "page"].some(
-        (k) => k in patch,
-      )
+      [
+        "connection",
+        "degraded",
+        "pending",
+        "ready",
+        "versions",
+        "follow",
+        "version",
+        "stale",
+        "page",
+        "pageError",
+      ].some((k) => k in patch)
     )
       drawBand();
     if (patch.ready) announce(copy.live.released(patch.ready));

@@ -207,16 +207,150 @@ test("Brief says a version holds no spec.md only when its tree doesn't list one"
   await expect(page.locator("tr.requirement")).toHaveCount(4);
 });
 
-test("Design shows each decision with its status and approval, and no concept cards", async ({ page }) => {
+test("Design shows the status each decision reads as, so an approval edited after it reads as proposed", async ({
+  page,
+}) => {
   await page.goto(site.url);
   await page.locator('[data-key="page:design"]').click();
   const rows = page.locator("tr.decision");
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(rows.nth(0).locator("td").nth(1)).toHaveText("Proposed");
   await expect(rows.nth(0).locator("td").nth(2)).toHaveText("No approval");
+  // The positive control: DR-002's approval names its file's digest, so it reads as accepted.
   await expect(rows.nth(1).locator("td").nth(1)).toHaveText("Accepted");
   await expect(rows.nth(1).locator("td").nth(2)).toHaveText("Accepted by owner on 2026-12-20T10:00:00Z");
+  // DR-003's file says accepted, but its body changed after the approval: the server reads it as proposed.
+  await expect(rows.nth(2)).toHaveAttribute("data-status", "proposed");
+  await expect(rows.nth(2).locator("td").nth(1)).toHaveText("Proposed");
+  await expect(rows.nth(2).locator("td").nth(2)).toHaveAttribute("data-approval", "stale");
+  await expect(rows.nth(2).locator("td").nth(2)).toHaveText(
+    "Accepted by owner, but the file no longer matches that approval, so it reads as proposed",
+  );
+  await expect(page.locator("tr.decision td", { hasText: /^Accepted$/ })).toHaveCount(1);
   await expect(page.locator(".concept, .concepts, img")).toHaveCount(0);
+});
+
+test("a page whose read fails says so in the band, never Live, while the stream is open", async ({ page }) => {
+  site.override("decisions?version=0.3.0", { body: JSON.stringify({ version: "0.3.0", decisions: "none" }) });
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  await expect(page.locator(".live > span:not(.live-dot)").first()).toHaveText("Live");
+  await page.locator('[data-key="page:design"]').click();
+  await expect(page.locator(".page-body .state-error")).toContainText("Design didn't load");
+  await expect(page.locator(".live")).toContainText("Design didn't load");
+  await expect(page.locator(".live .live-open")).toHaveCount(0);
+  await expect(page.locator(".live")).not.toContainText(/^Live$/);
+  await expect(page.getByText("Live", { exact: true })).toHaveCount(0);
+  // Back on the workbench, the failed read is no longer the band's.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".live .live-open")).toHaveCount(1);
+});
+
+/** Make the next read of the record fail: a `/api/versions` body that breaks its contract, then a resync. */
+async function failRefresh(): Promise<void> {
+  const versions = (await fixture("versions", "lamp")) as { versions: Record<string, unknown>[] };
+  site.override("versions", {
+    body: JSON.stringify({ ...versions, versions: versions.versions.map((v) => ({ ...v, version: "not a version" })) }),
+  });
+  site.emit({ type: "resync" });
+}
+
+test("a Brief read a failed refresh made out of date never paints a credited row", async ({ page }) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  const release = site.hold("requirements");
+  await page.locator('[data-key="page:brief"]').click();
+  await expect(page.locator(".page-brief")).toHaveAttribute("aria-busy", "true");
+  await page.evaluate(() => {
+    const host = document.getElementById("page");
+    if (!host) throw new Error("no page");
+    Object.assign(window, { creditedSeen: false });
+    new MutationObserver(() => {
+      if (host.querySelector('[data-credit="credited"]')) Object.assign(window, { creditedSeen: true });
+    }).observe(host, { subtree: true, childList: true });
+  });
+  await failRefresh();
+  await expect(page.locator(".live")).toContainText("Record out of date");
+  await expect(page.locator(".page-body .state-error")).toContainText("The record didn't load");
+  const answered = page.waitForResponse((r) => r.url().includes("/api/requirements"));
+  release();
+  await (await answered).finished();
+  // Let the page parse the body and run what follows it: a draw that would paint has done so by then.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+  expect(await page.evaluate(() => (window as unknown as { creditedSeen: boolean }).creditedSeen)).toBe(false);
+  await expect(page.locator("tr.requirement")).toHaveCount(0);
+  await expect(page.locator(".live")).toContainText("Record out of date");
+});
+
+test("Develop and verify shows no tally as current once a refresh fails, or while the feed is degraded", async ({
+  page,
+}) => {
+  await page.goto(`${site.url}?page=develop`);
+  await expect.poll(() => site.streams()).toBe(1);
+  await expect(page.locator("td[data-count]")).toHaveCount(15);
+  site.emit({ type: "feed.degraded" });
+  await expect(page.locator(".live")).toContainText("Live updates unavailable");
+  await expect(page.locator("tr.iteration")).toHaveCount(3);
+  await expect(page.locator("td[data-count]")).toHaveCount(0);
+  await expect(page.locator("td.tally-unconfirmed")).toHaveCount(3);
+  site.emit({ type: "resync" });
+  await expect(page.locator("td[data-count]")).toHaveCount(15);
+  await failRefresh();
+  await expect(page.locator(".live")).toContainText("Record out of date");
+  await expect(page.locator("td[data-count]")).toHaveCount(0);
+  await expect(page.locator(".page-body .state-error")).toContainText("The record didn't load");
+});
+
+test("Brief credits no requirement whose evidence is of another build than the version's kept build", async ({
+  page,
+}) => {
+  // The version label agrees and the build doesn't: 0.3.0 was built again as B, and the requirements are of A.
+  const versions = (await fixture("versions", "lamp")) as VersionsBody & { versions: { build: object | null }[] };
+  const rebuilt = versions.versions.map((v) =>
+    v.version === "0.3.0" && v.build ? { ...v, build: { ...v.build, build_commit: "b".repeat(40) } } : v,
+  );
+  site.override("versions", { body: JSON.stringify({ ...versions, versions: rebuilt }) });
+  await page.goto(`${site.url}?page=brief`);
+  await expect(page.locator("tr.requirement")).toHaveCount(4);
+  await expect(page.locator(".credit-note")).toContainText("another build than 0.3.0's kept build");
+  await expect(page.locator('tr.requirement[data-credit="unconfirmed"]')).toHaveCount(4);
+  await expect(page.locator("tr.requirement .status", { hasText: /Credited|Waived|Not credited/ })).toHaveCount(0);
+  // Once the two agree, the credit shows.
+  site.override("versions", { body: JSON.stringify(versions) });
+  site.emit({ type: "resync" });
+  await expect(page.locator('tr.requirement[data-credit="credited"]')).toHaveCount(1);
+  await expect(page.locator(".credit-note")).toHaveCount(0);
+  // While the feed is degraded, no credit is shown as current either.
+  site.emit({ type: "feed.degraded" });
+  await expect(page.locator(".credit-note")).toContainText("Live updates are unavailable");
+  await expect(page.locator('tr.requirement[data-credit="unconfirmed"]')).toHaveCount(4);
+});
+
+test("a flow read that lacks a condition's evaluation, or whose stage isn't in the flow, is never a clean status", async ({
+  page,
+}) => {
+  const flow = await lampFlow();
+  // The two evaluations out of specify are gone while its transition still holds both conditions.
+  site.override("flow", { body: JSON.stringify({ ...flow, conditions: [] }) });
+  await page.goto(`${site.url}?page=flow`);
+  await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
+  await expect(page.locator("section.flow-unmet")).toContainText(
+    "The evaluation of the conditions out of Specify isn't available",
+  );
+  await expect(page.locator("section.flow-unmet")).not.toContainText("is unmet.");
+  await expect(page.locator("#flow-unmet-title")).toHaveText("Unmet · not known");
+  // One of the two: what is listed is unmet, and the rest is still not known.
+  site.override("flow", { body: JSON.stringify({ ...flow, conditions: flow.conditions.slice(0, 1) }) });
+  await page.reload();
+  await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
+  await expect(page.locator("li.flow-unmet-line")).toHaveCount(1);
+  await expect(page.locator("#flow-unmet-title")).toHaveText("Unmet · not known");
+  // A stage the project names that the flow doesn't hold, as the producer gives it: no conditions.
+  site.override("flow", { body: JSON.stringify({ ...flow, current: "sketch", conditions: [] }) });
+  await page.reload();
+  await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
+  await expect(page.locator("section.flow-unmet")).not.toContainText("is unmet.");
+  await expect(page.locator('[data-key="unmet-toggle"]')).toHaveCount(0);
 });
 
 test("Develop and verify lists every version with its counts, and a row opens it in the workbench", async ({
@@ -246,16 +380,31 @@ test("Develop and verify lists every version with its counts, and a row opens it
   expect(new URL(page.url()).searchParams.get("page")).toBeNull();
 });
 
-test("a page's read that answers after another page was asked paints nothing over it", async ({ page }) => {
+test("a page's read that answers after another page was asked moves no focus and changes nothing", async ({ page }) => {
   await page.goto(site.url);
   const release = site.hold("decisions");
   await page.locator('[data-key="page:design"]').click();
   await expect(page.locator(".page-design")).toHaveAttribute("aria-busy", "true");
+  // Keep Design's body, which the next page replaces, to see whether its late read still writes to it.
+  await page.evaluate(() => {
+    const old = document.querySelector(".page-design");
+    if (!old) throw new Error("no Design body");
+    Object.assign(window, { oldWrites: 0 });
+    new MutationObserver((records) => {
+      const w = window as unknown as { oldWrites: number };
+      w.oldWrites += records.length;
+    }).observe(old, { subtree: true, childList: true, attributes: true });
+  });
   await page.locator('[data-key="page:develop"]').click();
   await expect(page.locator("tr.iteration")).toHaveCount(3);
+  const button = page.locator('[data-key="iteration:0.2.0"]');
+  await button.focus();
   const answered = page.waitForResponse((r) => r.url().includes("/api/decisions"));
   release();
-  await answered;
+  await (await answered).finished();
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+  await expect(button).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { oldWrites: number }).oldWrites)).toBe(0);
   await expect(page.locator(".page-develop")).toHaveCount(1);
   await expect(page.locator("tr.decision")).toHaveCount(0);
   await expect(page.locator(".page-title")).toHaveText("Develop and verify");

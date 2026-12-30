@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { ServeFlow } from "../../src/adapter/contract";
-import { edgesOf, PHASES, phasesOf, unmet } from "../../src/flow";
+import { edgesOf, evaluated, PHASES, phasesOf, unmet } from "../../src/flow";
 import { fixture } from "./fixtures";
 
 const lamp = (): ServeFlow => fixture("flow", "lamp") as ServeFlow;
@@ -48,6 +48,31 @@ describe("unmet", () => {
       second.result = "fail";
     }
     expect(unmet(flow).map((c) => c.pointer)).toEqual(["/transitions/2/when/1"]);
+  });
+});
+
+describe("evaluated", () => {
+  it("holds for the real body, whose conditions are each when out of the current stage", () => {
+    expect(evaluated(lamp())).toBe(true);
+    // A stage with no condition out of it is evaluated with none.
+    expect(evaluated({ ...lamp(), current: "concept", conditions: [] })).toBe(true);
+  });
+
+  it("fails when a condition out of the current stage has no evaluation, or one is there twice or from elsewhere", () => {
+    const flow = lamp();
+    const [first, second] = flow.conditions;
+    if (!first || !second) throw new Error("the lamp's flow has two conditions");
+    expect(evaluated({ ...flow, conditions: [] })).toBe(false);
+    expect(evaluated({ ...flow, conditions: [first] })).toBe(false);
+    expect(evaluated({ ...flow, conditions: [first, first] })).toBe(false);
+    expect(evaluated({ ...flow, conditions: [first, { ...second, pointer: "/transitions/4/when/0" }] })).toBe(false);
+    expect(evaluated({ ...flow, conditions: [first, second, { ...second, pointer: "/transitions/2/when/2" }] })).toBe(
+      false,
+    );
+  });
+
+  it("fails when the current stage is none of the flow's stages, as a stage the project names and the flow lacks", () => {
+    expect(evaluated({ ...lamp(), current: "sketch", conditions: [] })).toBe(false);
   });
 });
 

@@ -192,6 +192,31 @@ def test_the_fates_show_only_once_the_user_s_approval_of_the_round_s_decision_co
     assert {concept["total"]["of"] for concept in round_2["concepts"]} == {0}
 
 
+@pytest.mark.parametrize(
+    ("version", "file_status", "status", "approval"),
+    [
+        ("0.1.0", "accepted", "proposed", "missing"),
+        ("0.2.0", "accepted", "accepted", "valid"),
+        ("0.3.0", "accepted", "proposed", "stale"),
+        ("0.4.0", "rejected", "rejected", "valid"),
+    ],
+)
+def test_a_decision_reads_as_its_approved_status_only_while_the_approval_binds_its_file(
+    lamp: Lamp, version: str, file_status: str, status: str, approval: str
+) -> None:
+    """``/api/decisions`` gives the status a reader takes (O18), beside the file's own: a hand-typed ``accepted``
+    (0.1.0) and an approved decision edited after its approval (0.3.0) read as proposed; the unchanged approved
+    (0.2.0) and rejected (0.4.0) ones keep their status."""
+    body = lamp.ok(f"/api/decisions?version={version}", "decisions")
+
+    [decision] = body["decisions"]
+    assert (decision["decision"]["status"], decision["status"], decision["approval"]) == (
+        file_status,
+        status,
+        approval,
+    )
+
+
 def test_a_decision_edited_after_its_approval_hides_the_fates_of_the_round_that_feeds_it(lamp: Lamp) -> None:
     body = lamp.ok("/api/explorations/EX-001?version=0.3.0", "exploration")
 

@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_core.preview.api_record import reading
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from project.save_support import world
 from repo_support import CHECKOUT
@@ -90,6 +91,22 @@ def test_a_version_s_counts_are_the_tally_of_its_build_s_check_rows_and_a_model_
         tally = Counter(row["status"] for row in body["checks"]["checks"])
         assert each["build"]["counts"] == {
             name: tally.get(name, 0) for name in ("pass", "fail", "warn", "unknown", "not_applicable")
+        }
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_each_decision_reads_as_the_status_the_route_takes_from_its_file(project: str) -> None:
+    """A decision fixture's ``status`` and ``approval`` are what ``/api/decisions`` gives for its front matter and
+    body, so the page's tests never see a status a real file can't read as. The lamp holds each state the Design page
+    shows: proposed, an approval that binds, and one edited after its approval."""
+    decisions = _read(project, "decisions")["decisions"]
+    for each in decisions:
+        assert (each["status"], each["approval"]) == reading(each["decision"], each["body"]), each["path"]
+    if project == "lamp":
+        assert {(each["status"], each["approval"]) for each in decisions} == {
+            ("proposed", "none"),
+            ("accepted", "valid"),
+            ("proposed", "stale"),
         }
 
 

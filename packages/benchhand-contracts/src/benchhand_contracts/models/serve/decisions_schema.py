@@ -3,15 +3,27 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Annotated
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 from ..project import decision_schema
 
 
+class ServeApprovalState(Enum):
+    """
+    Whether a decision's approval holds: valid, it names the file's digest and status; missing, the file states accepted or rejected with no approval its contract accepts (decision.approval_missing); stale, the approval names another digest or status (decision.approval_stale); none, the file states proposed, so no approval is read
+    """
+
+    valid = "valid"
+    missing = "missing"
+    stale = "stale"
+    none = "none"
+
+
 class ServeDecision(ContractModel):
     """
-    One decision record: its file, its front matter and its Markdown body
+    One decision record: its file, its front matter, its Markdown body, and the status it reads as. accepted or rejected only with a valid approval
     """
 
     model_config = ConfigDict(
@@ -27,11 +39,16 @@ class ServeDecision(ContractModel):
     """
     The Markdown below the front matter, at most 1 MiB of text
     """
+    status: decision_schema.ProjectDecisionStatus
+    """
+    The status the decision reads as (O18): the file's accepted or rejected only while its approval names the file's digest and status, otherwise proposed. A file's own status never gives it
+    """
+    approval: ServeApprovalState
 
 
 class ServeDecisions(ContractModel):
     """
-    Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, and its body. An approval in the file is the record's claim: whether it is valid is the record's checks', and this body doesn't decide it. The object is closed
+    Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, its body, and the status it reads as with whether its approval holds, as the record's reader decides them (O18). The object is closed
     """
 
     model_config = ConfigDict(

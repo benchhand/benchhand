@@ -45,6 +45,11 @@ export const copy = {
     to: (stage: string) => `To ${stage}`,
     next: "Next",
     result: { fail: "Not met", unknown: "Not known" },
+    /** The band's words when the flow's read didn't evaluate every condition out of the current stage: what is unmet
+     * isn't known, so the band never shows a count, or none. */
+    notEvaluated: "Conditions not known",
+    notEvaluatedTip:
+      "The server's flow didn't evaluate every condition out of the current stage, so what is unmet isn't known.",
   },
 
   page: {
@@ -69,6 +74,12 @@ export const copy = {
       waived: "Waived",
     },
     noBuild: (v: string) => `${v} has no kept build, so no requirement is credited.`,
+    unconfirmed: "Not confirmed",
+    /** The requirements' evidence is of another build than the version's kept build, as the record reads it. */
+    otherBuild: (v: string) =>
+      `The requirements' evidence is of another build than ${v}'s kept build, so no credit is shown. It shows once the two agree.`,
+    /** The live updates are unavailable: a credit may be of a build the server can't confirm. */
+    degraded: "Live updates are unavailable, so no credit is shown until the record is read again.",
   },
 
   design: {
@@ -78,7 +89,11 @@ export const copy = {
     status: { proposed: "Proposed", accepted: "Accepted", rejected: "Rejected" },
     approved: (status: string, by: string, at: string) => `${status} by ${by} on ${at}`,
     noApproval: "No approval",
-    approvalNote: "An approval is what the decision file states; the record's checks decide whether it holds.",
+    /** An approval the file states that doesn't hold: the decision reads as proposed. */
+    stale: (status: string, by: string) =>
+      `${status} by ${by}, but the file no longer matches that approval, so it reads as proposed`,
+    missing: (status: string) => `The file says ${status.toLowerCase()}, with no approval, so it reads as proposed`,
+    approvalNote: "A decision reads as accepted or rejected only while the user's approval names its current file.",
   },
 
   develop: {
@@ -93,6 +108,7 @@ export const copy = {
       not_applicable: "Not applicable",
     },
     noBuild: "No kept build",
+    unconfirmed: "Tally not confirmed: live updates are unavailable",
     open: (v: string) => `Show ${v} in the workbench`,
   },
 
@@ -104,7 +120,10 @@ export const copy = {
     edge: (from: string, to: string) => `${from} → ${to}`,
     conditions: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"}`,
     unmet: (n: number) => `Unmet · ${n}`,
+    unmetUnknown: "Unmet · not known",
     noneUnmet: (stage: string) => `No condition out of ${stage} is unmet.`,
+    notEvaluated: (stage: string) =>
+      `The evaluation of the conditions out of ${stage} isn't available, so what is unmet isn't known.`,
     met: "Met",
   },
 
@@ -119,6 +138,7 @@ export const copy = {
       "Live updates are unavailable, so the record was read again. A build may not show here until they return.",
     stale: "Record out of date",
     staleTip: "The last read of the record failed, so what the page shows may be old. The next change reads it again.",
+    pageFailedTip: "The last read of this page failed, so it shows nothing current. Retry on the page.",
     closedTip: "The live stream isn't connected. Reload the page to reconnect.",
     connecting: "Connecting",
     follow: "Follow latest",

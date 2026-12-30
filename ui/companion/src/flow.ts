@@ -40,6 +40,19 @@ export const stageTitle = (flow: ServeFlow, id: string): string => flow.stages.f
 /** The conditions out of the current stage that are unmet: a `fail`, and an `unknown`, which is never read as met. */
 export const unmet = (flow: ServeFlow): Condition[] => flow.conditions.filter((c) => c.result !== "pass");
 
+/** Whether the body evaluated every condition out of the current stage, as its contract says `conditions` does: the
+ * current stage is one of `stages`, and `conditions` holds exactly one evaluation of each `when` of each transition out
+ * of it, by pointer, and none other. When it didn't, what is unmet is not known, and an empty list never reads as
+ * none unmet. */
+export function evaluated(flow: ServeFlow): boolean {
+  if (!currentStage(flow)) return false;
+  const want = flow.transitions.flatMap((t, i) =>
+    t.from === flow.current ? (t.when ?? []).map((_, j) => `/transitions/${i}/when/${j}`) : [],
+  );
+  const got = flow.conditions.map((c) => c.pointer);
+  return got.length === want.length && new Set(got).size === got.length && want.every((p) => got.includes(p));
+}
+
 /** The finding code an unmet condition comes with (flow.guide's warning, design-v8.7 §5 Flow graph). */
 export const CONDITION_UNMET = "flow.condition_unmet";
 

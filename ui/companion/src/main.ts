@@ -168,7 +168,7 @@ async function boot(): Promise<void> {
   initViewer(rec);
   initTimeline(rec, () => void reread(rec));
   initPanel(rec);
-  initPages(rec);
+  initPages(rec, () => void reread(rec));
   initLayout();
   await drawViewer(true);
   onModelShown((label) => {
