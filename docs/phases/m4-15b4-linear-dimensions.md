@@ -172,7 +172,8 @@ The other P2, the stale verbatim result below, is now labelled as the pre-H(a) r
 - **`cable_entry_depth` stays `drawing.unsupported`.** The cable entry's wall meets the neck's curved surface below
   and runs into the cable run above. So neither end is a whole circle square to its axis, and its 28.17 is only the
   lowest corner of an intersection curve. A depth from `cable_entry_floor`, or a ruling on what the record means,
-  would draw it.
+  would draw it. Batch D2 draws it on the full-diameter basis the record now states (the lead's ruling D10,
+  `m4-15b-d2-full-diameter-length.md`).
 - **A plane's edge in a view of the whole part is proven corner by corner.** No material may lie between the
   plane's corner nearest the viewer and the viewer, within the attachment tolerance (0.01 sheet mm) of the corner on
   the plane's outward side and either side of it (`detail_draw._attachment_clear`); or, behind material, the view

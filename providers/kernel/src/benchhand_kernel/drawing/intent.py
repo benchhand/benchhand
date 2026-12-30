@@ -23,7 +23,8 @@ is ever dropped and drawn as a plain dimension.
   ``normal_axis`` are its own, and it takes none of the others), and a view on another sheet than the first. A detail view takes its ``feature`` and ``scale`` only, and a dimension's
   presentation ``detail`` draws it in the detail view of its feature;
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation; a ``count``
-  on anything but a radius of two or more features, and a ``centre`` on anything but a radius of one;
+  on anything but a radius of two or more features, and a ``centre`` on anything but a radius of one; a ``basis`` on
+  anything but a length of one feature, or on a feature whose length is asked between its square ends too;
 - a datum other than a plane or an axis (M6.4b), a note's reference, a multi-sheet drawing, and standards other than ISO ones.
 
 A view's own scale is checked against the sheet's in ``compose``, which knows the sheet's scale."""
@@ -168,11 +169,53 @@ def _radius_messages(dimension: Any, operation: str, ids: Collection[str]) -> It
             )
 
 
+def _basis_messages(dimension: Any, operation: str, lengths: dict[str, list[Any]]) -> Iterator[str]:
+    """What a dimension's ``basis`` asks for that the sheet doesn't draw: a full-diameter basis is a length of one
+    feature (the lead's ruling D10), and a feature takes its lengths on one basis, since its ends are then that
+    interval's for each of them (``AxisFeature.full_diameter``)."""
+    if dimension.basis is None:
+        return
+    if operation != "length" or len(dimension.features) != 1:
+        yield (
+            f"dimension {dimension.id}: basis {_value(dimension.basis)}: the sheet measures a full-diameter basis "
+            "on a length of one bore or shaft only"
+        )
+        return
+    (name,) = dimension.features
+    plain = [other.id for other in lengths.get(name, ()) if other.basis is None]
+    if plain:
+        yield (
+            f"dimension {dimension.id}: basis {_value(dimension.basis)}: {name}'s length is asked between its "
+            f"square ends too, by {', '.join(plain)}; the sheet measures a feature's lengths on one basis"
+        )
+
+
+def _lengths(drawing: ProjectPartDrawing) -> dict[str, list[Any]]:
+    """Each feature's lengths of it alone, by the feature."""
+    found: dict[str, list[Any]] = {}
+    for dimension in drawing.dimensions or ():
+        if _value(dimension.operation) == "length" and len(dimension.features) == 1:
+            found.setdefault(dimension.features[0], []).append(dimension)
+    return found
+
+
+def full_diameter_lengths(drawing: ProjectPartDrawing) -> dict[str, str]:
+    """Each feature a length of it alone measures on a full-diameter basis, with that length's id, for
+    ``resolve.resolve_features``: its ends are then that interval's."""
+    return {
+        name: based[0].id
+        for name, found in _lengths(drawing).items()
+        if (based := [d for d in found if d.basis is not None])
+    }
+
+
 def _dimensions(drawing: ProjectPartDrawing) -> Iterator[str]:
     ids = {dimension.id for dimension in drawing.dimensions or ()}
+    lengths = _lengths(drawing)
     for dimension in drawing.dimensions or ():
         operation = _value(dimension.operation)
         yield from _radius_messages(dimension, operation, ids)
+        yield from _basis_messages(dimension, operation, lengths)
         if dimension.instance is not None and (operation != "axis_distance" or dimension.instance != 1):
             yield (
                 f"dimension {dimension.id}: instance {dimension.instance}: the sheet resolves one centre for an "
