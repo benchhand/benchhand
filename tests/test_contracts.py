@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Every published contract is a valid JSON Schema 2020-12, every $ref resolves, and every example validates.
+"""Every published contract names JSON Schema 2020-12, every $ref resolves, and every example validates.
 The provider/manifest section checks the FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082).
 The record/decision section checks approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028).
 The record/manufacturing-capabilities section checks a calibration's samples and revision rule (spec 005, FR-018).
@@ -50,9 +50,10 @@ def _registry() -> Registry:
 
 
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda p: str(p.relative_to(CONTRACTS)))
-def test_schema_is_valid_and_versioned(path: Path) -> None:
+def test_schema_names_its_dialect_id_and_version(path: Path) -> None:
+    # That the schema is valid 2020-12 is `task contracts-lint`'s `jsonschema metaschema`; this holds what that run
+    # reads: the dialect it checks against, the id a $ref resolves, and the version a breaking-change check compares.
     doc = json.loads(path.read_text())
-    Draft202012Validator.check_schema(doc)
     assert doc["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert doc["$id"] == f"{ID_PREFIX}{path.relative_to(CONTRACTS).as_posix()}"
     assert "x-version" in doc

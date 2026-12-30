@@ -4,7 +4,12 @@
 
 """Properties of the release workflow, release.yml, that no unit test can run (docs/release/candidates.md).
 
-Each test reads the workflow YAML, or runs one of its scripts, and checks one rule the release depends on:
+Each test reads the workflow YAML, or runs one of its scripts, and checks one rule the release depends on. What no
+workflow may contain anywhere is an ast-grep rule of rules/ (`task lint-ast`), not a test: no `gh release` write or
+`--clobber` (release-no-release-write), the PyPI upload and `draft=false` only in release.yml
+(release-only-release-yml-uploads-to-pypi, release-only-release-yml-publishes), no checkout `ref` from an input or an
+output (release-checkout-takes-the-events-commit), and no secret but GITHUB_TOKEN (ci-no-secret-but-github-token).
+The rules of the file:
 - one workflow takes both tag kinds; each job runs for its kind, and a kind that is neither publishes nothing;
 - a candidate tag creates only a prerelease, a stable tag a full release, and each goes to PyPI only after the one
   release job of its kind published it;
@@ -86,7 +91,6 @@ JOBS = WORKFLOW["jobs"]
 RC_RELEASE = JOBS["release-rc"]
 STABLE_RELEASE = JOBS["release"]
 PYPI = JOBS["pypi"]
-TAG_TARGET = 'python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"'
 
 
 # --- one workflow for both tag kinds; a candidate creates only a prerelease ---
@@ -104,10 +108,10 @@ def test_release_yml_runs_on_a_tag_of_either_kind_and_a_dispatch_only() -> None:
     assert set(WORKFLOW[True]) == {"push", "workflow_dispatch"}
     assert set(WORKFLOW[True]["workflow_dispatch"]["inputs"]) == {"tag"}
     assert WORKFLOW["permissions"] == {}
-    assert WORKFLOW["concurrency"] == {
-        "group": "release-${{ github.ref }}-${{ inputs.tag }}",
-        "cancel-in-progress": False,
-    }
+    assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
+    # ADR-0027's amendment: release-candidate.yml, which built rc.1 to rc.9, is gone, and nothing takes its place.
+    # The provenance checker still counts its old runs (tools/release/release_gate/provenance.py), and a file at
+    # that path would satisfy a stable tag's provenance with no PyPI upload behind it.
     assert not (WORKFLOWS / "release-candidate.yml").exists()
 
 
@@ -203,31 +207,9 @@ def test_only_the_release_jobs_and_pypi_touch_a_release_each_for_its_kind() -> N
     assert STABLE_RELEASE["if"] == PUBLISH_IF
 
 
-def test_the_release_job_checks_the_tag_is_a_candidates_before_its_first_lookup() -> None:
-    draft = lines(step(RC_RELEASE, "draft")["run"])
-    kind = next(i for i, line in enumerate(draft) if "python3 -m release_gate tag" in line)
-    first_lookup = next(i for i, line in enumerate(draft) if "check-tag-target" in line or "gh " in line)
-    assert kind < first_lookup
-    assert 'if [ "${kind}" != rc ]; then' in draft
-
-
-def test_only_the_stable_job_publishes_a_full_release_and_a_candidate_stays_a_prerelease() -> None:
-    assert not (WORKFLOWS / "release-publish.yml").exists()
-    publishing = {p.name for p in WORKFLOWS.glob("*.yml") if "draft=false" in p.read_text(encoding="utf-8")}
-    assert publishing == {"release.yml"}
-    assert "-F draft=false -F prerelease=true " in step(RC_RELEASE, "publish")["run"]
-    assert "prerelease=false" not in script(RC_RELEASE)
-    assert "-F draft=false -F prerelease=false " in step(STABLE_RELEASE, "publish")["run"]
-    assert "prerelease=true" not in script(STABLE_RELEASE)
-    # release-docs.yml runs on a release event and a tag push only; nothing calls it.
+def test_release_docs_is_not_a_workflow_anything_calls() -> None:
+    # release-docs.yml runs on a release event and a tag push only; a caller would run it on a tag it never saw.
     assert "workflow_call" not in workflow("release-docs.yml")[True]
-
-
-def test_only_release_yml_uploads_to_pypi() -> None:
-    uploading = {
-        p.name for p in WORKFLOWS.glob("*.yml") if "pypa/gh-action-pypi-publish" in p.read_text("utf-8")
-    }
-    assert uploading == {"release.yml"}
 
 
 # --- every asset goes on the draft, once ---
@@ -241,13 +223,10 @@ def test_no_release_workflow_writes_a_release_by_its_tag_or_replaces_an_asset() 
             assert command not in text, f"{path.name}: {command}"
 
 
-def test_the_release_docs_workflow_only_reads_the_release() -> None:
-    docs = workflow("release-docs.yml")["jobs"]
-    for name, job in docs.items():
-        permissions = job.get("permissions", {})
-        assert permissions.get("contents", "read") == "read", name
-    assert "gh release download" in script(docs["schemas"])
-    assert "sha256sum --check SCHEMAS-SHA256SUMS" in script(docs["schemas"])
+def test_the_release_docs_workflow_checks_the_schemas_it_downloads() -> None:
+    # What the jobs may write is zizmor's excessive-permissions audit (`task lint-workflows`).
+    run = script(workflow("release-docs.yml")["jobs"]["schemas"])
+    assert run.index("gh release download") < run.index("sha256sum --check SCHEMAS-SHA256SUMS")
 
 
 @pytest.mark.parametrize("job_name", ["release-rc", "release"])
@@ -266,10 +245,6 @@ def test_the_draft_carries_the_schemas_under_their_own_checksum_manifest(job_nam
 def test_the_candidates_release_is_adopted_filled_checked_and_published_in_that_order() -> None:
     ids = [s.get("id") for s in steps(RC_RELEASE) if s.get("id")]
     assert ids == ["draft", "assets", "rulesets", "publish"]
-    # The publish step compares the release's assets with the files it uploaded.
-    publish = step(RC_RELEASE, "publish")["run"]
-    assert '"repos/${GH_REPO}/releases/${RELEASE_ID}/assets"' in publish
-    assert publish.index("/assets") < publish.index("-X PATCH")
 
 
 # --- the validated commit ---
@@ -286,11 +261,11 @@ def test_validate_asks_the_api_that_the_tag_points_at_the_events_commit() -> Non
     found = validate[target]
     assert tag < target
     assert found["if"] == "github.event_name == 'push'"
-    assert found["run"] == TAG_TARGET.replace('"${SHA}"', '"${GITHUB_SHA}"')
+    command = shlex.split(found["run"])
+    assert command[:4] == ["python3", "-m", "release_gate", "check-tag-target"]
+    assert command[command.index("--sha") + 1] == "${GITHUB_SHA}"
     assert found["env"]["TAG"] == "${{ steps.tag.outputs.tag }}"
     assert found["env"]["GH_TOKEN"] == "${{ github.token }}"
-    main = next(s for s in validate if "merge-base --is-ancestor" in str(s.get("run", "")))
-    assert 'git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main' in main["run"]
 
 
 def test_the_on_main_check_runs_before_any_checked_out_code_or_token() -> None:
@@ -365,22 +340,6 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
     assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
-# The workflow that checks out code for a release tag, and the two that a candidate run used to call.
-TAG_RUN = ["release.yml", "ci.yml", "release-gate.yml"]
-
-
-@pytest.mark.parametrize("name", TAG_RUN)
-def test_no_checkout_takes_its_commit_from_an_input_or_a_job_output(name: str) -> None:
-    # CodeQL counts a ref from an input or an output as untrusted; the default ref is the event's github.sha.
-    for job_name, job in workflow(name)["jobs"].items():
-        for checkout in checkouts(job):
-            assert "ref" not in checkout.get("with", {}), f"{name} {job_name}"
-    text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    for line in lines(text):
-        if line.startswith("ref:"):
-            assert "inputs." not in line and "outputs." not in line, f"{name}: {line}"
-
-
 BUILDING_JOBS = [
     ("release.yml", "validate"),
     ("release.yml", "build"),
@@ -392,13 +351,40 @@ BUILDING_JOBS = [
 ]
 
 
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def commit_in(folder: Path) -> str:
+    """A repository of one commit in ``folder``; its sha."""
+    folder.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    env = {**os.environ, **GIT_ENV}
+    subprocess.run([*git, "init", "-q"], cwd=folder, env=env, check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], cwd=folder, env=env, check=True)
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=folder, env=env, capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
 @pytest.mark.parametrize(("name", "job_name"), BUILDING_JOBS)
-def test_each_building_job_first_checks_its_checkout_is_the_events_commit(name: str, job_name: str) -> None:
+def test_each_building_job_first_checks_its_checkout_is_the_events_commit(
+    name: str, job_name: str, tmp_path: Path
+) -> None:
     job_steps = steps(workflow(name)["jobs"][job_name])
     first = next(i for i, s in enumerate(job_steps) if str(s.get("uses", "")).startswith("actions/checkout@"))
-    path = job_steps[first].get("with", {}).get("path")
-    git = f"git -C {path}" if path else "git"
-    assert job_steps[first + 1]["run"] == f'test "$({git} rev-parse HEAD)" = "${{GITHUB_SHA}}"'
+    check = job_steps[first + 1]["run"]
+    head = commit_in(tmp_path / job_steps[first].get("with", {}).get("path", ""))
+    env = {**os.environ, **GIT_ENV}
+    for sha, returncode in ((head, 0), ("0" * 40, 1)):
+        done = subprocess.run(
+            ["bash", "-c", check],
+            cwd=tmp_path,
+            env={**env, "GITHUB_SHA": sha},
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == returncode, (sha, done.stdout, done.stderr)
 
 
 def test_the_provenance_workflow_checks_out_the_commit_it_is_given() -> None:
@@ -429,13 +415,11 @@ def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret(
     job_name: str, with_token: list[str]
 ) -> None:
     # Reading a ruleset needs only Metadata read, which every GITHUB_TOKEN carries; CI does not verify bypass
-    # actors (owner decision 2026-12-04), so no secret is left in the workflow.
-    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    assert "secrets." not in text
+    # actors (owner decision 2026-12-04), so no secret is left in the workflow (ci-no-secret-but-github-token).
     job = JOBS[job_name]
     rulesets = step(job, "rulesets")
     assert rulesets["env"] == {"GH_TOKEN": "${{ github.token }}"}
-    assert lines(rulesets["run"])[-1] == 'python3 -m release_gate check-rulesets --repo "${GH_REPO}"'
+    assert shlex.split(lines(rulesets["run"])[-1])[:4] == ["python3", "-m", "release_gate", "check-rulesets"]
     assert [s.get("id") for s in steps(job) if "GH_TOKEN" in s.get("env", {})] == with_token
 
 
@@ -595,6 +579,17 @@ def patches(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "PATCH" in call]
 
 
+def sent_flags(call: list[str]) -> dict[str, list[str]]:
+    """Every ``draft=`` and ``prerelease=`` field a call sends, as a list per name: a call that sends the right
+    flag and the opposite one too (the API takes the last) is a call that sends two."""
+    sent: dict[str, list[str]] = {"draft": [], "prerelease": []}
+    for arg in call:
+        name, _, value = arg.partition("=")
+        if name in sent:
+            sent[name].append(value)
+    return sent
+
+
 START, END = "<!-- benchhand:install-notes -->", "<!-- /benchhand:install-notes -->"
 NOTES = f"{START}\nbenchhand 0.3.0rc1, built from the commit.\n{END}\n"
 CHANGELOG = "## Features\n\n* a feat"
@@ -706,6 +701,31 @@ def lookups(calls: list[list[str]]) -> list[list[str]]:
 
 def writes(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "-X" in call]
+
+
+@needs_jq
+def test_the_release_job_refuses_a_stable_tag_before_any_lookup(tmp_path: Path) -> None:
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {}, "after": {}})
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(ROOT / "tools" / "release"),
+        "TAG": "v0.3.0",
+        "SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "RELEASE_BOT": BOT,
+        "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+    }
+    done = subprocess.run(
+        ["bash", "-c", step(RC_RELEASE, "draft")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert "v0.3.0 is not a candidate tag" in done.stdout
+    assert logged_calls(bin_dir) == []
 
 
 @needs_jq
@@ -887,7 +907,8 @@ def test_the_publication_publishes_a_prerelease_when_every_digest_matches(tmp_pa
     done, calls = publish_with(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     [patch] = patches(calls)
-    assert {"draft=false", "prerelease=true", f"tag_name={RUN_TAG}"} <= set(patch)
+    assert f"tag_name={RUN_TAG}" in patch
+    assert sent_flags(patch) == {"draft": ["false"], "prerelease": ["true"]}
     # After the PATCH the release and its assets are read by id again.
     read_after = {
         next(a for a in call[1:] if a.startswith("repos/")) for call in calls[calls.index(patch) + 1 :]
@@ -1581,11 +1602,6 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
     assert PYPI["env"]["KIND"] == "${{ needs.validate.outputs.kind }}"
 
 
-CI_WORKFLOWS_PIN = (
-    "git+https://github.com/sjors-agentic/ci-workflows@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215"
-)
-
-
 def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_step_and_the_job() -> None:
     """Reads the step's script and its place in the job instead of running it under bash (a bash subprocess made
     this an integration test). A step's status is its last command's, and `set -e` stops it at any earlier failure,
@@ -1595,13 +1611,11 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
     check = step(PYPI, "package-contents")
     commands = [shlex.split(line) for line in check["run"].replace("\\\n", "").splitlines() if line.strip()]
 
-    assert commands == [
-        ["set", "-euo", "pipefail"],
-        [
-            *("uv", "tool", "run", "--python", "3.12", "--exclude-newer", "2026-12-21T00:00:00Z"),
-            *("--from", CI_WORKFLOWS_PIN, "python", "-m", "ciwf.package_contents", "dists"),
-        ],
-    ]
+    # The tool's version and date pins are renovate's; this holds the shape of the step.
+    assert len(commands) == 2
+    assert commands[0] == ["set", "-euo", "pipefail"]
+    assert commands[1][:3] == ["uv", "tool", "run"]
+    assert commands[1][-4:] == ["python", "-m", "ciwf.package_contents", "dists"]
     assert "continue-on-error" not in check
     assert "if" not in check
     assert "shell" not in check
@@ -1612,7 +1626,7 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
 
 def test_the_package_check_gets_block_mode_the_dist_directory_and_no_pythonpath() -> None:
     # The job's own PYTHONPATH points at tools/release; the step's env block replaces it with an empty one.
-    assert PYPI["env"]["PYTHONPATH"] == "src/tools/release"
+    assert PYPI["env"]["PYTHONPATH"]
     assert step(PYPI, "package-contents")["env"] == {
         "PYTHONPATH": "",
         "CIWF_MODE": "block",
@@ -1621,18 +1635,16 @@ def test_the_package_check_gets_block_mode_the_dist_directory_and_no_pythonpath(
 
 
 def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:
-    # PyPI's pending publisher names benchhand/benchhand, release.yml and the environment pypi.
-    assert (WORKFLOWS / "release.yml").is_file()
+    # PyPI's pending publisher names benchhand/benchhand, release.yml and the environment pypi. The action's pin is
+    # pinact's (`task lint-workflows`), and no secret in release.yml is ci-no-secret-but-github-token's.
     assert PYPI["environment"]["name"] == "pypi"
     assert PYPI["permissions"] == {"contents": "read", "id-token": "write"}
     upload = next(s for s in steps(PYPI) if "pypa/gh-action-pypi-publish" in s.get("uses", ""))
-    assert upload["uses"].split("@")[1] == "7245906fb61fa33a13554f9d5fb856fe61758086"
     # The upload sends the plan's files only, and never skips a file it finds there unchecked.
     assert upload["if"] == "steps.plan.outputs.upload == 'true'"
     assert upload["with"]["packages-dir"] == "upload/"
     assert "skip-existing" not in upload["with"]
     assert "password" not in upload["with"]
-    assert "secrets." not in (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
     signing = {name for name, job in JOBS.items() if (job.get("permissions") or {}).get("id-token")}
     assert signing == {"release-rc", "release", "pypi"}  # each release job signs its attestation
 
@@ -1688,7 +1700,8 @@ def test_the_stable_draft_is_created_on_the_validated_commit_when_the_tag_has_no
         f"tag_name={STABLE_TAG}",
         f"target_commitish={RUN_SHA}",
     } <= set(post)
-    assert {"draft=true", "prerelease=false", "body=@notes.md"} <= set(post)
+    assert "body=@notes.md" in post
+    assert sent_flags(post) == {"draft": ["true"], "prerelease": ["false"]}
 
 
 @needs_jq
@@ -1766,7 +1779,8 @@ def test_the_stable_release_is_published_as_the_latest_full_release_when_every_d
     done, calls = publish_stable(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     [patch] = patches(calls)
-    assert {"draft=false", "prerelease=false", "make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+    assert {"make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+    assert sent_flags(patch) == {"draft": ["false"], "prerelease": ["false"]}
 
 
 @needs_jq

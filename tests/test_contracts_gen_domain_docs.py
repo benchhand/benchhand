@@ -2,7 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The domain model's pages: every type is described, every link resolves, and the committed tree is current."""
+"""The domain model's pages: every type is described, every diagram link resolves, and the committed tree is current.
+
+The links of the Markdown pages are `task lint-links`'s (lychee, offline), over the committed pages that the drift test
+below holds equal to the generated ones."""
 
 from __future__ import annotations
 
@@ -194,20 +197,6 @@ def _exists(rel_path: str, link: str, files: dict[str, str]) -> bool:
     generated = {f"{DOCS_OUT}/{path}" for path in files}
     svg_sources = {path.removesuffix(".d2") + ".svg" for path in generated if path.endswith(".d2")}
     return target in generated or target in svg_sources or (REPO_ROOT / target).is_file()
-
-
-def test_every_link_and_image_of_the_pages_resolves(
-    published: tuple[list[Contract], DomainModel, dict[str, str]],
-) -> None:
-    _, _, files = published
-    checked = 0
-    for rel_path, text in files.items():
-        if not rel_path.endswith(".md"):
-            continue
-        for link in _LINK.findall(text):
-            assert _exists(rel_path, link, files), f"{rel_path}: {link}"
-            checked += 1
-    assert checked > 100
 
 
 def test_every_stub_links_to_a_diagram_that_exists(

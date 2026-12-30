@@ -50,7 +50,8 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Each shipped rule list's `<stem>.celbundle.json` is current (spec 002, FR-021); `cel-bundles` rewrites them | `cel-bundles-check` | | | Yes | `lint` job |
 | Each shipped rule list compiles, from a temporary copy, to its committed bundle byte for byte (spec 002, FR-021, FR-041) | `cel-bundles-recompile` | | | | `lint` job |
 | Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `lint` job |
-| ast-grep rules (`rules/`, `sgconfig.yml`): a test counts no `parents[N]` (N of 2 or more) up from its own file; the workflows under `.github/` name no runner selector, no literal shard count and no secret but `GITHUB_TOKEN` in a nightly or smoke job | `lint-ast` | A `.py` file under `packages/` or `providers/`, a YAML file under `.github/`, `sgconfig.yml` or `rules/` | | Yes | `lint` job |
+| ast-grep rules (`rules/`, `sgconfig.yml`): a test counts no `parents[N]` (N of 2 or more) up from its own file; the workflows under `.github/` name no runner selector, no literal shard count and no secret but `GITHUB_TOKEN` in a nightly or smoke job; no workflow writes a release with `gh release` or `--clobber`, uploads to PyPI or sets `draft=false` but `release.yml`, or checks out a `ref` from an input or an output | `lint-ast` | A `.py` file under `packages/` or `providers/`, a YAML file under `.github/`, `sgconfig.yml` or `rules/` | | Yes | `lint` job |
+| Links and images of the generated contract pages resolve to a file (lychee, offline) | `lint-links` | A file under `docs/contract/generated/` or `contracts/` | | Yes | `lint` job |
 | Spelling | `spell` | Yes | | Yes | `lint` job |
 | TOML format | `lint-toml` | A `.toml` file | | Yes | `lint` job |
 | Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `lint` job |
@@ -332,7 +333,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 - Code scanning must be enabled on the repository for CodeQL's results. The API reports it as configured.
 - The dependency licence allowlist (`osv-scanner --licenses` or `pip-licenses`), now that the repo's own licence is set.
 - A commit-msg hook and a PR-range commit check.
-- A markdown link check (lychee) and markdownlint.
+- A markdown link check (lychee) over `docs/` and `README.md` (`task lint-links` covers `docs/contract/generated` only; `docs/specs/selection-change-impact.md` links a missing `approvals.md`), and markdownlint.
 - `jscpd` as a duplication report.
 - `mypy` is in the dev group and unused since pyright is the gate; drop it if the owner agrees.
 - Hooks live in the clone's `.git/hooks`, which the worktrees share. This machine's `core.hooksPath` points at a system-wide directory, so `prek install` refuses without `--force`. `task hooks-install` doesn't pass it: it is the owner's call whether to chain the system hooks.
