@@ -332,6 +332,8 @@ jobs:
           name: release-dist
           path: dist
       # A provider built from a folder of its own runs in an environment the host builds for it, never in this one.
+      # benchhand-celcheck is the exception, since benchhand depends on it where a wheel ships (bhn-1nxul): this runner
+      # takes the Linux x86-64 wheel of the one per platform, by path, so no index has to hold it.
       - name: uv tool install from the wheels, each workspace package by path
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -343,9 +345,14 @@ jobs:
           cd dist
           with=()
           for wheel in benchhand_*.whl; do
-            if grep -qxF "${wheel%%-*}" <<< "${own}"; then continue; fi
+            if [ "${wheel%%-*}" = benchhand_celcheck ]; then
+              case "${wheel}" in *-manylinux_2_17_x86_64.*) ;; *) continue ;; esac
+            elif grep -qxF "${wheel%%-*}" <<< "${own}"; then
+              continue
+            fi
             with+=(--with "./${wheel}")
           done
+          test "${#with[@]}" -gt 0
           uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
           test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
 

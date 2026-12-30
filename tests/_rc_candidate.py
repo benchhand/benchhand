@@ -89,6 +89,19 @@ def supplied_version(dist: Path) -> str:
     return wheel_metadata(wheels[0])[1]
 
 
+def release_wheels(base: Path) -> tuple[Path, str]:
+    """The release's wheels in ``BENCHHAND_RC_DIST`` and their version, or with none given a candidate stamped and built
+    in ``base``: the wheels of the workspace and the compile tool's for this host, without the providers' own."""
+    given = os.environ.get("BENCHHAND_RC_DIST")
+    if given:
+        return Path(given), supplied_version(Path(given))
+    root, dist = base / "root", base / "wheels"
+    root.mkdir(parents=True)
+    copy_sources(root)
+    stamp_and_build(root, dist, VERSION)
+    return dist, VERSION
+
+
 def build_candidate(base: Path) -> Candidate:
     """The release's wheels in ``BENCHHAND_RC_DIST``, or with none given a candidate stamped and built in ``base``,
     and its host wheels installed into a fresh venv in ``base``, outside the checkout. Each provider's own wheel, and

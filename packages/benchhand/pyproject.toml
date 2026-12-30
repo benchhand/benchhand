@@ -7,6 +7,12 @@ description = "Agent-guided mechanical CAD: the benchhand MCP server, preview ho
 requires-python = ">=3.12"
 dependencies = [
   "benchhand-core",
+  # The CEL compile tool (ADR-0020), a platform wheel of its own at its own version (tools/celcheck, outside the
+  # workspace), so a plain install compiles a project's own rules (bhn-1nxul). The pin follows the tool's version:
+  # release_gate's check-dist and tests/test_release_celcheck_dependency.py fail on a pin that doesn't. The marker
+  # holds the platforms whose wheel release.yml publishes (release_gate.pypi.WHEEL_PLATFORMS); elsewhere the install
+  # needs no Go and a project's own rules give `infra.celcheck.missing` with its fix.
+  "benchhand-celcheck==0.1.0; (sys_platform == 'linux' and platform_machine in 'x86_64 aarch64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
   # The kernel providers ship with benchhand (design plan §2, "Built-in providers ship with the package"): the wheel
   # registers kernel-cadquery and kernel-build123d through its entry points, so `uv tool install benchhand` can
   # build a part (bhn-ph5oq, F3). Their CAD libraries stay out of this environment, in the providers' own.
@@ -23,6 +29,9 @@ dependencies = [
 benchhand = "benchhand.cli:main"
 
 [tool.uv.sources]
+# Editable: the build hook compiles Go for a regular install, and an editable one ships nothing, so a `uv sync` needs no
+# Go and the development checkout keeps finding the tool through BENCHHAND_CELCHECK (`task cel-tool`).
+benchhand-celcheck = { path = "../../tools/celcheck", editable = true }
 benchhand-core = { workspace = true }
 benchhand-kernel = { workspace = true }
 benchhand-sdk = { workspace = true }
@@ -40,6 +49,7 @@ known_first_party = ["benchhand"]
 
 [tool.deptry.per_rule_ignores]
 DEP002 = [
+  "benchhand-celcheck", # the executable benchhand_core's `find_celcheck` finds through the distribution's file list
   "benchhand-kernel", # registers the kernel providers through its entry points; the server never imports it
   "benchhand-sdk",    # installed for the user's part models, which import benchhand_sdk; the server itself doesn't
 ]

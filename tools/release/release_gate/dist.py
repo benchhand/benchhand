@@ -449,12 +449,15 @@ def sdist_metadata(path: Path) -> tuple[str, str, list[str]]:
         return _metadata(_read_capped(handle.read() if handle else None, path.name), path.name)
 
 
-def _pin_problems(what: str, requires: list[str], version: str, internal: set[str]) -> list[str]:
+def _pin_problems(what: str, requires: list[str], pins: dict[str, str]) -> list[str]:
+    """What is wrong with the requirements `requires` of one artifact: each on a project of `pins` (normalised name to
+    the version it must be pinned to) must read ``name==<version>``. An environment marker after a ``;`` (benchhand's
+    celcheck pin applies where a wheel ships) is no part of the pin."""
     problems = []
     for requirement in requires:
         name = _normalise(re.split(r"[ ;<>=!~\[(]", requirement, maxsplit=1)[0])
-        if name in internal and requirement.replace(" ", "") != f"{name}=={version}":
-            problems.append(f"{what}: {requirement!r} is not pinned to =={version}")
+        if name in pins and requirement.split(";", 1)[0].replace(" ", "") != f"{name}=={pins[name]}":
+            problems.append(f"{what}: {requirement!r} is not pinned to =={pins[name]}")
     return problems
 
 
@@ -476,7 +479,8 @@ def _artifact_problems(
     problems = [] if found == version else [f"{path.name}: version {found}, not {version}"]
     if _normalise(name) not in internal:
         problems.append(f"{path.name}: {name} is not a workspace package")
-    return _normalise(name), problems + _pin_problems(path.name, requires, version, internal)
+    pins = {**dict.fromkeys(internal, version), **own}
+    return _normalise(name), problems + _pin_problems(path.name, requires, pins)
 
 
 def check_dist(
@@ -488,7 +492,8 @@ def check_dist(
 ) -> list[str]:
     """What is wrong with `dist`: it must hold exactly one wheel and one sdist of each package, nothing else, each
     at `version` and pinning the other packages to it, and of each project of `own` (built from a folder of its own,
-    such as benchhand-flatmat), at its own version there. A project of `platforms` (pypi.WHEEL_PLATFORMS) has exactly
+    such as benchhand-flatmat), at its own version there; a package that requires a project of `own` (benchhand's
+    benchhand-celcheck) pins it to that version. A project of `platforms` (pypi.WHEEL_PLATFORMS) has exactly
     one wheel for each of its platforms instead (platform_wheels_problem). An empty list means the directory is
     right."""
     own = {_normalise(name): found for name, found in (own or {}).items()}

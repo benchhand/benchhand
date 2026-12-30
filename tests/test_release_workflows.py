@@ -1555,11 +1555,14 @@ def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_ow
     )
     assert done.returncode == 0, done.stdout + done.stderr
     argv = json.loads((bin_dir / "tool-install").read_text(encoding="utf-8"))
-    extras = sorted(
-        argv[i + 1].removeprefix("./").split("-")[0] for i, arg in enumerate(argv) if arg == "--with"
-    )
+    withs = [argv[i + 1].removeprefix("./") for i, arg in enumerate(argv) if arg == "--with"]
     assert argv[:5] == ["tool", "install", "--python", "3.12", "./benchhand-0.3.0-py3-none-any.whl"]
-    assert extras == sorted(name.replace("-", "_") for name in WORKSPACE if name != "benchhand")
+    # benchhand depends on benchhand-celcheck (bhn-1nxul): the one wheel of it that this runner takes goes in by path.
+    assert sorted(wheel.split("-")[0] for wheel in withs) == sorted(
+        [*(name.replace("-", "_") for name in WORKSPACE if name != "benchhand"), "benchhand_celcheck"]
+    )
+    (celcheck,) = [wheel for wheel in withs if wheel.startswith("benchhand_celcheck-")]
+    assert "manylinux_2_17_x86_64" in celcheck, celcheck
 
 
 # The release job, step by step as the runner runs it: each `run` step in turn, skipping one whose `if` reads a

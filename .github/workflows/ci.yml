@@ -502,7 +502,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # Go builds benchhand-celcheck's wheel, which benchhand depends on (bhn-1nxul): every test that installs the
+      # built wheels builds it with tools/celcheck/hatch_build.py, as release.yml's build job does.
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       # The FreeCAD-Python wheel test needs CPython 3.11, which some hosted images lack (`uv python find 3.11` failed
       # in 2 of 15 merge-group runs).

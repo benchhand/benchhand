@@ -25,9 +25,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _rc_candidate import VERSION, supplied_version
+from _rc_candidate import release_wheels
 from _rc_mcp import Served, open_or_init
-from _rc_wheels import UV, copy_sources, ok_in, outside_env, stamp_and_build
+from _rc_wheels import UV, ok_in, outside_env
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
@@ -36,19 +36,6 @@ WARM_FIX = "benchhand doctor --warm"
 SETTLE_S = 300
 """The longest the test waits for the bind's warm-up of a kernel to end; with no index of the candidate it ends
 before any build."""
-
-
-def _wheels(base: Path) -> tuple[Path, str]:
-    """The release's wheels in ``BENCHHAND_RC_DIST`` and their version, or a candidate stamped and built in
-    ``base``."""
-    given = os.environ.get("BENCHHAND_RC_DIST")
-    if given:
-        return Path(given), supplied_version(Path(given))
-    root, dist = base / "root", base / "wheels"
-    root.mkdir(parents=True)
-    copy_sources(root)
-    stamp_and_build(root, dist, VERSION)
-    return dist, VERSION
 
 
 def _fixes(checks: list[dict[str, Any]]) -> dict[str, str]:
@@ -62,7 +49,7 @@ def test_the_benchhand_wheel_alone_installs_a_kernel_and_a_doctor_whose_fixes_na
     """PR-justified: the one install by name that every new user runs; each wheel's dependencies decide it, which
     no test of the workspace venv sees."""
     assert UV is not None
-    dist, version = _wheels(tmp_path / "candidate")
+    dist, version = release_wheels(tmp_path / "candidate")
     home = tmp_path / "home"
     home.mkdir()
     env = {
