@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import pygit2
+import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
@@ -65,3 +66,38 @@ def test_a_limit_beside_its_measured_value_is_written(tmp_path: Path) -> None:
         9.0,
         11.0,
     )
+
+
+def _with(result: CheckResult, **changes: object) -> CheckResult:
+    return result.model_copy(update=changes)
+
+
+def _limited(comparison: CheckResultComparison, **bounds: float) -> CheckResult:
+    limit = CheckResultLimit(quantity="mass", comparison=comparison, unit=Units.g, **bounds)
+    return _with(_result(measured=True), limit=limit)
+
+
+@pytest.mark.parametrize(
+    ("name", "broken", "pointer"),
+    [
+        (
+            "not_applicable with no reason",
+            _with(_result(measured=True), status=CheckResultStatus.not_applicable),
+            "/checks/1",
+        ),
+        (
+            "within with no upper",
+            _limited(CheckResultComparison.within, lower=9.0),
+            "/checks/1/limit",
+        ),
+        ("at_least with no value", _limited(CheckResultComparison.at_least), "/checks/1/limit"),
+    ],
+)
+def test_a_result_the_model_lets_through_but_the_schema_refuses_is_never_written(
+    tmp_path: Path, name: str, broken: CheckResult, pointer: str
+) -> None:
+    """The schema's ``if`` and ``then`` are as absent from the generated model as its ``dependentRequired``."""
+    refused = _checks_bytes(_job(tmp_path), [_result(measured=True), broken], {})
+
+    assert isinstance(refused, Finding), name
+    assert (refused.code, refused.pointer) == ("build.checks_invalid", pointer)
