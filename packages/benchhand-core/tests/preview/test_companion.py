@@ -25,6 +25,7 @@ import pytest
 from benchhand_core.preview import companion
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from project.save_support import World, saved, world
+from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.enable_socket
 
@@ -255,7 +256,6 @@ def test_the_packaged_folder_is_the_built_one() -> None:
     ]
 
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
 _NOTICE_LINE = re.compile(r"^Copyright (?:\(c\)|\u00a9) (\d{4}(?:-\d{4})?) (.+)$", re.MULTILINE)
 
 
@@ -265,7 +265,7 @@ def _banner() -> str:
 
 
 def _reuse_holders() -> set[str]:
-    annotations = tomllib.loads((REPO_ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
+    annotations = tomllib.loads((CHECKOUT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
     (entry,) = (
         a for a in annotations if a["path"] == "packages/benchhand-core/src/benchhand_core/companion/app.js"
     )
