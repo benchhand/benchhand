@@ -1267,7 +1267,10 @@ else:
 with (here / "uv-platforms").open("a") as log:
     log.write(json.dumps(os.environ.get("BENCHHAND_WHEEL_PLATFORM")) + "\\n")
 platform = os.environ.get("BENCHHAND_WHEEL_PLATFORM")
-tag = platform.replace("-", "_").replace(".", "_") if platform else "any"
+# The tag the hook gives the platform: WHEEL_PLATFORMS's, from the tree's copy of tools/release (PYTHONPATH).
+from release_gate.pypi import WHEEL_PLATFORMS
+tags = {key: tag for platforms in WHEEL_PLATFORMS.values() for key, tag in platforms.items()}
+tag = tags[platform] if platform else "any"
 for folder in folders:
     project = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
     name, version = project["name"], project["version"]
@@ -1746,8 +1749,8 @@ def test_a_stable_release_missing_a_pypi_project_stops_before_the_draft_is_creat
     bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), stable_release(draft=False)))
     failed, _, used = run_job(STABLE_RELEASE, cwd, bin_dir)
     assert failed == "inventory"
-    wheels = len(WHEEL_PLATFORMS.get(missing, ()))
-    expected = f"{wheels} wheels, one per platform" if wheels else "a wheel"
+    platforms = ", ".join(WHEEL_PLATFORMS.get(missing, {}))
+    expected = f"one wheel for each of {platforms}" if platforms else "a wheel"
     assert f"{missing}: expected one sdist and {expected}, found []" in (cwd / "log").read_text(
         encoding="utf-8"
     )
@@ -2552,9 +2555,8 @@ def test_a_candidate_uploads_the_projects_it_built_and_a_stable_release_needs_ev
     files = without_a_celcheck_wheel(STABLE_VERSION)
     stable, calls = verify_kind(tmp_path / "stable", "stable", files, stable_release(draft=False))
     assert stable.returncode == 1
-    wheels = len(WHEEL_PLATFORMS["benchhand-celcheck"])
     assert (
-        f"benchhand-celcheck: expected one sdist and {wheels} wheels, one per platform, found"
+        "benchhand-celcheck: expected one sdist and one wheel for each of linux-x86_64, linux-aarch64, macosx-13.0-arm64, found"
         in stable.stderr
     )
     assert calls == []

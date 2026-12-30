@@ -189,7 +189,7 @@ def _pypi_inventory(args: argparse.Namespace) -> int:
 def _wheel_platforms(args: argparse.Namespace) -> int:
     """Print each platform `project` ships a wheel for, one per line (pypi.WHEEL_PLATFORMS); nothing for a project
     that builds one wheel on the building host."""
-    for platform in pypi.WHEEL_PLATFORMS.get(args.project, ()):
+    for platform in pypi.WHEEL_PLATFORMS.get(args.project, {}):
         print(platform)
     return 0
 

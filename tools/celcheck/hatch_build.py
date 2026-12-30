@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import os
 import platform as host
+import re
 import shutil
+import struct
 import subprocess
 import sysconfig
 import tempfile
@@ -52,8 +54,15 @@ GO_KEPT = frozenset(
 ``GO_VERSION``), and where modules come from, which ``go.sum`` checks. None of them changes the binary."""
 PLATFORM_ENV = "BENCHHAND_WHEEL_PLATFORM"
 """Names the platform to build for, in ``sysconfig.get_platform()``'s form; release_gate.pypi.WHEEL_PLATFORM_ENV."""
-DARWIN_MINIMUM = (12, 0)
-"""The oldest macOS the binary runs on: Go 1.25 and later need macOS 12, whatever the interpreter was built for."""
+DARWIN_MINIMUM = (13, 0)
+"""The oldest macOS the binary runs on, whatever the interpreter was built for: the one Go 1.27's linker writes into
+the executable's ``LC_BUILD_VERSION``. The hook reads it back from each macOS build and refuses a binary whose
+minimum isn't this one, so a Go that raises it can't ship under an older tag."""
+MACHO_MAGIC_64 = 0xFEEDFACF
+"""A 64-bit little-endian Mach-O header's magic number."""
+MACHO_HEADER_SIZE = 32
+LC_BUILD_VERSION = 0x32
+_MACOS_RELEASE = re.compile(r"[0-9]+\.[0-9]+")
 
 
 class TargetError(RuntimeError):
@@ -91,7 +100,15 @@ def target(platform: str | None = None, machine: str | None = None) -> Target:
     ``macosx-11.0-arm64``; by default PLATFORM_ENV's value, else the building interpreter's), with ``machine``
     (``platform.machine()``) choosing the architecture of a ``universal2`` one. Raises TargetError for any other
     platform."""
-    raw = platform or os.environ.get(PLATFORM_ENV) or sysconfig.get_platform()
+    raw = platform
+    if raw is None:
+        raw = os.environ.get(PLATFORM_ENV)
+        if raw == "":
+            raise TargetError(
+                f"{PLATFORM_ENV} is set but empty: name a platform such as linux-x86_64, or unset it"
+            )
+    if raw is None:
+        raw = sysconfig.get_platform()
     if raw.startswith("linux-"):
         return _linux(raw)
     parts = raw.split("-")
@@ -118,12 +135,47 @@ def _darwin(raw: str, release: str, arch: str) -> Target:
         raise TargetError(
             f"benchhand-celcheck builds no wheel for {raw} on {arch}: {', '.join(DARWIN_ARCHES)} only"
         )
+    if _MACOS_RELEASE.fullmatch(release) is None:
+        raise TargetError(
+            f"benchhand-celcheck can't read the macOS version of {raw}: it isn't N.N in ASCII digits"
+        )
     major, _, minor = release.partition(".")
-    try:
-        version = max((int(major), int(minor or "0")), DARWIN_MINIMUM)
-    except ValueError as err:
-        raise TargetError(f"benchhand-celcheck can't read the macOS version of {raw}") from err
+    version = max((int(major), int(minor)), DARWIN_MINIMUM)
     return Target(f"macosx_{version[0]}_{version[1]}_{arch}", "darwin", DARWIN_ARCHES[arch])
+
+
+def macho_minimum(binary: bytes) -> tuple[int, int]:
+    """The oldest macOS a 64-bit Mach-O executable runs on, as ``(major, minor)``: its ``LC_BUILD_VERSION`` load
+    command's ``minos``, which packs X.Y.Z as ``xxxx.yy.zz``. Raises TargetError for any other file, or one without
+    that command."""
+    if len(binary) < MACHO_HEADER_SIZE or struct.unpack_from("<I", binary)[0] != MACHO_MAGIC_64:
+        raise TargetError("the macOS build of benchhand-celcheck is not a 64-bit Mach-O executable")
+    (commands,) = struct.unpack_from("<I", binary, 16)
+    offset = MACHO_HEADER_SIZE
+    for _ in range(commands):
+        if offset + 16 > len(binary):
+            break
+        command, size, _platform, minos = struct.unpack_from("<IIII", binary, offset)
+        if command == LC_BUILD_VERSION:
+            return minos >> 16, (minos >> 8) & 0xFF
+        if size < 8:
+            break
+        offset += size
+    raise TargetError("the macOS build of benchhand-celcheck has no LC_BUILD_VERSION load command")
+
+
+def check_macos_minimum(binary: bytes, tag: str) -> None:
+    """Refuse a macOS binary whose minimum isn't DARWIN_MINIMUM, or is later than the one its wheel's ``tag``
+    (``macosx_<major>_<minor>_<arch>``) promises: an installer on the tag's oldest macOS would take a wheel whose
+    executable doesn't start there."""
+    found = macho_minimum(binary)
+    _, major, minor, _ = tag.split("_", 3)
+    tagged = (int(major), int(minor))
+    if found != DARWIN_MINIMUM or found > tagged:
+        raise TargetError(
+            f"the benchhand-celcheck binary needs macOS {found[0]}.{found[1]}, but the hook's floor is "
+            f"{DARWIN_MINIMUM[0]}.{DARWIN_MINIMUM[1]} and the wheel's tag {tag}"
+        )
 
 
 def check_go(go: str, environment: dict[str, str], cwd: str) -> None:
@@ -167,6 +219,8 @@ class BuildToolHook(BuildHookInterface):
             check=True,
             timeout=BUILD_SECONDS,
         )
+        if chosen.goos == "darwin":
+            check_macos_minimum(binary.read_bytes(), chosen.tag)
         build_data["pure_python"] = False
         build_data["tag"] = f"py3-none-{chosen.tag}"
         build_data["shared_scripts"][str(binary)] = EXECUTABLE

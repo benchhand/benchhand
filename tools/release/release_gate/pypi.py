@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from .dist import _normalise, sdist_metadata, wheel_metadata, workspace_packages
+from .dist import _normalise, platform_wheels_problem, sdist_metadata, wheel_metadata, workspace_packages
 
 PROJECTS: dict[str, Path] = {
     "benchhand": Path("packages/benchhand"),
@@ -57,14 +57,20 @@ the folder its package is built from. A file of any other project would fail at 
 went up, so ``check_pypi`` refuses it first."""
 
 WORKSPACE, OWN, BUILD_ONLY, NONE = "workspace", "own", "build-only", "none"
-WHEEL_PLATFORMS: dict[str, tuple[str, ...]] = {
-    "benchhand-celcheck": ("linux-x86_64", "linux-aarch64", "macosx-12.0-arm64"),
+WHEEL_PLATFORMS: dict[str, dict[str, str]] = {
+    "benchhand-celcheck": {
+        "linux-x86_64": "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
+        "linux-aarch64": "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64",
+        "macosx-13.0-arm64": "macosx_13_0_arm64",
+    },
 }
 """The projects of their own that ship one wheel per platform, each with its platforms in
-``sysconfig.get_platform()``'s form: benchhand's Linux on x86-64 and arm64, and macOS on Apple silicon. A build of
-one (release.yml's build job, ``published.build_project``) makes its sdist, then one wheel per platform with
-WHEEL_PLATFORM_ENV set to it, which tools/celcheck/hatch_build.py cross-compiles for. Every other project builds one
-wheel on the building host."""
+``sysconfig.get_platform()``'s form and the platform tag of each one's wheel: benchhand's Linux on x86-64 and arm64,
+and macOS on Apple silicon from 13.0, the oldest the pinned Go's binaries run on. A build of one (release.yml's build
+job, ``published.build_project``) makes its sdist, then one wheel per platform with WHEEL_PLATFORM_ENV set to it,
+which tools/celcheck/hatch_build.py cross-compiles for and tags (tests/test_celcheck_build_hook.py holds its tags to
+these). check-dist, check-published and the complete check-pypi need exactly these wheels
+(``dist.platform_wheels_problem``). Every other project builds one wheel on the building host."""
 WHEEL_PLATFORM_ENV = "BENCHHAND_WHEEL_PLATFORM"
 """The variable that picks the platform of a WHEEL_PLATFORMS project's wheel (tools/celcheck/hatch_build.py)."""
 BUILD_ONLY_KEY = ("tool", "benchhand", "release", "build-only")
@@ -169,20 +175,24 @@ def _artifact_problems(artifact: Artifact, expected: dict[str, Source], version:
     return [] if artifact.version == want else [f"{name}: version {artifact.version}, not {want}"]
 
 
-def _missing(sources: list[Source], seen: dict[str, list[str]]) -> list[str]:
+def _missing(sources: list[Source], seen: dict[str, list[Artifact]]) -> list[str]:
     """What a complete upload lacks: each project needs one sdist and at least one wheel, a project of
-    WHEEL_PLATFORMS one wheel per platform."""
+    WHEEL_PLATFORMS exactly one wheel for each of its platforms."""
     problems = []
     for source in sources:
-        kinds = seen.get(source.project, [])
-        wheels = len(WHEEL_PLATFORMS.get(source.project, ())) or 1
-        if kinds.count("sdist") == 1 and kinds.count("wheel") >= wheels:
-            continue
+        artifacts = seen.get(source.project, [])
+        kinds = [artifact.kind for artifact in artifacts]
         reason = f": no package on this tree, {source.why}" if source.kind == NONE else ""
         if source.kind == BUILD_ONLY:
             reason = f": build-only on this tree, {source.why}"
-        expected = "a wheel" if wheels == 1 else f"{wheels} wheels, one per platform"
-        problems.append(f"{source.project}: expected one sdist and {expected}, found {sorted(kinds)}{reason}")
+        if source.project in WHEEL_PLATFORMS:
+            names = [artifact.path.name for artifact in artifacts]
+            if problem := platform_wheels_problem(source.project, names, WHEEL_PLATFORMS[source.project]):
+                problems.append(f"{problem}{reason}")
+            continue
+        if kinds.count("sdist") == 1 and "wheel" in kinds:
+            continue
+        problems.append(f"{source.project}: expected one sdist and a wheel, found {sorted(kinds)}{reason}")
     return problems
 
 
@@ -197,7 +207,7 @@ def check_pypi(dist: Path, version: str, root: Path, *, complete: bool = False) 
     sources = inventory(root)
     expected = {source.project: source for source in sources}
     problems: list[str] = []
-    seen: dict[str, list[str]] = {}
+    seen: dict[str, list[Artifact]] = {}
     for path in files:
         try:
             artifact = read_artifact(path)
@@ -205,7 +215,7 @@ def check_pypi(dist: Path, version: str, root: Path, *, complete: bool = False) 
             problems.append(str(err))
             continue
         problems += _artifact_problems(artifact, expected, version)
-        seen.setdefault(artifact.project, []).append(artifact.kind)
+        seen.setdefault(artifact.project, []).append(artifact)
     return problems + (_missing(sources, seen) if complete else [])
 
 

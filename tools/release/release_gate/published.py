@@ -28,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import gate, pypi
-from .dist import _normalise
+from .dist import _normalise, platform_wheels_problem
 
 BUILD_TIMEOUT_S = 600
 """A provider builds in seconds; a hung build is stopped rather than waited for."""
@@ -55,7 +55,7 @@ def build_project(folder: Path, out: Path) -> None:
         raise RuntimeError("mise is not on PATH, so the uv that mise.toml pins can't be run")
     pyproject = folder / "pyproject.toml"
     document = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.is_file() else {}
-    platforms = pypi.WHEEL_PLATFORMS.get(_normalise(str(document.get("project", {}).get("name", ""))), ())
+    platforms = pypi.WHEEL_PLATFORMS.get(_normalise(str(document.get("project", {}).get("name", ""))), {})
     env = {**os.environ, "SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH}
     env.pop(pypi.WHEEL_PLATFORM_ENV, None)
     builds: list[tuple[list[str], dict[str, str]]] = [([], env)]
@@ -114,10 +114,12 @@ def _built_problems(dist: Path, source: pypi.Source) -> list[str]:
         kinds.append(artifact.kind)
         if (artifact.project, artifact.version) != (source.project, source.version):
             problems.append(f"{path.name} is of {artifact.project} {artifact.version}")
-    wheels = len(pypi.WHEEL_PLATFORMS.get(source.project, ())) or 1
-    if kinds.count("sdist") != 1 or kinds.count("wheel") != wheels:
-        expected = "one wheel" if wheels == 1 else f"{wheels} wheels, one per platform"
-        problems.append(f"expected one sdist and {expected}, built {sorted(kinds)}")
+    if source.project in pypi.WHEEL_PLATFORMS:
+        names = sorted(path.name for path in dist.iterdir() if path.name != ".gitignore")
+        if problem := platform_wheels_problem(source.project, names, pypi.WHEEL_PLATFORMS[source.project]):
+            problems.append(problem)
+    elif kinds.count("sdist") != 1 or kinds.count("wheel") != 1:
+        problems.append(f"expected one sdist and one wheel, built {sorted(kinds)}")
     return problems
 
 
