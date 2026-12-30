@@ -19,8 +19,10 @@ A file is listed with the sha256 of its bytes, so no text decoding of ``record.r
 but not read. A source file the list can't digest (a link, which a save keeps as its target, a file that isn't a
 regular file or a folder where the record keeps a file, both of which a save refuses, one past the save's limit for
 it, one the system won't read, one below a link) and a folder the
-walk can't list are left out, each named by a warning. The call lists at most :data:`MOST_FILES` files, the first in
-path order, looks at no more than :data:`MOST_ENTRIES` folder entries and reads no more than :data:`MOST_BYTES`
+walk can't list are left out, each named by a warning, which names a file name the contract's paths can't hold (a
+backslash) by its ``subject``. The call lists at most :data:`MOST_FILES` files, the first in
+path order, looks at no more than :data:`MOST_ENTRIES` folder entries and :data:`MOST_PLANS` entries of
+``.benchhand/tmp/`` and reads no more than :data:`MOST_BYTES`
 bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
 folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or after it
 (``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs, can hold
@@ -34,7 +36,7 @@ from pathlib import Path
 from typing import Final
 
 import pydantic
-from benchhand_contracts import Finding
+from benchhand_contracts import ContractRefusal, Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.list_schema import RecordListedFile, RecordListInput, RecordListPayload
 
@@ -48,17 +50,25 @@ from benchhand_core.project.capture import (
     Widened,
     source_inventory,
 )
-from benchhand_core.project.onepath import pending_paths
+from benchhand_core.project.onepath import TooManyEntries, pending_paths
 from benchhand_core.project.open import Opened, handle_site, inspect_project
 from benchhand_core.project.pending_save import read_pending
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
-from benchhand_core.project.read import too_large_finding
+from benchhand_core.project.read import too_large_message
 from benchhand_core.project.version_diff import save_history
 from benchhand_core.project.version_tree import GITIGNORE
 from benchhand_core.record.finding import Severity, error, warning
 
-__all__ = ["LIST_CAPPED", "MOST_BYTES", "MOST_ENTRIES", "MOST_FILES", "TOOL", "record_list_body"]
+__all__ = [
+    "LIST_CAPPED",
+    "MOST_BYTES",
+    "MOST_ENTRIES",
+    "MOST_FILES",
+    "MOST_PLANS",
+    "TOOL",
+    "record_list_body",
+]
 
 TOOL = "record.list"
 LIST_CAPPED = "record.list_capped"
@@ -68,6 +78,8 @@ MOST_BYTES: Final = 1024 * 1024 * 1024
 """The most bytes the call reads to digest the files, all of them together."""
 MOST_ENTRIES: Final = 100_000
 """The most folder entries the walk looks at, so a folder of a million files is never walked to its end."""
+MOST_PLANS: Final = 10_000
+"""The most entries the call looks at in ``.benchhand/tmp/`` for a write a kill left."""
 _NOT_LISTED = "record.path_refused"
 _UNREADABLE = "record.unreadable"
 _NO_PROJECT = "the call names no project, so there is no record to list"
@@ -89,18 +101,27 @@ def _site(root: Path) -> PlanSite | Finding:
     return handle_site(opened) if isinstance(opened, Opened) else opened.finding
 
 
+def _about(code: str, path: str, message: str) -> Finding:
+    """The warning ``code`` about ``path``; about its ``subject`` alone when the contract's project path can't hold
+    the name, such as a POSIX file name with a backslash, which the walk still finds."""
+    try:
+        return warning(code, path, message)
+    except ContractRefusal:
+        return Finding(code=code, severity=Severity.warning, subject=path, message=message)
+
+
 def _left_out(path: str, reason: str) -> Finding:
-    return warning(_NOT_LISTED, path, f"{path} {reason}, so it isn't listed")
+    return _about(_NOT_LISTED, path, f"{path} {reason}, so it isn't listed")
 
 
 def _unreadable(path: str, what: str, reason: str) -> Finding:
-    return warning(_UNREADABLE, path, f"{path} can't be read: {reason or 'refused'}, so {what} isn't listed")
+    return _about(_UNREADABLE, path, f"{path} can't be read: {reason or 'refused'}, so {what} isn't listed")
 
 
 def _named(left: LeftOut) -> Finding:
     """The warning that names the source path or folder ``left``, which the list leaves out."""
     if left.why == "too_large":
-        return too_large_finding(left.path, left.cap).model_copy(update={"severity": Severity.warning})
+        return _about("record.too_large", left.path, too_large_message(left.path, left.cap))
     if left.why == "unreadable":
         return _unreadable(left.path, "it", left.detail)
     if left.why == "unreadable_folder":
@@ -192,7 +213,9 @@ def _unfinished(site: PlanSite) -> list[Finding]:
     elif saving is not None:
         findings.append(warning(_PENDING, ".", _PENDING_SAVE))
     try:
-        edits = len(pending_paths(site.folder))
+        edits = len(pending_paths(site.folder, most=MOST_PLANS))
+    except TooManyEntries as many:
+        findings.append(_capped(f"{_EDITS_UNREAD}: .benchhand/tmp/ holds {many}"))
     except OSError as failed:
         findings.append(warning(_PENDING, ".", f"{_EDITS_UNREAD}: {failed.strerror or 'refused'}"))
     else:

@@ -521,6 +521,112 @@ def test_a_recovery_folder_the_system_wont_list_leaves_the_list_incomplete(root:
     assert "can't be read" in result.findings[0].message
 
 
+def test_a_recovery_folder_of_more_entries_than_the_bound_leaves_the_list_incomplete_unread(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(record_list, "MOST_PLANS", 3)
+    tmp = root / ".benchhand" / "tmp"
+    for _ in range(4):
+        (tmp / f"job-{new_ulid()}").mkdir(parents=True)
+
+    result = call(root, {})
+
+    assert listed(result) == FILES
+    assert shown(result)["payload"]["complete"] is False
+    assert warned(result) == [("record.list_capped", "warning", ".")]
+    assert "more than 3 entries" in result.findings[0].message
+
+
+def test_a_recovery_folder_of_as_many_entries_as_the_bound_is_read_to_its_end(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(record_list, "MOST_PLANS", 3)
+    tmp = root / ".benchhand" / "tmp"
+    for _ in range(3):
+        (tmp / f"job-{new_ulid()}").mkdir(parents=True)
+
+    result = call(root, {})
+
+    assert (result.findings, shown(result)["payload"]["complete"]) == ([], True)
+
+
+@pytest.mark.parametrize("kind", ["file", "fifo"])
+def test_a_file_name_with_a_backslash_is_named_by_its_subject_and_the_list_is_incomplete(
+    root: Path, kind: str
+) -> None:
+    name = "lib/a\\b.py"
+    (root / "lib").mkdir()
+    if kind == "fifo":
+        os.mkfifo(root / name)
+    else:
+        (root / name).write_bytes(b"x = 1\n")
+
+    result = call(root, {})
+
+    assert result.status == EnvelopeStatus.ok
+    assert listed(result) == FILES
+    assert shown(result)["payload"]["complete"] is False
+    assert [finding.model_dump(exclude_none=True, mode="json") for finding in result.findings] == [
+        {
+            "code": "record.path_refused",
+            "severity": "warning",
+            "subject": name,
+            "message": f"{name} "
+            + (
+                "is a FIFO, where the record keeps a file, so it isn't listed"
+                if kind == "fifo"
+                else "has a name the record's paths can't hold, so it isn't listed"
+            ),
+        }
+    ]
+
+
+def test_the_state_of_a_skill_install_nested_in_the_project_is_not_source(lamp: Path) -> None:
+    """A skill install in a folder below ``lib/`` keeps its own ``.benchhand/tmp/`` and ``.benchhand/recovered/``;
+    neither is the project's record, as a save agrees."""
+    install = lamp / "lib" / "skills" / "benchhand"
+    plan = install / ".benchhand" / "tmp" / f"write-{new_ulid()}"
+    plan.mkdir(parents=True)
+    (plan / "plan.json").write_bytes(b"{}")
+    (install / ".benchhand" / "recovered").mkdir()
+    (install / ".benchhand" / "recovered" / "SKILL.md").write_bytes(b"old\n")
+    (install / "SKILL.md").write_bytes(b"# skill\n")
+
+    listed_files, complete = listed_source(lamp)
+
+    assert [path for path in listed_files if path.startswith("lib/")] == ["lib/skills/benchhand/SKILL.md"]
+    assert listed_files == saved_source(lamp)
+    assert complete is True
+
+
+def test_a_config_that_is_a_link_inside_the_project_is_named_and_the_list_is_incomplete(root: Path) -> None:
+    (root / "real.toml").write_bytes((root / "benchhand.toml").read_bytes())
+    (root / "benchhand.toml").unlink()
+    (root / "benchhand.toml").symlink_to("real.toml")
+
+    result = call(root, {})
+
+    assert result.status == EnvelopeStatus.ok
+    assert "benchhand.toml" not in listed(result)
+    assert shown(result)["payload"]["complete"] is False
+    assert warned(result) == [("record.path_refused", "warning", "benchhand.toml")]
+
+
+def test_a_config_that_is_a_link_out_of_the_project_is_refused_and_never_read(
+    root: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.toml"
+    outside.write_bytes((root / "benchhand.toml").read_bytes() + b'\n[source]\nextra = ["notes.txt"]\n')
+    (root / "benchhand.toml").unlink()
+    (root / "benchhand.toml").symlink_to(outside)
+
+    result = call(root, {})
+
+    assert result.status == EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == ["settings.outside_roots"]
+    assert "payload" not in shown(result)
+
+
 def test_the_stamp_names_each_listed_file_with_the_digest_of_its_bytes(root: Path) -> None:
     inputs = shown(call(root, {}))["provenance"]["inputs"]
 
