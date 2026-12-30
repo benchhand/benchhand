@@ -485,7 +485,7 @@ def _build_checks(
     if manifest is None:
         report.add("reuse", assessed=False)
         return build
-    why = reuse_unbound(store, opened, tag, manifest, build.receipt)
+    why = reuse_unbound(store, opened, tag, manifest, build)
     found = (
         []
         if why is None

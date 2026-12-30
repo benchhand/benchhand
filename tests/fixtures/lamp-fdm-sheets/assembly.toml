@@ -1,0 +1,68 @@
+# Every part sits at the zero pose in assembly coordinates, in millimetres, as its model builds it, so no
+# occurrence has an `at` or a `rot`. See MAPPING.md.
+[subassembly.base_sub]
+title = "Base subassembly (base plate and pivot boss, its bushing)"
+
+[subassembly.arm_sub]
+title = "Arm subassembly (lower link, upper link, and head, with pins, bushing, insert, and rings)"
+
+[occurrence.base]
+pn = "LMP-0001"
+parent = "base_sub"
+
+[occurrence.base-bushing]
+pn = "LMP-0008"
+parent = "base_sub"
+
+[occurrence.upper-link]
+pn = "LMP-0003"
+parent = "arm_sub"
+
+[occurrence.head]
+pn = "LMP-0004"
+parent = "arm_sub"
+
+[occurrence.head-bushing]
+pn = "LMP-0009"
+parent = "arm_sub"
+
+[occurrence.head-insert]
+pn = "LMP-0010"
+parent = "arm_sub"
+
+# The head tilt, J-003 of the reference.
+[joint.j-003]
+type = "revolute"
+parent = "upper-link"
+child = "head"
+axis = [0, 1, 0]
+origin = [360, 0, 40]
+nominal = 0
+range = [-45, 45]
+
+[joint.j-007]
+type = "fixed"
+parent = "base"
+child = "base-bushing"
+axis = [0, 0, 1]
+origin = [0, 0, 40]
+nominal = 0
+range = [0, 0]
+
+[joint.j-008]
+type = "fixed"
+parent = "head"
+child = "head-bushing"
+axis = [0, 1, 0]
+origin = [360, 0, 40]
+nominal = 0
+range = [0, 0]
+
+[joint.j-009]
+type = "fixed"
+parent = "head"
+child = "head-insert"
+axis = [0, 0, 1]
+origin = [430, 0, 50]
+nominal = 0
+range = [0, 0]

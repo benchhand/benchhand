@@ -454,6 +454,11 @@ title = "M3.R: reconcile and gate, the M3 gate's release candidate rc.9 and its 
 ledger = "bhn-ni4ib.27"
 
 [[bead]]
+id = "bhn-hdcaj.36"
+title = "M4.15b: the drawing layer draws the lamp's reference sheets (LMP-0001, LMP-0004), with the rc.10 acceptance"
+ledger = "bhn-hdcaj.36"
+
+[[bead]]
 id = "bhn-bn3w.9.18"
 title = "M6.6a: print-bed layouts in the release, print/plates/<machine>-<n>.3mf and .step, each read back"
 ledger = "bhn-bn3w.9.18"

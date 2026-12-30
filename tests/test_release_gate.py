@@ -196,10 +196,11 @@ def test_an_incomplete_command_names_its_log() -> None:
 
 def test_every_command_of_a_run_logs_to_one_new_run_folder(run_folders: Path) -> None:
     results = run_gate(config(), Runner(), commands_only=True)
-    logs = [logged(by_id(results)[command_id]) for command_id in gate.TRUSTED_COMMANDS]
-    assert sorted(log.name for log in logs) == sorted(
-        f"{command_id}.log" for command_id in gate.TRUSTED_COMMANDS
-    )
+    untagged = [
+        command_id for command_id in gate.TRUSTED_COMMANDS if command_id not in gate.CANDIDATE_COMMANDS
+    ]
+    logs = [logged(by_id(results)[command_id]) for command_id in untagged]
+    assert sorted(log.name for log in logs) == sorted(f"{command_id}.log" for command_id in untagged)
     assert {log.parent for log in logs} == set(run_folders.iterdir())
     second = run_gate(config(), Runner(), commands_only=True)
     assert logged(by_id(second)["acceptance-rc1"]).parent != logs[0].parent
@@ -596,6 +597,37 @@ def test_the_committed_m3_candidate_names_its_owner_scenario_on_gate_test() -> N
     )
     scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m3")
     assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m3"]
+
+
+def test_the_committed_m4_candidate_runs_the_lamp_sheets_acceptance_and_still_fails_its_tag() -> None:
+    """rc.10's acceptance is set (bead bhn-hdcaj.36, batch K), pinned like every other, and its tag still fails: rc.10
+    has no phase summary yet."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc10 = next(c for c in gate.candidates(committed) if c.n == 10)
+    assert rc10.acceptance == "acceptance-rc10"
+    command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc10")
+    assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc10"]
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.10")
+    assert (result.status, "rc.10: no phase summary is set yet" in result.evidence) == (FAIL, True)
+
+
+def test_rc10_s_acceptance_runs_only_in_a_gate_that_covers_rc10_and_fails_it_there() -> None:
+    """rc.10's acceptance fails on purpose while bead bhn-hdcaj.36's list holds an entry, so a pull request's run
+    without a tag and rc.9's gate never invoke it, and rc.10's gate does, and fails (review r1 of #1605)."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc10 = gate.TRUSTED_COMMANDS["acceptance-rc10"]
+    answers = {rc10: (1, "1 failed in 1.00s")}
+
+    for tag in (None, "rc/v0.3.0-rc.9"):
+        runner = Runner(answers)
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert rc10 not in runner.ran and "acceptance-rc10" not in results, tag
+        assert gate.TRUSTED_COMMANDS["acceptance-rc9"] in runner.ran, tag
+    for tag in ("rc/v0.3.0-rc.10", "v0.3.0"):
+        runner = Runner(answers)
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert runner.ran.count(rc10) == 1, tag
+        assert results["acceptance-rc10"].status == FAIL, tag
 
 
 def test_only_the_full_gate_runs_the_owner_scenario_and_its_failure_fails_the_tag() -> None:
