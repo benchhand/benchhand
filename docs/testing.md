@@ -19,7 +19,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 | Tier | Runs | Tests |
 |---|---|---|
 | Pull request | Each push | The default tests without the `heavy` ones, in six shards without coverage; the fuzz corpus replay |
-| Pull request labelled `ci:heavy`, dispatch | On demand | The heavy tier: every test with line coverage, every fuzz example, the `gate_run` tests and the kernel suites |
+| Pull request labelled `ci:heavy`, dispatch | On demand | The heavy tier: every test with line coverage, every fuzz example and the kernel suites |
 | Merge queue | Each merge group | Every default-run test, `heavy` ones included, in the six shards without coverage, on the tree with the pull requests ahead of it; the fixed fuzz cases |
 | Nightly | `ci.yml` on its schedule | The heavy tier. A nightly run with no new commit on `main` skips the heavy tier but still runs the workflow's other jobs |
 

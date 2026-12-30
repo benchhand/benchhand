@@ -668,7 +668,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not rc10 and not verapdf and not journey and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not m1_gate and not m2_gate and not m3_gate and not rc9 and not rc10 and not verapdf and not journey and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `lint (contracts)` job, for the
@@ -748,13 +748,6 @@ tasks:
     desc: The fixed cases of the fuzz targets, serially, without the generated examples.
     cmds:
       - uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
-
-  # The review-gate runs of a whole project through the gate tools (`gate_run`), which `addopts` leaves out of every
-  # other task. The heavy tier runs them: the nightly run and a release candidate (`provider-conformance` job).
-  test-gate-run:
-    desc: The review-gate runs of a whole project through the gate tools (`gate_run`).
-    cmds:
-      - uv run pytest -m gate_run -o addopts="-q -p benchhand_pytest_env"
 
   # The release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`verapdf`, bead
   # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
