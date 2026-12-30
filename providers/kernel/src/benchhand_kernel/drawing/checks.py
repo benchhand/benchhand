@@ -52,6 +52,8 @@ from benchhand_kernel.drawing.annotations import (
     centred,
     flag_number,
     measured_features,
+    requested_datums,
+    requested_frame,
     stated_tolerance,
 )
 from benchhand_kernel.drawing.detail import DetailView, holds
@@ -660,14 +662,14 @@ def _compartments_painted(sheet: Sheet, frame: ToleranceFrame, box: Box) -> bool
     return _strokes(painted) == _strokes(expected)
 
 
-def _frame_on_size(sheet: Sheet, box: Box, feature: str) -> bool:
-    """Whether a frame sits beneath the painted value of a diameter of ``feature``."""
-    sizes = [d.id for d in sheet.model.dimensions if d.operation == "diameter" and d.features == (feature,)]
-    for size in sizes:
-        value = _value_box(sheet.annotations, size)
-        if value is not None and abs(value.x0 - box.x0) <= 0.5 and value.y1 <= box.y0 + ON_GEOMETRY_MM:
-            return True
-    return False
+def _frame_on_size(sheet: Sheet, box: Box, placed: PlacedFrame) -> bool:
+    """Whether a frame is placed with a diameter of its own feature and sits beneath that diameter's painted value.
+    How far beneath, the frame-attachment check holds to the painted stack (``check_frame_attachment``)."""
+    sizes = {d.id for d in sheet.dimensions if d.operation == "diameter" and d.features == (placed.feature,)}
+    if not placed.of_size or placed.attached_to not in sizes:
+        return False
+    value = _value_box(sheet.annotations, placed.attached_to)
+    return value is not None and abs(value.x0 - box.x0) <= 0.5 and value.y1 <= box.y0 + ON_GEOMETRY_MM
 
 
 def _frame_on_surface(sheet: Sheet, owner: str, feature: PlaneFeature) -> bool:
@@ -684,36 +686,59 @@ def _frame_on_surface(sheet: Sheet, owner: str, feature: PlaneFeature) -> bool:
     )
 
 
+def _frame_message(sheet: Sheet, frame: ToleranceFrame) -> str | None:
+    """Why the record's frame isn't painted and placed once, as the record states it, on its own feature, or None."""
+    box = _painted_frame(sheet.annotations, frame.id)
+    expected = [frame.zone, *frame.datums]
+    if box is None or _frame_texts(sheet, frame.id, box) != expected:
+        return f"the sheet paints no frame reading {' | '.join(expected)}"
+    if not _symbol_painted(sheet, frame.id, frame.characteristic, box):
+        return f"its frame doesn't paint the {frame.characteristic} symbol"
+    if not _compartments_painted(sheet, frame, box):
+        return "its frame doesn't paint every compartment's strokes"
+    placements = [f for f in sheet.frames if f.id == frame.id]
+    if len(placements) != 1:
+        return f"the sheet places {len(placements)} frames for it, not one"
+    (placed,) = placements
+    feature = sheet.features[frame.feature]
+    if placed.feature != frame.feature:
+        on = False
+    elif frame.characteristic in RUNOUT:
+        on = _joined_runout_leader(sheet, frame.id, feature)
+    elif isinstance(feature, AxisFeature):
+        on = _frame_on_size(sheet, box, placed)
+    else:
+        on = _frame_on_surface(sheet, frame.id, feature)
+    return None if on else f"its painted frame isn't on {frame.feature}"
+
+
+def _unrequested_frames(sheet: Sheet, frames: Sequence[ToleranceFrame]) -> list[Finding]:
+    """A painted or placed frame, or a datum indicator, that the record doesn't ask for: each owner of a painted frame
+    outline or symbol, and each placement, is a requested frame, a declared datum's indicator or a referenced note's
+    flag (``NoteFlag.owner``)."""
+    asked = {f.id for f in frames} | {f"datum_{d.label}" for d in requested_datums(sheet.record)}
+    asked |= {f"note_flag_{note}" for note, _, _ in _expected_flags(sheet)}
+    painted = {p.owner for p in sheet.annotations if p.role in {"frame", "symbol"}}
+    placed = {f.id for f in sheet.frames}
+    return [
+        Finding(
+            CHARACTERISTIC_MISSING,
+            f"frame {owner}: the sheet paints or places a frame the record doesn't ask for",
+        )
+        for owner in sorted((painted | placed) - asked)
+    ]
+
+
 def _tolerance_findings(sheet: Sheet) -> list[Finding]:
-    frames = {f.id: f for f in sheet.model.frames}
+    """Each frame the record asks for, held to the record, not to the model that drew it: its symbol, zone and datum
+    letters, painted and placed once on its own feature; and no frame the record doesn't ask for."""
+    frames = [requested_frame(t) for t in sheet.record.geometric_tolerances or ()]
     findings = []
-    for tolerance in sheet.record.geometric_tolerances or ():
-        frame = frames[tolerance.id]
-        box = _painted_frame(sheet.annotations, tolerance.id)
-        expected = [frame.zone, *frame.datums]
-        if box is None or _frame_texts(sheet, tolerance.id, box) != expected:
-            message = f"tolerance {tolerance.id}: the sheet paints no frame reading {' | '.join(expected)}"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-            continue
-        if not _symbol_painted(sheet, tolerance.id, frame.characteristic, box):
-            message = f"tolerance {tolerance.id}: its frame doesn't paint the {frame.characteristic} symbol"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-            continue
-        if not _compartments_painted(sheet, frame, box):
-            message = f"tolerance {tolerance.id}: its frame doesn't paint every compartment's strokes"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-            continue
-        feature = sheet.features[frame.feature]
-        if frame.characteristic in RUNOUT:
-            placed = _joined_runout_leader(sheet, tolerance.id, feature)
-        elif isinstance(feature, AxisFeature):
-            placed = _frame_on_size(sheet, box, frame.feature)
-        else:
-            placed = _frame_on_surface(sheet, tolerance.id, feature)
-        if not placed:
-            message = f"tolerance {tolerance.id}: its painted frame isn't on {frame.feature}"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-    return findings
+    for frame in frames:
+        message = _frame_message(sheet, frame)
+        if message is not None:
+            findings.append(Finding(CHARACTERISTIC_MISSING, f"tolerance {frame.id}: {message}"))
+    return findings + _unrequested_frames(sheet, frames)
 
 
 DATUM_ALTITUDE_MM = ON_GEOMETRY_MM
@@ -879,7 +904,9 @@ def _datum_message(sheet: Sheet, datum: Datum) -> str | None:
 
 
 def _datum_findings(sheet: Sheet) -> list[Finding]:
-    messages = (_datum_message(sheet, datum) for datum in sheet.model.datums)
+    """Each datum the record declares, so each one a frame refers to, painted on its feature: the record, not the
+    model that drew the sheet, says which indicators it holds."""
+    messages = (_datum_message(sheet, datum) for datum in requested_datums(sheet.record))
     return [Finding(CHARACTERISTIC_MISSING, message) for message in messages if message is not None]
 
 

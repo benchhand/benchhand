@@ -717,7 +717,7 @@ def _refuse_unstood(
         if (each := section_layout.unstood_carrier(annotations, [Finding(LAYOUT_UNPLACED, message)]))
     ]
     if found and len(found) == len(unplaced):
-        raise DrawingRefused([found[0]])
+        raise DrawingRefused(found[0])
 
 
 def _auto_on(
@@ -806,9 +806,9 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         layout = _layout(part, scale_text)
     except DrawingRefused as refusal:
         unstood = section_layout.unstood_carrier(annotations, refusal.findings)
-        if unstood is None:
+        if not unstood:
             raise
-        raise DrawingRefused([unstood]) from refusal
+        raise DrawingRefused(unstood) from refusal
     for size in sizes:
         sheet = _on_sheet(part, layout, size)
         if sheet is not None:

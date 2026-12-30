@@ -75,6 +75,7 @@ from benchhand_kernel.drawing.findings import (
 )
 from benchhand_kernel.drawing.frame import AXES, feature_of
 from benchhand_kernel.drawing.resolved import (
+    AXIS_MM,
     PARALLEL_SIN,
     AxisFeature,
     Feature,
@@ -93,7 +94,14 @@ RUNOUT = {"circular_runout"}
 CLOCKING = (
     "clocking_feature"  # a datum role that is the coordinate frame's toward reference only (ruling D3 (b))
 )
-DRAWN = FORM | LOCATION | RUNOUT
+ORIENTATION = {"perpendicularity"}
+COAXIAL = {"coaxiality"}
+DRAWN = FORM | LOCATION | RUNOUT | ORIENTATION | COAXIAL
+ONE_DATUM = {"circular_runout": "axis", "coaxiality": "axis", "perpendicularity": "plane"}
+"""The characteristics drawn to exactly one datum, by the role it must have: a runout and a coaxiality about one datum
+axis, and a perpendicularity of an axis to one datum plane (bhn-hdcaj.36 batch C)."""
+ON_AXIS = LOCATION | ORIENTATION | COAXIAL
+"""The characteristics the sheet draws on an axis with a cylindrical zone only, beneath the feature's diameter."""
 BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth", "location"}
 DIAMETER = "\u2300"
 MINUS = "\u2212"
@@ -477,7 +485,14 @@ def _datum_rule(tolerance: GeometricTolerance, characteristic: str, declared: di
 def _zone_rule(tolerance: GeometricTolerance, characteristic: str, feature: Feature) -> str | None:
     """ISO 1101: flatness is a zone between two parallel planes on a surface, so it has no diameter sign and controls
     no axis; circular runout is a zone between two circles on a surface of revolution, so it has no diameter sign
-    and controls no plane."""
+    and controls no plane; coaxiality is a cylindrical zone about the datum axis, so it has the diameter sign and
+    controls an axis."""
+    if characteristic in COAXIAL:
+        if not tolerance.diameter_zone:
+            return f"tolerance {tolerance.id}: {characteristic} has a cylindrical zone, so its zone needs the diameter sign"
+        if not isinstance(feature, AxisFeature):
+            return f"tolerance {tolerance.id}: {characteristic} controls an axis, and {feature.id} is a plane"
+        return None
     if characteristic in RUNOUT:
         if tolerance.diameter_zone:
             return f"tolerance {tolerance.id}: {characteristic} has a zone between two circles, not a cylindrical one"
@@ -493,29 +508,34 @@ def _zone_rule(tolerance: GeometricTolerance, characteristic: str, feature: Feat
     return None
 
 
-def _runout_rule(
+def _one_datum_rule(
     tolerance: GeometricTolerance, characteristic: str, declared: dict[str, str], roles: dict[str, str]
 ) -> str | None:
-    """ISO 1101: a runout is measured about a datum axis. This slice draws it about exactly one declared axis datum,
-    so two datums, which could name two parallel axes, or none, or a plane datum, is ``drawing.unsupported``. A label
+    """ISO 1101: a runout and a coaxiality are measured about a datum axis, and a perpendicularity of an axis is to a
+    datum plane. This slice draws each to exactly one declared datum of that role (``ONE_DATUM``), so two datums, which
+    could name two parallel axes, or none, or a datum of the other role, is ``drawing.unsupported``. A label
     ``datum_features`` lacks is left to ``_datum_rule``."""
-    if characteristic not in RUNOUT:
+    role = ONE_DATUM.get(characteristic)
+    if role is None:
         return None
     labels = tuple(tolerance.datum_frame or ())
+    one = "about one datum axis" if role == "axis" else "to one datum plane"
     if len(labels) != 1:
-        return f"tolerance {tolerance.id}: {characteristic} is drawn about one datum axis, and its frame names {len(labels)}"
+        return f"tolerance {tolerance.id}: {characteristic} is drawn {one}, and its frame names {len(labels)}"
     label = labels[0]
-    if label in declared and roles.get(label) != "axis":
-        return f"tolerance {tolerance.id}: {characteristic} is measured about a datum axis, and datum {label} is no axis datum"
+    if label in declared and roles.get(label) != role:
+        if role == "axis":
+            return f"tolerance {tolerance.id}: {characteristic} is measured about a datum axis, and datum {label} is no axis datum"
+        return f"tolerance {tolerance.id}: {characteristic} is drawn to a datum plane, and datum {label} is no plane datum"
     return None
 
 
-def _runout_overlap(
-    tolerance: GeometricTolerance, declared: dict[str, str], features: dict[str, Feature]
+def _own_datum_overlap(
+    tolerance: GeometricTolerance, characteristic: str, declared: dict[str, str], features: dict[str, Feature]
 ) -> str | None:
-    """Why a runout's controlled surface may be its own datum's, or None: the two resolve to cylinder faces of the
-    part's STEP, and none of them is shared, whatever ids name them. A feature whose faces are unknown proves
-    nothing."""
+    """Why a runout's controlled surface, or a coaxiality's controlled axis, may be its own datum's, or None: the two
+    resolve to cylinder faces of the part's STEP, and none of them is shared, whatever ids name them. A feature whose
+    faces are unknown proves nothing."""
     label = tolerance.datum_frame[0] if tolerance.datum_frame else None
     datum = features.get(declared.get(label or "", ""))
     controlled = features[tolerance.features[0]]
@@ -524,10 +544,46 @@ def _runout_overlap(
     if not datum.faces or not controlled.faces:
         return f"tolerance {tolerance.id}: {controlled.id} or datum {label}'s {datum.id} names no known face of the part's STEP"
     if set(datum.faces) & set(controlled.faces):
+        noun = "runout" if characteristic in RUNOUT else characteristic
         return (
             f"tolerance {tolerance.id}: {controlled.id} is a face of the part's STEP that datum {label}'s {datum.id} "
-            "is too, so the runout would control its own datum"
+            f"is too, so the {noun} would control its own datum"
         )
+    return None
+
+
+def _off_line(point: Vector, on: Vector, direction: Vector) -> float:
+    """How far ``point`` lies from the line through ``on`` along ``direction``: the magnitude of the offset's cross
+    product with the unit direction. Subtracting the squared projection from the squared offset would lose a small
+    transverse offset at an ordinary part length."""
+    delta = (point[0] - on[0], point[1] - on[1], point[2] - on[2])
+    across = cross(delta, unit(direction))
+    return math.sqrt(dot(across, across))
+
+
+def _nominal_rule(
+    tolerance: GeometricTolerance, characteristic: str, declared: dict[str, str], features: dict[str, Feature]
+) -> str | None:
+    """ISO 1101: an orientation or location frame controls the feature about its theoretically exact geometry from
+    the datum. A perpendicularity's axis must be square to its datum plane, its direction along the plane's normal,
+    and a coaxiality's axis must be the datum's axis line, its direction parallel and both its ends on that line. Each
+    holds within ``AXIS_MM``, the sine between directions as the turning-axis proof reads it. Anything else would need an angle or a basic location the record doesn't
+    state, so it is ``drawing.tolerance_invalid``."""
+    if characteristic not in ORIENTATION | COAXIAL or not tolerance.datum_frame:
+        return None
+    label = tolerance.datum_frame[0]
+    controlled, datum = features[tolerance.features[0]], features.get(declared.get(label, ""))
+    if not isinstance(controlled, AxisFeature):
+        return None  # the zone rule and the axis-only rule speak for it
+    if characteristic in ORIENTATION and isinstance(datum, PlaneFeature):
+        if sine(controlled.direction, datum.normal) > AXIS_MM:
+            return f"tolerance {tolerance.id}: {controlled.id}'s axis isn't square to datum {label}'s plane {datum.id}"
+    if characteristic in COAXIAL and isinstance(datum, AxisFeature):
+        on_line = sine(controlled.direction, datum.direction) <= AXIS_MM and all(
+            _off_line(end, datum.point, datum.direction) <= AXIS_MM for end in controlled.ends
+        )
+        if not on_line:
+            return f"tolerance {tolerance.id}: {controlled.id}'s axis isn't datum {label}'s axis line, {datum.id}'s"
     return None
 
 
@@ -540,7 +596,7 @@ def _datum_refusal(
         raise refused(TOLERANCE_INVALID, message)
     if characteristic not in DRAWN:
         raise refused(UNSUPPORTED, f"tolerance {tolerance.id}: the sheet draws no {characteristic} frame yet")
-    unsupported = _runout_rule(tolerance, characteristic, declared, roles)
+    unsupported = _one_datum_rule(tolerance, characteristic, declared, roles)
     if unsupported is not None:
         raise refused(UNSUPPORTED, unsupported)
     invalid = _datum_rule(tolerance, characteristic, declared)
@@ -558,15 +614,36 @@ def _controlled(
     invalid = _zone_rule(tolerance, characteristic, feature)
     if invalid is not None:
         raise refused(TOLERANCE_INVALID, invalid)
-    unsupported = _runout_overlap(tolerance, declared, features) if characteristic in RUNOUT else None
+    unsupported = (
+        _own_datum_overlap(tolerance, characteristic, declared, features)
+        if characteristic in RUNOUT | COAXIAL
+        else None
+    )
     if unsupported is not None:
         raise refused(UNSUPPORTED, unsupported)
-    if characteristic in LOCATION and not (isinstance(feature, AxisFeature) and tolerance.diameter_zone):
+    if characteristic in ON_AXIS and not (isinstance(feature, AxisFeature) and tolerance.diameter_zone):
         raise refused(
             UNSUPPORTED,
-            f"tolerance {tolerance.id}: the sheet draws a position frame on an axis with a cylindrical zone only",
+            f"tolerance {tolerance.id}: the sheet draws a {characteristic} frame on an axis with a cylindrical zone only",
         )
+    invalid = _nominal_rule(tolerance, characteristic, declared, features)
+    if invalid is not None:
+        raise refused(TOLERANCE_INVALID, invalid)
     return feature
+
+
+def requested_frame(tolerance: GeometricTolerance) -> ToleranceFrame:
+    """The frame the record asks for, read from the record alone: its characteristic, its feature, its zone as drawn
+    and its datum letters. ``_frame`` draws it once its rules hold; the reconciliation holds the painted frame to it."""
+    zone = (DIAMETER if tolerance.diameter_zone else "") + exact(tolerance.zone_mm)
+    return ToleranceFrame(
+        tolerance.id,
+        _value(tolerance.characteristic),
+        tolerance.features[0],
+        tolerance.zone_mm,
+        zone,
+        tuple(tolerance.datum_frame or ()),
+    )
 
 
 def _frame(
@@ -578,15 +655,7 @@ def _frame(
     characteristic = _value(tolerance.characteristic)
     _datum_refusal(tolerance, characteristic, declared, roles)
     _controlled(tolerance, characteristic, declared, features)
-    zone = (DIAMETER if tolerance.diameter_zone else "") + exact(tolerance.zone_mm)
-    return ToleranceFrame(
-        tolerance.id,
-        characteristic,
-        tolerance.features[0],
-        tolerance.zone_mm,
-        zone,
-        tuple(tolerance.datum_frame or ()),
-    )
+    return requested_frame(tolerance)
 
 
 def _is_basic(
@@ -878,6 +947,14 @@ def _edges(drawing: ProjectPartDrawing) -> Edges | None:
     return Edges(pairs["external"], pairs["internal"])
 
 
+def requested_datums(drawing: ProjectPartDrawing) -> tuple[Datum, ...]:
+    """Each datum the record declares an indicator for, read from the record alone, by label: the indicators the
+    reconciliation holds the painted list to. A clocking datum has none (ruling D3 (b))."""
+    declared = sorted((drawing.datum_features or {}).items())
+    roles = ((label, datum.feature, _value(datum.role)) for label, datum in declared)
+    return tuple(Datum(label, feature, role) for label, feature, role in roles if role != CLOCKING)
+
+
 def _datums(drawing: ProjectPartDrawing, features: dict[str, Feature]) -> tuple[Datum, ...]:
     """Each declared datum with its role, which its feature must be: a plane datum names a plane feature and an
     axis datum an axis feature (ISO 5459), or the sheet draws no such datum, ``drawing.unsupported``."""
@@ -896,23 +973,41 @@ def _datums(drawing: ProjectPartDrawing, features: dict[str, Feature]) -> tuple[
     return tuple(datums)
 
 
-def _axis_datums_sized(datums: tuple[Datum, ...], dimensions: tuple[Dimension, ...]) -> None:
+def undrawn_datum_frames(labels: Collection[str], frames: Iterable[ToleranceFrame]) -> list[Finding]:
+    """One ``drawing.unsupported`` finding for each of ``frames`` that refers to a datum of ``labels``, which the sheet
+    can't draw: a frame is drawn with its datums' indicators, or not at all, so it is named beside its datum."""
+    findings = []
+    for frame in frames:
+        label = next((each for each in frame.datums if each in labels), None)
+        if label is not None:
+            message = f"tolerance {frame.id}: datum {label} isn't drawn, so neither is its frame"
+            findings.append(Finding(UNSUPPORTED, message))
+    return findings
+
+
+def _axis_datums_sized(
+    datums: tuple[Datum, ...], dimensions: tuple[Dimension, ...], frames: tuple[ToleranceFrame, ...]
+) -> None:
     """An axis datum's indicator stands on its feature's diameter (ISO 5459), so the feature needs a diameter the
-    ordinary views draw on a leader, and one feature takes one axis datum; ``drawing.unsupported`` otherwise."""
+    ordinary views draw on a leader, and one feature takes one axis datum; ``drawing.unsupported`` otherwise, for
+    each such datum and each frame that refers to it (``undrawn_datum_frames``)."""
     sized = {d.features[0] for d in dimensions if d.operation == "diameter" and d.detail is None}
     seen: dict[str, str] = {}
+    undrawn: dict[str, str] = {}
     for datum in datums:
         if datum.role != "axis":
             continue
         if datum.feature not in sized:
-            message = f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on"
-            raise refused(UNSUPPORTED, message)
-        if datum.feature in seen:
-            message = (
-                f"datum {datum.label}: role axis: {datum.feature} is already datum {seen[datum.feature]}"
-            )
-            raise refused(UNSUPPORTED, message)
-        seen[datum.feature] = datum.label
+            undrawn[datum.label] = f"{datum.feature} has no diameter for its indicator to stand on"
+        elif datum.feature in seen:
+            undrawn[datum.label] = f"{datum.feature} is already datum {seen[datum.feature]}"
+        else:
+            seen[datum.feature] = datum.label
+    if undrawn:
+        findings = [
+            Finding(UNSUPPORTED, f"datum {label}: role axis: {why}") for label, why in undrawn.items()
+        ]
+        raise DrawingRefused([*findings, *undrawn_datum_frames(undrawn, frames)])
 
 
 def annotations_from_record(
@@ -935,7 +1030,7 @@ def annotations_from_record(
             *_coordinates(d, features, declared),
         )
     )
-    _axis_datums_sized(datums, dimensions)
+    _axis_datums_sized(datums, dimensions, frames)
     findings = [
         f
         for frame in frames

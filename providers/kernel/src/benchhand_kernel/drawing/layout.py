@@ -357,8 +357,22 @@ def frame_width(frame: ToleranceFrame) -> float:
 
 def symbol(characteristic: str, cell: Box, owner: str) -> list[Primitive]:
     """GD&T symbols as vectors, not glyphs (ADR-0029 decision 5): position is a circle and a cross, flatness a
-    parallelogram, and circular runout (ISO 1101) one arrow rising to the right with an open head."""
+    parallelogram, circular runout (ISO 1101) one arrow rising to the right with an open head, perpendicularity an
+    upright on a base line, and coaxiality two concentric circles."""
     s, x, y = cell.width, cell.x0, cell.y0
+    if characteristic == "perpendicularity":
+        tag = Tag("symbol", owner)
+        base = y + 0.75 * s
+        return [
+            line(Point(x + 0.2 * s, base), Point(x + 0.8 * s, base), NARROW_MM, tag),
+            line(Point(x + 0.5 * s, base), Point(x + 0.5 * s, y + 0.2 * s), NARROW_MM, tag),
+        ]
+    if characteristic == "coaxiality":
+        centre = Point(x + s / 2, y + s / 2)
+        return [
+            Circle(centre, 0.36 * s, NARROW_MM, "symbol", owner),
+            Circle(centre, 0.18 * s, NARROW_MM, "symbol", owner),
+        ]
     if characteristic == "circular_runout":
         tag = Tag("symbol", owner)
         tip = Point(x + 0.75 * s, y + 0.25 * s)
@@ -979,18 +993,27 @@ def _plane(features: dict[str, Feature], name: str) -> PlaneFeature:
 def _frames_on_size(
     annotations: Annotations, features: dict[str, Feature]
 ) -> dict[str, list[ToleranceFrame]]:
-    """The frames on an axis feature's derived axis, by feature: each goes with that feature's diameter, which must
-    be there. A runout frame controls the surface, and has its own leader to the rim (``rim_frame``)."""
+    """The frames on an axis feature's derived axis, by feature: a position, a perpendicularity or a coaxiality frame,
+    each beneath that feature's diameter, with its datum letters after its zone (ISO 1101). The diameter must be
+    there, on a leader or in a detail: one drawn across a section carries no frame, so a frame never goes with it
+    (``section_layout.can_go_across``). ``drawing.unsupported`` names each frame with no diameter to go with. A
+    runout frame controls the surface, and has its own leader to the rim (``rim_frame``)."""
     on_size: dict[str, list[ToleranceFrame]] = {}
     for frame in annotations.frames:
         if isinstance(features[frame.feature], AxisFeature) and frame.characteristic not in RUNOUT:
             on_size.setdefault(frame.feature, []).append(frame)
-    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter"}
-    for feature, frames in on_size.items():
-        if feature not in sized:
-            raise refused(
-                UNSUPPORTED, f"tolerance {frames[0].id}: its feature has no size dimension to go with"
-            )
+    sized = {d.features[0] for d in annotations.dimensions if d.operation == "diameter" and not d.across}
+    findings = [
+        Finding(
+            UNSUPPORTED,
+            f"tolerance {frame.id}: {feature} has no diameter for its {frame.characteristic} frame to go with",
+        )
+        for feature, frames in on_size.items()
+        if feature not in sized
+        for frame in frames
+    ]
+    if findings:
+        raise DrawingRefused(findings)
     return on_size
 
 

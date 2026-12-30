@@ -251,13 +251,13 @@ def test_a_finding_names_its_item_and_the_plan_s_refusal_names_its_interface() -
 
 
 def test_a_refusal_for_an_item_the_list_doesn_t_hold_or_for_none_is_unlisted() -> None:
-    listed = [entry.item for entry in known("LMP-0001")]
+    listed = [entry.item for entry in known("LMP-0004")]
 
-    assert unlisted("LMP-0001", ["tolerance seat_perpendicularity"], listed) == []
-    assert unlisted("LMP-0001", ["datum C", "view plan", None], listed) == [
-        "LMP-0001: datum C",
-        "LMP-0001: view plan",
-        "LMP-0001: a refusal or finding that names no item",
+    assert unlisted("LMP-0004", ["feature neck_transition"], listed) == []
+    assert unlisted("LMP-0004", ["datum C", "view plan", None], listed) == [
+        "LMP-0004: datum C",
+        "LMP-0004: view plan",
+        "LMP-0004: a refusal or finding that names no item",
     ]
 
 
@@ -335,13 +335,16 @@ def _unsupported(*messages: str) -> dict[str, Any]:
 
 def test_a_verbatim_refusal_with_no_finding_is_no_evidence_and_fails(tmp_path: Path) -> None:
     """`unknown` with `drawing.unsupported` and `report.findings = []` names nothing the list holds, so it can't
-    read as "nothing unlisted" (review r1 of #1605)."""
-    plan = {"report": {"interface": "IF-006", "feature": "knuckle_seating_face"}}
-    build = _Built(tmp_path, {"LMP-0001": _unsupported(), "LMP-0004": {**_unsupported(), **plan}})
+    read as "nothing unlisted" (review r1 of #1605). LMP-0001 has no entry left, so its refusal fails as well."""
+    build = _Built(tmp_path, {"LMP-0001": _unsupported(), "LMP-0004": _unsupported()})
 
     problems = check_verbatim(build, {pn: block(pn) for pn in SHEETS})
 
-    assert problems == ["verbatim LMP-0001: a refusal or finding that names no item"]
+    assert problems == [
+        "verbatim LMP-0001: KNOWN_UNSUPPORTED lists nothing, but the sheet unknown drawing.unsupported: the layer "
+        "can't draw it yet",
+        "verbatim LMP-0004: a refusal or finding that names no item",
+    ]
 
 
 _FORM_PROFILE = next(n for n, entry in enumerate(known("LMP-0004")) if entry.item == "tolerance form_profile")
@@ -380,7 +383,7 @@ def test_hidden_names_an_entry_refused_only_for_what_it_requires() -> None:
 
 def test_form_profile_s_round_keeps_its_frame_with_datum_c_and_its_profiles() -> None:
     """Datum C draws since B4 (#1614), so `form_profile`'s round keeps its whole frame and datum C in the block; its
-    profiles, which no rule makes drawable, stay too, and coaxiality to C keeps C."""
+    profiles, which no rule makes drawable, stay too."""
     rounds = versions({pn: block(pn) for pn in SHEETS})
     table = rounds[f"round-{_FORM_PROFILE}"]["LMP-0004"]
     assert table is not None
@@ -393,6 +396,3 @@ def test_form_profile_s_round_keeps_its_frame_with_datum_c_and_its_profiles() ->
     assert {name: table["features"][name] for name in profiles} == {
         name: block("LMP-0004")["features"][name] for name in profiles
     }
-    coaxiality = next(n for n, entry in enumerate(known("LMP-0004")) if entry.item.endswith("coaxiality"))
-    kept = rounds[f"round-{coaxiality}"]["LMP-0004"]
-    assert kept is not None and "C" in kept["datum_features"]
