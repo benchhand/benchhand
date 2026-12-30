@@ -8,3 +8,5 @@ export declare const validateCheckResultMilestone: ValidateFunction;
 export declare const validateCheckResultStatus: ValidateFunction;
 export declare const validateCheckResultBasis: ValidateFunction;
 export declare const validateCheckResultMeasured: ValidateFunction;
+export declare const validateCheckResultLimit: ValidateFunction;
+export declare const validateCheckResultComparison: ValidateFunction;

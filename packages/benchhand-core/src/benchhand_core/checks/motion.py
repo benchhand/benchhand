@@ -70,6 +70,7 @@ from benchhand_contracts.models.provider.protocol_schema import DynamicsDrift, D
 from benchhand_contracts.quantity import UnitEntry, unit_entry
 
 from benchhand_core.checks.expected import hold_subject
+from benchhand_core.checks.limits import of_requirement
 from benchhand_core.checks.mass import LIMIT_MISSING
 from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import ProviderFailure
@@ -383,9 +384,10 @@ def estimated_results(
                 "earns no pass" if result.status is CheckResultStatus.pass_ else "doesn't fail at its low end"
             )
             message = f"{result.message}; {why}, and the case {how}, so the drift is information only"
-            found.append(
-                _result(result.subject, CheckResultStatus.unknown, MASS_ESTIMATED, message, result.measured)
+            unknown = _result(
+                result.subject, CheckResultStatus.unknown, MASS_ESTIMATED, message, result.measured
             )
+            found.append(unknown.model_copy(update={"limit": result.limit}))
         else:
             found.append(result)
     return found
@@ -494,7 +496,7 @@ def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit |
     subject = hold_subject(case, drift.joint)
     if beyond:
         message = f"{shown}, outside the limit of {', '.join(beyond)}"
-        return _result(subject, CheckResultStatus.fail, None, message, measured)
+        return _limited(_result(subject, CheckResultStatus.fail, None, message, measured), limits, verdicts)
     if unjudged or not verdicts:
         note = (
             f"and {', '.join(unjudged)} gives no limit that can bound it"
@@ -503,7 +505,20 @@ def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit |
         )
         return _result(subject, CheckResultStatus.unknown, LIMIT_MISSING, f"{shown}, {note}", measured)
     message = f"{shown}, within the limit of {', '.join(req for req, _ in verdicts)}"
-    return _result(subject, CheckResultStatus.pass_, None, message, measured)
+    return _limited(_result(subject, CheckResultStatus.pass_, None, message, measured), limits, verdicts)
+
+
+def _limited(
+    result: CheckResult,
+    limits: Sequence[tuple[str, Limit | None]],
+    verdicts: Sequence[tuple[str, bool | None]],
+) -> CheckResult:
+    """``result`` with the typed limit it was judged by when exactly one requirement of drift bounds its subject and
+    the drift was compared with it; with several there is no one limit to show, and each stays in the requirements."""
+    limit = limits[0][1] if len(limits) == 1 else None
+    if limit is None or verdicts[0][1] is None:
+        return result
+    return result.model_copy(update={"limit": of_requirement(QUANTITY, limit)})
 
 
 def _within(drift: DynamicsDrift, limit: Limit | None) -> bool | None:

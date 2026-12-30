@@ -18,11 +18,14 @@ from fractions import Fraction
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
+    CheckResultLimit,
     CheckResultMeasured,
     CheckResultMilestone,
     CheckResultStatus,
 )
 from benchhand_contracts.models.project.part_schema import PartFile
+
+from benchhand_core.checks.limits import within
 
 __all__ = ["LIMIT_MISSING", "MEASUREMENT_MISSING", "mass_is_upper_bound", "mass_target", "within_tolerance"]
 
@@ -82,13 +85,26 @@ def _shown(value: Fraction) -> float | None:
         return None
 
 
+def _bounds(target_g: float, tolerance_pct: Fraction) -> tuple[Fraction, Fraction]:
+    """``target_g`` minus and plus ``tolerance_pct`` %, as exact fractions."""
+    target = Fraction(target_g)
+    margin = target * tolerance_pct / 100
+    return target - margin, target + margin
+
+
 def within_tolerance(mass_g: Fraction, target_g: float, tolerance_pct: Fraction) -> bool:
     """Whether ``mass_g`` lies in ``target_g`` plus or minus ``tolerance_pct`` %, bounds included. The nominal mass and
     both bounds are exact fractions, as the release gate compares them, so no rounded intermediate moves a mass across
     a bound."""
-    target = Fraction(target_g)
-    margin = target * tolerance_pct / 100
-    return target - margin <= mass_g <= target + margin
+    lower, upper = _bounds(target_g, tolerance_pct)
+    return lower <= mass_g <= upper
+
+
+def _limit(target_g: float, tolerance_pct: Fraction) -> CheckResultLimit | None:
+    """The band ``mass_target`` judged the mass by, as the floats the report shows; None when a bound is past the
+    largest float."""
+    lower, upper = (_shown(bound) for bound in _bounds(target_g, tolerance_pct))
+    return within("mass", lower, upper, Units.g) if lower is not None and upper is not None else None
 
 
 def mass_target(
@@ -115,4 +131,6 @@ def mass_target(
     within = within_tolerance(exact, target, tolerance)
     status = CheckResultStatus.pass_ if within else CheckResultStatus.fail
     word = "within" if within else "outside"
-    return _result(pn, status, f"{shown}, {word} {float(tolerance):g} %", mass_g=(shown_g, exact))
+    message = f"{shown}, {word} {float(tolerance):g} %"
+    judged = _result(pn, status, message, mass_g=(shown_g, exact))
+    return judged.model_copy(update={"limit": _limit(target, tolerance)})

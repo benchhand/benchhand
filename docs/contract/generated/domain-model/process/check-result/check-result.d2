@@ -15,6 +15,7 @@ direction: right
     "basis": "CheckResultBasis = machine|calibrated|generic"
     "reason": "FindingCode"
     "measured": "CheckResultMeasured"
+    "limit": "CheckResultLimit"
     "message": "string" { constraint: "req" }
     "report": "object"
   }
@@ -27,6 +28,18 @@ direction: right
     "exact": "string"
     "unit": "units" { constraint: "req" }
   }
+  "process_check_result__CheckResultLimit": {
+    class: owned
+    label: "CheckResultLimit  «type»"
+    shape: sql_table
+    "quantity": "string" { constraint: "req" }
+    "comparison": "CheckResultComparison = at_least|at_most|within" { constraint: "req" }
+    "value": "number"
+    "lower": "number"
+    "upper": "number"
+    "unit": "units" { constraint: "req" }
+  }
 }
 
 "aggregate__process_check_result"."process_check_result"."measured" -> "aggregate__process_check_result"."process_check_result__CheckResultMeasured": "measured [0..1]" { class: composition }
+"aggregate__process_check_result"."process_check_result"."limit" -> "aggregate__process_check_result"."process_check_result__CheckResultLimit": "limit [0..1]" { class: composition }

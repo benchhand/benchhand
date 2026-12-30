@@ -335,6 +335,14 @@ def test_a_converged_eligible_stress_gives_only_the_regional_safety_factor_and_f
         pytest.approx(4 / 5.68),
     )
     assert (weak.report or {})["regional_safety_factor"] == pytest.approx(4 / 5.68)
+    # bhn-5p7ka: the fail types the factor of 1 it fell under; the unknown judged no factor, so it has none.
+    assert (
+        strong.limit,
+        weak.limit is not None and weak.limit.model_dump(mode="json", exclude_none=True),
+    ) == (
+        None,
+        {"quantity": "safety_factor", "comparison": "at_least", "value": 1.0, "unit": "dimensionless"},
+    )
 
 
 def test_each_measured_value_carries_the_model_s_label(tmp_path: Path) -> None:
