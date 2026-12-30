@@ -46,10 +46,10 @@
         "approval": {
           "by": "owner",
           "channel": "chat",
-          "quote": "Cloth, yes",
-          "at": "2026-12-21T09:00:00Z",
+          "quote": "Yes, the round base",
+          "at": "2026-12-20T10:00:00Z",
           "status": "accepted",
-          "decision_sha256": "d4e405624ad9704704054c03592606fb9ebd2e41bc27bbb60d792ab6021900d9"
+          "decision_sha256": "fbf39ce235275faf408c8fe2eb80d38bf2163112244eec01c594db88f11aa44c"
         }
       },
       "body": "The cable is covered in cloth, in grey.\n",

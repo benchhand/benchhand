@@ -207,7 +207,7 @@ test("Brief says a version holds no spec.md only when its tree doesn't list one"
   await expect(page.locator("tr.requirement")).toHaveCount(4);
 });
 
-test("Design shows the status each decision reads as, so an approval edited after it reads as proposed", async ({
+test("Design shows the status each decision reads as, and names an approver only for an approval that binds", async ({
   page,
 }) => {
   await page.goto(site.url);
@@ -219,14 +219,21 @@ test("Design shows the status each decision reads as, so an approval edited afte
   // The positive control: DR-002's approval names its file's digest, so it reads as accepted.
   await expect(rows.nth(1).locator("td").nth(1)).toHaveText("Accepted");
   await expect(rows.nth(1).locator("td").nth(2)).toHaveText("Accepted by owner on 2026-12-20T10:00:00Z");
-  // DR-003's file says accepted, but its body changed after the approval: the server reads it as proposed.
+  // DR-003's file carries a copy of DR-002's approval block: it doesn't bind DR-003, so the server reads it as
+  // proposed, and the page names nobody as having approved it.
   await expect(rows.nth(2)).toHaveAttribute("data-status", "proposed");
   await expect(rows.nth(2).locator("td").nth(1)).toHaveText("Proposed");
   await expect(rows.nth(2).locator("td").nth(2)).toHaveAttribute("data-approval", "stale");
   await expect(rows.nth(2).locator("td").nth(2)).toHaveText(
-    "Accepted by owner, but the file no longer matches that approval, so it reads as proposed",
+    "Approval does not match this decision, so it reads as proposed",
   );
+  await expect(rows.nth(2)).not.toContainText("owner");
   await expect(page.locator("tr.decision td", { hasText: /^Accepted$/ })).toHaveCount(1);
+  await expect(page.locator("tr.decision", { hasText: "Accepted by owner" })).toHaveCount(1);
+  await expect(page.locator("tr.decision", { hasText: "Accepted by owner" })).toHaveAttribute(
+    "data-decision",
+    "DR-002",
+  );
   await expect(page.locator(".concept, .concepts, img")).toHaveCount(0);
 });
 
@@ -313,6 +320,7 @@ test("Brief credits no requirement whose evidence is of another build than the v
   await page.goto(`${site.url}?page=brief`);
   await expect(page.locator("tr.requirement")).toHaveCount(4);
   await expect(page.locator(".credit-note")).toContainText("another build than 0.3.0's kept build");
+  await expect.poll(() => site.streams()).toBe(1);
   await expect(page.locator('tr.requirement[data-credit="unconfirmed"]')).toHaveCount(4);
   await expect(page.locator("tr.requirement .status", { hasText: /Credited|Waived|Not credited/ })).toHaveCount(0);
   // Once the two agree, the credit shows.
@@ -324,6 +332,49 @@ test("Brief credits no requirement whose evidence is of another build than the v
   site.emit({ type: "feed.degraded" });
   await expect(page.locator(".credit-note")).toContainText("Live updates are unavailable");
   await expect(page.locator('tr.requirement[data-credit="unconfirmed"]')).toHaveCount(4);
+});
+
+type Requirements = { build_commit: string | null; requirements: Record<string, unknown>[] };
+
+/** The requirements of a version with no kept build, as the contract has them: no pair has a result, and every outcome
+ * is unknown. */
+function unbuilt(body: Requirements): Requirements {
+  return {
+    ...body,
+    build_commit: null,
+    requirements: body.requirements.map((r) => ({
+      ...r,
+      pairs: (r.pairs as object[]).map((p) => ({ ...p, result: null })),
+      outcome: { credit: "unknown", reason: "serve.not_built", message: `${r.id as string} has no kept build` },
+    })),
+  };
+}
+
+test("Brief says the two reads disagree, not that there is no kept build, when only one names a build", async ({
+  page,
+}) => {
+  const versions = (await fixture("versions", "lamp")) as VersionsBody & { versions: { build: object | null }[] };
+  const requirements = (await fixture("requirements", "lamp")) as Requirements;
+  // The versions list names a kept build for 0.3.0, and the requirements say it has none.
+  site.override("requirements?version=0.3.0", { body: JSON.stringify(unbuilt(requirements)) });
+  await page.goto(`${site.url}?page=brief`);
+  await expect(page.locator(".credit-note")).toContainText("disagree on whether 0.3.0 has a kept build");
+  await expect(page.locator(".brief-requirements")).not.toContainText("has no kept build");
+  await expect(page.locator(".brief-requirements")).not.toContainText("another build than");
+  await expect(page.locator('tr.requirement[data-credit="unconfirmed"]')).toHaveCount(4);
+  await expect.poll(() => site.streams()).toBe(1);
+  // The reverse: the requirements name a build, and the versions list says 0.3.0 has none.
+  site.override("requirements?version=0.3.0", { body: JSON.stringify(requirements) });
+  const bare = versions.versions.map((v) => (v.version === "0.3.0" ? { ...v, build: null } : v));
+  site.override("versions", { body: JSON.stringify({ ...versions, versions: bare }) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".credit-note")).toContainText("disagree on whether 0.3.0 has a kept build");
+  await expect(page.locator(".brief-requirements")).not.toContainText("has no kept build");
+  // Both reads agree on none: the version has no kept build.
+  site.override("requirements?version=0.3.0", { body: JSON.stringify(unbuilt(requirements)) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".brief-requirements")).toContainText("0.3.0 has no kept build");
+  await expect(page.locator(".credit-note")).toHaveCount(0);
 });
 
 test("a flow read that lacks a condition's evaluation, or whose stage isn't in the flow, is never a clean status", async ({

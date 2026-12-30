@@ -358,7 +358,7 @@ const lampRequirements = [
 ];
 /** Three decisions of the lamp, each with the status the server says it reads as (test_companion_fixtures.py takes
  * it again from each file with `read_status`): one proposed, one accepted whose approval binds its file, and one whose
- * file says accepted but was edited after the approval, so it reads as proposed. */
+ * file carries a copy of that approval, which doesn't bind it, so it reads as proposed. */
 const lampDecisions = [
   {
     path: "decisions/DR-001-hinge.md",
@@ -400,14 +400,15 @@ const lampDecisions = [
       title: "A cloth-covered cable",
       status: "accepted",
       date: "2026-12-21",
+      // DR-002's approval block, copied: it names DR-002's digest, not this file's, so it binds nothing here and the
+      // owner never approved this decision.
       approval: {
         by: "owner",
         channel: "chat",
-        quote: "Cloth, yes",
-        at: "2026-12-21T09:00:00Z",
+        quote: "Yes, the round base",
+        at: "2026-12-20T10:00:00Z",
         status: "accepted",
-        // The digest of the body before " in grey" was added: the edit came after the approval.
-        decision_sha256: "d4e405624ad9704704054c03592606fb9ebd2e41bc27bbb60d792ab6021900d9",
+        decision_sha256: "fbf39ce235275faf408c8fe2eb80d38bf2163112244eec01c594db88f11aa44c",
       },
     },
     body: "The cable is covered in cloth, in grey.\n",

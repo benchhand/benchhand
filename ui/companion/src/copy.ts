@@ -74,6 +74,9 @@ export const copy = {
       waived: "Waived",
     },
     noBuild: (v: string) => `${v} has no kept build, so no requirement is credited.`,
+    /** The versions list and the requirements disagree on whether the version has a kept build: neither is trusted. */
+    buildDisagree: (v: string) =>
+      `The versions list and the requirements disagree on whether ${v} has a kept build, so no credit is shown. It shows once the two agree.`,
     unconfirmed: "Not confirmed",
     /** The requirements' evidence is of another build than the version's kept build, as the record reads it. */
     otherBuild: (v: string) =>
@@ -89,9 +92,9 @@ export const copy = {
     status: { proposed: "Proposed", accepted: "Accepted", rejected: "Rejected" },
     approved: (status: string, by: string, at: string) => `${status} by ${by} on ${at}`,
     noApproval: "No approval",
-    /** An approval the file states that doesn't hold: the decision reads as proposed. */
-    stale: (status: string, by: string) =>
-      `${status} by ${by}, but the file no longer matches that approval, so it reads as proposed`,
+    /** An approval block the file carries that doesn't bind this file: it names nobody as having approved it, and the
+     * decision reads as proposed. */
+    stale: "Approval does not match this decision, so it reads as proposed",
     missing: (status: string) => `The file says ${status.toLowerCase()}, with no approval, so it reads as proposed`,
     approvalNote: "A decision reads as accepted or rejected only while the user's approval names its current file.",
   },

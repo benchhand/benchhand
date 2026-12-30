@@ -78,11 +78,14 @@ async function briefPage(): Promise<Child[]> {
   const [files, req] = await Promise.all([getFiles(version), getRequirements(version)]);
   // Credit is the evaluation of one build: it shows only when the requirements' build is the kept build the record
   // names for this version, by commit, never by version label, and while the feed can tell what the server reads.
+  const kept = shown.build?.build_commit ?? null;
   const unconfirmed = state.degraded
     ? c.degraded
-    : req.build_commit !== (shown.build?.build_commit ?? null)
-      ? c.otherBuild(version)
-      : null;
+    : req.build_commit === kept
+      ? null
+      : req.build_commit === null || kept === null
+        ? c.buildDisagree(version)
+        : c.otherBuild(version);
   // spec.md is read only when the version's tree lists it: a file the listing names that doesn't load is an error,
   // never an empty brief.
   const listed = files.files.some((f) => f.path === "spec.md");
@@ -99,7 +102,7 @@ async function briefPage(): Promise<Child[]> {
       "section.page-section.brief-requirements",
       { "aria-labelledby": "req-title" },
       h("h2.page-heading", { id: "req-title" }, c.requirements(req.requirements.length)),
-      req.build_commit === null ? h("p.muted", {}, c.noBuild(version)) : null,
+      req.build_commit === null && kept === null ? h("p.muted", {}, c.noBuild(version)) : null,
       unconfirmed ? h("p.muted.credit-note", {}, unconfirmed) : null,
       req.requirements.length
         ? h(
@@ -133,8 +136,8 @@ function approvalText(d: ServeDecision): Child {
   const c = copy.design;
   const { approval, status: stated } = d.decision;
   if (d.approval === "valid" && approval) return c.approved(c.status[approval.status], approval.by, approval.at);
-  if (d.approval === "stale" && approval) return c.stale(c.status[approval.status], approval.by);
-  if (d.approval === "missing" || d.approval === "stale") return c.missing(c.status[stated]);
+  if (d.approval === "stale") return c.stale;
+  if (d.approval === "missing") return c.missing(c.status[stated]);
   return h("span.muted", {}, c.noApproval);
 }
 

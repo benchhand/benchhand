@@ -62,6 +62,15 @@ REJECTED = (
     f"{DECISION_BODY}"
 )
 """DR-001 rejected, with the user's approval of that rejection, whose digest is the file's: it reads as rejected."""
+COPIED = "decisions/DR-002-anchor-at-the-collar.md"
+COPIED_TEXT = (
+    _decision_text()
+    .replace('id = "DR-001"', 'id = "DR-002"')
+    .replace("Anchor at the shaft root", "Anchor at the collar")
+    .replace(DECISION_BODY, "The harness anchors at the collar.\n")
+)
+"""A second decision that carries DR-001's whole approval block: it names DR-001's digest, not this file's, so it binds
+nothing here and the user never approved it."""
 LINKED = SKETCH.replace("shaft-root.png", "collar.png")
 
 
@@ -103,6 +112,7 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
     assert saved(project.save("the approved round", version="0.2.0")).version == "0.2.0"
     decision = project.folder / DECISION
     decision.write_text(decision.read_text() + "A hand edit after the approval.\n")
+    _write(project.folder, COPIED, COPIED_TEXT)
     assert saved(project.save("a hand edit", version="0.3.0")).version == "0.3.0"
     _write(project.folder, DECISION, REJECTED)
     (project.folder / LINKED).symlink_to("shaft-root.png")
@@ -209,11 +219,27 @@ def test_a_decision_reads_as_its_approved_status_only_while_the_approval_binds_i
     (0.2.0) and rejected (0.4.0) ones keep their status."""
     body = lamp.ok(f"/api/decisions?version={version}", "decisions")
 
-    [decision] = body["decisions"]
+    [decision] = [each for each in body["decisions"] if each["decision"]["id"] == "DR-001"]
     assert (decision["decision"]["status"], decision["status"], decision["approval"]) == (
         file_status,
         status,
         approval,
+    )
+
+
+@pytest.mark.parametrize("version", ["0.3.0", "0.4.0"])
+def test_a_decision_that_carries_another_decision_s_approval_reads_as_proposed_and_stale(
+    lamp: Lamp, version: str
+) -> None:
+    """DR-002 holds a copy of DR-001's approval block. It reads as proposed with a stale approval, so only
+    the decision the user approved reads as theirs: DR-001 in 0.4.0, and no decision in 0.3.0."""
+    body = lamp.ok(f"/api/decisions?version={version}", "decisions")
+
+    copied = next(each for each in body["decisions"] if each["decision"]["id"] == "DR-002")
+    assert (copied["decision"]["status"], copied["decision"]["approval"]["by"]) == ("accepted", "Sjors")
+    assert (copied["status"], copied["approval"]) == ("proposed", "stale")
+    assert [each["approval"] for each in body["decisions"] if each["approval"] == "valid"] == (
+        ["valid"] if version == "0.4.0" else []
     )
 
 
