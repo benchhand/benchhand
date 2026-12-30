@@ -11,7 +11,8 @@ Bead bhn-bn3w.9.8, from design-v8.8-m6 §M6.2 and the phone mockups `companion-u
 ## What it does
 
 - **One column below 720 px.** The model is on top, with its timeline, and the record is a sheet under it (`app.css`, "A phone"). The timeline's steps scroll inside their own row, never the document. The sheet's toggle gives the record the whole height and brings the model back. It is a real button with a pressed state, so a keyboard and a screen reader reach it.
-- **A short band.** Row one holds the product, the project (cut with an ellipsis), Live, Follow latest and the theme. Row two holds the stage and the unmet conditions. Row three is the five phases in one short word each (Brief, Design, Develop, Issue, Make); a screen reader and the page links still carry the full names. Follow latest and Flow keep their names and show only their icons.
+- **A short band.** The band is drawn in the order Tab walks it, so the keyboard never jumps back. Row one holds the product and the project (cut with an ellipsis). Row two holds the stage and the unmet conditions, and row three Live, Follow latest and the theme. Row four is the five phases in one short word each (Brief, Design, Develop, Issue, Make); a screen reader and the page links still carry the full names. Follow latest and Flow keep their names and show only their icons.
+- **The sheet keeps the timeline's notice.** With the record at full height the model and the timeline's steps are out of the way. A failed read of the record still shows its notice and Try again above the record, in the tab order before it, and the notice goes once the read succeeds.
 - **Left to a wider screen.** Side by side, the camera pad, full screen and the resizable handle aren't drawn. A `?mode=side` link on a phone stacks the two panes. One finger orbits and two zoom, which the orbit controls already do.
 - **Phase pages reflow.** Brief's requirements and Design's decisions are cards below 720 px, with the table roles kept for a screen reader. Develop and verify keeps its table.
 - **Controls are at least 24 by 24 px, at every width.** The record column's handle is a 24 px box of its own and the part label's "more" button has a minimum width. On a phone the buttons are 40 px.
@@ -29,6 +30,8 @@ Bead bhn-bn3w.9.8, from design-v8.8-m6 §M6.2 and the phone mockups `companion-u
 | Contrast is AA for text and UI | axe's serious and critical rules, `color-contrast` included (8 tests), and "what is not text has 3:1 against its ground" for borders, icons, status marks and each colour stop of a gradient mark (8 tests) |
 | A keyboard walk reaches every control in order, with a focus ring | "the keyboard reaches every control in order, each with a focus ring" (8 tests): Tab through the stops in document order, each with a drawn outline of 2 px or more at 3:1, its alpha composited over its background, and a hidden or transparent one counts as none |
 | Reduced motion | "no animation or transition runs on any view, at rest or after a pointer, key or toggle" (1440 and 375 px): `document.getAnimations()`, pseudo-elements included, after each interaction. JavaScript easing is not measured |
+| Tab follows the band as drawn | `responsive.spec.ts`: "Tab walks the band in the order it is drawn" (375, 719 and 1440 px) |
+| The timeline's Try again stays reachable with the sheet expanded | "on a phone the timeline's Try again stays visible and reachable with the sheet expanded" |
 | The 375 shots | below |
 
 ## Verified against a real record
