@@ -50,7 +50,9 @@ def test_a_limit_with_no_measured_value_is_refused_and_never_becomes_bytes(tmp_p
     assert isinstance(refused, Finding)
     assert (refused.code, refused.path) == ("build.checks_invalid", "checks.json")
     assert refused.pointer == "/checks/0"
-    assert refused.message == "the build's checks break their contract at /checks/0: dependentRequired isn't met"
+    assert (
+        refused.message == "the build's checks break their contract at /checks/0: dependentRequired isn't met"
+    )
 
 
 def test_a_limit_beside_its_measured_value_is_written(tmp_path: Path) -> None:
@@ -58,4 +60,8 @@ def test_a_limit_beside_its_measured_value_is_written(tmp_path: Path) -> None:
 
     assert isinstance(data, bytes)
     [written] = json.loads(data)["checks"]
-    assert (written["measured"]["value"], written["limit"]["lower"], written["limit"]["upper"]) == (10.0, 9.0, 11.0)
+    assert (written["measured"]["value"], written["limit"]["lower"], written["limit"]["upper"]) == (
+        10.0,
+        9.0,
+        11.0,
+    )
