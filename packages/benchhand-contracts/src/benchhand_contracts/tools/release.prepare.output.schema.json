@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/release.prepare.output.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/release/prepare.schema.json#/$defs/ReleasePreparePayload",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1261,9 +1261,9 @@
     },
     "release.view": {
       "title": "ReleaseView",
-      "description": "Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed",
+      "description": "Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. Each list is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.1.1",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1292,6 +1292,7 @@
         },
         "checks": {
           "description": "One result per release check and subject, in check order",
+          "x-bounded": true,
           "type": "array",
           "maxItems": 100000,
           "items": {
@@ -1300,6 +1301,7 @@
         },
         "waivable": {
           "description": "Each (check, subject) whose results are warn or unknown, and none fail: a waiver must name it",
+          "x-bounded": true,
           "type": "array",
           "maxItems": 100000,
           "items": {
@@ -1308,6 +1310,7 @@
         },
         "failed": {
           "description": "Each (check, subject) with a fail: never waived, and the release is blocked while one stands",
+          "x-bounded": true,
           "type": "array",
           "maxItems": 100000,
           "items": {
@@ -1316,6 +1319,7 @@
         },
         "payload": {
           "description": "Every zip entry but manifest.json, sorted by path",
+          "x-bounded": true,
           "type": "array",
           "maxItems": 100000,
           "items": {
@@ -1324,6 +1328,7 @@
         },
         "missing": {
           "description": "The version's source paths that [source] no_redistribute keeps out of the zip, sorted",
+          "x-bounded": true,
           "type": "array",
           "maxItems": 100000,
           "items": {
@@ -1332,6 +1337,7 @@
         },
         "mates_with": {
           "description": "Each interface that joins an existing part to a part that isn't existing, by interface id",
+          "x-bounded": true,
           "type": "array",
           "maxItems": 10000,
           "items": {

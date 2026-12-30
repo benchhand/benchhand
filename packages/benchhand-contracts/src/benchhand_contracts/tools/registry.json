@@ -1291,7 +1291,7 @@
       "descriptor": {
         "name": "release.prepare",
         "title": "Prepare a release: the gate view",
-        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes. Show the view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
+        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes, which binds the whole view. A view over the result bound comes in parts: call result.retrieve with the handle in the next actions until no part is left, and join each list's slices in order. Show the whole view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1306,11 +1306,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/release/prepare.schema.json",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/release/prepare.schema.json#/$defs/ReleasePreparePayload",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "input_schema": "release.prepare.input.schema.json",
       "output_schema": "release.prepare.output.schema.json"

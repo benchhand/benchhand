@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/release/view.schema.json",
   "title": "ReleaseView",
-  "description": "Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed",
+  "description": "Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. Each list is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -33,6 +33,7 @@
     },
     "checks": {
       "description": "One result per release check and subject, in check order",
+      "x-bounded": true,
       "type": "array",
       "maxItems": 100000,
       "items": {
@@ -41,6 +42,7 @@
     },
     "waivable": {
       "description": "Each (check, subject) whose results are warn or unknown, and none fail: a waiver must name it",
+      "x-bounded": true,
       "type": "array",
       "maxItems": 100000,
       "items": {
@@ -49,6 +51,7 @@
     },
     "failed": {
       "description": "Each (check, subject) with a fail: never waived, and the release is blocked while one stands",
+      "x-bounded": true,
       "type": "array",
       "maxItems": 100000,
       "items": {
@@ -57,6 +60,7 @@
     },
     "payload": {
       "description": "Every zip entry but manifest.json, sorted by path",
+      "x-bounded": true,
       "type": "array",
       "maxItems": 100000,
       "items": {
@@ -65,6 +69,7 @@
     },
     "missing": {
       "description": "The version's source paths that [source] no_redistribute keeps out of the zip, sorted",
+      "x-bounded": true,
       "type": "array",
       "maxItems": 100000,
       "items": {
@@ -73,6 +78,7 @@
     },
     "mates_with": {
       "description": "Each interface that joins an existing part to a part that isn't existing, by interface id",
+      "x-bounded": true,
       "type": "array",
       "maxItems": 10000,
       "items": {
