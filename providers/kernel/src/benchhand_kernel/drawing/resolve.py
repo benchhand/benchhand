@@ -59,6 +59,7 @@ from OCP.TopExp import TopExp
 
 from benchhand_kernel.drawing.findings import FEATURE_UNKNOWN, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.resolved import (
+    AXIS_MM,
     PARALLEL_SIN,
     AxisFeature,
     Feature,
@@ -242,10 +243,6 @@ def _canonical(direction: bd.Vector) -> bd.Vector:
         if abs(component) > 1e-9:
             return direction if component > 0 else -direction
     return direction
-
-
-AXIS_MM = 1e-6
-"""How far apart two cylinder faces' axis lines, radii or a floor and an axis end may be and still be one feature."""
 
 
 def _cylinder(name: str, face: bd.Face) -> tuple[bd.Vector, bd.Vector, float]:

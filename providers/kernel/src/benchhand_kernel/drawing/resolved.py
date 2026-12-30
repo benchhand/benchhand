@@ -126,6 +126,11 @@ def neg(a: Vector) -> Vector:
     return (-a[0], -a[1], -a[2])
 
 
+AXIS_MM = 1e-6
+"""How far apart two cylinder faces' axis lines, radii or a floor and an axis end may be and still be one feature;
+also how far two axis directions may turn and still count as parallel, the magnitude of their cross product, as the
+turning-axis proof reads it (``turning._parallel``)."""
+
 PARALLEL_SIN = 1e-9
 """How far apart two planes' normals may turn and still count as parallel: the sine of the angle between the
 normalised analytic directions, the magnitude of their cross product, within about 6e-8 degrees. Two planes a

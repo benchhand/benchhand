@@ -45,8 +45,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension
-from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
+from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension, undrawn_datum_frames
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, DrawingRefused, Finding, refused
 from benchhand_kernel.drawing.layout import (
     LEADER_OPERATIONS,
     Layout,
@@ -192,6 +192,11 @@ def _unstood(datum: Datum) -> str:
     )
 
 
+def _unstood_findings(annotations: Annotations, datum: Datum) -> list[Finding]:
+    """The datum refused as one with no diameter, and each frame that refers to it (``undrawn_datum_frames``)."""
+    return [Finding(UNSUPPORTED, _unstood(datum)), *undrawn_datum_frames({datum.label}, annotations.frames)]
+
+
 def _refuse_unstood(
     annotations: Annotations, local: dict[str, View], across: set[str], features: dict[str, Feature]
 ) -> None:
@@ -201,20 +206,21 @@ def _refuse_unstood(
     datum is refused as one with no diameter is, never as an unplaced dimension of the table's (lead's D13 revised)."""
     for datum, size in _axis_sizes(annotations):
         if size.id in annotations.added and size.id not in across and _rimless(size, local, features):
-            raise refused(UNSUPPORTED, _unstood(datum))
+            raise DrawingRefused(_unstood_findings(annotations, datum))
 
 
-def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> Finding | None:
+def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> list[Finding]:
     """The ``drawing.unsupported`` finding for the axis datum whose added diameter (``Annotations.added``) the
     placer's ``drawing.layout_unplaced`` ``findings`` name: a view may draw it, but no place takes it, such as where the
     arrows of a diameter across the outline don't stand between its extension lines. Its datum is refused as one with
-    no diameter is, never as an unplaced dimension (lead's D13 revised). None for any other refusal."""
+    no diameter is, never as an unplaced dimension (lead's D13 revised), with each frame that refers to it. Empty for
+    any other refusal."""
     if len(findings) != 1 or findings[0].code != LAYOUT_UNPLACED:
-        return None
+        return []
     for datum, size in _axis_sizes(annotations):
         if size.id in annotations.added and findings[0].message.startswith(f"dimension {size.id}:"):
-            return Finding(UNSUPPORTED, _unstood(datum))
-    return None
+            return _unstood_findings(annotations, datum)
+    return []
 
 
 def split(

@@ -40,7 +40,7 @@ from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.GeomAbs import GeomAbs_SurfaceType
 from OCP.gp import gp_Ax1
 
-from benchhand_kernel.drawing.annotations import RUNOUT, Datum, ToleranceFrame
+from benchhand_kernel.drawing.annotations import RUNOUT, Datum, ToleranceFrame, undrawn_datum_frames
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.resolve import AXIS_MM, held_to, resolve_ringed_axes, resolve_whole_axes
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature
@@ -193,8 +193,9 @@ def prove_axis_datums(
 ) -> None:
     """``DrawingRefused`` with one ``drawing.unsupported`` finding for each axis datum whose feature holds no proven
     axis line: the part's turning axis, through a whole bore or shaft, when the part has one or a circular runout in
-    ``frames`` cites the datum, else the feature's own one exact axis line over its whole or interrupted wall. The
-    annotation model has already refused an axis datum on anything but an axis feature."""
+    ``frames`` cites the datum, else the feature's own one exact axis line over its whole or interrupted wall; and one
+    for each of ``frames`` that refers to such a datum (``undrawn_datum_frames``). The annotation model has already
+    refused an axis datum on anything but an axis feature."""
     axial = [datum for datum in datums if datum.role == "axis"]
     if not axial:
         return
@@ -206,6 +207,7 @@ def prove_axis_datums(
     held = set(whole) | set(resolve_ringed_axes(shape, features_entry, own - set(whole)))
     faces = list(shape.faces())
     findings = []
+    unproven = set()
     for datum in axial:
         feature = features[datum.feature]
         assert isinstance(feature, AxisFeature)  # the annotation model's role rule
@@ -215,5 +217,6 @@ def prove_axis_datums(
             message = _own_axis_message(datum, feature, datum.feature in held, faces)
         if message is not None:
             findings.append(Finding(UNSUPPORTED, message))
+            unproven.add(datum.label)
     if findings:
-        raise DrawingRefused(findings)
+        raise DrawingRefused([*findings, *undrawn_datum_frames(unproven, frames)])

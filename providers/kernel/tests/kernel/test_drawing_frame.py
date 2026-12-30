@@ -47,8 +47,8 @@ from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment  # noqa: E402
-from benchhand_kernel.drawing.layout import _datum_marks  # noqa: E402
-from benchhand_kernel.drawing.primitives import Line, Polygon, Rect, Text  # noqa: E402
+from benchhand_kernel.drawing.layout import _datum_marks, tolerance_frame  # noqa: E402
+from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive, Rect, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
@@ -1147,14 +1147,13 @@ def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
 ) -> None:
     """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
     seat, LMP-0004's insert hole and LMP-0004's two-face seat, proven one whole wall across its full-circle junction
-    (batch B1), are whole bores whose diameters the sheet adds (bead bhn-hdcaj.36, batches A and B1)."""
-    interface: dict[str, list[str]] = {}
-    for pn in ("LMP-0001", "LMP-0004"):
-        with pytest.raises(DrawingRefused) as refusal:
-            _fitted(shapes, pn, REFERENCE_BLOCKS[pn])
-        assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
-        interface[pn] = [f.message for f in refusal.value.findings if "size interface" in f.message]
-    assert interface == {"LMP-0001": [], "LMP-0004": []}
+    (batch B1), are whole bores whose diameters the sheet adds (bead bhn-hdcaj.36, batches A and B1). LMP-0001's
+    block, with nothing left in ``KNOWN_UNSUPPORTED``, draws and passes every check (batch C)."""
+    assert check_sheet(_fitted(shapes, "LMP-0001", REFERENCE_BLOCKS["LMP-0001"])) == []
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", REFERENCE_BLOCKS["LMP-0004"])
+    assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
+    assert [f.message for f in refusal.value.findings if "size interface" in f.message] == []
 
 
 def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:
@@ -1833,3 +1832,219 @@ def test_a_note_s_reference_no_flag_can_stand_by_is_refused(
     with pytest.raises(DrawingRefused) as refusal:
         _compose(shapes, "LMP-0001", table)
     assert [(f.code, f.message) for f in refusal.value.findings] == [expected]
+
+
+# Batch C: a perpendicularity of the seat's axis to datum A and a coaxiality to an axis datum, each frame beneath its
+# feature's diameter with its datum letter after its zone (ISO 1101).
+
+
+def _tolerance(pn: str, name: str) -> dict[str, Any]:
+    (tolerance,) = [t for t in REFERENCE_BLOCKS[pn]["geometric_tolerances"] if t["id"] == name]
+    return copy.deepcopy(tolerance)
+
+
+def _frame_on_size(sheet: Sheet, frame: str) -> tuple[str | None, bool, list[str]]:
+    (placed,) = [f for f in sheet.frames if f.id == frame]
+    return placed.attached_to, placed.of_size, _painted_values(sheet, frame)
+
+
+def _without_symbol(sheet: Sheet, frame: str) -> list[tuple[str, str]]:
+    kept = [p for p in sheet.annotations if not (p.owner == frame and p.role == "symbol")]
+    return [(f.code, f.message) for f in check_sheet(dataclasses.replace(sheet, annotations=kept))]
+
+
+SEAT_PLATE: dict[str, Any] = B_PLATE | {
+    "geometric_tolerances": [_tolerance("LMP-0001", "seat_perpendicularity")],
+    "sheet": {"sizes": ["A2"], "scale": "1:5"},
+}
+
+
+@pytest.fixture(scope="module")
+def seat_plate(shapes: dict[str, Any]) -> Sheet:
+    return _compose(shapes, "LMP-0001", SEAT_PLATE)
+
+
+def test_the_base_plate_s_seat_perpendicularity_goes_with_the_seat_s_diameter(seat_plate: Sheet) -> None:
+    """The block's frame: the seat's axis square to datum A, the bed face, within ⌀0.2. It hangs beneath the seat's
+    diameter, which datum B's indicator stands on too, and the sheet passes every check. Without its symbol it
+    fails them (bead bhn-hdcaj.36, batch C). The diameter carries the frame and the datum on its leader, so the plan
+    holds it at 1:5, as auto puts the reference block (Known gaps of docs/phases/m4-15b-b2-axis-datums.md)."""
+    sheet = seat_plate
+    assert check_sheet(sheet) == []
+    assert _frame_on_size(sheet, "seat_perpendicularity") == ("seat_diameter", True, ["⌀0.2", "A"])
+    assert _without_symbol(sheet, "seat_perpendicularity") == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance seat_perpendicularity: its frame doesn't paint the perpendicularity symbol",
+        )
+    ]
+
+
+def _checked(sheet: Sheet, **changes: Any) -> list[tuple[str, str]]:
+    return [(f.code, f.message) for f in check_sheet(dataclasses.replace(sheet, **changes))]
+
+
+def _record_with(**changes: Any) -> ProjectPartDrawing:
+    table = copy.deepcopy(SEAT_PLATE)
+    table["geometric_tolerances"][0] |= changes
+    return ProjectPartDrawing.model_validate(table)
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        (
+            {"datum_frame": ["B"]},
+            "tolerance seat_perpendicularity: the sheet paints no frame reading ⌀0.2 | B",
+        ),
+        (
+            {"characteristic": "coaxiality"},
+            "tolerance seat_perpendicularity: its frame doesn't paint the coaxiality symbol",
+        ),
+    ],
+    ids=["datum-letter", "characteristic"],
+)
+def test_the_seat_frame_is_held_to_the_record_not_the_model_that_painted_it(
+    seat_plate: Sheet, changes: dict[str, Any], expected: str
+) -> None:
+    """The record's tolerance keeps its id and changes its datum letter or its characteristic; the paint, and the
+    model that drew it, don't. The reconciliation reads the frame the record asks for, so it rejects the paint."""
+    assert _checked(seat_plate, record=_record_with(**changes)) == [
+        ("drawing.characteristic_missing", expected)
+    ]
+
+
+def test_a_frame_s_datum_indicator_is_held_to_the_record(seat_plate: Sheet) -> None:
+    """Datum A is gone from the model and from the paint, and the record still declares it and its ⌀0.2 | A frame
+    still refers to it: the sheet lacks the indicator the frame needs."""
+    model = dataclasses.replace(
+        seat_plate.model, datums=tuple(d for d in seat_plate.model.datums if d.label != "A")
+    )
+    annotations = [p for p in seat_plate.annotations if p.owner != "datum_A"]
+    assert _checked(seat_plate, model=model, annotations=annotations) == [
+        ("drawing.characteristic_missing", "datum A: the sheet paints no indicator A on bed_face")
+    ]
+
+
+def _seat_frame_at(sheet: Sheet, frame_id: str, dx: float, dy: float) -> list[Primitive]:
+    """The seat's perpendicularity frame painted again under ``frame_id``, its corner moved by ``dx``, ``dy``."""
+    (frame,) = [f for f in sheet.model.frames if f.id == "seat_perpendicularity"]
+    (placed,) = [f for f in sheet.frames if f.id == frame.id]
+    corner = Point(placed.box.x0 + dx, placed.box.y0 + dy)
+    return tolerance_frame(dataclasses.replace(frame, id=frame_id), corner)[1]
+
+
+def test_a_second_frame_the_record_doesn_t_ask_for_is_rejected(seat_plate: Sheet) -> None:
+    """A second complete perpendicularity frame, under a fresh owner, in clear sheet space: one requirement takes
+    one frame."""
+    extra = _seat_frame_at(seat_plate, "seat_perpendicularity_again", 0.0, -60.0)
+    assert _checked(seat_plate, annotations=[*seat_plate.annotations, *extra]) == [
+        (
+            "drawing.characteristic_missing",
+            "frame seat_perpendicularity_again: the sheet paints or places a frame the record doesn't ask for",
+        )
+    ]
+
+
+def test_a_frame_with_no_placement_moved_far_below_its_diameter_is_rejected(seat_plate: Sheet) -> None:
+    """The frame's placement is gone, and its strokes are painted 40 mm further down at the same x: with no
+    placement the attachment check has nothing to hold, so the reconciliation requires the one placement."""
+    owner = "seat_perpendicularity"
+    kept = [
+        p for p in seat_plate.annotations if not (p.owner == owner and p.role in {"frame", "symbol", "value"})
+    ]
+    moved = _seat_frame_at(seat_plate, owner, 0.0, 40.0)
+    frames = [f for f in seat_plate.frames if f.id != owner]
+    assert _checked(seat_plate, annotations=[*kept, *moved], frames=frames) == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance seat_perpendicularity: the sheet places 0 frames for it, not one",
+        )
+    ]
+
+
+def test_a_perpendicularity_on_a_seat_with_no_drawn_diameter_is_unsupported(shapes: dict[str, Any]) -> None:
+    """With no diameter of the seat, the frame has no size dimension to go with, so the sheet is refused, naming
+    the frame, and never draws it elsewhere."""
+    table = BASE_PLATE | {
+        "dimensions": [],
+        "datum_features": {"A": {"feature": "bed_face", "role": "plane"}},
+        "geometric_tolerances": [_tolerance("LMP-0001", "seat_perpendicularity")],
+    }
+    with pytest.raises(DrawingRefused) as refusal:
+        _compose(shapes, "LMP-0001", {k: v for k, v in table.items() if v != []})
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "tolerance seat_perpendicularity: seat has no diameter for its perpendicularity frame to go with",
+        )
+    ]
+
+
+COUNTERBORE_COAXIALITY = {
+    "id": "counterbore_coaxiality",
+    "characteristic": "coaxiality",
+    "features": ["seat_counterbore"],
+    "zone_mm": 0.1,
+    "diameter_zone": True,
+    "datum_frame": ["B"],
+}
+"""Not in the block: the seat's counterbore held coaxial with datum B, the seat's axis, which the layer draws on the
+real head where the block's own coaxiality, to datum C, waits for C's indicator."""
+
+
+def test_the_head_s_seat_perpendicularity_and_a_coaxiality_to_datum_b_go_with_their_diameters(
+    shapes: dict[str, Any],
+) -> None:
+    """The block's seat perpendicularity to A, and the counterbore's coaxiality to B, the seat's axis, each beneath
+    its feature's diameter, on the real head: the sheet passes every check, and without the coaxiality's symbol it
+    fails them (batch C)."""
+    tolerances = [_tolerance("LMP-0004", "seat_perpendicularity"), COUNTERBORE_COAXIALITY]
+    sheet = _fitted(shapes, "LMP-0004", B_HEAD | {"geometric_tolerances": tolerances})
+    assert check_sheet(sheet) == []
+    assert _frame_on_size(sheet, "seat_perpendicularity") == ("seat_diameter", True, ["⌀0.2", "A"])
+    assert _frame_on_size(sheet, "counterbore_coaxiality") == (
+        "seat_counterbore_diameter",
+        True,
+        ["⌀0.1", "B"],
+    )
+    assert _without_symbol(sheet, "counterbore_coaxiality") == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance counterbore_coaxiality: its frame doesn't paint the coaxiality symbol",
+        )
+    ]
+
+
+INSERT_HOLE_HEAD: dict[str, Any] = C_HEAD | {
+    "geometric_tolerances": [_tolerance("LMP-0004", "insert_hole_coaxiality")]
+}
+"""``C_HEAD`` with the block's coaxiality of the insert hole about datum C, the cap's axis."""
+
+
+def test_the_head_s_insert_hole_coaxiality_goes_with_its_diameter_once_datum_c_stands(
+    shapes: dict[str, Any],
+) -> None:
+    """The block's coaxiality of the insert hole about datum C: C's indicator stands on the cap's diameter across the
+    section (B4), and the frame hangs beneath the insert hole's diameter with C after its zone. The sheet passes
+    every check."""
+    sheet = _fitted(shapes, "LMP-0004", INSERT_HOLE_HEAD)
+    assert check_sheet(sheet) == []
+    assert _frame_on_size(sheet, "insert_hole_coaxiality") == ("insert_hole_diameter", True, ["⌀0.2", "C"])
+
+
+def test_the_head_s_insert_hole_coaxiality_is_refused_with_its_datum_where_datum_c_cant_stand(
+    shapes: dict[str, Any],
+) -> None:
+    """At 1:5 datum C's indicator has no diameter to stand on, so the frame that refers to it isn't drawn either,
+    and the refusal names both."""
+    table = INSERT_HOLE_HEAD | {"sheet": {"sizes": ["A2"], "scale": "1:5"}}
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", table)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        *UNSTOOD_C,
+        (
+            "drawing.unsupported",
+            "tolerance insert_hole_coaxiality: datum C isn't drawn, so neither is its frame",
+        ),
+    ]
