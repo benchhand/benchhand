@@ -89,7 +89,7 @@ def test_a_first_init_writes_flow_toml_with_the_shipped_check_lists(tmp_path: Pa
     assert [each.code for each in opened.findings] == []
 
 
-def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_without_init_writes_none(tmp_path: Path) -> None:
+def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_of_a_project_writes_none(tmp_path: Path) -> None:
     new = tmp_path / "new"
     new.mkdir()
     lamp_folder = lamp(tmp_path / "lamp")
@@ -98,7 +98,7 @@ def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_without_init_writes_n
     _opened(open_project(lamp_folder, init=True))
     _opened(open_project(new, init=True))
     (new / "flow.toml").unlink()
-    _opened(open_project(new))
+    _opened(open_project(new, init=True))
 
     assert (lamp_folder / "flow.toml").read_bytes() == own
     assert not (new / "flow.toml").exists()
@@ -152,7 +152,7 @@ def test_a_flow_toml_that_appears_meanwhile_is_read_no_further_than_the_shipped_
 
     assert [each.severity.value for each in findings] == ["warning"]
     assert (folder / "flow.toml").read_bytes() == b"#" * (len(shipped) + 50_000)
-    assert max(sum(taken), 0) <= 2 * (len(shipped) + 1)
+    assert sum(taken) == len(shipped) + 1
 
 
 def _killed_at_the_first_install(work: Callable[[], object]) -> None:
