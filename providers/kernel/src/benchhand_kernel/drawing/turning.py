@@ -26,8 +26,9 @@ that proof gives.
 
 The feature's wall may also be interrupted, as flutes and a neck cut LMP-0004's cap (lead's D13, batch B3): batch E's
 rule holds every piece of it to one axis line and one radius, and each piece goes once round the axis somewhere
-(``resolve_ringed_axes``). Its faces must still turn about its line at both ends (``_fits``), so the line is exact
-within ``AXIS_MM`` over every piece, never an approximation."""
+(``resolve_ringed_axes``). Its faces must still turn about its line, its first face's own as the STEP gives it, at
+both ends of each face's extent from its exact geometry (``held_to``, which that resolver and ``_fits`` both apply),
+so the line is exact within ``AXIS_MM`` over every piece, never an approximation."""
 
 from __future__ import annotations
 
@@ -41,7 +42,7 @@ from OCP.gp import gp_Ax1
 
 from benchhand_kernel.drawing.annotations import RUNOUT, Datum, ToleranceFrame
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
-from benchhand_kernel.drawing.resolve import AXIS_MM, resolve_ringed_axes, resolve_whole_axes
+from benchhand_kernel.drawing.resolve import AXIS_MM, held_to, resolve_ringed_axes, resolve_whole_axes
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature
 
 Line = tuple[bd.Vector, bd.Vector]
@@ -81,18 +82,11 @@ def _within(ends: Sequence[bd.Vector], line: Line) -> bool:
     return all(_off(end, line) <= AXIS_MM for end in ends)
 
 
-def _span(face: bd.Face, own: Line) -> list[bd.Vector]:
-    """The two points of a face's own axis line at the ends of the face's axial extent: its vertices, projected on
-    the line. A face with no vertex has its extent at the line's own point."""
-    origin, direction = own
-    along = [(vertex.center() - origin).dot(direction) for vertex in face.vertices()]
-    return [origin + direction * t for t in (min(along), max(along))] if along else [origin]
-
-
 def _fits(face: bd.Face, surface: BRepAdaptor_Surface, line: Line) -> bool:
     """Whether a face's surface turns about ``line``: a plane square to it, a sphere centred on it, or a surface of
     revolution whose axis is it, by direction and point, and by where the axis stands from ``line`` at both ends of
-    the face's axial extent (a direction within ``AXIS_MM`` alone lets an axis drift across a long face)."""
+    the face's axial extent from its exact geometry, not its vertices (``held_to``; a direction within ``AXIS_MM``
+    alone lets an axis drift across a long face, and an end trimmed at a slant reaches furthest between vertices)."""
     kind = surface.GetType()
     if kind == GeomAbs_SurfaceType.GeomAbs_Plane:
         return _parallel(_line(surface.Plane().Axis())[1], line)
@@ -103,7 +97,7 @@ def _fits(face: bd.Face, surface: BRepAdaptor_Surface, line: Line) -> bool:
     if axial is None:
         return False
     own = _line(axial(surface))
-    return _same_line(own, line) and _within(_span(face, own), line)
+    return _same_line(own, line) and held_to(face, own, line)
 
 
 def turning_axis(shape: bd.Shape) -> tuple[Line | None, str]:
@@ -162,7 +156,7 @@ def _own_axis_message(datum: Datum, feature: AxisFeature, held: bool, faces: Seq
     if not held:
         return (
             f"{_named(datum)} isn't a whole bore or shaft by its face trims, nor one each piece of whose wall goes "
-            "once round its axis, so it holds no axis"
+            "once round its axis and each face of which turns about its line, so it holds no axis"
         )
     misfits = _misfits(feature, faces)
     if misfits is not None:
@@ -175,11 +169,17 @@ def _own_axis_message(datum: Datum, feature: AxisFeature, held: bool, faces: Seq
 
 def _misfits(feature: AxisFeature, faces: Sequence[bd.Face]) -> tuple[int, int] | None:
     """How many of the feature's cylinder faces don't turn about its axis line at both ends of their extent
-    (``_fits``), of how many the STEP holds, or None when it holds them all and each turns about it."""
-    own = _own(feature)
+    (``_fits``), of how many the STEP holds, or None when it holds them all and each turns about it. The line is its
+    first face's own, as the STEP gives it, never the feature's rounded point and direction: rounding may move the
+    line toward a face that drifts off the true one."""
     held = [faces[number] for number in feature.faces if 0 <= number < len(faces)]
-    misfits = sum(1 for face in held if not _fits(face, BRepAdaptor_Surface(face.wrapped), own))
-    if not held or len(held) != len(feature.faces) or misfits:
+    surfaces = [BRepAdaptor_Surface(face.wrapped) for face in held]
+    axial = _AXIAL.get(surfaces[0].GetType()) if surfaces else None
+    if axial is None:
+        return len(held), len(held)
+    own = _line(axial(surfaces[0]))
+    misfits = sum(1 for face, surface in zip(held, surfaces, strict=True) if not _fits(face, surface, own))
+    if len(held) != len(feature.faces) or misfits:
         return misfits, len(held)
     return None
 
