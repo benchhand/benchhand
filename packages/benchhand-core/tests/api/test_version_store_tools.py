@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import shutil
 import time
 import tomllib
@@ -1162,3 +1163,147 @@ def test_version_list_past_its_cap_lists_the_newest_and_names_how_many_it_left_o
 
     assert [each["version"] for each in _ok(listed)["versions"]] == ["0.1.1", "0.1.2"]
     assert (_codes(listed), _ok(listed)["previous"]) == (["version.list_capped"], "0.1.2")
+
+
+# --- what isn't a file where the record keeps one (beads bhn-5pxe2, bhn-m4tnt) -------------------------------------
+
+
+def _all_refs(world: World) -> str:
+    return git(world.root, "for-each-ref", "refs/")
+
+
+def _damage(world: World, path: str, how: str) -> None:
+    """Put a folder, a FIFO or a link to ``elsewhere.toml`` where the file ``path`` was."""
+    target = world.root / path
+    target.unlink()
+    if how == "folder":
+        target.mkdir()
+        (target / "notes.txt").write_text("a file inside the folder\n", encoding="utf-8")
+    elif how == "fifo":
+        os.mkfifo(target)
+    else:
+        target.symlink_to(world.root / "elsewhere.toml")
+
+
+@pytest.mark.parametrize("how", ["folder", "fifo"])
+@pytest.mark.parametrize("path", [PART, "parts/P-0001/model.py", "materials.toml", "spec.md"])
+def test_a_saved_file_that_became_a_folder_or_a_fifo_is_refused_never_saved_as_absent(
+    world: World, path: str, how: str
+) -> None:
+    _ok(world.save("the first bracket"))
+    _damage(world, path, how)
+    refs = _all_refs(world)
+
+    result = world.save("the bracket without its file")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
+    assert _all_refs(world) == refs
+    assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+@pytest.mark.parametrize("how", ["folder", "fifo"])
+def test_a_saved_glob_file_that_became_a_folder_or_a_fifo_is_refused_never_saved_as_absent(
+    world: World, how: str, ignored: bool
+) -> None:
+    path = "assets/notes.txt"
+    (world.root / "assets").mkdir()
+    (world.root / path).write_text("the bracket's notes\n", encoding="utf-8")
+    _ok(world.save("the first bracket"))
+    _damage(world, path, how)
+    if ignored:  # a rule hides it now: still never taken as deleted while something else sits there
+        with (world.root / ".gitignore").open("a", encoding="utf-8") as rules:
+            rules.write(f"/{path}\n")
+    refs = _all_refs(world)
+
+    result = world.save("the bracket without its notes")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
+    assert _all_refs(world) == refs
+    assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches a folder whatever its mode")
+def test_a_saved_glob_file_replaced_by_a_folder_below_an_ignored_unsearchable_folder_is_unreadable_never_absent(
+    world: World,
+) -> None:
+    folder = world.root / "assets" / "private"
+    folder.mkdir(parents=True)
+    (folder / "notes.txt").write_text("the bracket's notes\n", encoding="utf-8")
+    _ok(world.save("the first bracket"))
+    (folder / "notes.txt").unlink()
+    (folder / "notes.txt").mkdir()
+    with (world.root / ".gitignore").open("a", encoding="utf-8") as rules:
+        rules.write("/assets/private/\n")
+    refs = _all_refs(world)
+    folder.chmod(0)
+    try:
+        result = world.save("the bracket without its notes")
+    finally:
+        folder.chmod(0o755)
+
+    assert result["status"] == "error", result
+    assert [each["code"] for each in result["findings"]] == ["record.unreadable"]
+    assert _all_refs(world) == refs
+    assert [each["version"] for each in _ok(world.call("version.list", {}))["versions"]] == ["0.1.0"]
+
+
+def test_a_new_folder_that_only_matches_a_glob_is_saved(world: World) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / "assets" / "photos").mkdir(parents=True)
+    (world.root / "assets" / "photos" / "side.txt").write_text("a side view\n", encoding="utf-8")
+
+    _ok(world.save("the bracket with photos"))
+
+
+def test_a_folder_named_as_a_record_file_the_project_never_held_is_refused(world: World) -> None:
+    (world.root / "interfaces.toml").mkdir()
+    refs = _all_refs(world)
+
+    result = world.save("the first bracket")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [
+        ("record.path_refused", "interfaces.toml")
+    ]
+    assert _all_refs(world) == refs
+
+
+@pytest.mark.parametrize("path", [PART, "materials.toml"])
+def test_a_project_file_that_became_a_link_is_refused_by_the_save_and_writes_nothing(
+    world: World, path: str
+) -> None:
+    _ok(world.save("the first bracket"))
+    (world.root / "elsewhere.toml").write_text((world.root / path).read_text(encoding="utf-8"))
+    _damage(world, path, "link")
+    refs = _all_refs(world)
+
+    result = world.save("the bracket through a link")
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.path_refused", path)]
+    assert _all_refs(world) == refs
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize("path", [PART, "materials.toml"])
+def test_record_edit_of_an_unreadable_file_is_record_unreadable_and_writes_nothing(
+    world: World, path: str
+) -> None:
+    read = _ok(world.call("record.read", {"path": path}))
+    target = world.root / path
+    benchhand = sorted(each.relative_to(world.root) for each in (world.root / ".benchhand").rglob("*"))
+    target.chmod(0)
+    try:
+        result = world.call("record.edit", {"path": path, "start": read["sha256"], "text": read["text"]})
+    finally:
+        target.chmod(0o644)
+
+    assert result["status"] == "error", result
+    assert [(each["code"], each["path"]) for each in result["findings"]] == [("record.unreadable", path)]
+    assert target.read_text(encoding="utf-8") == read["text"]
+    assert (
+        sorted(each.relative_to(world.root) for each in (world.root / ".benchhand").rglob("*")) == benchhand
+    )

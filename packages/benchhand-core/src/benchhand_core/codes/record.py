@@ -25,7 +25,7 @@ CODES: Mapping[str, str] = {
     "record.path_outside": (
         "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
     ),
-    "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, or another file has its name",
+    "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, a folder, a FIFO or another entry that isn't a file, or another file has its name",
     "record.project_id_changed": "an edit of benchhand.toml would change or remove its [project] id, which identifies the project, so nothing was written",
     "record.read_inconsistent": "the record changed while it was read, so the read is not consistent",
     "record.recovery_conflict": "an interrupted update can't be completed, because a file changed since",
@@ -40,7 +40,7 @@ CODES: Mapping[str, str] = {
     "record.unit_incomparable": "two quantities have units that can't be compared",
     "record.unit_overflow": "a quantity is too large to compare",
     "record.unit_unknown": "a quantity's unit isn't on the unit list",
-    "record.unreadable": "a record file can't be read as its format",
+    "record.unreadable": "a record file can't be read: the system refused the read, or it can't be read as its format",
     "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     "record.work_limit": "the profile check or the annotation rules stopped at a work bound: the document, or its count of references or part files, is past it, so nothing is judged",

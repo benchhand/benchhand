@@ -117,20 +117,11 @@ NAMED: dict[tuple[str, str], ExpectedOutcome] = {
     ("directory", "version.save"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),
 }
 """The literal result each damage gives each tool of its cell: a content damage's names the damaged file."""
-KNOWN_FAILURES = {
-    "F6/unreadable/record": (
-        "record.edit raises on a part file it can't read (chain.tool.failed), where record.read and version.save "
-        "name it record.unreadable: a crash the retargeted cell found"
-    ),
-    "F6/directory/version": (
-        "version.save saves the project as if a part file replaced by a folder were absent, its baseline ok, "
-        "where record.read names it record.path_refused: the damage is lost, which the retargeted cell found"
-    ),
-}
+KNOWN_FAILURES: dict[str, str] = {}
 """The matrix cells the retargeted seed found failing, each expected to fail until its tool is fixed."""
 RANDOM_KINDS = frozenset(CONTENT_DAMAGES - {DamageKind.directory})
-"""The content damages of the random combinations: a folder in a part file's place is left out while
-``version.save`` takes it for an absent part (``KNOWN_FAILURES``), which the matrix keeps judging."""
+"""The content damages of the random combinations: a folder in a part file's place is left out, as its finding
+(``record.path_refused``) is a path refusal, not a content one; the matrix judges it."""
 RANDOM_CODES = frozenset({"save.invalid", "record.empty", "record.unreadable", "record.schema"})
 """The findings ``version.save`` gives on a damaged part file: a prefix that isn't TOML, no bytes, no read, or a
 prefix that is TOML but not a part."""

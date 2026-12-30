@@ -40,8 +40,11 @@ bead bhn-gp6tx.4).
   before and after its read. After the last one the attempt walks again and stats every staged path, and a path
   whose mtime or ctime is within a coarse clock's reach of the attempt's start is hashed again. Anything that moved
   starts the attempt over, up to three more times, and then the capture stops with ``save.files_changing``, before
-  any ref is written. A link is captured as git keeps one, its target; anything else that isn't a regular file
-  counts as absent. Nothing is parsed: a file that isn't valid TOML is captured as it is.
+  any ref is written. A link is captured as git keeps one, its target. Nothing is parsed: a file that isn't valid
+  TOML is captured as it is.
+- **Never absent for what exists.** A folder at a named path, and a FIFO, socket or device at any source path, is
+  ``record.path_refused`` and nothing is captured: taken as absent, it would drop the file the last version holds
+  there from the next one.
 
 A ``benchhand.toml`` that can't be parsed or is a link, here or in H, adds no globs or inputs, so the capture goes
 on with the named paths and the other config's."""
@@ -55,7 +58,7 @@ import os
 import stat
 import time
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -81,10 +84,12 @@ from benchhand_core.project.source_read import (
     Entry,
     LinkedFolder,
     Moved,
+    NotAFile,
     Stamp,
     TooLarge,
     Unreadable,
     entries,
+    kind_of,
     load,
     probe,
     project_root,
@@ -105,6 +110,7 @@ __all__ = [
     "Widened",
     "capture",
     "glob_matches",
+    "linked_project_file",
     "project_files",
     "source_rules",
 ]
@@ -309,8 +315,9 @@ def capture(
     """Capture the source of the project in ``folder``, which lies at ``project_path`` in the worktree of ``repo``,
     against H's tree ``head`` (None when ``<W>/head`` is absent), and what ``widened`` adds. Source that changes on
     every attempt gives ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
-    ``record.path_refused``; a file past its cap ``record.too_large``; and a folder or file the operating system
-    won't search or read ``record.unreadable``. The caller holds the project lock."""
+    ``record.path_refused``, as is a folder at a named path or at a file of H's taken as absent, or a FIFO at a
+    source path; a file past its cap ``record.too_large``; and a folder or file the operating system won't search
+    or read ``record.unreadable``. The caller holds the project lock."""
     prefix = "" if project_path == "." else f"{project_path}/"
     widened = widened or Widened()
     trees = tuple(tree for tree in (head, *widened.history) if tree is not None)
@@ -324,13 +331,15 @@ def capture(
                 except Moved as changed:
                     moved = changed.path
             return _changing(moved)
-    except (LinkedFolder, TooLarge, Unreadable) as refused:
+    except (LinkedFolder, NotAFile, TooLarge, Unreadable) as refused:
         return _refusal(refused)
 
 
-def _refusal(refused: LinkedFolder | TooLarge | Unreadable) -> Finding:
+def _refusal(refused: LinkedFolder | NotAFile | TooLarge | Unreadable) -> Finding:
     if isinstance(refused, LinkedFolder):
         return _linked(refused.path)
+    if isinstance(refused, NotAFile):
+        return _not_a_file(refused.path, refused.what)
     if isinstance(refused, TooLarge):
         return _too_large(refused.path, refused.cap)
     return _unreadable(refused.path, refused.reason)
@@ -397,19 +406,23 @@ class _Capture:
                 self.prefix + path
             ):
                 matched.add(path)
-        referenced = self._referenced(named, frozenset(listing.files))
+        referenced = self._referenced(named, listing)
         return _Source(frozenset(named | referenced), frozenset(matched - referenced)), listing
 
-    def _referenced(self, named: set[str], listed: frozenset[str]) -> set[str]:
-        """Each sketch a round of ``named`` names that the walk ``listed``: a named path, so an ignore rule never
-        drops an image a round names. A round that can't be read here names none; its staging says why."""
+    def _referenced(self, named: set[str], listing: _Listing) -> set[str]:
+        """Each sketch a round of ``named`` names that the walk listed as a file: a named path, so an ignore rule
+        never drops an image a round names, and a folder at one is :class:`NotAFile`, as at any named path. A round
+        that can't be read here names none; its staging says why."""
         found: set[str] = set()
+        listed = frozenset(listing.files)
         for path in sorted(named):
             place = exploration_path(path)
             if place is None or place[1] is None:
                 continue
             for sketch in _round_sketches(self.root, path):
                 candidate = f"{EXPLORATIONS_DIR}/{place[0]}/{sketch}"
+                if candidate in listing.folders:
+                    raise NotAFile(candidate, "a folder")
                 if candidate in listed:
                     found.add(candidate)
         return found
@@ -419,7 +432,9 @@ class _Capture:
     ) -> tuple[set[str], set[str]]:
         """H's source paths the walk didn't find as source: those to read, below a folder the walk didn't enter,
         and those absent. A glob match a rule now hides is absent unread, and so is a path the walk shows absent,
-        a spelling a case-insensitive volume would open as the listed one included."""
+        a spelling a case-insensitive volume would open as the listed one included. Before a path is taken as
+        absent, a folder, FIFO, socket or device at it is :class:`NotAFile`: a file a version holds is never
+        taken as deleted because something that isn't a file replaced it."""
         to_read: set[str] = set()
         absent: set[str] = set()
         for path in self.head_paths:
@@ -427,7 +442,11 @@ class _Capture:
             if path in source.paths() or not (named or any(r.glob_matched(path) for r in rules)):
                 continue
             hidden = not named and self.repo.path_is_ignored(self.prefix + path)
-            (absent if hidden or listing.shows_absent(path) else to_read).add(path)
+            if hidden or listing.shows_absent(path):
+                _refuse_unless_file(self.root, path)
+                absent.add(path)
+            else:
+                to_read.add(path)
         return to_read, absent
 
     def _staged(self, path: str, entry: Entry | None) -> _Staged:
@@ -438,7 +457,7 @@ class _Capture:
         if entry.kind == "link":
             return _Staged(CapturedFile(self.repo.create_blob(entry.data), FileMode.LINK), entry.stamp)
         if entry.kind != "file":
-            return _Staged(None, entry.stamp)
+            raise NotAFile(path, kind_of(entry.mode))
         mode = FileMode.BLOB_EXECUTABLE if entry.mode & stat.S_IXUSR else FileMode.BLOB
         captured = CapturedFile(self.repo.create_blob(entry.data), mode, stat.S_IMODE(entry.mode))
         return _Staged(captured, entry.stamp)
@@ -507,7 +526,7 @@ def project_files(
             return _changing(moved)
     except _Refused as refused:
         return refused.finding
-    except (LinkedFolder, TooLarge, Unreadable) as refused:
+    except (LinkedFolder, NotAFile, TooLarge, Unreadable) as refused:
         return _refusal(refused)
 
 
@@ -576,7 +595,7 @@ class _Reading(_Capture):
             self._digest(path, entry.data)
             return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.LINK), entry.stamp)
         if entry.kind != "file":
-            return _Staged(None, entry.stamp)
+            raise NotAFile(path, kind_of(entry.mode))
         self.held.add(path)
         if is_project_file(path):
             self.total += len(entry.data)
@@ -597,6 +616,19 @@ def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
     """Whether a read of the project files reads ``path``: a project file, a sketch, whose digest a round's entity
     holds, or a ``[build.inputs]`` file."""
     return is_project_file(path) or is_sketch_path(path) or any(path in r.inputs for r in rules)
+
+
+def _refuse_unless_file(root: int, path: str) -> None:
+    """Raise :class:`NotAFile` when a folder, a FIFO, a socket or a device is at ``path``, which a version holds as
+    a file. Below a link, nothing is followed, so the path stays absent as before. A folder the operating system
+    won't search leaves what is there unknown, and a save can't tell a deletion from a file hidden there, so
+    :class:`Unreadable` propagates and the save is ``record.unreadable``."""
+    try:
+        found = probe(root, path)
+    except LinkedFolder:
+        return
+    if found is not None and not (stat.S_ISREG(found[5]) or stat.S_ISLNK(found[5])):
+        raise NotAFile(path, kind_of(found[5]))
 
 
 def _round_sketches(root: int, path: str) -> list[str]:
@@ -620,6 +652,14 @@ def _sketches_folder(path: str) -> bool:
     it, as a sketch a round names is a named path."""
     parts = path.split("/")
     return len(parts) == 3 and parts[0] == EXPLORATIONS_DIR and parts[2] == SKETCHES_DIR
+
+
+def linked_project_file(links: Iterable[str]) -> Finding | None:
+    """``record.path_refused`` for the first of ``links``, the project-relative paths a capture holds as links, that
+    is a project file a loader reads, or None: a save never reads one through its link, as a read of the project
+    files never does, and the capture keeps it as a link for a draft alone."""
+    linked = sorted(path for path in links if is_project_file(path))
+    return _link_refused(linked[0], "a project file") if linked else None
 
 
 def _link_refused(path: str, what: str) -> Finding:
@@ -697,7 +737,8 @@ def _walk(repo: pygit2.Repository, root: int, prefix: str, rules: tuple[SourceRu
     """Walk below the project folder ``root``, through the descriptor every read uses, so the walk and the reads
     see one folder. A walk enters no linked folder, nested repository, folder that can hold no source, folder that is
     never source, or ignored folder that can hold no named path. A link is listed as a file whatever it points
-    to, and never entered. A folder it can't list stops the capture with :class:`Unreadable`, so its files are
+    to, and never entered. A folder it can't list stops the capture with :class:`Unreadable`, and a folder at a
+    named path with :class:`NotAFile`, so the files they stand for are
     never taken for deleted."""
     walker = _Walker(repo, prefix, rules)
     top = _open_folder(root, ".", ".")
@@ -740,6 +781,8 @@ class _Walker:
                 self.listing.files.append(path)  # a link is a leaf, whatever it points to
                 self.listing.links.add(path)
             elif child.is_dir(follow_symlinks=False):
+                if any(r.named(path) for r in self.rules):  # a record file's name, never a folder of source
+                    raise NotAFile(path, "a folder")
                 self.listing.folders.add(path)
                 if self._enters(fd, child.name, path):
                     self._enter(fd, child.name, path)
@@ -834,6 +877,14 @@ def _linked(path: str) -> Finding:
     message = (
         f"{path} is a link, so the source below it that the last draft holds isn't read through it; "
         "replace the link with the folder, then try again"
+    )
+    return error("record.path_refused", path, message, subject="source")
+
+
+def _not_a_file(path: str, what: str) -> Finding:
+    message = (
+        f"{path} is {what}, where the project keeps a file, so nothing was captured and the file a version holds "
+        "there isn't taken as deleted; put the file back, or remove what is there to delete it, then try again"
     )
     return error("record.path_refused", path, message, subject="source")
 
