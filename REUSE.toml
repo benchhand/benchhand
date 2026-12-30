@@ -180,6 +180,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The phone screenshots of the companion page in the phase summary (docs/phases/m6-2d/), taken by Playwright from the
+# page's own fixtures. They cannot carry a comment.
+[[annotations]]
+path = "docs/phases/m6-2d/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # Third-party files keep their own copyright and licence (NOTICE). Later tables win.
 [[annotations]]
 path = [

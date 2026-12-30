@@ -2,13 +2,15 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The handle between the model and the record column. The column is fluid (tokens.css `--size-panel`) until the
+// On a phone (below 720 px) the page is one column: the model, then the record as a sheet under it. The sheet's toggle
+// gives the record the height of the screen and takes it back (app.css, "A phone"). On the desktop, the handle between
+// the model and the record column. The column is fluid (tokens.css `--size-panel`) until the
 // owner drags the handle or moves it with the arrow keys; that width is kept in localStorage as a
 // share of the window. The model takes the
 // rest, and its canvas follows through the view's ResizeObserver.
 
 import { copy } from "./copy";
-import { byId } from "./dom";
+import { byId, fill, icon } from "./dom";
 
 const KEY = "bh.panelShare"; // the column's share of the window, so a set width scales with it
 const MIN = 320;
@@ -33,11 +35,26 @@ function store(w: number | null): void {
   }
 }
 
+/** The sheet's toggle. The page keeps the choice in `data-sheet` on the workbench, which the style sheet reads. */
+function initSheet(bench: HTMLElement): void {
+  const toggle = byId("sheet-toggle");
+  toggle.setAttribute("aria-label", copy.layout.sheet);
+  toggle.title = copy.layout.sheetTip;
+  toggle.addEventListener("click", () => {
+    const full = bench.dataset.sheet !== "full";
+    bench.dataset.sheet = full ? "full" : "";
+    toggle.setAttribute("aria-pressed", String(full));
+    fill(toggle, icon(full ? "chevron-down" : "chevron-up"));
+  });
+  fill(toggle, icon("chevron-up"));
+}
+
 export function initLayout(): void {
   const bench = byId("main");
   const panel = bench.querySelector(".panel");
   const handle = byId("panel-handle");
   if (!panel) throw new Error("the page has no record column");
+  initSheet(bench);
   handle.setAttribute("aria-label", copy.layout.handle);
   handle.title = copy.layout.handleTip;
   const sync = () => {
