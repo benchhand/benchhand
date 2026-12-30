@@ -646,7 +646,9 @@ def sibling_imports(path: Path) -> list[Path]:
     return [path.parent / f"{name}.py" for name in sorted(names) if (path.parent / f"{name}.py").is_file()]
 
 
-def test_every_wheel_test_and_the_test_modules_it_imports_are_inputs_a_pull_request_plans_wheels_for() -> None:
+def test_every_wheel_test_and_the_test_modules_it_imports_are_inputs_a_pull_request_plans_wheels_for() -> (
+    None
+):
     inputs = re.compile(plan_step()["env"]["WHEEL_INPUTS"])
     tests = wheel_test_files()
     imported = {module for test in tests for module in sibling_imports(test)}
