@@ -842,7 +842,7 @@ def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
             "section",
             "dimension width: presentation section: the sheet draws no section view",
         ),
-        ("datum_features.A.role", "point", "datum A: role point: the sheet draws plane and axis datums only"),
+        ("datum_features.A.role", "point", "datum A: role point: the sheet draws plane, axis and clocking datums only"),
         ("sheet.multi_sheet", True, "sheet multi_sheet: the sheet draws one sheet"),
     ],
     ids=["view-scale-auto", "view-scale-other", "view-sheet", "view-toward", "instance", "presentation", "datum-role",

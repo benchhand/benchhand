@@ -90,6 +90,9 @@ from benchhand_kernel.drawing.resolved import (
 FORM = {"flatness"}
 LOCATION = {"position"}
 RUNOUT = {"circular_runout"}
+CLOCKING = (
+    "clocking_feature"  # a datum role that is the coordinate frame's toward reference only (ruling D3 (b))
+)
 DRAWN = FORM | LOCATION | RUNOUT
 BETWEEN_PLANES = {"plane_separation", "thickness", "width", "length", "depth", "location"}
 DIAMETER = "\u2300"
@@ -202,6 +205,26 @@ class Edges:
 
 
 @dataclass(frozen=True)
+class NoteFlag:
+    """A note's flag (ruling D4): the note's painted number in a frame by the feature its ``reference`` names, in one
+    of the ``views`` that see the feature, within ``FLAG_REACH_MM`` of its ``centre`` as the view draws it."""
+
+    note: int  # the record note's 1-based position
+    number: str  # as the notes list paints it
+    feature: str
+    centre: Vector
+    views: tuple[str, ...]
+
+    @property
+    def owner(self) -> str:
+        return f"note_flag_{self.note}"
+
+
+FLAG_REACH_MM = 16.0
+"""The farthest a flag's centre stands from its feature's drawn centre, in sheet mm, so it reads as that feature's."""
+
+
+@dataclass(frozen=True)
 class Annotations:
     dimensions: tuple[Dimension, ...]
     frames: tuple[ToleranceFrame, ...]
@@ -214,6 +237,9 @@ class Annotations:
     """The ``size = "general"`` features the 3D model defines (``general.model_defined``), which the sheet's one
     general note covers. Not part of the contract's annotation model: the note is in the painted list, and the
     reconciliation holds a sheet to painting it exactly once when this is not empty."""
+    flags: tuple[NoteFlag, ...] = ()
+    """The flag of each note whose ``reference`` names a feature (ruling D4), which ``compose`` adds from the part.
+    Not part of the contract's annotation model either: the flag is in the painted list."""
 
     def contract(self) -> dict:
         """The annotation model as ``drawing/annotations`` ``DrawingAnnotations``."""
@@ -836,7 +862,10 @@ def _datums(drawing: ProjectPartDrawing, features: dict[str, Feature]) -> tuple[
     axis datum an axis feature (ISO 5459), or the sheet draws no such datum, ``drawing.unsupported``."""
     datums = []
     for label, datum in sorted((drawing.datum_features or {}).items()):
-        role, feature = _value(datum.role), features[datum.feature]
+        role = _value(datum.role)
+        if role == CLOCKING:
+            continue  # the frame's toward reference only, with no indicator (ruling D3 (b); intent refuses citing it)
+        feature = features[datum.feature]
         kind, wanted = (AxisFeature, "an axis") if role == "axis" else (PlaneFeature, "a plane")
         if not isinstance(feature, kind):
             named = "an axis" if isinstance(feature, AxisFeature) else "a plane"
@@ -917,7 +946,7 @@ def named_features(drawing: ProjectPartDrawing, undimensioned: Collection[str] =
     """Every feature id the table names: its datums, its dimensions' and tolerances' features, its views' normal_to
     and through, a detail's feature, and each feature it states an intent for, but for the ``undimensioned`` ones
     (the model defines them), whose intent alone names them."""
-    names = {d.feature for d in (drawing.datum_features or {}).values()}
+    names = {d.feature for d in (drawing.datum_features or {}).values() if _value(d.role) != CLOCKING}
     names |= set(drawing.features or {}) - set(undimensioned)
     names |= {f for d in drawing.dimensions or () for f in d.features}
     names |= {f for t in drawing.geometric_tolerances or () for f in t.features}

@@ -25,7 +25,10 @@ is ever dropped and drawn as a plain dimension.
 - a dimension's ``instance`` other than the one centre an axis feature has, and a section presentation; a ``count``
   on anything but a radius of two or more features, and a ``centre`` on anything but a radius of one; a ``basis`` on
   anything but a length of one feature, or on a feature whose length is asked between its square ends too;
-- a datum other than a plane or an axis (M6.4b), a note's reference, a multi-sheet drawing, and standards other than ISO ones.
+- a datum other than a plane, an axis (M6.4b) or a clocking feature, which is a ``coordinate_frame`` axis's ``toward``
+  reference only and draws no indicator (bead bhn-hdcaj.36, ruling D3 (b)): a frame or a dimension that cites a
+  clocking datum, or a clocking datum no axis is toward, is refused. A multi-sheet drawing, and standards other than
+  ISO ones. A note's ``reference`` is checked on the part in ``compose``: its flag stands by the feature it names.
 
 A view's own scale is checked against the sheet's in ``compose``, which knows the sheet's scale."""
 
@@ -37,7 +40,7 @@ from typing import Any
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
 from benchhand_kernel.drawing import detail
-from benchhand_kernel.drawing.annotations import centre_id
+from benchhand_kernel.drawing.annotations import CLOCKING, centre_id
 from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import FIT_DIAMETER, sized_by
 
@@ -66,8 +69,9 @@ DIRECTION_SELECTORS = ("normal_to", "along_axis", "opposite")
 """What gives an orthographic view its direction; it names one (``plan``), and ``toward`` goes with ``along_axis``."""
 """What a section view names beside its id: the references its plane holds and the axis it may be normal to."""
 STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
-DATUM_ROLES = {"plane", "axis"}
-"""The datum roles the sheet draws: a plane's indicator on its edge, an axis's on its feature's diameter (M6.4b)."""
+DATUM_ROLES = {"plane", "axis", "clocking_feature"}
+"""The datum roles the sheet draws: a plane's indicator on its edge, an axis's on its feature's diameter (M6.4b), and
+a clocking feature's none: it only gives a ``coordinate_frame`` axis its sense (ruling D3 (b))."""
 MAX_ID = 64  # drawing/sheet's SheetSlug: the longest id the painted list holds
 
 
@@ -227,13 +231,42 @@ def _dimensions(drawing: ProjectPartDrawing) -> Iterator[str]:
     yield from detail.dimension_messages(drawing)
 
 
+def _clocking_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
+    """A clocking datum is the frame's ``toward`` reference only (ruling D3 (b)): the sheet draws no indicator for it,
+    so no tolerance frame or dimension may cite it, and one that no ``coordinate_frame`` axis is toward says nothing."""
+    clocking = {label for label, d in (drawing.datum_features or {}).items() if _value(d.role) == CLOCKING}
+    if not clocking:
+        return
+    spec = drawing.coordinate_frame
+    toward = (
+        {getattr(getattr(spec, axis, None), "toward", None) for axis in ("x", "y", "z")} if spec else set()
+    )
+    for label in sorted(clocking - toward):
+        yield (
+            f"datum {label}: role clocking_feature: no coordinate_frame axis is toward it, and the sheet takes a "
+            "clocking datum as an axis's toward reference only"
+        )
+    cited = [
+        (f"tolerance {t.id}", label)
+        for t in drawing.geometric_tolerances or ()
+        for label in t.datum_frame or ()
+    ]
+    for dimension in drawing.dimensions or ():
+        cited += [(f"dimension {dimension.id}", label) for label in dimension.datum_frame or ()]
+        cited += [(f"dimension {dimension.id}: centre", label) for label in dimension.centre or ()]
+    for where, label in cited:
+        if label in clocking:
+            yield (
+                f"{where}: datum {label}: a clocking_feature datum is the coordinate_frame's reference only, with "
+                "no indicator, so nothing on the sheet cites it"
+            )
+
+
 def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Iterator[str]:
     for label, datum in (drawing.datum_features or {}).items():
         if _value(datum.role) not in DATUM_ROLES:
-            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane and axis datums only"
-    for index, note in enumerate(drawing.notes or ()):
-        if note.reference is not None:
-            yield f"note {index + 1}: reference: the sheet paints a note's text only"
+            yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane, axis and clocking datums only"
+    yield from _clocking_messages(drawing)
     if drawing.sheet is not None and drawing.sheet.multi_sheet:
         yield "sheet multi_sheet: the sheet draws one sheet"
     for key, prefix in STANDARDS.items():

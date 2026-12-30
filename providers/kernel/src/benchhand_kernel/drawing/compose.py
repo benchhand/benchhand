@@ -40,6 +40,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, section_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
+    NoteFlag,
     annotations_from_record,
     exact,
     named_features,
@@ -56,7 +57,7 @@ from benchhand_kernel.drawing.findings import (
     refused,
 )
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit, axis_features
-from benchhand_kernel.drawing.frame import frame_names, resolve_frame
+from benchhand_kernel.drawing.frame import feature_of, frame_names, resolve_frame
 from benchhand_kernel.drawing.general import (
     MODEL_NOTE,
     is_model_note,
@@ -93,7 +94,7 @@ from benchhand_kernel.drawing.resolve import (
     resolve_centres,
     resolve_features,
 )
-from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, dot
+from benchhand_kernel.drawing.resolved import Feature, Frame, Vector, centre, dot
 from benchhand_kernel.drawing.section import build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
@@ -152,6 +153,7 @@ protocol's default maxMessageBytes), and this leaves 6 MiB for the painted items
 MAX_SHEET_SVG_BYTES = 8 * 1024 * 1024
 """Every view's SVG together: well inside the reply that ``serve.MAX_REPLY_BYTES`` bounds."""
 MAX_COUNTS = {"dimensions": 1000, "geometric_tolerances": 1000, "datum_features": 26, "notes": 100}
+FIRST_NOTE = "Dimensions in mm."  # the notes list's note 1, before the record's
 """drawing/annotations' bounds on what the annotation model holds."""
 MAX_SCALE = 100  # neither side of n:d past 100:1 or 1:100
 
@@ -435,7 +437,7 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
 
 
 def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
-    lines = [("notes", "Dimensions in mm."), *(("notes", note) for note in annotations.notes)]
+    lines = [("notes", FIRST_NOTE), *(("notes", note) for note in annotations.notes)]
     if annotations.model_defined and not any(
         is_model_note(note) for note in annotations.notes
     ):  # a record note of its text covers them
@@ -451,6 +453,56 @@ def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primiti
         )
         for index, (owner, note) in enumerate(lines)
     ]
+
+
+def _flag_centre(
+    shape: bd.Shape, features_entry: Mapping[str, Any], name: str, features: Mapping[str, Feature]
+) -> Vector:
+    """The centre of the feature a note's flag stands by: a resolved feature's own, else the centre of the box round
+    its faces (``resolve_centres``), as a frame's ``toward`` takes it."""
+    if name in features:
+        return centre(features[name])
+    return resolve_centres(shape, features_entry, {name})[name]
+
+
+def _note_flag(
+    shape: bd.Shape,
+    features_entry: Mapping[str, Any],
+    index: int,
+    name: str,
+    seen: tuple[Mapping[str, Feature], Sequence[ViewPlan]],
+) -> NoteFlag:
+    features, plans = seen
+    where = f"note {index + 1}: reference {name}"
+    try:
+        at = _flag_centre(shape, features_entry, name, features)
+    except DrawingRefused as refusal:
+        raise DrawingRefused(
+            [replace(f, message=f"{where}: no flag can stand by it: {f.message}") for f in refusal.findings]
+        ) from refusal
+    patches = features_entry[name]["locator"]["patches"]  # resolve_centres has read this entry
+    views = tuple(p.id for p in plans if detail_draw.patches_seen(shape, patches, p.direction))
+    if not views:
+        raise refused(UNSUPPORTED, f"{where}: no view sees a face of it, so no flag can stand by it")
+    # the notes list paints FIRST_NOTE as 1, so the record's note at ``index`` as index + 2
+    return NoteFlag(index + 1, str(index + 2), name, at, views)
+
+
+def note_flags(
+    shape: bd.Shape,
+    features_entry: Mapping[str, Any],
+    drawing: ProjectPartDrawing,
+    features: Mapping[str, Feature],
+    plans: Sequence[ViewPlan],
+) -> tuple[NoteFlag, ...]:
+    """The flag of each note whose ``reference`` names a feature (a datum label by its feature), by that feature in
+    an orthographic view that sees a face of it (ruling D4). ``DrawingRefused`` names the note when the feature can't
+    be centred or no view sees it, so no flag is drawn where the feature isn't."""
+    return tuple(
+        _note_flag(shape, features_entry, index, feature_of(note.reference, drawing), (features, plans))
+        for index, note in enumerate(drawing.notes or ())
+        if note.reference is not None
+    )
 
 
 def _furniture(size: str, fields: list[Field], projection: str, annotations: Annotations):
@@ -732,6 +784,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     plans = plan_views(ordinary, features, projection, Seen(datums, centres, frame))
+    annotations = replace(annotations, flags=note_flags(shape, features_entry, drawing, features, plans))
     tolerance = general_tolerance(drawing, defaults)
     part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection, frame)
     section_layout.refuse_unshown_depths(annotations, _directions(part), features)

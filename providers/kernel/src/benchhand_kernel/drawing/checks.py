@@ -41,9 +41,11 @@ from collections.abc import Sequence
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
 from benchhand_kernel.drawing.annotations import (
+    FLAG_REACH_MM,
     RUNOUT,
     Datum,
     Dimension,
+    NoteFlag,
     ToleranceFrame,
     centre_id,
     centred,
@@ -939,6 +941,32 @@ def _field_findings(sheet: Sheet) -> list[Finding]:
     ]
 
 
+def _flag_message(sheet: Sheet, flag: NoteFlag) -> str | None:
+    """Why the note's flag isn't painted as ruling D4 asks: the number the notes list paints the note at, once, in
+    one square frame, whose centre stands within ``FLAG_REACH_MM`` of the feature's drawn centre in a view that sees
+    the feature."""
+    where = f"note {flag.note}: flag"
+    listed = _texts(sheet, "notes", "note")
+    note = sheet.model.notes[flag.note - 1] if flag.note <= len(sheet.model.notes) else None
+    number, _, text = listed[flag.note].partition(". ") if flag.note < len(listed) else ("", "", "")
+    if note is None or text != note or number != flag.number:
+        return f"{where}: the notes list doesn't paint the note as {flag.number}"
+    frames = _owned(sheet.annotations, flag.owner, Rect, "frame")
+    if _texts(sheet, flag.owner, "note") != [flag.number] or len(frames) != 1:
+        return f"{where}: the sheet paints no one frame holding {flag.number} for it"
+    box = frames[0].box
+    at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    views = [sheet.views[v] for v in flag.views if v in sheet.views]
+    if not any((at - v.to_sheet(flag.centre)).length() <= FLAG_REACH_MM + 1e-6 for v in views):
+        return f"{where}: it stands farther than {FLAG_REACH_MM:g} mm from {flag.feature} in every view that sees it"
+    return None
+
+
+def _flag_findings(sheet: Sheet) -> list[Finding]:
+    messages = (_flag_message(sheet, flag) for flag in sheet.model.flags)
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
+
+
 def reconcile(sheet: Sheet) -> list[Finding]:
     """Each ``[drawing]`` requirement in the painted list, on its own feature, with its value and its tolerance; the
     findings of each one that isn't."""
@@ -948,6 +976,7 @@ def reconcile(sheet: Sheet) -> list[Finding]:
         + _datum_findings(sheet)
         + _centre_findings(sheet)
         + _note_findings(sheet)
+        + _flag_findings(sheet)
         + _field_findings(sheet)
     )
 
