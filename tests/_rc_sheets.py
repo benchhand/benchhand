@@ -65,7 +65,7 @@ class Known:
 
 
 _B4 = "bhn-hdcaj.36.2 (batch B4: an axis datum carried by an across diameter in a section view)"
-_C = "bhn-hdcaj.36 batch C (perpendicularity and coaxiality frames)"
+_C = "bhn-hdcaj.36 batch C (a coaxiality frame, drawn once its datum C is: B4)"
 _G = "bhn-hdcaj.36 batch G (feature profiles and a profile_surface frame, D6)"
 _I = "bhn-hdcaj.36 batch I (a clocking datum, D3)"
 _J = "bhn-hdcaj.36 batch J (a note's reference, D4)"
@@ -74,7 +74,6 @@ _IF_006 = "bhn-hdcaj.36.3 (found by batch K): a fit that states only its clearan
 KNOWN_UNSUPPORTED: tuple[Known, ...] = (
     Known("LMP-0001", "datum C", _I),
     Known("LMP-0001", "note 3", _J),
-    Known("LMP-0001", "tolerance seat_perpendicularity", _C),
     Known("LMP-0004", "interface IF-006 knuckle_seating_face", _IF_006),
     Known("LMP-0004", "feature neck_transition", _G),
     Known("LMP-0004", "feature shade_profile", _G),
@@ -84,7 +83,6 @@ KNOWN_UNSUPPORTED: tuple[Known, ...] = (
         _G,
         ("feature neck_transition", "feature shade_profile", "datum C"),
     ),
-    Known("LMP-0004", "tolerance seat_perpendicularity", _C),
     Known("LMP-0004", "tolerance insert_hole_coaxiality", _C, ("datum C",)),
     Known("LMP-0004", "datum C", _B4),
 )

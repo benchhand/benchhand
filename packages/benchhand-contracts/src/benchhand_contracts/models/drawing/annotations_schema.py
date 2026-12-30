@@ -25,6 +25,8 @@ class Characteristic(Enum):
     position = "position"
     flatness = "flatness"
     circular_runout = "circular_runout"
+    perpendicularity = "perpendicularity"
+    coaxiality = "coaxiality"
 
 
 class Parameter(Enum):

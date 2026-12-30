@@ -18,6 +18,7 @@ block's frame and views, and only what the layer draws beside them."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 import os
@@ -1358,4 +1359,113 @@ def test_the_head_s_flute_cut_cap_holds_datum_c_s_axis(shapes: dict[str, Any]) -
         _fitted(shapes, "LMP-0004", C_HEAD)
     assert [(f.code, f.message) for f in refusal.value.findings] == [
         ("drawing.unsupported", "datum C: role axis: cap has no diameter for its indicator to stand on")
+    ]
+
+
+# Batch C: a perpendicularity of the seat's axis to datum A and a coaxiality to an axis datum, each frame beneath its
+# feature's diameter with its datum letter after its zone (ISO 1101).
+
+
+def _tolerance(pn: str, name: str) -> dict[str, Any]:
+    (tolerance,) = [t for t in REFERENCE_BLOCKS[pn]["geometric_tolerances"] if t["id"] == name]
+    return copy.deepcopy(tolerance)
+
+
+def _frame_on_size(sheet: Sheet, frame: str) -> tuple[str | None, bool, list[str]]:
+    (placed,) = [f for f in sheet.frames if f.id == frame]
+    return placed.attached_to, placed.of_size, _painted_values(sheet, frame)
+
+
+def _without_symbol(sheet: Sheet, frame: str) -> list[tuple[str, str]]:
+    kept = [p for p in sheet.annotations if not (p.owner == frame and p.role == "symbol")]
+    return [(f.code, f.message) for f in check_sheet(dataclasses.replace(sheet, annotations=kept))]
+
+
+def test_the_base_plate_s_seat_perpendicularity_goes_with_the_seat_s_diameter(shapes: dict[str, Any]) -> None:
+    """The block's frame: the seat's axis square to datum A, the bed face, within ⌀0.2. It hangs beneath the seat's
+    diameter, which datum B's indicator stands on too, and the sheet passes every check. Without its symbol it
+    fails them (bead bhn-hdcaj.36, batch C). The diameter carries the frame and the datum on its leader, so the plan
+    holds it at 1:5, as auto puts the reference block (Known gaps of docs/phases/m4-15b-b2-axis-datums.md)."""
+    table = B_PLATE | {
+        "geometric_tolerances": [_tolerance("LMP-0001", "seat_perpendicularity")],
+        "sheet": {"sizes": ["A2"], "scale": "1:5"},
+    }
+    sheet = _compose(shapes, "LMP-0001", table)
+    assert check_sheet(sheet) == []
+    assert _frame_on_size(sheet, "seat_perpendicularity") == ("seat_diameter", True, ["⌀0.2", "A"])
+    assert _without_symbol(sheet, "seat_perpendicularity") == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance seat_perpendicularity: its frame doesn't paint the perpendicularity symbol",
+        )
+    ]
+
+
+def test_a_perpendicularity_on_a_seat_with_no_drawn_diameter_is_unsupported(shapes: dict[str, Any]) -> None:
+    """With no diameter of the seat, the frame has no size dimension to go with, so the sheet is refused, naming
+    the frame, and never draws it elsewhere."""
+    table = BASE_PLATE | {
+        "dimensions": [],
+        "datum_features": {"A": {"feature": "bed_face", "role": "plane"}},
+        "geometric_tolerances": [_tolerance("LMP-0001", "seat_perpendicularity")],
+    }
+    with pytest.raises(DrawingRefused) as refusal:
+        _compose(shapes, "LMP-0001", {k: v for k, v in table.items() if v != []})
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "tolerance seat_perpendicularity: seat has no diameter for its perpendicularity frame to go with",
+        )
+    ]
+
+
+COUNTERBORE_COAXIALITY = {
+    "id": "counterbore_coaxiality",
+    "characteristic": "coaxiality",
+    "features": ["seat_counterbore"],
+    "zone_mm": 0.1,
+    "diameter_zone": True,
+    "datum_frame": ["B"],
+}
+"""Not in the block: the seat's counterbore held coaxial with datum B, the seat's axis, which the layer draws on the
+real head where the block's own coaxiality, to datum C, waits for C's indicator."""
+
+
+def test_the_head_s_seat_perpendicularity_and_a_coaxiality_to_datum_b_go_with_their_diameters(
+    shapes: dict[str, Any],
+) -> None:
+    """The block's seat perpendicularity to A, and the counterbore's coaxiality to B, the seat's axis, each beneath
+    its feature's diameter, on the real head: the sheet passes every check, and without the coaxiality's symbol it
+    fails them (batch C)."""
+    tolerances = [_tolerance("LMP-0004", "seat_perpendicularity"), COUNTERBORE_COAXIALITY]
+    sheet = _fitted(shapes, "LMP-0004", B_HEAD | {"geometric_tolerances": tolerances})
+    assert check_sheet(sheet) == []
+    assert _frame_on_size(sheet, "seat_perpendicularity") == ("seat_diameter", True, ["⌀0.2", "A"])
+    assert _frame_on_size(sheet, "counterbore_coaxiality") == (
+        "seat_counterbore_diameter",
+        True,
+        ["⌀0.1", "B"],
+    )
+    assert _without_symbol(sheet, "counterbore_coaxiality") == [
+        (
+            "drawing.characteristic_missing",
+            "tolerance counterbore_coaxiality: its frame doesn't paint the coaxiality symbol",
+        )
+    ]
+
+
+def test_the_head_s_insert_hole_coaxiality_to_datum_c_is_refused_with_its_datum(
+    shapes: dict[str, Any],
+) -> None:
+    """The block's coaxiality of the insert hole about datum C: C's indicator has no diameter to stand on (B4), so
+    the frame that refers to it isn't drawn either, and the refusal names both."""
+    table = C_HEAD | {"geometric_tolerances": [_tolerance("LMP-0004", "insert_hole_coaxiality")]}
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", table)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        ("drawing.unsupported", "datum C: role axis: cap has no diameter for its indicator to stand on"),
+        (
+            "drawing.unsupported",
+            "tolerance insert_hole_coaxiality: datum C isn't drawn, so neither is its frame",
+        ),
     ]

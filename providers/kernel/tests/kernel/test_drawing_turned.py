@@ -242,7 +242,8 @@ def test_datum_a_on_half_a_spindle_is_unsupported_before_layout(
             "drawing.unsupported",
             "datum A: role axis: small_bore isn't the whole wall of a bore or shaft by its face trims, so it holds no "
             "axis",
-        )
+        ),
+        ("drawing.unsupported", "tolerance large_bore_runout: datum A isn't drawn, so neither is its frame"),
     ]
 
 
@@ -283,7 +284,11 @@ def test_datum_a_on_a_parallel_offset_bore_is_unsupported_before_layout(
     entry = _entry(spn_0001, offset_bore=OFFSET_BORE)
     with pytest.raises(_Reached):
         _composed(faced, _entry(spn_0001), TABLE, monkeypatch)
-    [(code, message)] = _composed(offset, entry, _on_offset_bore(), monkeypatch)
+    [(code, message), frame] = _composed(offset, entry, _on_offset_bore(), monkeypatch)
+    assert frame == (
+        "drawing.unsupported",
+        "tolerance large_bore_runout: datum A isn't drawn, so neither is its frame",
+    )
     assert code == "drawing.unsupported"
     assert message.startswith(
         "datum A: role axis: offset_bore: the part has no proven turning axis to match its axis against: "
@@ -350,7 +355,8 @@ def test_a_runout_about_a_cross_holed_small_bore_is_unsupported_before_layout(
             "drawing.unsupported",
             "datum A: role axis: small_bore isn't the whole wall of a bore or shaft by its face trims, so it holds no "
             "axis",
-        )
+        ),
+        ("drawing.unsupported", "tolerance large_bore_runout: datum A isn't drawn, so neither is its frame"),
     ]
 
 
