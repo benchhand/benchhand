@@ -76,7 +76,8 @@ MOVED_TEXT = (
     _decision_text()
     .replace('id = "DR-001"', 'id = "DR-009"')
     .replace(
-        decision_digest(DECISION_FRONT, DECISION_BODY), decision_digest(DECISION_FRONT | {"id": "DR-009"}, DECISION_BODY)
+        decision_digest(DECISION_FRONT, DECISION_BODY),
+        decision_digest(DECISION_FRONT | {"id": "DR-009"}, DECISION_BODY),
     )
 )
 """A validly approved DR-009 saved under the name ``DR-003-...``: its approval binds its file, and says DR-009."""
@@ -264,7 +265,9 @@ def test_a_decision_edited_after_its_approval_hides_the_fates_of_the_round_that_
     assert round_2["first_version"] == "0.2.0"
 
 
-def test_a_round_takes_no_status_from_a_decision_file_named_for_it_whose_own_id_is_another(lamp: Lamp) -> None:
+def test_a_round_takes_no_status_from_a_decision_file_named_for_it_whose_own_id_is_another(
+    lamp: Lamp,
+) -> None:
     """The file ``DR-003-...`` is DR-009 with the user's valid approval. The round that feeds DR-003 borrows none of
     it: no status, no fate, no chosen concept."""
     decisions = lamp.ok("/api/decisions?version=0.5.0", "decisions")

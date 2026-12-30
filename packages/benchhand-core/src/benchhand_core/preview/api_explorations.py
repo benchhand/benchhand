@@ -306,7 +306,9 @@ def _decision_status(saved: Saved, identifier: str | None) -> str | None:
         raise failed(loaded)
     front = loaded.model.model_dump(mode="json", by_alias=True, exclude_unset=True)
     if front.get("id") != identifier:
-        return None  # a file moved to another decision's name carries that decision's approval, not this one's
+        return (
+            None  # a file moved to another decision's name carries that decision's approval, not this one's
+        )
     return read_status(front, loaded.body or "")[0]
 
 
