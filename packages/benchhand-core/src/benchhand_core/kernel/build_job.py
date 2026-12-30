@@ -205,6 +205,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.validation import violations
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks import features, motion
@@ -442,6 +443,8 @@ __all__ = [
 
 CHECKS_FILE = "checks.json"
 CHECKS_FORMAT = "benchhand.checks/1"
+CHECKS_SCHEMA = "https://benchhand.dev/contracts/store/checks.schema.json"
+CHECKS_INVALID = "build.checks_invalid"
 CORE_PRODUCER = "benchhand"
 PROJECT = "project"
 KERNEL_OUT = "kernel"
@@ -2503,7 +2506,10 @@ def _checks_bytes(
 ) -> bytes | Finding:
     """The ``checks.json`` bytes of ``results``, with each declared mass a ``motion.hold`` result names listed once
     (bead bhn-vxfcy), or ``build.checks_too_large`` when they are past the bytes the evidence reader reads: nothing
-    of a source or a result is cut to fit, so the build fails instead (PR #1367 review r1, P2)."""
+    of a source or a result is cut to fit, so the build fails instead (PR #1367 review r1, P2). The document is
+    checked against the published ``store/checks`` schema, which the generated model leaves the ``if`` and
+    ``dependentRequired`` of out of, so a ``limit`` with no ``measured`` never reaches disk: it is
+    ``build.checks_invalid`` instead (bead bhn-fl8jn)."""
     document: dict[str, Any] = {
         "format": CHECKS_FORMAT,
         "version_commit": str(job.version_commit),
@@ -2513,7 +2519,14 @@ def _checks_bytes(
     if rows:
         document["declared_mass"] = rows
     checks = BuildChecks.model_validate(document)
-    data = canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+    wire = checks.model_dump(mode="json", by_alias=True, exclude_none=True)
+    found = violations(CHECKS_SCHEMA, wire)
+    if found:
+        first = found[0]
+        keyword = first.schema_path.rsplit("/", 1)[-1]
+        message = f"the build's checks break their contract at {first.pointer or '/'}: {keyword} isn't met"
+        return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=first.pointer or None, subject=PROJECT)
+    data = canonical_json(wire)
     return checks_too_large(CHECKS_FILE, data) or data
 
 

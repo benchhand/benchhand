@@ -17,6 +17,7 @@ CODES: Mapping[str, str] = {
     "build.attach_kept": "a build's version already has a whole build under builds/<version-commit>, so that one is kept and this build is discarded",
     "build.attach_stopped": "a build of every part was stopped after its commit gate and before its attach, as a service's close stops a job, so nothing names the build, the job fails and the version stays queued for the next open",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
+    "build.checks_invalid": "a build's checks.json breaks its published contract, such as a result with a limit and no measured value, so it isn't published and the build has no receipt",
     "build.checks_too_large": "a build's checks.json, with each declared part mass it rests on, is past the bytes its evidence reader reads, such as a very long mass source across many parts, so it isn't published and the build has no receipt",
     "build.document_failed": "a build's cad-app/document-export call failed, or its reply isn't a pass with one verified document whose bytes are the ones its read-back tree was read from: a request the host couldn't send leaves the role output.missing, and one it sent fails the build, which gets no receipt",
     "build.document_mismatch": "a build's FreeCAD document reads back as another tree than the one its version's scene and the kernel's measured solids give, so it isn't published, its role is output.missing and the build fails with no receipt",
