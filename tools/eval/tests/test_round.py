@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -164,20 +165,51 @@ def alive(pid: int) -> bool:
     return True
 
 
+class StartedFirstClock:
+    """The clock of ``release_eval.round`` and ``release_eval.runner``. It stands still until the child has written
+    ``gate``, so the deadline can't arrive before the child started however busy the host is. The first sleep of the
+    runner waits for that file, then the clock jumps ``jump`` seconds and runs on with the real one, so the reap
+    still gets real time."""
+
+    def __init__(self, gate: Path, jump: float) -> None:
+        self.gate, self.jump = gate, jump
+        self.start = time.monotonic()
+        self.jumped_at: float | None = None
+
+    def monotonic(self) -> float:
+        if self.jumped_at is None:
+            return self.start
+        return self.start + self.jump + (time.monotonic() - self.jumped_at)
+
+    def time(self) -> float:
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        if self.jumped_at is not None:
+            time.sleep(seconds)
+            return
+        while not self.gate.exists() or not self.gate.read_text().endswith("\n"):  # written whole by one echo
+            time.sleep(0.005)
+        self.jumped_at = time.monotonic()
+
+
 def test_a_step_past_the_deadline_is_killed_and_its_group_reaped_before_the_verdict_is_written(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / "scratch"
     folder.mkdir()
     pid_file = folder / "pid"
     hang = f"sleep 60 & echo $! > {pid_file}; wait"
     fixture = Round(tmp_path / "eval", steps={}, fuzz={}, agents={}).write()
+    clock = StartedFirstClock(pid_file, jump=30.0)
+    monkeypatch.setattr("release_eval.round.time", clock)
+    monkeypatch.setattr("release_eval.runner.time", clock)
 
     states = run_steps(
         [shell_step("fuzz", hang, folder), step("agents", "print('never')", folder)],
         fixture.folder,
         fixture.digest(),
-        deadline_seconds=0.3,
+        deadline_seconds=30.0,
     )
 
     assert states == {"fuzz": "deadline", "agents": "unstarted"}
