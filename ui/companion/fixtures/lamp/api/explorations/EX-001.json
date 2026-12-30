@@ -1,0 +1,197 @@
+{
+  "version": "0.3.0",
+  "exploration": {
+    "id": "EX-001",
+    "path": "explorations/EX-001-head-hinge",
+    "file": {
+      "id": "EX-001",
+      "title": "Head hinge",
+      "question": "How does the lamp head tilt on the arm?",
+      "scale": 5
+    },
+    "rounds": 2,
+    "first_version": "0.1.0"
+  },
+  "rounds": [
+    {
+      "path": "explorations/EX-001-head-hinge/round-01.toml",
+      "round": {
+        "round": 1,
+        "title": "First sketches",
+        "date": "2026-12-18",
+        "summary": "Three ways to let the head tilt, sketched before any criteria were agreed.",
+        "criteria": [
+          {
+            "id": "stiffness",
+            "label": "Stiffness",
+            "weight": 3
+          },
+          {
+            "id": "print",
+            "label": "Printability",
+            "weight": 2
+          },
+          {
+            "id": "look",
+            "label": "Look",
+            "weight": 1
+          }
+        ],
+        "concepts": [
+          {
+            "id": "living-hinge",
+            "label": "Printed living hinge",
+            "summary": "A thin web of the print, folded.",
+            "sketch": "sketches/living-hinge.png",
+            "scores": {
+              "stiffness": 3,
+              "print": 5,
+              "look": 4
+            },
+            "status": "chosen",
+            "reason": "Prints in one piece"
+          },
+          {
+            "id": "pin-hinge",
+            "label": "Bought pin hinge",
+            "sketch": "sketches/pin-hinge.png",
+            "scores": {
+              "stiffness": 5,
+              "print": 2,
+              "look": 3
+            },
+            "status": "carried"
+          },
+          {
+            "id": "snap-ball",
+            "label": "Snap-in ball joint",
+            "scores": {
+              "stiffness": 2,
+              "print": 4
+            },
+            "status": "dropped",
+            "reason": "Loosens within a week of use"
+          }
+        ]
+      },
+      "decision_status": null,
+      "fate_shown": false,
+      "concepts": [
+        {
+          "id": "living-hinge",
+          "fate": null,
+          "total": {
+            "percent": 76.66666666666667,
+            "scored": 3,
+            "of": 3
+          },
+          "incomplete": false,
+          "sketch": {
+            "path": "explorations/EX-001-head-hinge/sketches/living-hinge.png",
+            "url": "/api/files/0.3.0/explorations/EX-001-head-hinge/sketches/living-hinge.png"
+          }
+        },
+        {
+          "id": "pin-hinge",
+          "fate": null,
+          "total": {
+            "percent": 73.33333333333333,
+            "scored": 3,
+            "of": 3
+          },
+          "incomplete": false,
+          "sketch": {
+            "path": "explorations/EX-001-head-hinge/sketches/pin-hinge.png",
+            "url": "/api/files/0.3.0/explorations/EX-001-head-hinge/sketches/pin-hinge.png"
+          }
+        },
+        {
+          "id": "snap-ball",
+          "fate": null,
+          "total": {
+            "percent": null,
+            "scored": 2,
+            "of": 3
+          },
+          "incomplete": true,
+          "sketch": null
+        }
+      ],
+      "first_version": "0.1.0"
+    },
+    {
+      "path": "explorations/EX-001-head-hinge/round-02.toml",
+      "round": {
+        "round": 2,
+        "title": "Hinge detail",
+        "date": "2026-12-21",
+        "decision": "DR-001",
+        "criteria": [
+          {
+            "id": "stiffness",
+            "label": "Stiffness",
+            "weight": 3
+          },
+          {
+            "id": "print",
+            "label": "Printability",
+            "weight": 2
+          }
+        ],
+        "concepts": [
+          {
+            "id": "living-hinge",
+            "label": "Printed living hinge",
+            "sketch": "sketches/living-hinge-2.png",
+            "scores": {
+              "stiffness": 4,
+              "print": 5
+            },
+            "status": "chosen",
+            "reason": "Stiff enough with a 1.2 mm web"
+          },
+          {
+            "id": "pin-hinge",
+            "label": "Bought pin hinge",
+            "scores": {
+              "stiffness": 5,
+              "print": 2
+            },
+            "status": "dropped",
+            "reason": "Needs a bought part"
+          }
+        ]
+      },
+      "decision_status": "proposed",
+      "fate_shown": false,
+      "concepts": [
+        {
+          "id": "living-hinge",
+          "fate": null,
+          "total": {
+            "percent": 88,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": {
+            "path": "explorations/EX-001-head-hinge/sketches/living-hinge-2.png",
+            "url": "/api/files/0.3.0/explorations/EX-001-head-hinge/sketches/living-hinge-2.png"
+          }
+        },
+        {
+          "id": "pin-hinge",
+          "fate": null,
+          "total": {
+            "percent": 76,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": null
+        }
+      ],
+      "first_version": "0.1.0"
+    }
+  ]
+}

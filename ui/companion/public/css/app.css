@@ -576,6 +576,37 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
  * its timeline scrolling inside itself, and the record is a sheet under it that the toggle raises to the full height.
  * The pages reflow. Side by side, the camera pad and full screen are for a wider screen: the phone follows and checks,
  * it doesn't edit, and one finger orbits and two zoom. */
+/* Explorations on the Design page: a strip of rounds, the open round under it, the concepts as cards. A fate is a word in
+ * the page's ink, never a check colour (--color-pass, -fail, -warn are the checks'): chosen is boxed, dropped is muted. */
+.exploration { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.exploration-title { margin: 0; font-size: var(--text-md); }
+.round-strip { display: flex; flex-wrap: wrap; gap: var(--space-1); border-bottom: var(--line-1) solid var(--color-line); }
+.round-tab {
+  display: inline-grid; align-content: center; justify-items: start; min-height: var(--size-target); padding: var(--space-1) var(--space-3);
+  border: var(--line-1) solid var(--color-ink-muted); border-bottom: 0; background: transparent; color: var(--color-ink-muted);
+  font: inherit; font-size: var(--text-sm); cursor: pointer;
+}
+.round-tab[aria-selected="true"] { color: var(--color-ink); font-weight: var(--weight-bold); border-color: var(--color-line-strong); box-shadow: inset 0 calc(-1 * var(--space-1)) 0 var(--color-accent); }
+.round { display: grid; gap: var(--space-2); min-width: 0; }
+.round-title { margin: 0; font-size: var(--text-md); }
+.round-meta, .round-summary, .fates-hidden { margin: 0; max-width: 48rem; }
+.concepts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4) var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+.concepts .concept { align-content: start; min-width: 0; }
+.concept-sketch { display: grid; place-items: center; aspect-ratio: 4 / 3; background: var(--color-surface-2); border: var(--line-1) solid var(--color-line); }
+.concept-sketch img { width: 100%; height: 100%; object-fit: contain; border: 0; aspect-ratio: auto; background: transparent; }
+.concept-body { display: grid; gap: var(--space-1); min-width: 0; }
+.concept-label { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
+.concept-id { font-weight: var(--weight-regular); font-size: var(--text-sm); }
+.concept-fate, .concept-reason, .concept-summary, .concept-score { margin: 0; }
+.concept-score { font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.fate { display: inline-block; padding: 0 var(--space-1); border: var(--line-1) solid transparent; font-weight: var(--weight-bold); color: var(--color-ink); }
+.fate[data-fate="chosen"] { border: var(--kit-rule) solid var(--color-ink); }
+.fate[data-fate="dropped"], .fate[data-fate="merged"] { color: var(--color-ink-muted); font-weight: var(--weight-regular); }
+.concept-marks summary { min-height: var(--size-target); display: flex; align-items: center; cursor: pointer; }
+.marks { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); margin: 0; }
+.marks dt, .marks dd { margin: 0; padding: var(--space-1) 0; border-top: var(--line-1) solid var(--color-line); font-weight: var(--weight-regular); }
+.marks dd { text-align: end; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 719.98px) {
   :root { --size-target: 2.5rem; }
   body { min-width: 0; }
@@ -638,4 +669,14 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .req-table th, .req-table td, .dr-table th, .dr-table td { display: block; padding: 0; border: 0; }
   .req-table td:nth-child(2), .req-table td:nth-child(4), .dr-table td:nth-child(3), .dr-table td:nth-child(4), .dr-table td:nth-child(5) { grid-column: 1 / -1; }
   .req-table td:nth-child(3) { grid-column: 2; justify-self: end; }
+  /* The concepts of the open round are a list: a thumbnail, the label and fate, and the score at the end; the
+   * breakdown opens under the row. */
+  .round-strip { gap: var(--space-1); }
+  .round-tab { min-width: var(--size-target); }
+  .concepts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .concepts .concept { grid-template-columns: 4.5rem minmax(0, 1fr) auto; column-gap: var(--space-3); padding: var(--space-2) 0; align-items: start; }
+  .concepts .concept-sketch { grid-column: 1; grid-row: 1 / span 2; aspect-ratio: 1; font-size: var(--text-xs); text-align: center; }
+  .concepts .concept-body { grid-column: 2; grid-row: 1 / span 2; }
+  .concepts .concept-score { grid-column: 3; grid-row: 1; text-align: end; }
+  .concepts .concept-marks { grid-column: 1 / -1; }
 }

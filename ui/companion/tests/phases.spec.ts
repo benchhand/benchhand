@@ -234,7 +234,6 @@ test("Design shows the status each decision reads as, and names an approver only
     "data-decision",
     "DR-002",
   );
-  await expect(page.locator(".concept, .concepts, img")).toHaveCount(0);
 });
 
 test("a page whose read fails says so in the band, never Live, while the stream is open", async ({ page }) => {

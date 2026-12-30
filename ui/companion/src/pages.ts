@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The pages that replace the workbench under the band (design-v8.8-m6 §M6.2): Brief, spec.md and the requirements with
-// their credit; Design, the decisions with their status and approval, and no concept cards (O30); Develop and verify,
+// their credit; Design, the decisions with their status and approval, and each exploration's rounds with their concepts (M6.10d); Develop and verify,
 // every saved version with the tally of its kept build's checks; and the flow view, the stages and transitions of the
 // flow with the current stage marked and each unmet condition. Each reads the newest saved version, as the band does.
 // A page's reads are adopted only while it is still the page asked for and no newer draw started, so a late answer
@@ -13,10 +13,12 @@
 // band's too (`state.pageError`), so it never says Live over it. The workbench button or Escape goes back.
 
 import type { ServeDecision, ServeRequirement, ServeVersion } from "./adapter/contract";
-import { getDecisions, getFiles, getRequirements, getText } from "./adapter/api";
+import { getDecisions, getExploration, getExplorations, getFiles, getRequirements, getText } from "./adapter/api";
 import { copy } from "./copy";
 import { byId, type Child, emptyState, errorState, fill, h, icon, reflowing, skeleton, status } from "./dom";
+import { explorationView } from "./explorations";
 import { edgesOf, evaluated, stageTitle, unmet } from "./flow";
+import { explorationSection } from "./rounds";
 import { latestOf, type RecordModel } from "./record";
 import { type Page, set, state, subscribe } from "./state";
 import { CREDIT_KIND } from "./status";
@@ -157,10 +159,27 @@ function decisionRow(d: ServeDecision) {
   );
 }
 
+/** How many explorations the Design page reads: each is a request of its own, and the page says when it shows fewer. */
+const EXPLORATIONS_READ = 8;
+
+async function explorationsSection(version: string): Promise<Child> {
+  const c = copy.design;
+  const { explorations } = await getExplorations(version);
+  const read = explorations.slice(0, EXPLORATIONS_READ);
+  const views = (await Promise.all(read.map((e) => getExploration(version, e.id)))).map(explorationView);
+  return h(
+    "section.page-section.design-explorations",
+    { "aria-labelledby": "ex-title" },
+    h("h2.page-heading", { id: "ex-title" }, c.explorations(explorations.length)),
+    explorations.length > read.length ? h("p.muted", {}, c.explorationsCut(read.length, explorations.length)) : null,
+    views.length ? views.map(explorationSection) : emptyState(c.noExplorations(version)),
+  );
+}
+
 async function designPage(): Promise<Child[]> {
   const { version } = newest();
   const c = copy.design;
-  const { decisions } = await getDecisions(version);
+  const [{ decisions }, explorations] = await Promise.all([getDecisions(version), explorationsSection(version)]);
   return [
     h("p.muted.page-of", {}, copy.page.of(version)),
     h(
@@ -189,6 +208,7 @@ async function designPage(): Promise<Child[]> {
           )
         : emptyState(c.none(version)),
     ),
+    explorations,
   ];
 }
 

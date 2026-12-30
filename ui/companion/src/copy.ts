@@ -99,6 +99,39 @@ export const copy = {
     stale: "Approval does not match this decision, so it reads as proposed",
     missing: (status: string) => `The file says ${status.toLowerCase()}, with no approval, so it reads as proposed`,
     approvalNote: "A decision reads as accepted or rejected only while the user's approval names its current file.",
+    explorations: (n: number) => `Explorations · ${n}`,
+    noExplorations: (v: string) => `${v} holds no exploration`,
+    /** Only some explorations are read: each is a request of its own. */
+    explorationsCut: (shown: number, all: number) => `Showing ${shown} of ${all} explorations.`,
+    noRounds: "Holds no round",
+    rounds: (title: string, n: number) => `Rounds of ${title} · ${n}`,
+    round: (n: number) => `Round ${n}`,
+    roundOf: (n: number, title: string) => `Round ${n} · ${title}`,
+    decisionOf: (id: string, status: string | null) => (status ? `Feeds ${id} · ${status}` : `Feeds ${id}`),
+    noDecision: "Feeds no decision",
+    /** The decision hasn't been accepted or rejected by the user, so what the round says of each concept is not a fate. */
+    fatesHidden: (id: string | null) =>
+      id
+        ? `No concept has a fate yet: ${id} is not accepted or rejected.`
+        : "No concept has a fate yet: the round feeds no decision that is accepted or rejected.",
+    fate: {
+      open: "Open",
+      carried: "Carried to the next round",
+      dropped: "Dropped",
+      merged: "Merged",
+      chosen: "Chosen",
+      recommended: "Recommended, not chosen: the decision was rejected",
+    },
+    mergedInto: (label: string) => `Merged into ${label}`,
+    noFate: "No fate shown",
+    score: (percent: number) => `Score ${percent}`,
+    incomplete: (scored: number, of: number) => `Not scored: ${scored} of ${of} criteria`,
+    unscored: "Not scored",
+    breakdown: (n: number) => `Score breakdown, ${n} ${n === 1 ? "criterion" : "criteria"}`,
+    weight: (w: number) => `weight ${w}`,
+    markOf: (score: number, scale: number) => `${score} of ${scale}`,
+    sketchOf: (label: string) => `Sketch of ${label}`,
+    noSketch: "No sketch",
   },
 
   develop: {

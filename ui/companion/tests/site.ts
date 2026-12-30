@@ -82,12 +82,21 @@ export async function fixture(name: string, project: Project = "latch"): Promise
   return JSON.parse(await readFile(path.join(folder(project), "api", `${name}.json`), "utf8"));
 }
 
+/** An 8 by 6 grey PNG: what a sketch's URL answers with. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAD0lEQVR4nGM4gQMwDKQEAPf2cIGK2E3cAAAAAElFTkSuQmCC",
+  "base64",
+);
+
 async function answerOf(project: Project, route: string, query: URLSearchParams): Promise<Answer> {
   const [head, ...rest] = route.split("/");
   try {
     if (head === "model" && rest.length === 1) {
       const body = await readFile(path.join(folder(project), "data/glb", `${rest[0]}.glb`));
       return { headers: { "content-type": "model/gltf-binary" }, body };
+    }
+    if (head === "files" && rest.length > 1 && rest.at(-1)?.endsWith(".png")) {
+      return { headers: { "content-type": "image/png" }, body: PNG };
     }
     if (head === "files" && rest.length > 1) {
       return { headers: { "content-type": "text/plain" }, body: `${rest.join("/")}\n` };

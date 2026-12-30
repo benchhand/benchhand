@@ -180,6 +180,72 @@ function glb(PARTS, pns) {
   ]);
 }
 
+/** The fate serve shows of a concept whose round file says `status`: none while the decision is neither accepted nor
+ * rejected, and `chosen` only under an accepted one (preview/api_explorations.py `_fate`). */
+const fateOf = (status, decisionStatus) => {
+  if (decisionStatus !== "accepted" && decisionStatus !== "rejected") return null;
+  return status === "chosen" && decisionStatus !== "accepted" ? null : status;
+};
+
+/** The weighted total of a concept as a percentage, null when a criterion has no score (project/explorations.py
+ * `concept_total`). */
+const totalOf = (concept, criteria, scale) => {
+  const scores = concept.scores ?? {};
+  const scored = criteria.filter((c) => Object.hasOwn(scores, c.id)).length;
+  if (!criteria.length || scored < criteria.length) return { percent: null, scored, of: criteria.length };
+  const weighted = criteria.reduce((sum, c) => sum + c.weight * scores[c.id], 0);
+  const weights = criteria.reduce((sum, c) => sum + c.weight, 0);
+  return { percent: (100 * weighted) / (scale * weights), scored, of: criteria.length };
+};
+
+const encoded = (version, filePath) =>
+  `/api/files/${[version, ...filePath.split("/")].map(encodeURIComponent).join("/")}`;
+
+/** The bodies of `/api/explorations` and of `/api/explorations/<EX>` for the explorations of `version`, whose decisions
+ * read as `decisions` (each with the status the server gives it). `first` is the version that holds them first. */
+export function explorationBodies(version, first, explorations, decisions) {
+  const statusOf = (id) => (id ? (decisions.find((d) => d.decision.id === id)?.status ?? null) : null);
+  const entries = explorations.map((e) => ({
+    id: e.file.id,
+    path: `explorations/${e.folder}`,
+    file: e.file,
+    rounds: e.rounds.length,
+    first_version: first,
+  }));
+  const details = explorations.map((e, at) => ({
+    version,
+    exploration: entries[at],
+    rounds: e.rounds.map((r) => {
+      const status = statusOf(r.decision);
+      const scale = e.file.scale ?? 5;
+      const criteria = r.criteria ?? [];
+      return {
+        path: `explorations/${e.folder}/round-${String(r.round).padStart(2, "0")}.toml`,
+        round: r,
+        decision_status: status,
+        fate_shown: status === "accepted" || status === "rejected",
+        concepts: r.concepts.map((c) => {
+          const total = totalOf(c, criteria, scale);
+          return {
+            id: c.id,
+            fate: fateOf(c.status, status),
+            total,
+            incomplete: total.of > 0 && total.percent === null,
+            sketch: c.sketch
+              ? {
+                  path: `explorations/${e.folder}/${c.sketch}`,
+                  url: encoded(version, `explorations/${e.folder}/${c.sketch}`),
+                }
+              : null,
+          };
+        }),
+        first_version: first,
+      };
+    }),
+  }));
+  return { list: { version, explorations: entries }, details };
+}
+
 const countsOf = (rows) => {
   const counts = { pass: 0, fail: 0, warn: 0, unknown: 0, not_applicable: 0 };
   for (const r of rows) counts[r.status] += 1;
@@ -195,7 +261,9 @@ const countsOf = (rows) => {
  * - `requirements` and `decisions`: the rows of the newest version's `/api/requirements` and `/api/decisions`;
  * - `entityChanges`: whether a compare lists the parameter changes as entity changes, as the real server does;
  * - `partFiles`: whether each version has a `parts/<PN>` body for each of its parts;
- * - `noStep`: `{ n, pn }`, a build that holds no STEP for a part, so its compare of that part is unknown.
+ * - `noStep`: `{ n, pn }`, a build that holds no STEP for a part, so its compare of that part is unknown;
+ * - `explorations`: each exploration of the newest version as `{ folder, file, rounds }`, `rounds` the round files as
+ *   they are in the tree; `/api/explorations` and `/api/explorations/<EX>` are made from them (`explorationBodies`).
  */
 export async function generate(spec, root) {
   const { PARTS, VERSIONS, PARAMS } = spec;
@@ -331,6 +399,9 @@ export async function generate(spec, root) {
     requirements: spec.requirements,
   });
   await json("api/decisions.json", { version: labelOf(newest.n), decisions: spec.decisions });
+  const bodies = explorationBodies(labelOf(newest.n), labelOf(1), spec.explorations, spec.decisions);
+  await json("api/explorations.json", bodies.list);
+  for (const body of bodies.details) await json(`api/explorations/${body.exploration.id}.json`, body);
   await json("api/parts/index.json", partsIndex(VERSIONS.length));
   for (const v of VERSIONS) {
     await json(`api/parts/index@${labelOf(v.n)}.json`, partsIndex(v.n));

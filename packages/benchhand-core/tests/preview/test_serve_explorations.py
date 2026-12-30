@@ -71,6 +71,16 @@ COPIED_TEXT = (
 )
 """A second decision that carries DR-001's whole approval block: it names DR-001's digest, not this file's, so it binds
 nothing here and the user never approved it."""
+MOVED = "decisions/DR-003-anchor-at-the-collar.md"
+MOVED_TEXT = (
+    _decision_text()
+    .replace('id = "DR-001"', 'id = "DR-009"')
+    .replace(
+        decision_digest(DECISION_FRONT, DECISION_BODY),
+        decision_digest(DECISION_FRONT | {"id": "DR-009"}, DECISION_BODY),
+    )
+)
+"""A validly approved DR-009 saved under the name ``DR-003-...``: its approval binds its file, and says DR-009."""
 LINKED = SKETCH.replace("shaft-root.png", "collar.png")
 
 
@@ -122,6 +132,9 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
         ROUND_1_TEXT.replace('id = "collar"\n', 'id = "collar"\nsketch = "sketches/collar.png"\n'),
     )
     assert saved(project.save("the rejection", version="0.4.0")).version == "0.4.0"
+    _write(project.folder, MOVED, MOVED_TEXT)
+    _write(project.folder, ROUND_2, ROUND_2_TEXT.replace('decision = "DR-001"', 'decision = "DR-003"'))
+    assert saved(project.save("a decision under another's name", version="0.5.0")).version == "0.5.0"
     host = start(project.folder)
     assert isinstance(host, PreviewHost), host
     thread = threading.Thread(target=host.serve, daemon=True)
@@ -250,6 +263,23 @@ def test_a_decision_edited_after_its_approval_hides_the_fates_of_the_round_that_
     assert (round_2["decision_status"], round_2["fate_shown"]) == ("proposed", False)
     assert {concept["fate"] for concept in round_2["concepts"]} == {None}
     assert round_2["first_version"] == "0.2.0"
+
+
+def test_a_round_takes_no_status_from_a_decision_file_named_for_it_whose_own_id_is_another(
+    lamp: Lamp,
+) -> None:
+    """The file ``DR-003-...`` is DR-009 with the user's valid approval. The round that feeds DR-003 borrows none of
+    it: no status, no fate, no chosen concept."""
+    decisions = lamp.ok("/api/decisions?version=0.5.0", "decisions")
+    moved = next(each for each in decisions["decisions"] if each["decision"]["id"] == "DR-009")
+    assert (moved["status"], moved["approval"]) == ("accepted", "valid")
+
+    body = lamp.ok("/api/explorations/EX-001?version=0.5.0", "exploration")
+
+    round_2 = body["rounds"][1]
+    assert round_2["round"]["decision"] == "DR-003"
+    assert (round_2["decision_status"], round_2["fate_shown"]) == (None, False)
+    assert {concept["fate"] for concept in round_2["concepts"]} == {None}
 
 
 def test_a_sketch_s_url_gives_its_exact_bytes_on_the_bounded_file_route(lamp: Lamp) -> None:

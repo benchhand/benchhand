@@ -1,0 +1,28 @@
+{
+  "version": "0.3.0",
+  "explorations": [
+    {
+      "id": "EX-001",
+      "path": "explorations/EX-001-head-hinge",
+      "file": {
+        "id": "EX-001",
+        "title": "Head hinge",
+        "question": "How does the lamp head tilt on the arm?",
+        "scale": 5
+      },
+      "rounds": 2,
+      "first_version": "0.1.0"
+    },
+    {
+      "id": "EX-002",
+      "path": "explorations/EX-002-round-base",
+      "file": {
+        "id": "EX-002",
+        "title": "Round base",
+        "scale": 10
+      },
+      "rounds": 2,
+      "first_version": "0.1.0"
+    }
+  ]
+}

@@ -205,6 +205,30 @@ const latchDecisions = [
   },
 ];
 
+/** One exploration of the latch, its single round feeding DR-001, which is proposed: no fate is shown. */
+const latchExplorations = [
+  {
+    folder: "EX-001-latch-catch",
+    file: { id: "EX-001", title: "Latch catch", question: "How does the hook hold the lid?" },
+    rounds: [
+      {
+        round: 1,
+        title: "First ideas",
+        date: "2026-12-01",
+        decision: "DR-001",
+        criteria: [
+          { id: "hold", label: "Holding force", weight: 2 },
+          { id: "reach", label: "One-hand reach", weight: 1 },
+        ],
+        concepts: [
+          { id: "hook", label: "Sprung hook", scores: { hold: 4, reach: 5 }, status: "chosen", reason: "Holds best" },
+          { id: "magnet", label: "Magnet", scores: { hold: 2, reach: 5 }, status: "carried" },
+        ],
+      },
+    ],
+  },
+];
+
 // ---- The lamp ----
 
 const LAMP_PARTS = {
@@ -417,6 +441,141 @@ const lampDecisions = [
   },
 ];
 
+/** Two explorations of the lamp. EX-001's round 1 feeds no decision and its round 2 feeds DR-001, which is proposed;
+ * EX-002's round 1 feeds DR-002, accepted by an approval that binds, so its fates show, and its round 2 feeds DR-003,
+ * whose copied approval doesn't bind it, so it reads as proposed and shows no fate. Between them: a concept that lacks
+ * a score (incomplete, no total), one with no sketch, a dropped and a merged concept with their reasons. */
+const lampExplorations = [
+  {
+    folder: "EX-001-head-hinge",
+    file: { id: "EX-001", title: "Head hinge", question: "How does the lamp head tilt on the arm?", scale: 5 },
+    rounds: [
+      {
+        round: 1,
+        title: "First sketches",
+        date: "2026-12-18",
+        summary: "Three ways to let the head tilt, sketched before any criteria were agreed.",
+        criteria: [
+          { id: "stiffness", label: "Stiffness", weight: 3 },
+          { id: "print", label: "Printability", weight: 2 },
+          { id: "look", label: "Look", weight: 1 },
+        ],
+        concepts: [
+          {
+            id: "living-hinge",
+            label: "Printed living hinge",
+            summary: "A thin web of the print, folded.",
+            sketch: "sketches/living-hinge.png",
+            scores: { stiffness: 3, print: 5, look: 4 },
+            status: "chosen",
+            reason: "Prints in one piece",
+          },
+          {
+            id: "pin-hinge",
+            label: "Bought pin hinge",
+            sketch: "sketches/pin-hinge.png",
+            scores: { stiffness: 5, print: 2, look: 3 },
+            status: "carried",
+          },
+          {
+            id: "snap-ball",
+            label: "Snap-in ball joint",
+            scores: { stiffness: 2, print: 4 },
+            status: "dropped",
+            reason: "Loosens within a week of use",
+          },
+        ],
+      },
+      {
+        round: 2,
+        title: "Hinge detail",
+        date: "2026-12-21",
+        decision: "DR-001",
+        criteria: [
+          { id: "stiffness", label: "Stiffness", weight: 3 },
+          { id: "print", label: "Printability", weight: 2 },
+        ],
+        concepts: [
+          {
+            id: "living-hinge",
+            label: "Printed living hinge",
+            sketch: "sketches/living-hinge-2.png",
+            scores: { stiffness: 4, print: 5 },
+            status: "chosen",
+            reason: "Stiff enough with a 1.2 mm web",
+          },
+          {
+            id: "pin-hinge",
+            label: "Bought pin hinge",
+            scores: { stiffness: 5, print: 2 },
+            status: "dropped",
+            reason: "Needs a bought part",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    folder: "EX-002-round-base",
+    file: { id: "EX-002", title: "Round base", scale: 10 },
+    rounds: [
+      {
+        round: 1,
+        title: "Weight and shape",
+        date: "2026-12-19",
+        decision: "DR-002",
+        criteria: [
+          { id: "tip", label: "Tip resistance", weight: 4 },
+          { id: "print", label: "Printability", weight: 1 },
+        ],
+        concepts: [
+          {
+            id: "weighted",
+            label: "Weighted round base",
+            sketch: "sketches/weighted.png",
+            scores: { tip: 9, print: 6 },
+            status: "chosen",
+            reason: "Steel washers in the base resist tipping",
+          },
+          {
+            id: "flat",
+            label: "Flat plate",
+            sketch: "sketches/flat.png",
+            scores: { tip: 3, print: 9 },
+            status: "dropped",
+            reason: "Tips when the arm is out",
+          },
+          {
+            id: "ring",
+            label: "Ring base",
+            scores: { tip: 7, print: 7 },
+            status: "merged",
+            into: "weighted",
+            reason: "Its ring became the weighted base's rim",
+          },
+        ],
+      },
+      {
+        round: 2,
+        title: "Cable",
+        date: "2026-12-21",
+        decision: "DR-003",
+        criteria: [{ id: "feel", label: "Feel", weight: 1 }],
+        concepts: [
+          {
+            id: "cloth",
+            label: "Cloth-covered cable",
+            scores: { feel: 8 },
+            status: "chosen",
+            reason: "Soft and quiet",
+          },
+          { id: "pvc", label: "Plain PVC cable", scores: { feel: 4 }, status: "dropped", reason: "Stiff and shiny" },
+        ],
+      },
+    ],
+  },
+];
+
 /** The checks of each lamp build, as the lamp's own checks word them: a sampled wall is never a pass. 0.2.0's thicker
  * cap leaves the head's thinnest wall nearer its limit, and 0.3.0 changed no part. The mass check carries a typed
  * `measured`; `fdm.min_feature` carries none, so its figure and its limit are in its message. */
@@ -478,6 +637,7 @@ const lamp = {
   flow: JSON.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), "lamp-flow.json"), "utf8")),
   requirements: lampRequirements,
   decisions: lampDecisions,
+  explorations: lampExplorations,
 };
 
 // ---- Write ----
@@ -497,6 +657,7 @@ await generate(
     flow,
     requirements: latchRequirements,
     decisions: latchDecisions,
+    explorations: latchExplorations,
   },
   root,
 );

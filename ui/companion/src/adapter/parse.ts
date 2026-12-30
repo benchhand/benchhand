@@ -17,6 +17,8 @@ import type {
   ServeCompare,
   ServeDecisions,
   ServeEvent,
+  ServeExploration,
+  ServeExplorations,
   ServeFiles,
   ServeFlow,
   ServePart,
@@ -29,6 +31,8 @@ import { validate as checks } from "../../../shared/contracts/serve/checks.valid
 import { validate as decisions } from "../../../shared/contracts/serve/decisions.validate.js";
 import { validate as diff } from "../../../shared/contracts/serve/diff.validate.js";
 import { validate as events } from "../../../shared/contracts/serve/events.validate.js";
+import { validate as exploration } from "../../../shared/contracts/serve/exploration.validate.js";
+import { validate as explorations } from "../../../shared/contracts/serve/explorations.validate.js";
 import { validate as files } from "../../../shared/contracts/serve/files.validate.js";
 import { validate as flow } from "../../../shared/contracts/serve/flow.validate.js";
 import { validate as part } from "../../../shared/contracts/serve/part.validate.js";
@@ -78,6 +82,8 @@ export const checksBody: Parser<ServeChecks> = validated(checks);
 export const filesBody: Parser<ServeFiles> = validated(files);
 export const compareBody: Parser<ServeCompare> = validated(diff);
 export const requirementsBody: Parser<ServeRequirements> = validated(requirements);
+export const explorationsBody: Parser<ServeExplorations> = validated(explorations);
+export const explorationBody: Parser<ServeExploration> = validated(exploration);
 export const decisionsBody: Parser<ServeDecisions> = validated(decisions);
 /** One event of the stream, from the JSON of a message's `data` line. An event of a type the contract doesn't have is
  * an error, since a type the contract adds should show up here rather than be dropped. */
