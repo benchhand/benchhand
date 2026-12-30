@@ -104,22 +104,43 @@ def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_of_a_project_writes_n
     assert not (new / "flow.toml").exists()
 
 
+@pytest.mark.parametrize("plain_open_between", [False, True], ids=["direct retry", "plain open between"])
 def test_a_retried_init_after_a_kill_between_the_two_writes_writes_the_missing_flow_toml(
-    tmp_path: Path,
+    tmp_path: Path, plain_open_between: bool
 ) -> None:
-    """Bead bhn-xyvgk: a kill after benchhand.toml lands and before flow.toml is installed leaves a project id and
-    no flow.toml; the retried init writes the shipped lists, and keeps the id the first attempt wrote."""
+    """Beads bhn-xyvgk and bhn-f5n7y: a kill after benchhand.toml lands and before flow.toml is installed leaves a
+    project id and no flow.toml; the retried init writes the shipped lists and keeps the id the first attempt
+    wrote, even when a plain open published the worktree's location between the kill and the retry."""
     folder = tmp_path / "new"
     folder.mkdir()
     _killed_at_the_first_install(lambda: open_project(folder, init=True))
     assert _settings(folder)["project"]["id"]  # type: ignore[index]
     assert not (folder / "flow.toml").exists()
     written_id = _settings(folder)["project"]["id"]  # type: ignore[index]
+    if plain_open_between:
+        between = _opened(open_project(folder))
+        assert between.project_id == written_id
+        assert not (folder / "flow.toml").exists()
 
     retried = _opened(open_project(folder, init=True))
 
     assert (folder / "flow.toml").read_bytes() == shipped_lists()
     assert retried.project_id == written_id
+
+
+def test_an_init_that_wrote_the_missing_flow_toml_leaves_a_later_deletion_of_it_alone(tmp_path: Path) -> None:
+    """Bead bhn-f5n7y: the record of an unfinished seed ends with the seed, so the deletion that bhn-lc7fv keeps
+    isn't undone by an init after the one a kill stopped."""
+    folder = tmp_path / "new"
+    folder.mkdir()
+    _killed_at_the_first_install(lambda: open_project(folder, init=True))
+    _opened(open_project(folder))
+    _opened(open_project(folder, init=True))
+    (folder / "flow.toml").unlink()
+
+    _opened(open_project(folder, init=True))
+
+    assert not (folder / "flow.toml").exists()
 
 
 def test_a_flow_toml_that_appears_meanwhile_is_read_no_further_than_the_shipped_lists_are_long(

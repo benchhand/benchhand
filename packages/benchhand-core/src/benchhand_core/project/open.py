@@ -856,14 +856,15 @@ def _open_locked(
     if isinstance(settled, Finding):
         return Refused(settled)
     recovered = (*recovered, *settled)
+    seeding = _begin_seed(store, project_id, asked, where)
     edited = _write_settings(
         current, project_id if project_id != examined.project_id else None, opening.created_repo
     )
     if isinstance(edited, Finding):
         return Refused(edited)
     edit_findings, settings_write = edited
-    if asked.init and where.recorded is None:
-        edit_findings = (*edit_findings, *_write_flow_lists(examined.folder))
+    if seeding:
+        edit_findings = (*edit_findings, *_seed_flow_lists(store, project_id, examined.folder))
     with _pinned_folder(examined.folder) as pinned:
         changed = _site_changed(store, state, examined, asked, where)
         if changed is not None and _publishes(where):
@@ -1121,14 +1122,36 @@ def _write_settings(
     return written.findings, SettingsWrite(start, sha256_of(goal))
 
 
+def _begin_seed(store: Store, project_id: str, asked: _Asked, where: _Where) -> bool:
+    """Whether this open seeds ``flow.toml``: an init of a project this worktree records no folder for yet, which
+    first records that the seed is unfinished, or an init that finds that record, left by an init a kill stopped
+    before it settled ``flow.toml``, whatever plain open published the location since (bead bhn-f5n7y). A refusal
+    after the record leaves it, so the next init seeds."""
+    if not asked.init:
+        return False
+    if where.recorded is None:
+        stores.mark_seed_pending(store, project_id)
+        return True
+    return stores.seed_pending(store, project_id)
+
+
+def _seed_flow_lists(store: Store, project_id: str, folder: Path) -> tuple[Finding, ...]:
+    """:func:`_write_flow_lists`, then the end of the record of the unfinished seed once a ``flow.toml`` is there,
+    the user's own or one that appeared meanwhile included; a write that failed leaves it for the next init."""
+    findings = _write_flow_lists(folder)
+    if os.path.lexists(folder / FLOW_FILE):
+        stores.clear_seed_pending(store, project_id)
+    return findings
+
+
 def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
     """An init's ``flow.toml``: the shipped check lists of each milestone (``flow/data/lists.toml``; design-v8.7
     §2, Checks per milestone, and §22, "``flow.toml``'s shipped ``[build]`` list"), created by a one-path write when
     the folder holds no ``flow.toml``, so a new project's first build expects ``outputs_present`` and can be
     attached (bead bhn-uapln). An init that finds the project's id already there writes it too, since a kill between
     the two writes leaves an id and no ``flow.toml`` (bead bhn-xyvgk); the caller calls this only for a worktree
-    whose ``<W>/location`` records no folder yet, so an established project whose ``flow.toml`` was deleted opens
-    as it is (bead bhn-lc7fv). A file already there, the user's own included, is left as it is. A write refused
+    whose ``<W>/location`` records no folder yet or whose seed is recorded unfinished (:func:`_begin_seed`), so an
+    established project whose ``flow.toml`` was deleted opens as it is (bead bhn-lc7fv). A file already there, the user's own included, is left as it is. A write refused
     because a file appeared meanwhile is a warning, since the open already wrote the project's id: the file there
     stays, and the warning names the lists to add."""
     if os.path.lexists(folder / FLOW_FILE):

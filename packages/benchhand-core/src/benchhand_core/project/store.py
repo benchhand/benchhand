@@ -31,6 +31,7 @@ folder, the worktree id and the location ref.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import dataclass
@@ -80,6 +81,7 @@ INITIAL_BRANCH = "main"
 WORKTREE_ID_FOLDER = "benchhand"
 WORKTREE_ID_NAME = "worktree-id"
 _LOCATION_SUFFIX = "location"
+_SEED_SUFFIX = ".seed"  # an unfinished init's record, beside the worktree-id file
 _ID_CAP = 64  # bytes of a worktree-id file read; an id is 26
 _BLOB_CAP = 64 * 1024  # bytes of a location blob read; one holds a path
 LOCATION_SCHEMA = "https://benchhand.dev/contracts/store/location.schema.json"
@@ -184,6 +186,30 @@ def ensure_worktree_id(store: Store) -> str | Finding:
     written = read_worktree_id(store)
     assert written is not None  # the file exists now, whoever wrote it
     return written
+
+
+def _seed_marker(store: Store, project_id: str) -> Path:
+    return store.git_dir / WORKTREE_ID_FOLDER / f"{project_id}{_SEED_SUFFIX}"
+
+
+def seed_pending(store: Store, project_id: str) -> bool:
+    """Whether an init of ``project_id`` in this worktree began and hasn't yet found or written the project's
+    ``flow.toml`` (:func:`mark_seed_pending`). It is kept apart from ``<W>/location``, which any open publishes."""
+    return os.path.lexists(_seed_marker(store, project_id))
+
+
+def mark_seed_pending(store: Store, project_id: str) -> None:
+    """Record, create-only, that an init began and ``flow.toml`` isn't settled, before the init writes anything, so a
+    kill between its writes leaves the record whatever opens the project next."""
+    path = _seed_marker(store, project_id)
+    path.parent.mkdir(exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        write_new(path, b"")
+
+
+def clear_seed_pending(store: Store, project_id: str) -> None:
+    """Drop the record of :func:`mark_seed_pending`, once the project's ``flow.toml`` is there."""
+    _seed_marker(store, project_id).unlink(missing_ok=True)
 
 
 def location_ref(project_id: str, worktree_id: str) -> WorktreeRef:
