@@ -21,10 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, KernelName
-from benchhand_core.kernel import build_job
+from benchhand_core.kernel import build_job, core_checks
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.interference_stage import KernelInterference
 from benchhand_core.project.load import REQUIREMENTS, judge
@@ -190,6 +190,38 @@ def test_mass_target_judges_the_measured_volume_times_the_density_against_the_ta
     assert found["LMP-0001"]["measured"]["value"] == pytest.approx(250000.0 * PETG / 1000)
     assert (found["LMP-0001"]["measured"]["quantity"], found["LMP-0001"]["measured"]["unit"]) == ("mass", "g")
     assert found["LMP-0004"]["measured"]["value"] == pytest.approx(127.0)
+
+
+def test_a_mass_target_result_that_keeps_its_limit_and_loses_its_measured_value_publishes_nothing(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r1 of PR #1579 (bead bhn-po3d4): the contract refuses a ``limit`` with no ``measured`` value, and the
+    generated model doesn't, so the build is stopped at ``_checks_bytes``: the real ``mass_target`` result of
+    LMP-0004 is stripped of its ``measured`` as the sweep hands it over, and the build stops with
+    ``build.checks_invalid`` at that result. No ``checks.json`` and no ``receipt.json`` is in its job directory, which
+    is, so nothing is attached and the build gets no credit."""
+    project, version = lamp
+    mass_target = core_checks.mass.mass_target
+
+    def without_measured(pn: str, *args: Any) -> CheckResult:
+        made = mass_target(pn, *args)
+        return made.model_copy(update={"measured": None}) if pn == "LMP-0004" else made
+
+    monkeypatch.setattr(core_checks.mass, "mass_target", without_measured)
+    job_id = new_ulid()
+
+    done = build_version(project.open(), MeasuringKernel(), BuildCall(version, job_id, None))
+
+    assert isinstance(done, Finding), done
+    assert (done.code, done.path) == ("build.checks_invalid", "checks.json")
+    assert done.pointer is not None and done.pointer.startswith("/checks/")
+    assert done.message == (
+        f"the build's checks break their contract at {done.pointer}: dependentRequired isn't met"
+    )
+    job = project.folder / ".benchhand" / "tmp" / f"job-{job_id}"
+    assert (job / "owner.json").is_file()
+    assert not (job / "checks.json").exists()
+    assert not (job / "receipt.json").exists()
 
 
 def _saved(

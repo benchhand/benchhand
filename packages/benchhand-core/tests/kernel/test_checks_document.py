@@ -101,3 +101,20 @@ def test_a_result_the_model_lets_through_but_the_schema_refuses_is_never_written
 
     assert isinstance(refused, Finding), name
     assert (refused.code, refused.pointer) == ("build.checks_invalid", pointer)
+
+
+def test_a_refusal_no_schema_keyword_made_gives_the_rule_it_broke_not_an_empty_keyword(tmp_path: Path) -> None:
+    """A NaN has no schema path, as no keyword judges it: the message names the rule instead (review r1 of PR #1579,
+    bead bhn-po3d4), and quotes nothing."""
+    nan = _result(measured=True).model_copy(
+        update={"measured": CheckResultMeasured(quantity="mass", value=float("nan"), unit=Units.g)}
+    )
+
+    refused = _checks_bytes(_job(tmp_path), [nan], {})
+
+    assert isinstance(refused, Finding)
+    assert (refused.code, refused.pointer) == ("build.checks_invalid", "/checks/0/measured/value")
+    assert refused.message == (
+        "the build's checks break their contract at /checks/0/measured/value: "
+        "NaN and Infinity are not JSON numbers"
+    )

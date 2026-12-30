@@ -21,6 +21,15 @@ from pathlib import Path
 
 import pygit2
 import pytest
+from benchhand_contracts.models.common.quantity_schema import Units
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultComparison,
+    CheckResultLimit,
+    CheckResultMeasured,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
 from benchhand_contracts.models.store.manifest_schema import ManifestBumpLevel
 from benchhand_contracts.models.store.pending_save_schema import SkipReason
 from benchhand_core.machines.edit import plan_edit
@@ -659,6 +668,72 @@ def test_a_record_past_its_readers_cap_is_refused_before_the_commit_point(
     )
     assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
     assert usable(bracket.root)
+
+
+def _result(**changes: object) -> CheckResult:
+    """A valid save-milestone ``mass_target`` result, with ``changes`` made to it."""
+    made = CheckResult(
+        milestone=CheckResultMilestone.save,
+        check="mass_target",
+        subject="LMP-0004",
+        status=CheckResultStatus.pass_,
+        message="the mass is within its band",
+        measured=CheckResultMeasured(quantity="mass", value=10.0, unit=Units.g),
+        limit=CheckResultLimit(
+            quantity="mass", comparison=CheckResultComparison.within, lower=9.0, upper=11.0, unit=Units.g
+        ),
+    )
+    return made.model_copy(update=changes)
+
+
+_BROKEN_RESULTS = [
+    pytest.param({"measured": None}, "/1", "dependentRequired isn't met", id="a limit with no measured value"),
+    pytest.param(
+        {"measured": CheckResultMeasured(quantity="mass", value=float("nan"), unit=Units.g)},
+        "/1/measured/value",
+        "NaN and Infinity are not JSON numbers",
+        id="a measured value that isn't a number",
+    ),
+]
+
+
+@pytest.mark.parametrize(("changes", "pointer", "reason"), _BROKEN_RESULTS)
+def test_a_save_check_that_breaks_the_check_result_contract_is_refused_before_the_commit_point(
+    bracket: World, monkeypatch: pytest.MonkeyPatch, changes: dict[str, object], pointer: str, reason: str
+) -> None:
+    """Bead bhn-po3d4: the save writes each result into ``checks.json`` as it is, so a result its readers refuse,
+    which the generated model lets through, makes no version: no tag, no record, no lock."""
+    monkeypatch.setattr(
+        named_save, "run_save_checks", lambda project: (_result(), _result(**changes))
+    )
+
+    refused = stopped(bracket.save())
+
+    assert (refused.finding.code, refused.finding.path, refused.finding.pointer, refused.published) == (
+        "save.checks_invalid",
+        ".benchhand/version/checks.json",
+        pointer,
+        False,
+    )
+    assert refused.finding.message == (
+        f"the save's checks break their contract at {pointer}: {reason}, so nothing was written and no version "
+        "was made"
+    )
+    assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
+    assert usable(bracket.root)
+
+
+def test_a_save_whose_checks_keep_the_check_result_contract_writes_them_as_they_are(
+    bracket: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(named_save, "run_save_checks", lambda project: (_result(),))
+
+    version = saved(bracket.save())
+
+    repo = pygit2.Repository(str(bracket.root))
+    stored = repo[repo[version.version_commit].peel(pygit2.Tree)[".benchhand/version/checks.json"].id]
+    [written] = json.loads(stored.data)
+    assert (written["check"], written["measured"]["value"], written["limit"]["upper"]) == ("mass_target", 10.0, 11.0)
 
 
 def _failing_blob(monkeypatch: pytest.MonkeyPatch, failure: OSError) -> Callable[[], None]:

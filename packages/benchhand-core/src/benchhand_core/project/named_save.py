@@ -117,9 +117,10 @@ from benchhand_contracts.models.store.pending_save_schema import (
 from benchhand_contracts.models.store.result_schema import ResultRecord
 from benchhand_contracts.models.store.save_result_schema import SaveReply, SaveResultRecord
 from benchhand_contracts.models.store.tag_message_schema import TagBump, VersionTagMessage
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from pygit2.enums import FileMode
 
+from benchhand_core.checks.result_contract import breach_reason, first_breach
 from benchhand_core.machines.library import Library, open_library
 from benchhand_core.machines.project import load_machine_view, resolve_in_use
 from benchhand_core.machines.resolve import ResolvedMachine
@@ -242,6 +243,7 @@ __all__ = [
 GIT_BUSY = "save.git_busy"
 CHECKOUT_CHANGED = "save.checkout_changed"
 VERSION_TAKEN = "save.version_taken"
+CHECKS_INVALID = "save.checks_invalid"
 TAG_PREFIX_CONFLICT = "git.tag_prefix_conflict"
 TAG_PREFIX_CHANGED = "git.tag_prefix_changed"
 TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
@@ -744,6 +746,9 @@ class _Save:
             raise _Refused(_foreign(versions.foreign[0], settings.prefix, self.site.project_id))
         previous = self._previous(versions)
         machines, machine_findings, checks = self._judged(source)
+        refusal = _checks_refusal(checks)
+        if refusal is not None:
+            raise _Refused(refusal)
         suggestion = suggest(derived, snapshot_hashes(machines), None if previous is None else previous[0])
         if isinstance(suggestion, Finding):
             raise _Refused(suggestion)
@@ -1057,10 +1062,26 @@ def _library(folder: Path | None) -> Library:
     return Library(Path(), None, {}) if folder is None else open_library(folder)
 
 
+def _checks_wire(checks: tuple[CheckResult, ...]) -> list[JsonValue]:
+    return [check.model_dump(mode="json", by_alias=True, exclude_none=True) for check in checks]
+
+
 def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
-    return canonical_json(
-        [check.model_dump(mode="json", by_alias=True, exclude_none=True) for check in checks]
+    return canonical_json(_checks_wire(checks))
+
+
+def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:
+    """``save.checks_invalid`` for the first result that breaks the published check-result contract, which the
+    generated model lets through (a ``limit`` with no ``measured`` value), so that no version holds a ``checks.json``
+    its readers refuse. None when each keeps it (bead bhn-po3d4)."""
+    breach = first_breach(_checks_wire(checks))
+    if breach is None:
+        return None
+    message = (
+        f"the save's checks break their contract at {breach.pointer or '/'}: {breach_reason(breach)}, "
+        "so nothing was written and no version was made"
     )
+    return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=breach.pointer or None, subject=PROJECT)
 
 
 @dataclass(frozen=True)
