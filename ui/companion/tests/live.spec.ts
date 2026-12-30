@@ -249,3 +249,79 @@ test("a stream the server refuses says Not connected, and the page still shows t
   await expect(page.locator(".live")).toContainText("Not connected");
   await expect(page.locator(".step")).toHaveCount(6);
 });
+
+test("a read that a newer degraded notice superseded never reaches the band, even when the newer read fails", async ({
+  page,
+}) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  await expect(page.locator(".stage-title")).toHaveText("Develop and verify");
+  const count = (route: string) => site.requests.filter((r) => r === route).length;
+  const before = { project: count("/api/project"), versions: count("/api/versions"), flow: count("/api/flow") };
+
+  // Read A answers a flow that is at Release, and is held on it while a newer notice arrives.
+  const flow = (await fixture("flow")) as Record<string, unknown>;
+  site.override("flow", { body: JSON.stringify({ ...flow, current: "release" }) });
+  const release = site.hold("flow");
+  site.emit({ type: "resync" });
+  await expect.poll(() => count("/api/flow")).toBeGreaterThan(before.flow);
+  await expect.poll(() => count("/api/project")).toBeGreaterThan(before.project);
+  await expect.poll(() => count("/api/versions")).toBeGreaterThan(before.versions);
+
+  // The newer notice's read fails: its versions body breaks the contract. Read A has its versions already.
+  const versions = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const broken = { ...versions, versions: versions.versions.map((v) => ({ ...v, version: "not a version" })) };
+  site.override("versions", { body: JSON.stringify(broken) });
+  site.emit({ type: "feed.degraded" });
+  await expect(page.locator(".live")).toContainText("Live updates unavailable");
+  const answered = page.waitForResponse((r) => r.url().endsWith("/api/flow"));
+  release();
+  await answered;
+  await expect(page.locator(".live")).toContainText("Record out of date");
+  // The band draws what the page last held current: read A, which was superseded, is not it.
+  await expect(page.locator(".stage-title")).toHaveText("Develop and verify");
+});
+
+test("a Checks draw a refresh failure replaced can't paint its pass rows over the out-of-date state", async ({
+  page,
+}) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  await expect(page.locator(".live")).toContainText("Live");
+  // The page has read the checks once already; a read of the record drops them, so the next draw asks again, and is held.
+  const checks = () => site.requests.filter((r) => r === "/api/checks/0.6.0").length;
+  const before = checks();
+  const release = site.hold("checks/0.6.0");
+  site.emit({ type: "resync" });
+  await expect.poll(checks).toBeGreaterThan(before);
+  await page.locator("#tab-checks").click();
+  await expect(page.locator("#panel-body")).toHaveAttribute("aria-busy", "true");
+
+  // The record can't be read again while the checks are in flight: the tab draws the out-of-date state.
+  const versions = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const broken = { ...versions, versions: versions.versions.map((v) => ({ ...v, version: "not a version" })) };
+  site.override("versions", { body: JSON.stringify(broken) });
+  site.emit({ type: "resync" });
+  await expect(page.locator(".live")).toContainText("Record out of date");
+  await expect(page.locator("#panel-body .state-error")).toHaveCount(1);
+
+  // The old response comes late: it paints nothing, not even for a moment.
+  await page.evaluate(() => {
+    const body = document.getElementById("panel-body");
+    if (!body) throw new Error("no panel body");
+    Object.assign(window, { checkRowsSeen: false });
+    new MutationObserver(() => {
+      if (body.querySelector(".check")) Object.assign(window, { checkRowsSeen: true });
+    }).observe(body, { subtree: true, childList: true });
+  });
+  const answered = page.waitForResponse((r) => r.url().endsWith("/api/checks/0.6.0"));
+  release();
+  await (await answered).finished();
+  // Let the page parse the body and run what follows it: a draw that would paint has done so by then.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+  expect(await page.evaluate(() => (window as unknown as { checkRowsSeen: boolean }).checkRowsSeen)).toBe(false);
+  await expect(page.locator("#panel-body .check")).toHaveCount(0);
+  await expect(page.locator("#panel-body .state-error")).toHaveCount(1);
+  await expect(page.locator("#panel-body")).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.locator(".live")).toContainText("Record out of date");
+});

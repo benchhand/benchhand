@@ -15,6 +15,7 @@ import { connect, onConnection, onEvent } from "./events";
 import { initLayout } from "./layout";
 import { initPanel, redrawPanel } from "./panel";
 import {
+  adoptRecord,
   byLabel,
   hasModel,
   latestOf,
@@ -51,13 +52,15 @@ let reading: Promise<void> = Promise.resolve();
 function reread(rec: RecordModel): Promise<boolean> {
   const read = reading.then(async () => {
     const started = generation;
+    let next: RecordModel;
     try {
-      await refreshRecord(rec);
+      next = await refreshRecord();
     } catch (err) {
       if (started === generation) set({ stale: err instanceof Error ? err.message : String(err) });
       return false;
     }
     if (started !== generation) return false;
+    adoptRecord(rec, next);
     // An offer the refreshed record disproves (its build is gone, or the version) is withdrawn with its button.
     const offered = state.ready ? byLabel(rec, state.ready) : null;
     if (state.ready && !(offered && hasModel(offered))) set({ ready: null });

@@ -45,6 +45,9 @@ import { packAll, save } from "./zip";
 
 let rec: RecordModel | null = null;
 let drawn = "";
+/** The number of the newest draw. Each draw takes the next one, so a draw is told apart from another of the same tab,
+ * version and base: only the newest paints, and an older one that finishes late leaves the body alone. */
+let revision = 0;
 const TABS: readonly Tab[] = ["changes", "checks", "parts", "files"];
 const model = (): RecordModel => {
   if (!rec) throw new Error("the record column is not initialised");
@@ -596,27 +599,32 @@ async function drawBody(force = false): Promise<void> {
     fileFailure = null;
   }
   drawn = key;
+  const mine = ++revision;
+  const tab = state.tab;
+  const current = (): boolean => revision === mine;
   const el = body();
   el.setAttribute("aria-busy", "true");
   // A draw a newer one superseded leaves the body to it: its placeholder never covers the newer draw's content.
   const slow = setTimeout(() => {
-    if (drawn === key) fill(el, skeleton(4));
+    if (current()) fill(el, skeleton(4));
   }, 120);
   const active = document.activeElement;
   const focusKey = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
   try {
-    const content = await RENDER[state.tab](cur);
-    if (drawn !== key) return;
+    const content = await RENDER[tab](cur);
+    if (!current()) return;
     fill(el, content);
     if (focusKey) el.querySelector<HTMLElement>(`[data-key="${focusKey}"]`)?.focus();
   } catch (err) {
-    fill(
-      el,
-      errorState(copy.tabs[state.tab], err instanceof Error ? err.message : String(err), () => void drawBody(true)),
-    );
+    if (current()) {
+      fill(
+        el,
+        errorState(copy.tabs[tab], err instanceof Error ? err.message : String(err), () => void drawBody(true)),
+      );
+    }
   } finally {
     clearTimeout(slow);
-    if (drawn === key) el.removeAttribute("aria-busy");
+    if (current()) el.removeAttribute("aria-busy");
   }
 }
 

@@ -32,11 +32,16 @@ async function read(): Promise<RecordModel> {
 
 export const loadRecord = read;
 
-/** Read the record again, after the server said it changed, into the model the page holds. The versions the page
- * already shows keep their place. */
-export async function refreshRecord(rec: RecordModel): Promise<void> {
+/** Read the record again, after the server said it changed. The result is a record of its own: the caller adopts it
+ * into the model the page holds (`adoptRecord`) only once it knows the read is still the one that counts. */
+export async function refreshRecord(): Promise<RecordModel> {
   forget();
-  Object.assign(rec, await read());
+  return read();
+}
+
+/** Make the model the page holds the one a read returned. The versions the page already shows keep their place. */
+export function adoptRecord(rec: RecordModel, next: RecordModel): void {
+  Object.assign(rec, next);
 }
 
 /** The page's name for a project: its title when it has one, else its id. */
