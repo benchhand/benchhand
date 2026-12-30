@@ -134,14 +134,26 @@ def test_the_build_only_celcheck_archives_are_scanned_at_the_commit_and_date_rel
     assert used["sha"] == smoke.SCANNER_REF
 
 
-def test_the_flake_report_globs_the_junit_artifact_name_ci_uploads() -> None:
-    job = call("flake-report.yml", "flake-report")
-    upload = next(
-        s for s in call("ci.yml", "test-shard")["steps"] if s.get("name") == "JUnit results of this shard"
-    )
-    name = upload["with"]["name"].replace("${{ matrix.group }}", "3")
+def planned_groups() -> list[str]:
+    """The shard groups ci.yml plans: 1 to SPLITS, the one count the `plan` step sets."""
+    plan = next(step for step in call("ci.yml", "changes")["steps"] if step.get("id") == "plan")
+    return [str(group) for group in range(1, int(plan["env"]["SPLITS"]) + 1)]
 
-    assert fnmatch.fnmatchcase(name, job["with"]["artifact-glob"])
+
+def test_the_flake_report_globs_the_junit_artifact_of_every_planned_shard_and_no_other_upload() -> None:
+    job = call("flake-report.yml", "flake-report")
+    steps = call("ci.yml", "test-shard")["steps"]
+    upload = next(s for s in steps if s.get("name") == "JUnit results of this shard")
+    coverage = next(s for s in steps if s.get("name") == "Coverage data of this shard")
+    glob = job["with"]["artifact-glob"]
+
+    groups = planned_groups()
+    assert groups[0] == "1"
+    assert len(groups) > 1
+    for group in groups:
+        assert fnmatch.fnmatchcase(upload["with"]["name"].replace("${{ matrix.group }}", group), glob), group
+    # The coverage data of a shard is not evidence of a flaky test.
+    assert not fnmatch.fnmatchcase(coverage["with"]["name"].replace("${{ matrix.group }}", groups[0]), glob)
 
 
 SHARD_TASKS = ("test-shard", "test-shard-no-cov", "test-shard-pr")
@@ -155,13 +167,51 @@ def test_only_the_junit_upload_is_best_effort_and_it_reads_the_file_the_shard_wr
     # The upload never fails a shard whose tests passed; every other step, the tests above all, keeps its exit status.
     assert upload["continue-on-error"] is True
     assert [s for s in steps if s.get("continue-on-error") and s is not upload] == []
-    # Outside pull requests only, and under the name the upload reads: a path the shard never writes would leave the
-    # flake report without evidence, as a missing file is ignored.
+    # Under the name the upload reads: a path the shard never writes would leave the flake report without evidence, as
+    # a missing file is ignored.
     expression = shard["env"]["JUNIT_XML"]
-    assert "github.event_name != 'pull_request'" in expression
-    assert "github.event_name != 'pull_request'" in upload["if"]
     name = upload["with"]["path"].replace("${{ matrix.group }}", "{0}")
     assert f"format('{name}', matrix.group)" in expression
+
+
+EVENT_TERM = re.compile(r"github\.event_name (?P<op>==|!=) '(?P<event>[a-z_]+)'")
+
+
+def holds_on(terms: list[str], event: str) -> bool:
+    """Whether every `&&` term is true on `event`. The terms are `!cancelled()`, a `github.event_name` comparison or a
+    `format(...)` call; any other term fails, so an expression this reader doesn't know is not read as true."""
+    results = []
+    for term in terms:
+        match = EVENT_TERM.fullmatch(term)
+        if match:
+            results.append((match["event"] == event) == (match["op"] == "=="))
+        else:
+            assert term == "!cancelled()" or term.startswith("format("), term
+            results.append(True)
+    return all(results)
+
+
+def conjuncts(expression: str) -> list[str]:
+    body = expression.removeprefix("${{").removesuffix("}}").strip()
+    return [term.strip() for term in body.split(" || ")[0].split(" && ")]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group", "schedule", "workflow_dispatch", "push"])
+def test_the_shard_writes_its_junit_file_and_uploads_it_on_the_same_events_and_after_a_failed_test(
+    event: str,
+) -> None:
+    # `push` is a workflow_call caller's event: the called run reads the caller's.
+    steps = call("ci.yml", "test-shard")["steps"]
+    upload = next(s for s in steps if s.get("name") == "JUnit results of this shard")
+    (shard,) = [s for s in steps if "JUNIT_XML" in s.get("env", {})]
+
+    writes = holds_on(conjuncts(shard["env"]["JUNIT_XML"]), event)
+    uploads = holds_on(conjuncts(upload["if"]), event)
+
+    # The flake report reads the merge queue, the nightly run and a dispatch; a pull request's run stays out of it.
+    assert writes == uploads == (event != "pull_request")
+    # Without `!cancelled()` a shard whose tests failed uploads nothing, and the failures are the report's evidence.
+    assert "!cancelled()" in conjuncts(upload["if"])
 
 
 @pytest.mark.parametrize("task", SHARD_TASKS)
@@ -234,7 +284,8 @@ def _steps(job: dict[str, Any], action: str) -> list[dict[str, Any]]:
 
 
 def test_the_nightly_and_smoke_jobs_have_read_access_only() -> None:
-    # FR-047. A job grants itself more than the workflow does, so each job's map is read as well.
+    # FR-047. A job grants itself more than the workflow does, so each job's map is read as well. zizmor doesn't flag a
+    # job-level `contents: write`, so this is the check of ci.yml's jobs.
     assert _workflow("ci.yml")["permissions"] == {"contents": "read"}
     assert call("release.yml", "smoke")["permissions"] == {"contents": "read"}
     for name, job in _eval_jobs().items():
