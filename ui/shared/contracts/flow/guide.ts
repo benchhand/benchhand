@@ -79,6 +79,10 @@ export interface GuideProjectPayload {
    */
   flow_stage?: string;
   /**
+   * For live guidance, the phase of the stage the project is at (flow_stage when present, else stage), as the flow in force gives it. Absent for reference guidance and when the flow doesn't load
+   */
+  phase?: "brief" | "design" | "develop" | "issue" | "make";
+  /**
    * The role asked for, or lead
    */
   role: string;

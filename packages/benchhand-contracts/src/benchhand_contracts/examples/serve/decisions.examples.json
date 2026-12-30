@@ -18,7 +18,29 @@
                   "LMP-0004"
                 ]
               },
-              "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+              "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+              "status": "proposed",
+              "approval": "none"
+            },
+            {
+              "path": "decisions/DR-002-base.md",
+              "decision": {
+                "id": "DR-002",
+                "title": "A weighted round base",
+                "status": "accepted",
+                "date": "2026-12-20",
+                "approval": {
+                  "by": "owner",
+                  "channel": "chat",
+                  "quote": "Yes, the round base",
+                  "at": "2026-12-20T10:00:00Z",
+                  "status": "accepted",
+                  "decision_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              },
+              "body": "The base is round and weighted.\n",
+              "status": "proposed",
+              "approval": "stale"
             }
           ]
         },
@@ -45,7 +67,29 @@
                     "LMP-0004"
                   ]
                 },
-                "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+                "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+                "status": "proposed",
+                "approval": "none"
+              },
+              {
+                "path": "decisions/DR-002-base.md",
+                "decision": {
+                  "id": "DR-002",
+                  "title": "A weighted round base",
+                  "status": "accepted",
+                  "date": "2026-12-20",
+                  "approval": {
+                    "by": "owner",
+                    "channel": "chat",
+                    "quote": "Yes, the round base",
+                    "at": "2026-12-20T10:00:00Z",
+                    "status": "accepted",
+                    "decision_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "body": "The base is round and weighted.\n",
+                "status": "proposed",
+                "approval": "stale"
               }
             ]
           }
@@ -68,7 +112,29 @@
                     "LMP-0004"
                   ]
                 },
-                "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+                "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+                "status": "proposed",
+                "approval": "none"
+              },
+              {
+                "path": "decisions/DR-002-base.md",
+                "decision": {
+                  "id": "DR-002",
+                  "title": "A weighted round base",
+                  "status": "accepted",
+                  "date": "2026-12-20",
+                  "approval": {
+                    "by": "owner",
+                    "channel": "chat",
+                    "quote": "Yes, the round base",
+                    "at": "2026-12-20T10:00:00Z",
+                    "status": "accepted",
+                    "decision_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "body": "The base is round and weighted.\n",
+                "status": "proposed",
+                "approval": "stale"
               }
             ],
             "x-conformance-unknown": true
@@ -92,7 +158,29 @@
                     "LMP-0004"
                   ]
                 },
-                "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+                "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+                "status": "proposed",
+                "approval": "none"
+              },
+              {
+                "path": "decisions/DR-002-base.md",
+                "decision": {
+                  "id": "DR-002",
+                  "title": "A weighted round base",
+                  "status": "accepted",
+                  "date": "2026-12-20",
+                  "approval": {
+                    "by": "owner",
+                    "channel": "chat",
+                    "quote": "Yes, the round base",
+                    "at": "2026-12-20T10:00:00Z",
+                    "status": "accepted",
+                    "decision_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "body": "The base is round and weighted.\n",
+                "status": "proposed",
+                "approval": "stale"
               }
             ]
           }

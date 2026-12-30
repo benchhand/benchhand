@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/serve/decisions.schema.json",
   "title": "ServeDecisions",
-  "description": "Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, and its body. An approval in the file is the record's claim: whether it is valid is the record's checks', and this body doesn't decide it. The object is closed",
+  "description": "Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, its body, and the status it reads as with whether its approval holds, as the record's reader decides them (O18). The object is closed",
   "x-route": "GET /api/decisions",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -41,7 +41,29 @@
               "LMP-0004"
             ]
           },
-          "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n"
+          "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+          "status": "proposed",
+          "approval": "none"
+        },
+        {
+          "path": "decisions/DR-002-base.md",
+          "decision": {
+            "id": "DR-002",
+            "title": "A weighted round base",
+            "status": "accepted",
+            "date": "2026-12-20",
+            "approval": {
+              "by": "owner",
+              "channel": "chat",
+              "quote": "Yes, the round base",
+              "at": "2026-12-20T10:00:00Z",
+              "status": "accepted",
+              "decision_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "body": "The base is round and weighted.\n",
+          "status": "proposed",
+          "approval": "stale"
         }
       ]
     },
@@ -52,13 +74,15 @@
   ],
   "$defs": {
     "ServeDecision": {
-      "description": "One decision record: its file, its front matter and its Markdown body",
+      "description": "One decision record: its file, its front matter, its Markdown body, and the status it reads as. accepted or rejected only with a valid approval",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "path",
         "decision",
-        "body"
+        "body",
+        "status",
+        "approval"
       ],
       "properties": {
         "path": {
@@ -72,8 +96,48 @@
           "description": "The Markdown below the front matter, at most 1 MiB of text",
           "type": "string",
           "maxLength": 1048576
+        },
+        "status": {
+          "description": "The status the decision reads as (O18): the file's accepted or rejected only while its approval names the file's digest and status, otherwise proposed. A file's own status never gives it",
+          "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionStatus"
+        },
+        "approval": {
+          "$ref": "#/$defs/ServeApprovalState"
+        }
+      },
+      "if": {
+        "properties": {
+          "approval": {
+            "const": "valid"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "status": {
+            "const": "proposed"
+          }
         }
       }
+    },
+    "ServeApprovalState": {
+      "description": "Whether a decision's approval holds: valid, it names the file's digest and status; missing, the file states accepted or rejected with no approval its contract accepts (decision.approval_missing); stale, the approval names another digest or status (decision.approval_stale); none, the file states proposed, so no approval is read",
+      "enum": [
+        "valid",
+        "missing",
+        "stale",
+        "none"
+      ]
     }
   }
 }

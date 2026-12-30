@@ -387,7 +387,7 @@ def test_two_decisions_with_one_id_are_save_invalid() -> None:
 
 def test_a_stage_keeps_its_place_in_flow_toml() -> None:
     stages = "".join(
-        f'[[stages]]\nid = "{name}"\ntitle = "{name}"\nguides = {{}}\noutputs = []\n\n'
+        f'[[stages]]\nid = "{name}"\ntitle = "{name}"\nphase = "design"\nguides = {{}}\noutputs = []\n\n'
         for name in ("concept", "detail")
     )
 

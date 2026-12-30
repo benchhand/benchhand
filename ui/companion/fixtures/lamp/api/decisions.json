@@ -1,0 +1,60 @@
+{
+  "version": "0.3.0",
+  "decisions": [
+    {
+      "path": "decisions/DR-001-hinge.md",
+      "decision": {
+        "id": "DR-001",
+        "title": "A printed living hinge for the head",
+        "status": "proposed",
+        "date": "2026-12-22",
+        "affects": [
+          "LMP-0004"
+        ]
+      },
+      "body": "## Options\n\n- A printed living hinge\n- A bought pin hinge\n",
+      "status": "proposed",
+      "approval": "none"
+    },
+    {
+      "path": "decisions/DR-002-base.md",
+      "decision": {
+        "id": "DR-002",
+        "title": "A weighted round base",
+        "status": "accepted",
+        "date": "2026-12-20",
+        "approval": {
+          "by": "owner",
+          "channel": "chat",
+          "quote": "Yes, the round base",
+          "at": "2026-12-20T10:00:00Z",
+          "status": "accepted",
+          "decision_sha256": "fbf39ce235275faf408c8fe2eb80d38bf2163112244eec01c594db88f11aa44c"
+        }
+      },
+      "body": "The base is round and weighted.\n",
+      "status": "accepted",
+      "approval": "valid"
+    },
+    {
+      "path": "decisions/DR-003-cable.md",
+      "decision": {
+        "id": "DR-003",
+        "title": "A cloth-covered cable",
+        "status": "accepted",
+        "date": "2026-12-21",
+        "approval": {
+          "by": "owner",
+          "channel": "chat",
+          "quote": "Yes, the round base",
+          "at": "2026-12-20T10:00:00Z",
+          "status": "accepted",
+          "decision_sha256": "fbf39ce235275faf408c8fe2eb80d38bf2163112244eec01c594db88f11aa44c"
+        }
+      },
+      "body": "The cable is covered in cloth, in grey.\n",
+      "status": "proposed",
+      "approval": "stale"
+    }
+  ]
+}

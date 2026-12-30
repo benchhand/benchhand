@@ -5,7 +5,7 @@
   "description": "Provisional: the body of GET /api/flow (design-v8.8-m6 §M6.1). stages and transitions are the flow in force, the project's flow.toml or the shipped flow where it has no [[stages]], in flow order; current is the project's current stage; conditions are the conditions out of current as flow.guide evaluated them in this read. A condition whose result is fail or unknown is unmet, and unknown is never shown as met. The object is closed",
   "x-route": "GET /api/flow",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -52,6 +52,7 @@
         {
           "id": "concept",
           "title": "Concept",
+          "phase": "design",
           "guides": {
             "lead": "guides/concept.md"
           },
@@ -60,6 +61,7 @@
         {
           "id": "develop",
           "title": "Develop and verify",
+          "phase": "develop",
           "guides": {
             "lead": "guides/develop.md"
           },

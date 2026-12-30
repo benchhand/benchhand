@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/flow.guide.output.schema.json",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1104,6 +1104,10 @@
           "description": "For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise",
           "$ref": "#/$defs/project.flow.FlowName"
         },
+        "phase": {
+          "description": "For live guidance, the phase of the stage the project is at (flow_stage when present, else stage), as the flow in force gives it. Absent for reference guidance and when the flow doesn't load",
+          "$ref": "#/$defs/project.flow.FlowStagePhase"
+        },
         "role": {
           "description": "The role asked for, or lead",
           "type": "string",
@@ -1383,6 +1387,17 @@
       "description": "A stage id or rule-list name",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "project.flow.FlowStagePhase": {
+      "description": "The phase a stage belongs to: one of the five the companion's band groups the stages under, in order (design-v8.8-m6 §M6.2, O31 (b)). brief is the brief, design choosing a design, develop developing and verifying it, issue issuing a revision and make making and testing it",
+      "type": "string",
+      "enum": [
+        "brief",
+        "design",
+        "develop",
+        "issue",
+        "make"
+      ]
     },
     "provider.protocol.AbsPath": {
       "description": "Absolute POSIX path.",

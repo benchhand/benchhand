@@ -28,6 +28,7 @@ from benchhand_contracts.models.store.entities_schema import EntityDocument
 from benchhand_core.preview.api_reply import NOT_FOUND, READ_FAILED, ApiError, Reply, json_reply
 from benchhand_core.preview.api_saved import Saved
 from benchhand_core.project.committed import load_committed, read_blob
+from benchhand_core.project.decisions import APPROVAL_MISSING, APPROVAL_STALE, APPROVED, read_status
 from benchhand_core.project.load import (
     DECISIONS_DIR,
     INTERFACES,
@@ -40,7 +41,7 @@ from benchhand_core.project.load import (
 from benchhand_core.project.manifest import ENTITIES_DIR
 from benchhand_core.project.read import Refused, decode
 
-__all__ = ["decisions", "interfaces", "part", "parts_index"]
+__all__ = ["decisions", "interfaces", "part", "parts_index", "reading"]
 
 _MISSING = "record.missing"
 _PART_NUMBER = re.compile(r"[A-Z]{2,5}-[0-9]{4}")
@@ -190,10 +191,23 @@ def _decision(saved: Saved, path: str) -> dict[str, Any]:
     if isinstance(text, Finding):
         raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, [text])
     loaded = parse_decision(path, text)
-    if loaded.model is None:
+    if loaded.model is None or loaded.document is None:
         raise failed(loaded)
     front = loaded.model.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    return {"path": path, "decision": front, "body": loaded.body or ""}
+    body = loaded.body or ""
+    status, approval = reading(loaded.document, body)
+    return {"path": path, "decision": front, "body": body, "status": status, "approval": approval}
+
+
+def reading(document: dict[str, Any], body: str) -> tuple[str, str]:
+    """The status a decision reads as (:func:`~benchhand_core.project.decisions.read_status`) and whether its approval
+    holds, ``serve/decisions``' ``ServeApprovalState``: ``valid``, ``missing``, ``stale`` or ``none``."""
+    status, code = read_status(document, body)
+    if code == APPROVAL_MISSING:
+        return status, "missing"
+    if code == APPROVAL_STALE:
+        return status, "stale"
+    return status, "valid" if status in APPROVED else "none"
 
 
 def interfaces(saved: Saved) -> Reply:
