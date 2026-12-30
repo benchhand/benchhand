@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -51,24 +51,24 @@ def meets(document: Any, condition: Mapping[str, Any]) -> bool:
     every key and value of a mapping, a list with no item that does (``lacks_item``), or a non-empty list whose items
     each hold the named keys as numbers above zero (``every_positive``). A pointer the document doesn't hold never meets."""
     found, value = resolve_pointer(document, condition["pointer"])
-    if not found:
-        return False
-    if "equals" in condition and plain(value) != condition["equals"]:
-        return False
-    if "matches" in condition and not (isinstance(value, str) and re.search(condition["matches"], value)):
-        return False
-    text = json.dumps(value, sort_keys=True, default=str) if {"contains", "lacks"} & condition.keys() else ""
-    if "contains" in condition and condition["contains"] not in text:
-        return False
-    if "length" in condition and not (isinstance(value, list) and len(value) == condition["length"]):
-        return False
-    if "has" in condition and not _has_item(value, condition["has"]):
-        return False
-    if "lacks_item" in condition and _has_item(value, condition["lacks_item"]):
-        return False
-    if "every_positive" in condition and not _every_positive(value, condition["every_positive"]):
-        return False
-    return not ("lacks" in condition and condition["lacks"] in text)
+    return found and all(test(value, condition[key]) for key, test in _TESTS.items() if key in condition)
+
+
+def _json_text(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+_TESTS: Mapping[str, Callable[[Any, Any], bool]] = {
+    "equals": lambda value, wanted: plain(value) == wanted,
+    "matches": lambda value, wanted: isinstance(value, str) and bool(re.search(wanted, value)),
+    "contains": lambda value, wanted: wanted in _json_text(value),
+    "length": lambda value, wanted: isinstance(value, list) and len(value) == wanted,
+    "has": lambda value, wanted: _has_item(value, wanted),
+    "lacks_item": lambda value, wanted: isinstance(value, list) and not _has_item(value, wanted),
+    "every_positive": lambda value, wanted: _every_positive(value, wanted),
+    "lacks": lambda value, wanted: wanted not in _json_text(value),
+}
+"""Each key of a condition besides its pointer, and whether a value meets it."""
 
 
 def _every_positive(value: Any, keys: Sequence[str]) -> bool:
