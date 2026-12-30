@@ -33,6 +33,7 @@ from release_eval.fuzz import (
     replay_targets,
 )
 from release_eval.oracles import CaseKind, OracleId, OracleResult, Outcome, applicable_oracles
+from release_eval.report import Evidence
 
 CELL = "F1/fake.tool/valid"
 
@@ -451,3 +452,33 @@ def test_a_cap_that_stops_a_skipping_cell_leaves_what_it_couldn_t_count_unspent(
 
     assert (cell.budget.counted, cell.budget.capped) == (0, True)
     assert not cell.budget.spent
+
+
+def test_a_cell_its_cap_stopped_is_finished_so_no_test_fails_on_the_cap() -> None:
+    counter = BudgetCounter()
+    cell = cell_of(counter, CELL, 25, lambda _value, index: judged(index))
+    cell.deadline = Deadline.after(0.0)
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.capped, cell.budget.finished) == (0, True, True)
+
+
+def test_a_cell_that_stops_short_with_no_cap_is_not_finished() -> None:
+    cell = skipping_cell(lambda call: True, budget=10)
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.capped, cell.budget.spent, cell.budget.finished) == (False, False, False)
+
+
+def test_a_cell_its_cap_stopped_before_its_budget_still_fails_the_round_s_budget_check() -> None:
+    counter = BudgetCounter()
+    cell = cell_of(counter, CELL, 25, lambda _value, index: judged(index))
+    cell.deadline = Deadline.after(0.0)
+
+    cell.generate(st.integers())
+
+    line = counter.report()[CELL]
+    assert (line["counted"], line["budget"], line["unspent"], line["capped"]) == (0, 25, 25, True)
+    assert f"{CELL}: not spent" in Evidence(budgets=counter.report(), planned={CELL: 25}).budget_problems()

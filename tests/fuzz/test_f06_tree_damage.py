@@ -311,11 +311,12 @@ def kit(f06_context: TreeContext, v8_worker: DebugWorker, v8_seed_project: Path,
 
 
 def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
-    """Write what failed to the round, and fail on any failure, incomplete example, or budget left unspent."""
+    """Write what failed to the round, and fail on any failure, incomplete example, or budget left unspent for a
+    reason other than the target's cap, which the cell's report carries to the round's budget check."""
     written = cell.finish(round_dir)
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{cell.failures[0][1]}; written to {[str(path) for path in written]}"
-    assert cell.budget.spent, cell.budget.report()
+    assert cell.budget.finished, cell.budget.report()
 
 
 # The matrix and the random combinations (FR-032)

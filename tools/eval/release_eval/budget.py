@@ -267,6 +267,14 @@ class CellBudget:
         return self.unspent == 0 or (self.exhausted and not self.capped)
 
     @property
+    def finished(self) -> bool:
+        """The cell ran as far as it can without a test failing: it spent its budget, or its wall-clock cap ended
+        it. A cap on a loaded host is no failure of the code under test, so a test never fails on it; the shortfall
+        stays in ``report`` (``counted``, ``unspent``, ``capped``), and the round's budget check fails a cell that
+        isn't spent to 0 (``report.py``). A cell that stops short for any other reason isn't finished."""
+        return self.spent or self.capped
+
+    @property
     def passed(self) -> bool:
         """No generated example and no replay failed, and no replay left an oracle unobserved."""
         return self.failed == 0 and self.replay_failed == 0 and self.replay_incomplete == 0
