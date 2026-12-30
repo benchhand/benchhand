@@ -434,6 +434,10 @@ class DimensionRequest(ContractModel):
     """
     radius: the two plane datums the arc's centre is located from, one coordinate from each, drawn as dimensions to its centre; for an arc whose centre no tangent face fixes
     """
+    basis: Literal["full_diameter"] | None = None
+    """
+    length of one bore or shaft: what it measures. full_diameter: the axial interval over which the wall keeps its full diameter, from the first complete circumference past one end to the last before the other, for a wall whose ends a curved surface or a breakthrough trims. Without it, a length runs between the wall's two square ends
+    """
 
 
 class Type3(StrEnum):

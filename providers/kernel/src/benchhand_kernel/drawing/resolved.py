@@ -65,7 +65,14 @@ class AxisFeature:
     every one an arc of the cylinder's circle at that station read from its analytic definition, each vertex of them
     ending exactly two (``resolve._rim``). A cylinder face bounded by two such rims is the band between them, so
     nothing of it lies beyond either, and its length is the distance between them. A notch through a rim, however
-    narrow, an end trimmed at a slant or by another curved face leaves no closed cycle there."""
+    narrow, an end trimmed at a slant or by another curved face leaves no closed cycle there. For a length on a
+    full-diameter basis (``full_diameter``) they are instead the stations of that interval's two complete
+    circumferences (``resolve._full_diameter``)."""
+    full_diameter: bool = field(default=False, kw_only=True)
+    """Whether ``rims`` are the two complete circumferences that bound the axial interval over which the wall keeps
+    its full diameter (the lead's ruling D10, a length's ``basis = "full_diameter"``), proven from its trims, rather
+    than its square ends. A length's end then lies on a straight segment of its wall in a section at that station,
+    not only at a corner of one (``layout.length_walls``)."""
 
     @property
     def square_ends(self) -> bool:
