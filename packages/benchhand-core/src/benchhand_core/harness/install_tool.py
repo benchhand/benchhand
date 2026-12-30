@@ -12,20 +12,28 @@ validated before the file is written, so nothing can fail once it is: an entry i
 or reports the change under ``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with
 ``unchanged``. A refusal is a ``refused`` envelope with its finding, and writes nothing: a project registration with
 no project, no program to register, a host file with no folder, a Pi project file whose folder is a link out of the project, or a file that is a link or can't be read, parsed,
-kept exactly or written. For Claude Code the bootstrap skill (``harness.skill``) is planned with the registration
-and written after it; a skill that refuses once the registration is written says that the registration stays, and
-the skill write's warnings, such as a slot that kept an editor's save, go on the ``ok`` envelope."""
+kept exactly or written. For Claude Code, Codex, OpenCode and Kiro the bootstrap skill (``harness.skill``) is planned
+with the registration and written after it, and Codex, OpenCode and Kiro also get one agent profile for each role
+(``harness.agents``), written after the skill by the skill's recovery-backed writer (``harness.profiles``): a profile
+that differs from what an earlier install wrote is refused before anything is written, unless ``force``, which replaces it
+and keeps its old bytes; a skill or profile that refuses once the registration is written says
+that the registration stays, and the skill write's warnings, such as a slot that kept an editor's save, go on the
+``ok`` envelope. A project registration refuses a configuration folder that resolves outside the project, for every
+host. The merge of each host's own file format is ``harness.shapes``."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.harness.install_schema import (
+    Change,
     Harness,
+    InstalledAgent,
     InstalledSkill,
     InstallInput,
     InstallResult,
@@ -37,15 +45,17 @@ from pydantic import ValidationError
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.guide.bootstrap import render_skill
 from benchhand_core.harness.hosts import (
+    LAYOUTS,
     HostPlaces,
+    agents_folder,
     benchhand_executable,
     config_file,
-    desired_entry,
-    entry_command,
     file_label,
     skill_file,
 )
 from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
+from benchhand_core.harness.profiles import ProfilePlans, plan_profiles, publish_profiles
+from benchhand_core.harness.shapes import Shape, shape_of
 from benchhand_core.harness.skill import SkillPlan, plan_skill, publish_skill
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
@@ -60,13 +70,23 @@ _OUTSIDE = "harness.config_outside_project"
 
 _NO_FOLDER_MESSAGE = (
     "The host's configuration file has no folder to lie in: the home folder is unknown, or "
-    "CLAUDE_CONFIG_DIR or PI_CODING_AGENT_DIR isn't an absolute path."
+    "CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR or CODEX_HOME isn't an absolute path."
 )
-_NO_FOLDER_FIX = "Set HOME, or CLAUDE_CONFIG_DIR or PI_CODING_AGENT_DIR to an absolute path, then run benchhand install again."
-_TRUST_REASON = (
-    "Pi reads a project's .pi/mcp.json only after you trust the project: start Pi in it and answer the trust "
-    "prompt, or run /trust, then /reload, and /mcp shows benchhand."
+_NO_FOLDER_FIX = (
+    "Set HOME, or CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR or CODEX_HOME to an absolute path, then run benchhand "
+    "install again."
 )
+_TRUST_REASONS = {
+    Harness.pi: (
+        "Pi reads a project's .pi/mcp.json only after you trust the project: start Pi in it and answer the trust "
+        "prompt, or run /trust, then /reload, and /mcp shows benchhand."
+    ),
+    Harness.codex: (
+        "Codex reads a project's .codex/config.toml only when the project is trusted: answer its trust prompt, or "
+        'set trust_level = "trusted" under [projects."<path>"] in ~/.codex/config.toml, then restart Codex '
+        "and /mcp shows benchhand."
+    ),
+}
 
 Executable = Callable[[], Path | None]
 """How the body finds the installed program: ``benchhand_executable``, or a test's stand-in."""
@@ -117,21 +137,44 @@ def _install(
             _NO_FOLDER_FIX,
         )
     label = file_label(file, inputs.home)
-    if arguments.harness is Harness.pi and project is not None:
-        file = _inside(file, label, project)
-    plan = plan_install(file, label, desired_entry(program, project, serve=arguments.serve))
+    if project is not None and arguments.harness is not Harness.claude_desktop:
+        file = _inside(file, label, project)  # Claude Desktop's file is the user's, whatever the scope
+    shape = shape_of(arguments.harness)
+    _refuse_jsonc(arguments.harness, file, label)
+    plan = plan_install(file, label, shape.desired(program, project, arguments.serve), shape)
     skill = _skill_plan(arguments, places)
-    result = _result(arguments, label, plan.merge, skill)
+    agents = _agent_plans(arguments, places, plan.merge.entry)
+    result = _result(arguments, label, plan.merge, skill, [] if agents is None else list(agents.plans))
     if arguments.dry_run:
         return result, ()
     publish(plan)
-    return result, () if skill is None else _publish_skill(skill, label if plan.data is not None else None)
+    registered = label if plan.data is not None else None
+    warnings = () if skill is None else _after(registered, lambda: publish_skill(skill))
+    if agents is not None:
+        profile_warnings = publish_profiles(agents, lambda write: _after(registered, write))
+        warnings = (*warnings, *profile_warnings)
+    return result, warnings
+
+
+def _refuse_jsonc(harness: Harness, file: Path, label: str) -> None:
+    """OpenCode reads ``opencode.jsonc`` as well as ``opencode.json``, and merges the two; a ``.jsonc`` file holds
+    comments and trailing commas that this merge doesn't keep, and a second file beside it could take its place or be
+    taken by it, so install leaves a folder that has one to hand registration."""
+    if harness is Harness.opencode and file.with_suffix(".jsonc").exists():
+        raise refusal(
+            "harness.config_unreadable",
+            label,
+            f"{file.with_suffix('.jsonc').name} is beside {label}, and install doesn't merge into JSONC or choose "
+            "between the two files, so nothing was written.",
+            f"Add the benchhand server to {file.with_suffix('.jsonc').name} by hand, or remove it, then run "
+            "benchhand install again.",
+        )
 
 
 def _inside(file: Path, label: str, project: Path) -> Path:
     """``file`` in its folder with the links followed, which is the path planning and publishing use, or a refusal
-    when that folder leaves the project: ``plan_install`` follows a link at the folder, so a linked ``.pi`` would
-    otherwise write a shared or user Pi file."""
+    when that folder leaves the project: ``plan_install`` follows a link at the folder, so a linked ``.pi``,
+    ``.codex`` or ``.kiro`` would otherwise write a shared or user file of the host."""
     folder = Path(os.path.realpath(file.parent))
     if folder.is_relative_to(Path(os.path.realpath(project))):
         return folder / file.name
@@ -143,11 +186,11 @@ def _inside(file: Path, label: str, project: Path) -> Path:
     )
 
 
-def _publish_skill(skill: SkillPlan, registered: str | None) -> tuple[Finding, ...]:
-    """``publish_skill``, once the registration is in place. A refusal after the install wrote the registration
-    file ``registered`` says so, since that file stays written."""
+def _after(registered: str | None, write: Callable[[], tuple[Finding, ...] | None]) -> tuple[Finding, ...]:
+    """``write``, the publication of a skill or profile once the registration is in place: its warnings. A refusal
+    after the install wrote the registration file ``registered`` says so, since that file stays written."""
     try:
-        return publish_skill(skill)
+        return write() or ()
     except Refused as refused:
         if registered is None:
             raise
@@ -157,9 +200,9 @@ def _publish_skill(skill: SkillPlan, registered: str | None) -> tuple[Finding, .
 
 
 def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None:
-    """The bootstrap skill's plan for a Claude Code install, or None for a host that gets no skill. Planned before
-    anything is written, so a skill file that can't be used refuses the whole install."""
-    if arguments.harness is not Harness.claude_code:
+    """The bootstrap skill's plan for a host that gets one, or None for one that doesn't. Planned before anything is
+    written, so a skill file that can't be used refuses the whole install."""
+    if arguments.harness is not Harness.claude_code and arguments.harness not in LAYOUTS:
         return None
     file = skill_file(arguments.harness, arguments.scope, places)
     if file is None:
@@ -169,10 +212,24 @@ def _skill_plan(arguments: InstallInput, places: HostPlaces) -> SkillPlan | None
     return plan_skill(file, file_label(file, places.home), render_skill(), root or file.parent.parent)
 
 
-def _registration(entry: object) -> Registration | None:
+def _agent_plans(arguments: InstallInput, places: HostPlaces, entry: dict[str, Any]) -> ProfilePlans | None:
+    """The plans of the agent profiles of a host that gets them, one for each role, or None for one that doesn't.
+    Each is a file in the host's agents folder, planned with the same containment as the skill: a link at the file,
+    or a folder on the way that leaves the project (or the agents folder, for ``--user``), is refused. A profile that
+    differs from what an earlier install wrote is refused unless ``force`` (``harness.profiles``)."""
+    if arguments.harness not in LAYOUTS:
+        return None
+    folder = agents_folder(arguments.harness, arguments.scope, places)
+    if folder is None:
+        raise refusal("harness.no_config_folder", "agents", _NO_FOLDER_MESSAGE, _NO_FOLDER_FIX)
+    root = places.project_root if arguments.scope is Scope.project else None
+    return plan_profiles(arguments.harness, folder, root or folder, places.home, entry, force=arguments.force)
+
+
+def _registration(entry: object, shape: Shape) -> Registration | None:
     """The command and arguments of ``entry`` as the result reports them, or None when they can't be: not a text
     and a list of texts, or an empty command."""
-    command = entry_command(entry) if isinstance(entry, dict) else None
+    command = shape.command(entry) if isinstance(entry, dict) else None
     if command is None:
         return None
     try:
@@ -181,11 +238,17 @@ def _registration(entry: object) -> Registration | None:
         return None
 
 
-def _result(arguments: InstallInput, label: str, merge: Merge, skill: SkillPlan | None) -> InstallResult:
-    after = merge.document["mcpServers"]["benchhand"]
-    registration = _registration(after)
+def _result(
+    arguments: InstallInput,
+    label: str,
+    merge: Merge,
+    skill: SkillPlan | None,
+    agents: list[SkillPlan],
+) -> InstallResult:
+    shape = shape_of(arguments.harness)
+    registration = _registration(merge.entry, shape)
     assert registration is not None  # the merge sets a command and its arguments
-    previous = _registration(merge.previous) if merge.change.value == "updated" else None
+    previous = _registration(merge.previous, shape) if merge.change is Change.updated else None
     return InstallResult(
         harness=arguments.harness,
         config_file=label,
@@ -195,15 +258,17 @@ def _result(arguments: InstallInput, label: str, merge: Merge, skill: SkillPlan 
         previous=previous,
         removed_keys=list(merge.removed) or None,
         skill=None if skill is None else InstalledSkill(file=skill.label, change=skill.change),
+        agents=[InstalledAgent(file=agent.label, change=agent.change) for agent in agents] or None,
     )
 
 
 def _next_actions(arguments: InstallInput) -> list[EnvelopeNextAction]:
-    """What follows an install that can't take effect by itself: a Pi project registration is read only once the
-    user trusts the project, so the result says so. ``env.doctor`` checks the registration afterwards."""
-    if arguments.harness is not Harness.pi or arguments.scope is not Scope.project or arguments.dry_run:
+    """What follows an install that can't take effect by itself: a Pi or Codex project registration is read only once
+    the user trusts the project, so the result says so. ``env.doctor`` checks the registration afterwards."""
+    reason = _TRUST_REASONS.get(arguments.harness)
+    if reason is None or arguments.scope is not Scope.project or arguments.dry_run:
         return []
-    return [EnvelopeNextAction(tool="env.doctor", arguments={}, reason=_TRUST_REASON, needs_user=True)]
+    return [EnvelopeNextAction(tool="env.doctor", arguments={}, reason=reason, needs_user=True)]
 
 
 def _ok(

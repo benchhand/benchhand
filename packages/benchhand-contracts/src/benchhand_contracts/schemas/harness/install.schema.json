@@ -4,7 +4,7 @@
   "title": "benchhand install arguments, provisional",
   "description": "Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -28,6 +28,11 @@
       "description": "Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1",
       "type": "boolean",
       "default": false
+    },
+    "force": {
+      "description": "Replace an agent profile that differs from what an earlier install wrote, such as one the user edited; its old bytes are kept in the agents folder's .benchhand/recovered. Without it such a profile is a refusal and nothing is written",
+      "type": "boolean",
+      "default": false
     }
   },
   "examples": [
@@ -41,6 +46,19 @@
     },
     {
       "harness": "pi",
+      "scope": "project"
+    },
+    {
+      "harness": "codex",
+      "scope": "project",
+      "dry_run": true
+    },
+    {
+      "harness": "opencode",
+      "scope": "user"
+    },
+    {
+      "harness": "kiro",
       "scope": "project"
     }
   ],
@@ -81,7 +99,7 @@
           "$ref": "#/$defs/Registration"
         },
         "removed_keys": {
-          "description": "The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed",
+          "description": "The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -89,8 +107,16 @@
           }
         },
         "skill": {
-          "description": "The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill",
+          "description": "The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill",
           "$ref": "#/$defs/InstalledSkill"
+        },
+        "agents": {
+          "description": "The agent profiles written beside the registration, one for each role the flow names. Absent for the hosts that get none: claude-code, claude-desktop and pi",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/InstalledAgent"
+          }
         }
       },
       "examples": [
@@ -138,11 +164,113 @@
               "/home/user/projects/lamp"
             ]
           }
+        },
+        {
+          "harness": "codex",
+          "config_file": "~/projects/lamp/.codex/config.toml",
+          "change": "created",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          },
+          "skill": {
+            "file": "~/projects/lamp/.agents/skills/benchhand/SKILL.md",
+            "change": "created"
+          },
+          "agents": [
+            {
+              "file": "~/projects/lamp/.codex/agents/cad-part-designer.toml",
+              "change": "created"
+            },
+            {
+              "file": "~/projects/lamp/.codex/agents/cad-analyst.toml",
+              "change": "created"
+            }
+          ]
+        },
+        {
+          "harness": "opencode",
+          "config_file": "~/.config/opencode/opencode.json",
+          "change": "updated",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "previous": {
+            "command": "/old/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "removed_keys": [
+            "url",
+            "headers"
+          ],
+          "skill": {
+            "file": "~/.config/opencode/skills/benchhand/SKILL.md",
+            "change": "unchanged"
+          },
+          "agents": [
+            {
+              "file": "~/.config/opencode/agents/cad-clerk.md",
+              "change": "unchanged"
+            }
+          ]
+        },
+        {
+          "harness": "kiro",
+          "config_file": "~/projects/lamp/.kiro/settings/mcp.json",
+          "change": "created",
+          "dry_run": true,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          },
+          "skill": {
+            "file": "~/projects/lamp/.kiro/skills/benchhand/SKILL.md",
+            "change": "created"
+          },
+          "agents": [
+            {
+              "file": "~/projects/lamp/.kiro/agents/cad-dfm-reviewer.json",
+              "change": "created"
+            }
+          ]
         }
       ]
     },
     "InstalledSkill": {
-      "description": "The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone",
+      "description": "The bootstrap skill of an install for a host that gets one (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "change"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "change": {
+          "$ref": "#/$defs/Change"
+        }
+      }
+    },
+    "InstalledAgent": {
+      "description": "One agent profile of a codex, opencode or kiro install: the file, with ~ for the home folder (FR-065), and what the write does or would do. The profile holds the role's name and description and points the agent at flow.guide for that role. A run replaces only the profiles it names, and leaves every other agent alone",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -181,11 +309,14 @@
       }
     },
     "Harness": {
-      "description": "The agent hosts that benchhand install registers with in 0.4.0",
+      "description": "The agent hosts that benchhand install registers with in 0.5.0",
       "enum": [
         "claude-code",
         "claude-desktop",
-        "pi"
+        "pi",
+        "codex",
+        "opencode",
+        "kiro"
       ]
     },
     "Scope": {

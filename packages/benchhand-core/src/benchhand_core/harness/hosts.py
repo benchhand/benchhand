@@ -32,7 +32,23 @@ The formats are the hosts' own, read from their documentation and not from memor
   an install can't see). A project entry replaces a user entry of the same name. Pi connects a server in the
   background, and its per-server ``timeout`` limits a request, not the start, so no startup setting is written.
 
-All three hosts take one stdio entry as ``command`` and ``args``, so one entry shape serves all. The server's key is
+Codex, OpenCode and Kiro (contract 0.5.0) have their own entry shapes, in ``shapes``, and their files and folders
+are in ``LAYOUTS`` below, each read from the host's documentation:
+
+- Codex, https://developers.openai.com/codex/mcp, /codex/subagents and /codex/skills. ``config.toml`` in
+  ``$CODEX_HOME`` (default ``~/.codex``) for the user and ``.codex/config.toml`` of a trusted project; custom agents
+  are standalone TOML files in ``agents/`` of the same folders; skills are ``.agents/skills/<name>/SKILL.md`` of
+  the project and ``~/.agents/skills`` of the user.
+- OpenCode, https://opencode.ai/docs/config, /docs/skills and /docs/agents. ``opencode.json`` at the project's root
+  and ``~/.config/opencode/opencode.json`` for the user, which is ``$XDG_CONFIG_HOME/opencode`` when that variable is
+  set (OpenCode's own lookup; a relative value names no folder). A ``.jsonc`` sibling is also read, so a project or
+  user with one is left to hand-registration, and the doctor reads it as strict JSON only; skills and Markdown agents are in ``.opencode/skills|agents`` of the
+  project and ``skills|agents`` of that user folder. The doctor reads the whole documented chain (``harness.check``).
+- Kiro, https://kiro.dev/docs/mcp/configuration/, /docs/skills/ and /docs/custom-agents/configuration-reference/.
+  ``.kiro/settings/mcp.json`` of a workspace and ``~/.kiro/settings/mcp.json`` for the user; skills are
+  ``.kiro/skills/<name>/SKILL.md`` and agents are JSON files in ``.kiro/agents``, in the project and under ``~``.
+
+All three older hosts take one stdio entry as ``command`` and ``args``, so one entry shape serves all. The server's key is
 ``benchhand``. The command is the installed program's absolute path, so a host never depends on its own ``PATH``."""
 
 from __future__ import annotations
@@ -47,6 +63,8 @@ from benchhand_contracts.models.harness.install_schema import Harness, Scope
 
 __all__ = [
     "CONFIG_DIR_VARIABLE",
+    "CODEX_HOME_VARIABLE",
+    "LAYOUTS",
     "PI_AGENT_DIR_VARIABLE",
     "PI_PROJECT_FILE",
     "PROJECT_FILE",
@@ -54,7 +72,10 @@ __all__ = [
     "SERVERS_KEY",
     "SERVER_KEY",
     "SERVE_FLAG",
+    "XDG_CONFIG_VARIABLE",
     "HostPlaces",
+    "Layout",
+    "agents_folder",
     "benchhand_executable",
     "config_file",
     "file_label",
@@ -82,13 +103,108 @@ DESKTOP_FILE = "claude_desktop_config.json"
 CONFIG_DIR_VARIABLE = "CLAUDE_CONFIG_DIR"
 """The variable that moves Claude Code's configuration directory, ``.claude.json`` with it (module docstring)."""
 CONFIG_DIR_NAME = ".claude"
+SKILL_NAME_PATH = ("benchhand", "SKILL.md")
+"""The skill's folder and file below a ``skills`` folder."""
 SKILL_PATH = ("skills", "benchhand", "SKILL.md")
 """Where Claude Code finds a skill, below its ``.claude`` folder (https://code.claude.com/docs/en/skills): the
 project's ``.claude/skills/<name>/SKILL.md``, and the user's ``~/.claude/skills/<name>/SKILL.md``."""
+XDG_CONFIG_VARIABLE = "XDG_CONFIG_HOME"
+"""The variable that moves OpenCode's configuration folder (its ``opencode`` folder is in it, else in ``~/.config``)."""
+CODEX_HOME_VARIABLE = "CODEX_HOME"
+"""The variable that moves Codex's configuration folder, ``config.toml`` and ``agents`` with it."""
 STDIO = "stdio"
 REMOTE_KEYS = ("type", "url", "headers", "headersHelper", "oauth")
 """The keys of a Claude Code entry that choose or configure a remote transport. An entry with any of them, other
 than ``"type": "stdio"``, isn't started as a command."""
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where a host keeps what install writes, as ``/``-separated paths: the project's file, agents folder and skills
+    folder below the project's root; the user's configuration folder below the home folder (or in the variable
+    ``moved_by`` when that is set and absolute) with the config file and agents folder below it; and the user's
+    skills folder below the home folder."""
+
+    project_file: str
+    project_agents: str
+    project_skills: str
+    user_folder: str
+    user_file: str
+    user_agents: str
+    user_skills: str
+    moved_by: str | None = None
+    moved_below: tuple[str, str] | None = None
+    """A variable and a folder name: the user's folder is that folder in the variable's absolute path, when it is set
+    (OpenCode keeps its files in ``opencode`` of ``XDG_CONFIG_HOME``, else of ``~/.config``)."""
+    skills_in_user_folder: bool = False
+    """The user's skills folder is ``user_skills`` below the user's configuration folder, whichever way it moved."""
+
+
+LAYOUTS: Mapping[Harness, Layout] = {
+    Harness.codex: Layout(
+        ".codex/config.toml",
+        ".codex/agents",
+        ".agents/skills",
+        ".codex",
+        "config.toml",
+        "agents",
+        ".agents/skills",
+        CODEX_HOME_VARIABLE,
+    ),
+    Harness.opencode: Layout(
+        "opencode.json",
+        ".opencode/agents",
+        ".opencode/skills",
+        ".config/opencode",
+        "opencode.json",
+        "agents",
+        "skills",
+        moved_below=(XDG_CONFIG_VARIABLE, "opencode"),
+        skills_in_user_folder=True,
+    ),
+    Harness.kiro: Layout(
+        ".kiro/settings/mcp.json",
+        ".kiro/agents",
+        ".kiro/skills",
+        ".kiro",
+        "settings/mcp.json",
+        "agents",
+        ".kiro/skills",
+    ),
+}
+
+
+def _user_folder(layout: Layout, places: HostPlaces) -> Path | None:
+    """The user's configuration folder of ``layout``: the variable's absolute path when it is set, else the folder
+    below the home. None for a relative variable, which names no folder the install can be sure the host reads, or
+    for no home."""
+    moved = places.environ.get(layout.moved_by) if layout.moved_by else None
+    if moved:
+        folder = Path(moved)
+        return folder if folder.is_absolute() else None
+    if layout.moved_below is not None and (base := places.environ.get(layout.moved_below[0])):
+        folder = Path(base)
+        return folder / layout.moved_below[1] if folder.is_absolute() else None
+    return None if places.home is None else places.home.joinpath(*layout.user_folder.split("/"))
+
+
+def _laid_out(layout: Layout, scope: Scope, places: HostPlaces, *, project: str, user: str) -> Path | None:
+    """``project`` below the project's root, or ``user`` below the user's configuration folder, by ``scope``; None
+    when that base is unknown."""
+    if scope is Scope.project:
+        root = places.project_root
+        return None if root is None else root.joinpath(*project.split("/"))
+    base = _user_folder(layout, places)
+    return None if base is None else base.joinpath(*user.split("/"))
+
+
+def agents_folder(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
+    """The folder of ``harness``'s agent profiles for ``scope``, or None for a host that gets none or when its folder
+    is unknown (as ``config_file``)."""
+    layout = LAYOUTS.get(harness)
+    if layout is None:
+        return None
+    return _laid_out(layout, scope, places, project=layout.project_agents, user=layout.user_agents)
 
 
 def remote_keys(entry: Mapping[str, object]) -> list[str]:
@@ -150,12 +266,15 @@ def desktop_file(places: HostPlaces) -> Path | None:
 
 def config_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
     """The file a registration of ``harness`` for ``scope`` is in, or None when its folder is unknown: no home, a
-    relative ``CLAUDE_CONFIG_DIR`` or ``PI_CODING_AGENT_DIR``, or no project for a project registration of Claude
-    Code or Pi. Claude Desktop has only the user's file."""
+    relative ``CLAUDE_CONFIG_DIR``, ``PI_CODING_AGENT_DIR`` or ``CODEX_HOME``, or no project for a project
+    registration. Claude Desktop has only the user's file."""
     if harness is Harness.claude_desktop:
         return desktop_file(places)
     if harness is Harness.pi:
         return pi_file(scope, places)
+    layout = LAYOUTS.get(harness)
+    if layout is not None:
+        return _laid_out(layout, scope, places, project=layout.project_file, user=layout.user_file)
     if scope is Scope.project:
         return None if places.project_root is None else places.project_root / PROJECT_FILE
     return user_file(places)
@@ -188,9 +307,12 @@ def user_file(places: HostPlaces) -> Path | None:
 
 def skill_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | None:
     """The bootstrap skill's file for ``harness`` and ``scope``, or None for a host that gets no skill (Claude
-    Desktop) or when its folder is unknown: no project for a project install, no home, or a relative
+    Desktop and Pi) or when its folder is unknown: no project for a project install, no home, or a relative
     ``CLAUDE_CONFIG_DIR``. The user's folder is ``skills`` in ``CLAUDE_CONFIG_DIR`` when that is set, else in
     ``~/.claude`` (module docstring)."""
+    layout = LAYOUTS.get(harness)
+    if layout is not None:
+        return _skill_in(layout, scope, places)
     if harness is not Harness.claude_code:
         return None
     if scope is Scope.project:
@@ -204,6 +326,18 @@ def skill_file(harness: Harness, scope: Scope, places: HostPlaces) -> Path | Non
         folder = Path(moved)
         return folder.joinpath(*SKILL_PATH) if folder.is_absolute() else None
     return None if places.home is None else places.home.joinpath(CONFIG_DIR_NAME, *SKILL_PATH)
+
+
+def _skill_in(layout: Layout, scope: Scope, places: HostPlaces) -> Path | None:
+    """The skill file of a host with a ``Layout``: below the project's root, or below the home folder."""
+    if scope is Scope.project:
+        root = places.project_root
+        return None if root is None else root.joinpath(*layout.project_skills.split("/"), *SKILL_NAME_PATH)
+    if layout.skills_in_user_folder:
+        base = _user_folder(layout, places)
+        return None if base is None else base.joinpath(*layout.user_skills.split("/"), *SKILL_NAME_PATH)
+    home = places.home
+    return None if home is None else home.joinpath(*layout.user_skills.split("/"), *SKILL_NAME_PATH)
 
 
 def file_label(path: Path, home: Path | None) -> str:

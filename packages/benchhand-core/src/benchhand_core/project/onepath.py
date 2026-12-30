@@ -184,12 +184,14 @@ class OnePathResult:
     """What a write did: ``written`` when the path holds the goal, installed now or found there; ``findings`` holds
     a refusal (``write.conflict``, ``write.cross_device``, ``write.path_outside``) or the ``write.recovered``
     warnings of its slots. ``missing`` is a write of an ``existing`` file that found nothing at the path: nothing
-    was written, and the caller names the refusal."""
+    was written, and the caller names the refusal. ``displaced`` says this write moved a file aside and installed
+    over it, so its bytes are in a slot; a path found holding the goal already displaced nothing."""
 
     written: bool
     findings: tuple[Finding, ...] = ()
     missing: bool = False
     plan_id: str | None = None
+    displaced: bool = False
 
 
 Installed = Callable[[str, OnePathPlan], Finding | None]
@@ -395,7 +397,9 @@ def _check_and_install(
     if isinstance(installed, Finding):
         return OnePathResult(False, (installed,)), True
     fault_point("installed")
-    return OnePathResult(True, (*installed, *_recovered(slots, limit=plan.limit))), True
+    return OnePathResult(
+        True, (*installed, *_recovered(slots, limit=plan.limit)), displaced=bool(slots)
+    ), True
 
 
 def not_restored(path: str, slot: Slot, *, live: bool = False, unknown: bool = False) -> Finding:

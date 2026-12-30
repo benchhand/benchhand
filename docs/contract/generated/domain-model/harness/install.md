@@ -10,41 +10,56 @@ Provisional: the arguments of harness.install, which benchhand install runs (spe
 
 ![Diagram 1 of harness/install, install: the table below lists its relationships](install/install.svg)
 
-Relationships in diagram 1:
+Diagram 1 has no relationships.
+
+### 2. `InstallResult`
+
+![Diagram 2 of harness/install, InstallResult: the table below lists its relationships](install/installresult.svg)
+
+Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | InstallResult | composition via `registration` | Registration | 1 |
 | InstallResult | composition via `previous` | Registration | 0..1 |
 | InstallResult | composition via `skill` | InstalledSkill | 0..1 |
+| InstallResult | composition via `agents` | InstalledAgent | 0..* |
 
 ## Types
 
 ### `install`
 
+In diagram 1.
+
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `harness` | `Harness = claude-code\|claude-desktop\|pi` | yes |  |
+| `harness` | `Harness = claude-code\|claude-desktop\|pi\|codex\|opencode\|kiro` | yes |  |
 | `scope` | `Scope = user\|project` | no | Where the registration is for. project needs the project folder the command names |
 | `dry_run` | `boolean` | no | Report the change and write nothing |
 | `serve` | `boolean` | no | Register benchhand mcp --serve, so the server starts the bound project's serve beside it on 127.0.0.1 |
+| `force` | `boolean` | no | Replace an agent profile that differs from what an earlier install wrote, such as one the user edited; its old bytes are kept in the agents folder's .benchhand/recovered. Without it such a profile is a refusal and nothing is written |
 
 ### `InstallResult`
+
+In diagram 2.
 
 The result of harness.install: where the registration is, what changed and what the host will start. dry_run says nothing was written, and change what the write does or would do
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `harness` | `Harness = claude-code\|claude-desktop\|pi` | yes |  |
+| `harness` | `Harness = claude-code\|claude-desktop\|pi\|codex\|opencode\|kiro` | yes |  |
 | `config_file` | `string` | yes | The host's configuration file, with ~ for the home folder (FR-065) |
 | `change` | `Change = created\|updated\|unchanged` | yes |  |
 | `dry_run` | `boolean` | yes | True when the change was only reported, and the file is as it was |
 | `registration` | `Registration` | yes | The benchhand entry the file holds after the write, or would hold after it |
 | `previous` | `Registration` | no | The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts |
-| `removed_keys` | `string[1..*]` | no | The keys install removed from the benchhand entry it replaced, in this order of type, url, headers, headersHelper and oauth: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. Absent when none was removed |
-| `skill` | `InstalledSkill` | no | The bootstrap skill written beside the registration. Absent for claude-desktop, which gets no skill |
+| `removed_keys` | `string[1..*]` | no | The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed |
+| `skill` | `InstalledSkill` | no | The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill |
+| `agents` | `InstalledAgent[1..*]` | no | The agent profiles written beside the registration, one for each role the flow names. Absent for the hosts that get none: claude-code, claude-desktop and pi |
 
 ### `Registration`
+
+In diagram 2.
 
 What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it
 
@@ -55,7 +70,20 @@ What a host starts for the benchhand server: the program, which is the installed
 
 ### `InstalledSkill`
 
-The bootstrap skill of a claude-code install (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+In diagram 2.
+
+The bootstrap skill of an install for a host that gets one (spec 008, FR-030): the file, with ~ for the home folder (FR-065), and what the write does or would do. The text comes from the bootstrap message, so it points the agent at flow.guide and holds no process steps. A run replaces only this file, and leaves every other skill alone
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `file` | `string` | yes |  |
+| `change` | `Change = created\|updated\|unchanged` | yes |  |
+
+### `InstalledAgent`
+
+In diagram 2.
+
+One agent profile of a codex, opencode or kiro install: the file, with ~ for the home folder (FR-065), and what the write does or would do. The profile holds the role's name and description and points the agent at flow.guide for that role. A run replaces only the profiles it names, and leaves every other agent alone
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -68,6 +96,6 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `Harness` | `claude-code`, `claude-desktop`, `pi` | The agent hosts that benchhand install registers with in 0.4.0 |
+| `Harness` | `claude-code`, `claude-desktop`, `pi`, `codex`, `opencode`, `kiro` | The agent hosts that benchhand install registers with in 0.5.0 |
 | `Scope` | `user`, `project` | user: the host's user-level configuration. project: one project's registration |
 | `Change` | `created`, `updated`, `unchanged` | created: the file or the entry was absent and is added. updated: the entry was there and is replaced. unchanged: the entry already holds what the install writes, so nothing is written |

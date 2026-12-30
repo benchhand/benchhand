@@ -15,6 +15,19 @@
         {
           "harness": "pi",
           "scope": "project"
+        },
+        {
+          "harness": "codex",
+          "scope": "project",
+          "dry_run": true
+        },
+        {
+          "harness": "opencode",
+          "scope": "user"
+        },
+        {
+          "harness": "kiro",
+          "scope": "project"
         }
       ],
       "invalid": [
@@ -81,6 +94,73 @@
             "scope": "project",
             "x-conformance-unknown": true
           }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "scope": "project",
+            "dry_run": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "codex",
+            "scope": "project",
+            "dry_run": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "scope": "project",
+            "dry_run": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "scope": "user"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "opencode",
+            "scope": "user",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "scope": "user"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "kiro",
+            "scope": "project",
+            "x-conformance-unknown": true
+          }
         }
       ]
     },
@@ -131,6 +211,90 @@
               "/home/user/projects/lamp"
             ]
           }
+        },
+        {
+          "harness": "codex",
+          "config_file": "~/projects/lamp/.codex/config.toml",
+          "change": "created",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          },
+          "skill": {
+            "file": "~/projects/lamp/.agents/skills/benchhand/SKILL.md",
+            "change": "created"
+          },
+          "agents": [
+            {
+              "file": "~/projects/lamp/.codex/agents/cad-part-designer.toml",
+              "change": "created"
+            },
+            {
+              "file": "~/projects/lamp/.codex/agents/cad-analyst.toml",
+              "change": "created"
+            }
+          ]
+        },
+        {
+          "harness": "opencode",
+          "config_file": "~/.config/opencode/opencode.json",
+          "change": "updated",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "previous": {
+            "command": "/old/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "removed_keys": [
+            "url",
+            "headers"
+          ],
+          "skill": {
+            "file": "~/.config/opencode/skills/benchhand/SKILL.md",
+            "change": "unchanged"
+          },
+          "agents": [
+            {
+              "file": "~/.config/opencode/agents/cad-clerk.md",
+              "change": "unchanged"
+            }
+          ]
+        },
+        {
+          "harness": "kiro",
+          "config_file": "~/projects/lamp/.kiro/settings/mcp.json",
+          "change": "created",
+          "dry_run": true,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          },
+          "skill": {
+            "file": "~/projects/lamp/.kiro/skills/benchhand/SKILL.md",
+            "change": "created"
+          },
+          "agents": [
+            {
+              "file": "~/projects/lamp/.kiro/agents/cad-dfm-reviewer.json",
+              "change": "created"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -312,6 +476,303 @@
                 "/home/user/projects/lamp"
               ]
             }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "config_file": "~/projects/lamp/.codex/config.toml",
+            "change": "created",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "skill": {
+              "file": "~/projects/lamp/.agents/skills/benchhand/SKILL.md",
+              "change": "created"
+            },
+            "agents": [
+              {
+                "file": "~/projects/lamp/.codex/agents/cad-part-designer.toml",
+                "change": "created"
+              },
+              {
+                "file": "~/projects/lamp/.codex/agents/cad-analyst.toml",
+                "change": "created"
+              }
+            ]
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "codex",
+            "config_file": "~/projects/lamp/.codex/config.toml",
+            "change": "created",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "skill": {
+              "file": "~/projects/lamp/.agents/skills/benchhand/SKILL.md",
+              "change": "created"
+            },
+            "agents": [
+              {
+                "file": "~/projects/lamp/.codex/agents/cad-part-designer.toml",
+                "change": "created"
+              },
+              {
+                "file": "~/projects/lamp/.codex/agents/cad-analyst.toml",
+                "change": "created"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "config_file": "~/projects/lamp/.codex/config.toml",
+            "change": "created",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "skill": {
+              "file": "~/projects/lamp/.agents/skills/benchhand/SKILL.md",
+              "change": "created"
+            },
+            "agents": [
+              {
+                "file": "~/projects/lamp/.codex/agents/cad-part-designer.toml",
+                "change": "created"
+              },
+              {
+                "file": "~/projects/lamp/.codex/agents/cad-analyst.toml",
+                "change": "created"
+              }
+            ]
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "config_file": "~/.config/opencode/opencode.json",
+            "change": "updated",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "previous": {
+              "command": "/old/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "removed_keys": [
+              "url",
+              "headers"
+            ],
+            "skill": {
+              "file": "~/.config/opencode/skills/benchhand/SKILL.md",
+              "change": "unchanged"
+            },
+            "agents": [
+              {
+                "file": "~/.config/opencode/agents/cad-clerk.md",
+                "change": "unchanged"
+              }
+            ]
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "opencode",
+            "config_file": "~/.config/opencode/opencode.json",
+            "change": "updated",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "previous": {
+              "command": "/old/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "removed_keys": [
+              "url",
+              "headers"
+            ],
+            "skill": {
+              "file": "~/.config/opencode/skills/benchhand/SKILL.md",
+              "change": "unchanged"
+            },
+            "agents": [
+              {
+                "file": "~/.config/opencode/agents/cad-clerk.md",
+                "change": "unchanged"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "config_file": "~/.config/opencode/opencode.json",
+            "change": "updated",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "previous": {
+              "command": "/old/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "removed_keys": [
+              "url",
+              "headers"
+            ],
+            "skill": {
+              "file": "~/.config/opencode/skills/benchhand/SKILL.md",
+              "change": "unchanged"
+            },
+            "agents": [
+              {
+                "file": "~/.config/opencode/agents/cad-clerk.md",
+                "change": "unchanged"
+              }
+            ]
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "config_file": "~/projects/lamp/.kiro/settings/mcp.json",
+            "change": "created",
+            "dry_run": true,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "skill": {
+              "file": "~/projects/lamp/.kiro/skills/benchhand/SKILL.md",
+              "change": "created"
+            },
+            "agents": [
+              {
+                "file": "~/projects/lamp/.kiro/agents/cad-dfm-reviewer.json",
+                "change": "created"
+              }
+            ]
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "kiro",
+            "config_file": "~/projects/lamp/.kiro/settings/mcp.json",
+            "change": "created",
+            "dry_run": true,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "skill": {
+              "file": "~/projects/lamp/.kiro/skills/benchhand/SKILL.md",
+              "change": "created"
+            },
+            "agents": [
+              {
+                "file": "~/projects/lamp/.kiro/agents/cad-dfm-reviewer.json",
+                "change": "created"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "config_file": "~/projects/lamp/.kiro/settings/mcp.json",
+            "change": "created",
+            "dry_run": true,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "skill": {
+              "file": "~/projects/lamp/.kiro/skills/benchhand/SKILL.md",
+              "change": "created"
+            },
+            "agents": [
+              {
+                "file": "~/projects/lamp/.kiro/agents/cad-dfm-reviewer.json",
+                "change": "created"
+              }
+            ]
           }
         }
       ]
