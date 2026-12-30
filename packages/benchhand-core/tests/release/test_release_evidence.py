@@ -369,3 +369,29 @@ def test_a_save_check_result_that_breaks_the_published_contract_is_release_recor
     assert _code(found) == "release.record_unreadable"
     assert isinstance(found, Finding)
     assert found.message == f"{version}: its save checks can't be read as check results"
+
+
+def test_a_save_blob_wrapped_in_a_build_document_is_release_record_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-iicsz: only a build's ``checks.json`` is a ``store/checks`` document (``attached_build`` validated
+    it). A save's is a bare array, so a document there, with one passing row, must not earn ``save_checks: pass``."""
+    project, version = _built(tmp_path)
+    real = view._blob
+    wrapped = {
+        "checks": [
+            {"milestone": "save", "check": "schema", "subject": "project", "status": "pass", "message": "valid"}
+        ]
+    }
+
+    def blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, what: str, version: str) -> bytes:
+        data = real(repo, tree, path, what, version)
+        return json.dumps(wrapped).encode() if what == "save checks" else data
+
+    monkeypatch.setattr(view, "_blob", blob)
+
+    found = prepare(project.open(), version)
+
+    assert _code(found) == "release.record_unreadable"
+    assert isinstance(found, Finding)
+    assert found.message == f"{version}: its save checks can't be read as check results"

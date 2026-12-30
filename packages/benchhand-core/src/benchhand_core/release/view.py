@@ -198,13 +198,14 @@ def _pin(store: Store, opened: Opened, version: str) -> Pinned:
     return Pinned(tag, commit, manifest, tree, build, hashlib.sha256(receipt).hexdigest())
 
 
-def _results(data: bytes, what: str, version: str) -> list[CheckResult]:
-    """The check results of a version's ``checks.json`` (a bare array, or a ``store/checks`` document), each held
+def _results(data: bytes, what: str, version: str, *, document: bool = False) -> list[CheckResult]:
+    """The check results of a ``checks.json``: a bare array on the save path, or (``document``) the
+    ``store/checks`` document of a build that ``attached_build`` has already validated. Each is held
     to the published ``process/check-result`` schema first: the generated model leaves its ``if`` and
     ``dependentRequired`` out, so a result with a ``limit`` and no ``measured`` value passes the model alone."""
     try:
-        document = json.loads(data)
-        listed = document["checks"] if isinstance(document, dict) else document
+        parsed = json.loads(data)
+        listed = parsed["checks"] if document and isinstance(parsed, dict) else parsed
         if not isinstance(listed, list) or first_breach(listed) is not None:
             raise ValueError(what)
         return [CheckResult.model_validate(each) for each in listed]
@@ -274,7 +275,7 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
     repo, version = store.repo, pinned.tag.version
     save = _results(_blob(repo, pinned.tree, CHECKS_FILE, "save checks", version), "save checks", version)
     build_tree = repo[pinned.build.commit].peel(pygit2.Tree)
-    build = _results(_blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version)
+    build = _results(_blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, document=True)
     expected = [(row["check"], row["subject"]) for row in pinned.build.receipt.get("expected", [])]
     return ReleaseFacts(
         save_results=save,
