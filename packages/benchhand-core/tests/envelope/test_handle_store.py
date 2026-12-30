@@ -101,7 +101,9 @@ def test_a_reset_that_cannot_take_the_lock_in_time_fails_and_removes_nothing(
     assert database.read_bytes() == _DAMAGED
 
 
-def test_a_reset_lock_that_is_a_link_is_refused_and_creates_nothing_outside_the_project(tmp_path: Path) -> None:
+def test_a_reset_lock_that_is_a_link_is_refused_and_creates_nothing_outside_the_project(
+    tmp_path: Path,
+) -> None:
     project = tmp_path / "project"
     database = _damage(project)
     outside = tmp_path / "outside.lock"
