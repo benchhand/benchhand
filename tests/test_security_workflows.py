@@ -150,8 +150,11 @@ def test_the_flake_report_globs_the_junit_artifact_of_every_planned_shard_and_no
     groups = planned_groups()
     assert groups[0] == "1"
     assert len(groups) > 1
-    for group in groups:
-        assert fnmatch.fnmatchcase(upload["with"]["name"].replace("${{ matrix.group }}", group), glob), group
+    names = [upload["with"]["name"].replace("${{ matrix.group }}", group) for group in groups]
+    # One artifact of its own per shard: a shared name would have the parallel uploads overwrite or fail each other.
+    assert len(set(names)) == len(groups), names
+    for name in names:
+        assert fnmatch.fnmatchcase(name, glob), name
     # The coverage data of a shard is not evidence of a flaky test.
     assert not fnmatch.fnmatchcase(coverage["with"]["name"].replace("${{ matrix.group }}", groups[0]), glob)
 
@@ -174,44 +177,25 @@ def test_only_the_junit_upload_is_best_effort_and_it_reads_the_file_the_shard_wr
     assert f"format('{name}', matrix.group)" in expression
 
 
-EVENT_TERM = re.compile(r"github\.event_name (?P<op>==|!=) '(?P<event>[a-z_]+)'")
+def squeezed(expression: str) -> str:
+    """The expression with its whitespace runs as one space: the form is compared, never evaluated (actionlint
+    checks the syntax)."""
+    return " ".join(expression.split())
 
 
-def holds_on(terms: list[str], event: str) -> bool:
-    """Whether every `&&` term is true on `event`. The terms are `!cancelled()`, a `github.event_name` comparison or a
-    `format(...)` call; any other term fails, so an expression this reader doesn't know is not read as true."""
-    results = []
-    for term in terms:
-        match = EVENT_TERM.fullmatch(term)
-        if match:
-            results.append((match["event"] == event) == (match["op"] == "=="))
-        else:
-            assert term == "!cancelled()" or term.startswith("format("), term
-            results.append(True)
-    return all(results)
-
-
-def conjuncts(expression: str) -> list[str]:
-    body = expression.removeprefix("${{").removesuffix("}}").strip()
-    return [term.strip() for term in body.split(" || ")[0].split(" && ")]
-
-
-@pytest.mark.parametrize("event", ["pull_request", "merge_group", "schedule", "workflow_dispatch", "push"])
-def test_the_shard_writes_its_junit_file_and_uploads_it_on_the_same_events_and_after_a_failed_test(
-    event: str,
-) -> None:
-    # `push` is a workflow_call caller's event: the called run reads the caller's.
+def test_the_shard_writes_its_junit_file_and_uploads_it_on_the_same_events_and_after_a_failed_test() -> None:
     steps = call("ci.yml", "test-shard")["steps"]
     upload = next(s for s in steps if s.get("name") == "JUnit results of this shard")
     (shard,) = [s for s in steps if "JUNIT_XML" in s.get("env", {})]
 
-    writes = holds_on(conjuncts(shard["env"]["JUNIT_XML"]), event)
-    uploads = holds_on(conjuncts(upload["if"]), event)
-
-    # The flake report reads the merge queue, the nightly run and a dispatch; a pull request's run stays out of it.
-    assert writes == uploads == (event != "pull_request")
+    # The whole scalar is one of the two forms the repo supports, so no extra term can switch an upload off: a pull
+    # request's run is not read by the flake report and writes and keeps nothing; every other event (the merge
+    # queue, the nightly run, a dispatch, and a workflow_call caller's `push`) writes and uploads.
+    assert squeezed(shard["env"]["JUNIT_XML"]) == (
+        "${{ github.event_name != 'pull_request' && format('junit-shard-{0}.xml', matrix.group) || '' }}"
+    )
     # Without `!cancelled()` a shard whose tests failed uploads nothing, and the failures are the report's evidence.
-    assert "!cancelled()" in conjuncts(upload["if"])
+    assert squeezed(upload["if"]) == "${{ !cancelled() && github.event_name != 'pull_request' }}"
 
 
 @pytest.mark.parametrize("task", SHARD_TASKS)
