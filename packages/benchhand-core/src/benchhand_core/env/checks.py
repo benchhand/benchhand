@@ -26,10 +26,10 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
 
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
+from benchhand_core.project import system_git
 from benchhand_core.providers.environments.builder import GET_UV
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
-from benchhand_core.storage import system_git
 from benchhand_core.storage.inside import read_regular
 
 from .probe import (
@@ -255,7 +255,7 @@ _GIT_BROKEN_FIX = "Reinstall git, then run benchhand doctor again."
 _GIT_LIMIT_FIX = "Check that git --version ends on its own, then run benchhand doctor again."
 type GitRunner = Callable[..., bytes]
 """How the git check runs git: `run_system_git`, or a test's stand-in. The module is imported whole, because
-`storage.system_git` imports `env.probe`, which loads this package."""
+`project.system_git` imports `env.probe`, which loads this package."""
 
 
 class GitCheck:

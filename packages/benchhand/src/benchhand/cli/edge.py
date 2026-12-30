@@ -111,7 +111,6 @@ from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
 from benchhand_core.providers.inputs import open_inputs, read_file, settings_file
 from benchhand_core.record.finding import error as finding_error
-from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
@@ -132,7 +131,7 @@ if TYPE_CHECKING:
     from typer._click.core import Command, Context
 
 APP_NAME = "benchhand"
-RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
+RECORD_FOLDER = "design"
 """The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
 PROJECT_FILE = "benchhand.toml"
 """The file that marks a project on the v8 layout, which ``benchhand mcp`` binds (design-v8.7 §1; spec 014, FR-055)."""

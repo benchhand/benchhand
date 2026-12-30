@@ -85,11 +85,10 @@ from benchhand_core.storage.state_tables import (  # noqa: F401 - re-exported af
     StateLimits,
     StateOpening,
     TableSchema,
-    UserFolders,
     _settle_schema,
     _Tables,
-    user_folders,
 )
+from benchhand_core.storage.user_folders import UserFolders, user_folders
 
 __all__ = [
     "STORAGE_TABLES",

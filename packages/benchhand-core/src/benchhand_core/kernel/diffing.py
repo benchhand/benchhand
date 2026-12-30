@@ -65,7 +65,6 @@ from benchhand_core.project.open import Opened, handle_site, inspect_project
 from benchhand_core.record.finding import error, warning
 from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.inside import read_regular
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["Partition", "budget_after", "budget_of", "diff_body", "partition"]
 
@@ -142,7 +141,7 @@ def diff_body(link: KernelLink, versions: VersionReader, *, v8: bool) -> ToolBod
                 return refused.envelope
             return _compared(call, link, (arguments, a, b), out_dir)
 
-        return with_request_root(ProjectLayout(root), TOOL, run)
+        return with_request_root(root, TOOL, run)
 
     return body
 

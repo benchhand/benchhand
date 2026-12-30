@@ -233,6 +233,35 @@ def rename_new(source: Path, target: Path) -> bool:
         os.close(source_fd)
 
 
+PUBLISH_UNSUPPORTED = "storage.publish_unsupported"
+
+
+class PublishUnsupportedError(OSError):
+    """This system or file system has no no-replace rename; the rename is refused, never done plainly."""
+
+    code = PUBLISH_UNSUPPORTED
+
+
+def rename_noreplace(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> None:
+    """Rename `src` in the folder `src_dir_fd` to `dst` in the folder `dst_dir_fd`, never over an existing `dst`.
+
+    An existing `dst`, a file or a folder, empty or not, gives `FileExistsError` and is left as it was. Any
+    other failure gives `OSError` with its errno and no file name. A system without the call, or a file system
+    that refuses its flag, gives `PublishUnsupportedError`: unlike :func:`rename_new_at`, a caller that has no
+    other way to publish is refused rather than told nothing moved."""
+    rename = _load_rename_new()
+    if rename is None:
+        raise PublishUnsupportedError(errno.ENOSYS, "no no-replace rename on this system")
+    if rename(src_dir_fd, os.fsencode(src), dst_dir_fd, os.fsencode(dst)) == 0:
+        return
+    failure = ctypes.get_errno()
+    if failure == errno.EEXIST:
+        raise FileExistsError(failure, os.strerror(failure))
+    if failure in _RENAME_UNSUPPORTED:
+        raise PublishUnsupportedError(failure, "the file system has no no-replace rename")
+    raise OSError(failure, os.strerror(failure))
+
+
 def write_new(
     path: Path, data: bytes, *, mode: int | None = None, keep: Callable[[], Path] | None = None
 ) -> Path | None:

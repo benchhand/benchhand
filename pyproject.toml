@@ -467,6 +467,36 @@ source_modules = ["benchhand_core.jobs"]
 forbidden_modules = ["benchhand_core.storage.layout", "benchhand_core.storage.state"]
 allow_indirect_imports = true
 
+# M5.7 slice (f1): the kept modules that used spec 003's layout, state database, bundles or system git runner moved
+# off them before M5.7f deletes them. The result-handle rows keep their own `.benchhand/cache/handles.sqlite`
+# (`envelope.handle_store`), the user folders are `storage.user_folders`, the git runner is `project.system_git`, and
+# the no-replace rename is `storage.atomic.rename_noreplace`. Direct imports only: the old-layout paths that still
+# reach these modules through another one go in slice (f2).
+[[tool.importlinter.contracts]]
+name = "The moved consumers import no old storage module directly"
+type = "forbidden"
+source_modules = [
+  "benchhand_core.envelope",
+  "benchhand_core.middleware",
+  "benchhand_core.providers",
+  "benchhand_core.freecad",
+  "benchhand_core.release",
+  "benchhand_core.preview",
+  "benchhand_core.project",
+  "benchhand_core.kernel.link",
+  "benchhand_core.kernel.diffing",
+  "benchhand_core.kernel.exporting",
+  "benchhand_core.kernel.inspecting",
+  "benchhand_core.record.documents",
+]
+forbidden_modules = [
+  "benchhand_core.storage.layout",
+  "benchhand_core.storage.state",
+  "benchhand_core.storage.bundles",
+  "benchhand_core.record.store",
+]
+allow_indirect_imports = true
+
 # M6.8a: PyVista and VTK are the solver-calculix provider's alone (its dependencies); `rg -n 'import pyvista' packages/` finds
 # nothing.
 [[tool.importlinter.contracts]]

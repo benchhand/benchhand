@@ -33,14 +33,11 @@ folder meanwhile, so a label is never reused.
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import errno
-import functools
 import hashlib
 import os
 import secrets
 import shutil
-import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -54,14 +51,22 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 )
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.storage.atomic import create_synced_files, make_dirs, sync_file, sync_folder, write_new
+from benchhand_core.storage.atomic import (
+    PUBLISH_UNSUPPORTED,
+    PublishUnsupportedError,
+    create_synced_files,
+    make_dirs,
+    rename_noreplace,
+    sync_file,
+    sync_folder,
+    write_new,
+)
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import ObjectStore
 
 BUNDLE_EXISTS = "bundle.exists"
 LABEL_TAKEN = "version.label_taken"
-PUBLISH_UNSUPPORTED = "storage.publish_unsupported"
 DISK_FULL = "storage.disk_full"
 CANCELLED = "storage.cancelled"
 PATH_REFUSED = "storage.path_refused"
@@ -75,20 +80,8 @@ ASSEMBLY_PREFIX = ".bundle-"  # a bundle assembly folder under staging/ is ASSEM
 SEAL_ASSEMBLY_PREFIX = ".seal-assembly-"
 MANIFEST_CAP = 16 << 20  # bytes; a manifest larger than this names no object for `bundles_naming`
 
-_RENAME_NOREPLACE = 1  # linux/fs.h
-_RENAME_EXCL = 0x00000004  # macOS sys/stdio.h
-# what a call that exists gives when the file system can't honour its flag
-_UNSUPPORTED_ERRNOS = frozenset({errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
 _FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
-
-_Rename = Callable[[int, bytes, int, bytes], int]
-
-
-class PublishUnsupportedError(OSError):
-    """This system or file system has no no-replace rename; the publish is refused, never done plainly."""
-
-    code = PUBLISH_UNSUPPORTED
 
 
 class BundleRefusedError(OSError):
@@ -98,47 +91,6 @@ class BundleRefusedError(OSError):
         super().__init__(finding.message)
         self.finding = finding
         self.code = finding.code
-
-
-def _bind(function: Any, flag: int) -> _Rename:
-    def rename(src_dir_fd: int, src: bytes, dst_dir_fd: int, dst: bytes) -> int:
-        return function(src_dir_fd, src, dst_dir_fd, dst, flag)
-
-    return rename
-
-
-@functools.cache
-def _load() -> _Rename | None:
-    """The platform's no-replace rename, or None where libc has neither call."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    name, flag = (
-        ("renameatx_np", _RENAME_EXCL) if sys.platform == "darwin" else ("renameat2", _RENAME_NOREPLACE)
-    )
-    function = getattr(libc, name, None)
-    if function is None:
-        return None
-    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    function.restype = ctypes.c_int
-    return _bind(function, flag)
-
-
-def rename_noreplace(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> None:
-    """Rename `src` in the folder `src_dir_fd` to `dst` in the folder `dst_dir_fd`, never over an existing `dst`.
-
-    An existing `dst`, a file or a folder, empty or not, gives `FileExistsError` and is left as it was. Any
-    other failure gives `OSError` with its errno and no file name. A system without the call, or a file system
-    that refuses its flag, gives `PublishUnsupportedError`."""
-    rename = _load()
-    if rename is None:
-        raise PublishUnsupportedError(errno.ENOSYS, "no no-replace rename on this system")
-    if rename(src_dir_fd, os.fsencode(src), dst_dir_fd, os.fsencode(dst)) == 0:
-        return
-    failure = ctypes.get_errno()
-    if failure == errno.EEXIST:
-        raise FileExistsError(failure, os.strerror(failure))
-    if failure in _UNSUPPORTED_ERRNOS:
-        raise PublishUnsupportedError(failure, "the file system has no no-replace rename")
-    raise OSError(failure, os.strerror(failure))
 
 
 @dataclass(frozen=True)

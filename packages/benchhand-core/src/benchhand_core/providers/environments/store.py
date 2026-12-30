@@ -34,7 +34,7 @@ from benchhand_core.storage.inside import (
     PathOutsideRootError,
     inside,
 )
-from benchhand_core.storage.state import user_folders
+from benchhand_core.storage.user_folders import user_folders
 
 CACHE_DIR_VARIABLE = "BENCHHAND_CACHE_DIR"
 PREBUILT_VARIABLE = "BENCHHAND_PREBUILT_ENVS"

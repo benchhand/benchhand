@@ -33,11 +33,11 @@ from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.envelope import ResultParts, build
 from benchhand_core.envelope.bounded import PART_UNSHOWABLE, Fit, bound
 from benchhand_core.envelope.handle_rows import (
-    RESULT_HANDLES_TABLE,
     HandleRows,
     RegistryTools,
     ReplayTools,
 )
+from benchhand_core.envelope.handle_store import DATABASE
 from benchhand_core.envelope.limits import HANDLE_MAX_ROWS as MAX_ROWS
 from benchhand_core.envelope.marks import marked_lists
 from benchhand_core.envelope.retrieve import retrieve
@@ -765,7 +765,7 @@ def cut_by(
 
 def database(ctx: CallContext) -> sqlite3.Connection:
     assert ctx.project_root is not None
-    return sqlite3.connect(ctx.project_root / ".benchhand" / "state.sqlite")
+    return sqlite3.connect(ctx.project_root / DATABASE)
 
 
 def seed(  # noqa: PLR0913 - one row's columns, which each test sets as it needs
@@ -831,7 +831,7 @@ def test_dropped_result_rerun(tmp_path: Path, tools: ReplayTools) -> None:
 
 
 def broken_database(ctx: CallContext) -> None:
-    """The project's machine folder replaced by a file, so no state database can be opened."""
+    """The project's machine folder replaced by a file, so no handle cache can be opened."""
     assert ctx.project_root is not None
     shutil.rmtree(ctx.project_root / ".benchhand")
     (ctx.project_root / ".benchhand").write_text("not a folder")
@@ -870,14 +870,12 @@ def test_no_row_offers_guide(
 
 def test_a_lookup_with_no_database_creates_nothing(tmp_path: Path, tools: ReplayTools) -> None:
     ctx = project_context(tmp_path)
-    state_dir = tmp_path / "state"
-    for where in (ctx, replace(ctx, state_dir=state_dir)):
-        refused = retrieve(where, "a" * 32, store=project_store(tools))
 
-        assert [item.code for item in refused.findings] == ["envelope.handle_unknown"]
-        assert next_calls(refused) == [("flow.guide", {}, False)]
+    refused = retrieve(ctx, "a" * 32, store=project_store(tools))
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_unknown"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
     assert os.listdir(tmp_path / "lamp") == []
-    assert not state_dir.exists()
 
 
 def test_a_lookup_with_the_table_dropped_leaves_it_dropped(tmp_path: Path, tools: ReplayTools) -> None:
@@ -1050,6 +1048,58 @@ def test_retention_at_lookup(tmp_path: Path, tools: ReplayTools) -> None:
     assert next_calls(retrieve(ctx, kept, store=store)) == [(READ_TOOL, READ_ARGUMENTS, False)]
 
 
-def test_result_handles_is_disposable() -> None:
-    assert RESULT_HANDLES_TABLE.name == "result_handles"
-    assert RESULT_HANDLES_TABLE.kept is False
+def test_a_result_handles_table_that_differs_is_made_again_at_the_next_write(
+    tmp_path: Path, tools: ReplayTools
+) -> None:
+    """The table is disposable: a write that finds other statements for it drops it and makes it again."""
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    connection = database(ctx)
+    with connection:
+        connection.execute("DROP TABLE result_handles")
+        connection.execute("CREATE TABLE result_handles (handle TEXT)")
+        connection.execute("INSERT INTO result_handles VALUES ('x')")
+    connection.close()
+
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=11)
+
+    assert read_row(ctx, handle) == (READ_TOOL, json.dumps(READ_ARGUMENTS))
+    assert count_rows(ctx) == 1
+
+
+def test_a_cache_file_that_is_not_a_database_is_made_again_at_the_next_write(
+    tmp_path: Path, tools: ReplayTools
+) -> None:
+    """The cache holds only these rows, so a damaged file is replaced, and the lookup before it is no row."""
+    ctx = project_context(tmp_path)
+    assert ctx.project_root is not None
+    store = project_store(tools)
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    store.end_session("s1")
+    (ctx.project_root / DATABASE).write_bytes(b"not a database" * 100)
+
+    refused = retrieve(ctx, handle, store=store)
+    again = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS, blockers=11)
+
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+    assert read_row(ctx, again) == (READ_TOOL, json.dumps(READ_ARGUMENTS))
+
+
+def test_a_linked_cache_folder_gets_no_row_and_nothing_is_written_through_it(
+    tmp_path: Path, tools: ReplayTools
+) -> None:
+    ctx = project_context(tmp_path)
+    assert ctx.project_root is not None
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (ctx.project_root / ".benchhand").mkdir()
+    (ctx.project_root / ".benchhand" / "cache").symlink_to(elsewhere)
+    store = project_store(tools)
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    store.end_session("s1")
+
+    refused = retrieve(ctx, handle, store=store)
+
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+    assert list(elsewhere.iterdir()) == []

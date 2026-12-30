@@ -114,8 +114,7 @@ from benchhand_core.freecad.unpack import (
 from benchhand_core.freecad.versions import VersionList, download_for, shipped
 from benchhand_core.providers.environments.downloads import DownloadFailed, open_https
 from benchhand_core.providers.environments.runner import ToolStopped
-from benchhand_core.storage.atomic import sync_file, sync_folder, write_atomic
-from benchhand_core.storage.bundles import rename_noreplace
+from benchhand_core.storage.atomic import rename_noreplace, sync_file, sync_folder, write_atomic
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 
 DOWNLOAD_DIGEST_MISMATCH: Final = "freecad.download_digest_mismatch"

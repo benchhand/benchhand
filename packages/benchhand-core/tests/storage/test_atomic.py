@@ -606,3 +606,46 @@ def _failing_folder_sync(folder: Path) -> None:
 def _fd_identity(fd: int) -> tuple[int, int]:
     status = os.fstat(fd)
     return status.st_dev, status.st_ino
+
+
+def test_the_primitive_publishes_a_name_once_and_refuses_a_taken_one(tmp_path: Path) -> None:
+    """The flow write boundary's use: flow/commits/DR-001/ outside sealed/, and a design/ name only when free."""
+    root = tmp_path / "project"
+    (root / ".benchhand/flow/commits").mkdir(parents=True)
+    (root / "design").mkdir()
+    for name, text in (("a", b"first"), ("b", b"second")):
+        (root / ".benchhand/flow" / name).mkdir()
+        (root / ".benchhand/flow" / name / "decision.json").write_bytes(text)
+    source = os.open(root / ".benchhand/flow", os.O_RDONLY | os.O_DIRECTORY)
+    commits = os.open(root / ".benchhand/flow/commits", os.O_RDONLY | os.O_DIRECTORY)
+    design = os.open(root / "design", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        atomic.rename_noreplace(source, "a", commits, "DR-001")
+        with pytest.raises(FileExistsError):
+            atomic.rename_noreplace(source, "b", commits, "DR-001")
+        (root / "design/free.txt").write_bytes(b"x")
+        with pytest.raises(FileExistsError):
+            atomic.rename_noreplace(source, "b", design, "free.txt")
+        atomic.rename_noreplace(source, "b", design, "second")
+    finally:
+        for fd in (source, commits, design):
+            os.close(fd)
+    assert (root / ".benchhand/flow/commits/DR-001/decision.json").read_bytes() == b"first"
+    assert (root / "design/free.txt").read_bytes() == b"x"
+    assert (root / "design/second/decision.json").read_bytes() == b"second"
+
+
+def test_the_primitive_refuses_where_the_system_has_no_no_replace_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no no-replace rename, the primitive refuses with `storage.publish_unsupported` and never renames."""
+    (tmp_path / "a").mkdir()
+    monkeypatch.setattr(atomic, "_load_rename_new", lambda: None)
+    folder = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(atomic.PublishUnsupportedError) as raised:
+            atomic.rename_noreplace(folder, "a", folder, "b")
+    finally:
+        os.close(folder)
+    assert raised.value.code == "storage.publish_unsupported"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["a"]
