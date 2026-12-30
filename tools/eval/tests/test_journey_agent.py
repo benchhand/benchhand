@@ -36,8 +36,6 @@ from release_eval.journey_agent import (
 )
 from release_eval.journeys import JOURNEYS_DIR, Journey, _completed, journey_chain, lint, load_all, main
 
-DID_NOTHING = "did nothing"
-
 
 def _journey(journey_id: str, steps: list[dict[str, Any]], after: str | None = None) -> Journey:
     """A journey of ``steps``, each ``{"id", "do", "calls"}``, as ``load_journey`` would give it."""

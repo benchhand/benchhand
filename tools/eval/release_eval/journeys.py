@@ -329,6 +329,16 @@ def _agent(journey: Journey, journeys: Mapping[str, Journey], host: str, runs_di
     return 0 if outcome.result == "pass" else 1
 
 
+def _journey_problems(journeys: Mapping[str, Journey], journey_id: str, mode: str) -> list[str]:
+    """What stops ``journey_id`` from running in ``mode``: the sync problems of it and, for an agent run, of the
+    journeys it runs after, whose Do lines the agent gets too, and any ``after`` that doesn't resolve."""
+    journey = journeys[journey_id]
+    problems: list[str] = []
+    for each in journey_chain(journey, journeys) if mode == "agent" else [journey]:
+        problems += sync_problems(each)
+    return problems + _after_problems(journeys)
+
+
 def _run(journey_id: str, mode: str, runs_dir: Path = RUNS_DIR, host: str | None = None) -> int:
     """Run one journey: scripted, as pytest, or through an agent host. The exit status is 0 only when the run
     passed and wrote a new manifest of its mode that says ``pass``."""
@@ -340,18 +350,14 @@ def _run(journey_id: str, mode: str, runs_dir: Path = RUNS_DIR, host: str | None
     if journey_id not in journeys:
         known = ", ".join(sorted(journeys)) or "none"
         return _refused(f"no journey {journey_id} loads (journeys: {known})")
-    for each in journey_chain(journeys[journey_id], journeys) if mode == "agent" else [journeys[journey_id]]:
-        problems += sync_problems(each)
-    problems += _after_problems(journeys)
-    if problems:
+    if problems := problems + _journey_problems(journeys, journey_id, mode):
         for problem in problems:
             print(problem, file=sys.stderr)
         return 1
     before = _manifests(journey_id, runs_dir)
-    if mode == "agent" and host is not None:
-        status = _agent(journeys[journey_id], journeys, host, runs_dir)
-    else:
-        status = _scripted(journey_id)
+    status = (
+        _agent(journeys[journey_id], journeys, host, runs_dir) if host is not None else _scripted(journey_id)
+    )
     if status != 0:
         return status
     why = _completed(journey_id, before, runs_dir, mode)
