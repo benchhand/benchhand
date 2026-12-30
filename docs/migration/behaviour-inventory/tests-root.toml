@@ -683,6 +683,11 @@ disposition = "keep"
 reason = "release tooling; the PyPI inventory and what PyPI holds before and after an upload"
 
 [[module]]
+path = "tests/test_release_rule_scope.py"
+disposition = "keep"
+reason = "release tooling; the scope of the ast-grep release-write rules"
+
+[[module]]
 path = "tests/test_release_workflows.py"
 disposition = "keep"
 reason = "release workflow checks"
