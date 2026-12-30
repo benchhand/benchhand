@@ -8,7 +8,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { axeViolations, lowContrastMarks, moving, settled, sideways, smallTargets, tabWalk, watchMotion } from "./a11y";
-import { type Site, startSite } from "./site";
+import { fixture, type Site, startSite } from "./site";
 
 const WIDTHS = [
   { width: 1440, height: 900 },
@@ -213,4 +213,111 @@ test("on a wide screen there is no sheet toggle", async ({ page }) => {
   await page.goto(site.url);
   await settled(page);
   await expect(page.locator("#sheet-toggle")).toBeHidden();
+});
+
+interface Stop {
+  name: string;
+  left: number;
+  top: number;
+  height: number;
+}
+
+/** The band's tab stops in the order Tab reaches them, each with its box: Tab from the skip link until focus leaves
+ * the band. */
+async function bandStops(page: Page): Promise<Stop[]> {
+  await page.locator("#skip").focus();
+  const stops: Stop[] = [];
+  for (let i = 0; i < 40; i += 1) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el?.closest("#band")) return null;
+      const r = el.getBoundingClientRect();
+      const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+      return { name, left: r.left, top: r.top, height: r.height };
+    });
+    if (at) stops.push(at);
+    else if (stops.length) break;
+  }
+  return stops;
+}
+
+/** Whether `next` is drawn after `prev` in reading order: on a lower row, or on the same row and to the right. */
+const readsAfter = (prev: Stop, next: Stop): boolean => {
+  const sameRow = Math.abs(next.top - prev.top) < Math.min(next.height, prev.height) / 2;
+  return sameRow ? next.left >= prev.left : next.top > prev.top;
+};
+
+for (const width of [375, 719, 1440]) {
+  test(`Tab walks the band in the order it is drawn, left to right and top to bottom: ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto(site.url);
+    await settled(page);
+    const stops = await bandStops(page);
+    expect(stops.map((s) => s.name)).toEqual([
+      "Stage",
+      "1 condition unmet",
+      "Follow latest",
+      "Dark theme",
+      "Brief",
+      "Design",
+      "Develop and verify",
+      "Flow",
+    ]);
+    const backwards = stops.flatMap((s, i) => {
+      const prev = stops[i - 1];
+      return prev && !readsAfter(prev, s) ? [`${prev.name} then ${s.name}`] : [];
+    });
+    expect(backwards).toEqual([]);
+  });
+}
+
+/** Make the last read of the record fail, so the timeline shows its notice and Try again. */
+async function goStale(page: Page): Promise<() => Promise<void>> {
+  const good = (await fixture("versions")) as { versions: Record<string, unknown>[] };
+  const broken = { ...good, versions: good.versions.map((v) => ({ ...v, version: "not a version" })) };
+  site.override("versions", { body: JSON.stringify(broken) });
+  site.emit({ type: "feed.degraded" });
+  await expect(page.locator(".live")).toContainText("Record out of date");
+  return async () => void site.override("versions", { body: JSON.stringify(good) });
+}
+
+test("on a phone the timeline's Try again stays visible and reachable with the sheet expanded", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(site.url);
+  await settled(page);
+  await expect.poll(() => site.streams()).toBe(1);
+  const fixedRead = await goStale(page);
+  const toggle = page.getByRole("button", { name: "Record at full height" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  // The model is out of the way, the record has the rest of the height and the notice is on screen.
+  await expect(page.locator("#viewer")).toBeHidden();
+  const retry = page.getByRole("navigation").getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  const [notice, panel] = await Promise.all([
+    page.locator("#timeline").boundingBox(),
+    page.locator("#panel").boundingBox(),
+  ]);
+  expect((notice?.y ?? 0) + (notice?.height ?? 0)).toBeLessThanOrEqual(panel?.y ?? 0);
+  expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBeCloseTo(812, 0);
+
+  // Tab reaches it from the keyboard, and pressing it reads the record again.
+  await page.locator("#skip").focus();
+  for (let i = 0; i < 40 && !(await retry.evaluate((el) => el === document.activeElement)); i += 1)
+    await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  await fixedRead();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".live")).not.toContainText("out of date");
+
+  // Read again, there is nothing to retry: the sheet has the whole height, as before.
+  await expect(page.locator(".viewer-col")).toBeHidden();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  const whole = await page.locator("#panel").boundingBox();
+  expect(whole?.height).toBeGreaterThan(812 - 203);
 });
