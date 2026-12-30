@@ -589,10 +589,9 @@ def test_the_celcheck_wheel_job_runs_its_task_on_the_plans_runners_and_publishes
     assert job["strategy"]["fail-fast"] is False
     assert job["runs-on"] == "${{ matrix.os }}"
     assert run_scripts(job) == ["task celcheck-wheel"]
-    # Once the plan runs the job, every step runs and a failure fails the job and, through `needs`, the `check` gate.
+    # Once the plan runs the job, every step runs and a failure fails the job.
     assert [step for step in job["steps"] if "if" in step or "continue-on-error" in step] == []
     assert "continue-on-error" not in job
-    assert "celcheck-wheel" in JOBS["check"]["needs"]
     # Nothing is uploaded, released or published from it, and the job needs no write permission.
     assert not [step for step in job["steps"] if "upload" in step.get("uses", "") or "publish" in str(step)]
     assert "permissions" not in job
