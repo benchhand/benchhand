@@ -1029,7 +1029,7 @@ def _full_diameter(dimension: str, faces: list[bd.Face], feature: Feature) -> Fe
     """The axis feature with ``rims`` the two complete circumferences that bound the axial interval over which its
     wall keeps its full diameter, for the length ``dimension`` on that basis (the lead's ruling D10): from the first
     complete circumference past one end to the last before the other. Each trim of the wall (``_trims``) covers an
-    interval along the axis, from its exact geometry (``_extent``) in the cylinder's own unrounded frame
+    interval along the axis, from its exact geometry (``axial_extent``) in the cylinder's own unrounded frame
     (``_one_cylinder``), so a rounded axis direction never tilts the projection; the one interval none covers,
     between them, is the band no trim crosses, so it is wall all round or none, and its middle must lie on the faces
     (``_held``). No trim gap, a gap no longer than ``AXIS_MM``, or more than one gap of any length is
