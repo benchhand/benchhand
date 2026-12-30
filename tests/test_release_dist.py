@@ -636,6 +636,64 @@ def test_an_unpinned_workspace_dependency_fails(dist: Path) -> None:
     ]
 
 
+CELCHECK_PIN = "benchhand-celcheck=={}; (sys_platform == 'linux' and platform_machine in 'x86_64 aarch64')"
+
+
+def _with_celcheck(dist: Path, pin: str) -> dict[str, str]:
+    """`dist` with benchhand requiring benchhand-celcheck as `pin` says, and the tool's wheel and sdist at 0.1.0."""
+    _wheel(dist, "benchhand", "0.3.0rc1", ["benchhand-core==0.3.0rc1", "pyyaml>=6.0", pin])
+    _wheel(dist, "benchhand-celcheck", "0.1.0", [])
+    _sdist(dist, "benchhand-celcheck", "0.1.0")
+    return {"benchhand-celcheck": "0.1.0"}
+
+
+def test_a_celcheck_pin_at_the_tools_own_version_with_its_marker_passes(dist: Path) -> None:
+    own = _with_celcheck(dist, CELCHECK_PIN.format("0.1.0"))
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == []
+
+
+@pytest.mark.parametrize(
+    "pin", ["benchhand-celcheck", "benchhand-celcheck>=0.1.0", "benchhand-celcheck==0.0.9"]
+)
+def test_a_celcheck_pin_that_isnt_the_tools_own_version_fails(dist: Path, pin: str) -> None:
+    requirement = f"{pin}; sys_platform == 'linux'"
+    own = _with_celcheck(dist, requirement)
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.1.0"
+    ]
+
+
+def test_a_direct_reference_to_celcheck_isnt_the_pin(dist: Path) -> None:
+    """``name @ url`` names the project too: a split at the specifier characters alone read it as another project."""
+    requirement = "benchhand-celcheck@ https://example.invalid/tool.whl"
+    own = _with_celcheck(dist, requirement)
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.1.0"
+    ]
+
+
+def test_a_marker_on_a_workspace_pin_fails(dist: Path) -> None:
+    """Only the tool of its own, whose wheel ships on some platforms, may be conditional: benchhand-core is needed
+    everywhere."""
+    requirement = "benchhand-core==0.3.0rc1; sys_platform == 'linux'"
+    _wheel(dist, "benchhand", "0.3.0rc1", [requirement, "pyyaml>=6.0"])
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, {}) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.3.0rc1"
+    ]
+
+
+def test_stamping_leaves_the_celcheck_pin_at_the_tools_own_version() -> None:
+    text = PYPROJECT.replace(
+        '  "benchhand-core",\n', f'  "benchhand-core",\n  "{CELCHECK_PIN.format("0.1.0")}",\n'
+    )
+    stamped = stamp_text(text, "0.3.0rc1", PACKAGES)
+    assert tomllib.loads(stamped)["project"]["dependencies"] == [
+        "benchhand-core==0.3.0rc1",
+        CELCHECK_PIN.format("0.1.0"),
+        "pyyaml>=6.0",
+    ]
+
+
 def test_a_missing_sdist_or_a_stray_file_fails(dist: Path) -> None:
     (dist / "benchhand_core-0.3.0rc1.tar.gz").unlink()
     (dist / "notes.txt").write_text("", encoding="utf-8")

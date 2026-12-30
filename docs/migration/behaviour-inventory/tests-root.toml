@@ -187,6 +187,11 @@ disposition = "keep"
 reason = "the benchhand-celcheck wheel's build hook (ADR-0020): its target, its Go settings and its pinned Go"
 
 [[module]]
+path = "tests/test_celcheck_install.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-1nxul): benchhand installed by name from a release's wheels, the tool's among them and every benchhand package taken from them, compiles a project's own rules with no Go and no BENCHHAND_CELCHECK, and names the fix without the tool's wheel"
+
+[[module]]
 path = "tests/test_chain_run.py"
 disposition = "port"
 bead = "M5.7a"
@@ -658,6 +663,11 @@ reason = "pre-change spec 005 fixtures against current schemas; the old record s
 path = "tests/test_reference_map.py"
 disposition = "keep"
 reason = "function map from prototype; not in §13"
+
+[[module]]
+path = "tests/test_release_celcheck_dependency.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-1nxul): benchhand's dependency on the compile tool is pinned to the tool's version, its marker holds on the platforms of the tool's wheels from their macOS floor, and an installer on any other platform resolves benchhand without the tool's sdist"
 
 [[module]]
 path = "tests/test_release_dist.py"

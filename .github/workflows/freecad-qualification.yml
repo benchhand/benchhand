@@ -89,6 +89,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: Install FreeCAD ${{ env.FREECAD_VERSION }} from its pinned archive
         id: install

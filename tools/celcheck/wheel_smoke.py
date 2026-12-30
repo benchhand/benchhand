@@ -23,7 +23,8 @@ one scratch folder that it removes.
 3. Two fresh environments, each with a `PATH` that holds a decoy folder whose `benchhand-celcheck` fails and then a
    folder of links to the programs of the system's `/usr/bin` and `/bin` but Go's (a hosted runner has a Go there),
    and not the environment's `bin/`: a lookup that searched `PATH` would find the decoy or nothing. Neither has Go
-   (refused if it does). The reference one holds the `benchhand` wheels and selects the repository build with
+   (refused if it does). The reference one holds the `benchhand` wheels, with the `benchhand-celcheck` wheel that
+   benchhand's pin needs taken out again after the install, and selects the repository build with
    `BENCHHAND_CELCHECK`; the installed one holds the same wheels and the `benchhand-celcheck` wheel, and sets no
    `BENCHHAND_CELCHECK`.
 4. In each, `benchhand rules compile` on the same synthetic policy provider (two lists in a folder that the user's
@@ -284,6 +285,8 @@ def build(scratch: Path) -> Built:
         "--package",
         "benchhand",
         "--no-emit-workspace",
+        "--no-emit-package",
+        DISTRIBUTION,  # a path source outside the workspace: the install takes the wheel built here
     ]
     export += ["--no-hashes", "--no-dev", "--no-annotate", "--output-file", scratch / "constraints.txt"]
     run(export, cwd=ROOT, seconds=RUN_SECONDS)
@@ -407,7 +410,9 @@ def system_folder(scratch: Path) -> Path:
 
 def install(scratch: Path, name: str, wheels: list[Path], selected: Path | None, system: Path) -> Environment:
     """A fresh environment named ``name`` that holds ``wheels`` and, for the reference, selects ``selected``, with
-    ``system`` (``system_folder``'s) on its ``PATH``."""
+    ``system`` (``system_folder``'s) on its ``PATH``. benchhand depends on ``benchhand-celcheck`` pinned to this folder's
+    version (bhn-1nxul), so the install needs the tool's wheel among ``wheels``; the reference has it removed again, so
+    that its lookup can only choose the selected build."""
     home = scratch / name
     (home / "tmp").mkdir(parents=True)
     venv = home / "venv"
@@ -418,6 +423,12 @@ def install(scratch: Path, name: str, wheels: list[Path], selected: Path | None,
         cwd=scratch,
         seconds=BUILD_SECONDS,
     )
+    if selected is not None:
+        run(
+            ["uv", "pip", "uninstall", "--quiet", "--python", venv / "bin" / "python", DISTRIBUTION],
+            cwd=scratch,
+            seconds=RUN_SECONDS,
+        )
     decoy = home / "decoy"
     decoy.mkdir()
     (decoy / DISTRIBUTION).write_text(DECOY, encoding="utf-8")
@@ -529,7 +540,7 @@ def smoke(scratch: Path) -> None:
     check_contents(built, scratch)
     print(f"contents: the scanner passes both archives and fails each with an {INJECTED} added")
     system = system_folder(scratch)
-    reference = install(scratch, "reference", host, built.tool, system)
+    reference = install(scratch, "reference", [*host, built.wheel], built.tool, system)
     installed = install(scratch, "installed", [*host, built.wheel], None, system)
     work = scratch / "work"
     work.mkdir()

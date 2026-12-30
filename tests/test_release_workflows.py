@@ -1538,11 +1538,15 @@ bin_dir.mkdir(parents=True, exist_ok=True)
 """
 
 
-def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_own(tmp_path: Path) -> None:
-    # A provider of its own runs in an environment the host builds for it; topopt-scikit needs Python 3.13 and
-    # would fail an install on 3.12.
+def run_smoke_install(
+    tmp_path: Path, drop: str | None = None
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """The smoke job's install step from a tree holding the stable release's wheels, with a fake ``uv`` that records
+    its arguments, and the run; `drop` names a wheel of the release (a glob of ``dist``) that is left out first."""
     tree = built_tree(tmp_path)
     put(tree, release_files(STABLE_VERSION))
+    for wheel in sorted((tree / "dist").glob(drop)) if drop else []:
+        wheel.unlink()
     install = next(s for s in steps(JOBS["smoke"]) if "uv tool install" in str(s.get("run", "")))
     bin_dir = tmp_path / "uv-bin"
     bin_dir.mkdir()
@@ -1553,13 +1557,33 @@ def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_ow
     done = subprocess.run(
         ["bash", "-c", install["run"]], cwd=tree, env=env, capture_output=True, text=True, check=False
     )
+    return done, bin_dir
+
+
+def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_own(tmp_path: Path) -> None:
+    # A provider of its own runs in an environment the host builds for it; topopt-scikit needs Python 3.13 and
+    # would fail an install on 3.12.
+    done, bin_dir = run_smoke_install(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     argv = json.loads((bin_dir / "tool-install").read_text(encoding="utf-8"))
-    extras = sorted(
-        argv[i + 1].removeprefix("./").split("-")[0] for i, arg in enumerate(argv) if arg == "--with"
-    )
+    extras = [argv[i + 1].removeprefix("./") for i, arg in enumerate(argv) if arg == "--with"]
     assert argv[:5] == ["tool", "install", "--python", "3.12", "./benchhand-0.3.0-py3-none-any.whl"]
-    assert extras == sorted(name.replace("-", "_") for name in WORKSPACE if name != "benchhand")
+    # benchhand depends on benchhand-celcheck (bhn-1nxul): the one wheel of it that this runner takes goes in by path.
+    assert sorted(wheel.split("-")[0] for wheel in extras) == sorted(
+        [*(name.replace("-", "_") for name in WORKSPACE if name != "benchhand"), "benchhand_celcheck"]
+    )
+    (celcheck,) = [wheel for wheel in extras if wheel.startswith("benchhand_celcheck-")]
+    assert "manylinux_2_17_x86_64" in celcheck, celcheck
+
+
+def test_the_smoke_install_fails_before_uv_without_the_release_wheel_of_the_tool_for_this_runner(
+    tmp_path: Path,
+) -> None:
+    # The other platforms' wheels stay and an index could hold a copy of the tool at its version: uv would take it
+    # for the one the release lacks, so the step refuses before it runs uv.
+    done, bin_dir = run_smoke_install(tmp_path, drop="benchhand_celcheck-*-manylinux_2_17_x86_64.*.whl")
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert not (bin_dir / "tool-install").exists()
 
 
 # The release job, step by step as the runner runs it: each `run` step in turn, skipping one whose `if` reads a
