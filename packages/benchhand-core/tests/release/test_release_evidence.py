@@ -380,7 +380,13 @@ def test_a_save_blob_wrapped_in_a_build_document_is_release_record_unreadable(
     real = view._blob
     wrapped = {
         "checks": [
-            {"milestone": "save", "check": "schema", "subject": "project", "status": "pass", "message": "valid"}
+            {
+                "milestone": "save",
+                "check": "schema",
+                "subject": "project",
+                "status": "pass",
+                "message": "valid",
+            }
         ]
     }
 

@@ -275,7 +275,9 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
     repo, version = store.repo, pinned.tag.version
     save = _results(_blob(repo, pinned.tree, CHECKS_FILE, "save checks", version), "save checks", version)
     build_tree = repo[pinned.build.commit].peel(pygit2.Tree)
-    build = _results(_blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, document=True)
+    build = _results(
+        _blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, document=True
+    )
     expected = [(row["check"], row["subject"]) for row in pinned.build.receipt.get("expected", [])]
     return ReleaseFacts(
         save_results=save,
