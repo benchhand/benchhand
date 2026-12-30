@@ -420,3 +420,10 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     assert report["unregistered"] == ["migrate.undo_skipped"]
     assert report["computed"] == ["emitter.py:4"]
     assert report["codes"] == codes.CODES
+
+
+def test_decision_approval_missing_describes_only_a_decision_status_that_lacks_its_approval() -> None:
+    """bhn-ygz0f: the old gate flow, which also raised it for a gate decision, is gone."""
+    assert codes.CODES["decision.approval_missing"] == (
+        "an accepted or rejected decision has no approval of the user's that the decision's contract accepts"
+    )
