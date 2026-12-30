@@ -7,8 +7,8 @@
 ``deliver`` runs after the commit pass, on the envelope that leaves the chain. For a tool that ``BINDING_FIELDS``
 names, it marks the payload's digest served to the call's project and session (``Delivered``) when the envelope is
 ``ok`` and either the tool's whole result, with no ``truncated``, or the last part of its saved whole that
-``result.retrieve`` returns, with no ``truncated``, and no part of that whole was lossy. Each part's handle is issued
-only by the part before it, so a last part is served only after every earlier one. Anything else marks nothing: a
+``result.retrieve`` returns, with no ``truncated``, and no part of that whole was lossy, by a stand-in or by a finding
+a refit left out. Each part's handle is issued only by the part before it, so a last part is served only after every earlier one. Anything else marks nothing: a
 cut part, a fallback, a refusal, an error, a part with a stand-in and a whole that outbound validation stripped of its
 payload. A job's final result is kept, not sent, so the chain doesn't call it there."""
 

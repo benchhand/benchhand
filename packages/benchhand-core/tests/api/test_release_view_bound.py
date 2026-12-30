@@ -14,18 +14,20 @@ and with no list its contract marked ``x-bounded``, so the cut had nothing to sh
 the user's library, as J04's host has, and its view at the least bound is over the budget, so its paged form is
 what is judged. An approval of that view through the chain is refused as ``release.view_unserved`` while a part is
 still to retrieve, and recorded once every part was; one of a view with a row no part holds, which the pager names
-with an ``envelope.part_unshowable`` stand-in, is refused after every part was retrieved.
+with an ``envelope.part_unshowable`` stand-in, is refused after every part was retrieved. So is one over a session
+that wasn't served the view, however many parts another session retrieved, and one whose reply lost a finding the
+chain added to a refit (bead ``bhn-3vnns``).
 
 About 5 s: two stand-in builds and their calls. PR-justified: it is the one guard that a gate view reaches the
 agent who must show it before an approval (O11), and a view that grows past the bound blocks every release of it."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from benchhand_contracts import Finding
@@ -33,8 +35,13 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeSettings
 from benchhand_contracts.models.release.view_schema import ReleasePair, ReleaseView
 from benchhand_core.envelope.bounded import PART_UNSHOWABLE
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
+from benchhand_core.middleware import chain as chain_module
+from benchhand_core.middleware.chain import ChainSlots, ChainSteps
 from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
+from benchhand_core.middleware.step import CallState, Envelope, Step
 from benchhand_core.project.open import Opened, handle_site
+from benchhand_core.record.finding import Finding as RecordFinding
+from benchhand_core.record.finding import Severity
 from benchhand_core.release import approve as approve_module
 from benchhand_core.release import view as view_module
 from benchhand_core.release.approve import VIEW_UNSERVED
@@ -51,6 +58,9 @@ from release.test_release_sheet import _bracket
 
 from api.test_build_tools import Server
 
+if TYPE_CHECKING:
+    from benchhand_core.middleware.registry import ToolSchemas
+
 MINIMUM_BOUND = next(
     item.ge
     for item in EnvelopeSettings.model_fields["result_bound_bytes"].metadata
@@ -64,6 +74,9 @@ MAX_PARTS = 64
 OVERSIZED_COVERS = 5
 """Pairs of the longest message the contract allows, 4,000 characters, that make one check row larger than any part
 at the least bound."""
+LATE_NOTES = 100
+"""Warnings a step after the cut adds to a ``release.prepare`` reply: more than the chain's reserve holds at the least
+bound, so the reply is cut again."""
 STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 
 
@@ -271,3 +284,113 @@ def test_a_view_with_a_row_no_part_holds_is_served_lossy_and_isn_t_approved_over
     assert lossy and all(PART_UNSHOWABLE in _codes(part) for part in lossy)
     assert (refused["status"], _codes(refused)) == ("refused", [VIEW_UNSERVED]), refused
     assert "payload" not in refused and _pending(assembly) == before
+
+
+def test_a_session_that_wasn_t_served_the_view_isn_t_approved_by_the_digest_another_was(
+    assembly: Built,
+) -> None:
+    """Session A retrieves every part of the paged view. Session B, which was served none of it, names the digest A
+    was served and complete waivers: refused with nothing written, while A's own approval is recorded."""
+    expected = prepare(assembly.project.open(), assembly.version)
+    assert isinstance(expected, Prepared), expected.message
+    with _server(assembly, MINIMUM_BOUND, session="cross-a") as server:
+        answer = server.call("release.prepare", {"version": assembly.version})
+        _, parts = _served(server, answer, MINIMUM_BOUND - CHAIN_RESERVE_BYTES)
+        approval = _approval(assembly.version, answer["payload"]["view_sha256"], expected.view)
+        before = _pending(assembly)
+        server.session_id = "cross-b"
+        other = server.call("release.approve", approval)
+        after_other = _pending(assembly)
+        server.session_id = "cross-a"
+        served = server.call("release.approve", approval)
+
+    assert parts > 1
+    assert (other["status"], _codes(other)) == ("refused", [VIEW_UNSERVED]), other
+    assert "payload" not in other and after_other == before
+    assert (served["status"], _codes(served)) == ("ok", []), served
+    assert served["payload"]["approval"]["view_sha256"] == expected.view_sha256
+
+
+class LateNotes:
+    """The real policy step, which also adds ``LATE_NOTES`` warnings to each ``release.prepare`` reply, after the cut
+    and before the chain measures the final envelope."""
+
+    def __init__(self, real: Step) -> None:
+        self.real = real
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        return self.real.inbound(call)
+
+    def outbound(self, call: CallState) -> None:
+        self.real.outbound(call)
+        if call.descriptor is not None and call.descriptor.name == "release.prepare":
+            for number in range(LATE_NOTES):
+                call.add_finding(
+                    RecordFinding.model_validate(
+                        {
+                            "code": "policy.late_note",
+                            "severity": Severity.warning,
+                            "subject": f"note-{number:03d}",
+                            "message": f"a later note {number:03d} " + "n" * 150,
+                        }
+                    )
+                )
+
+    def commit(self, call: CallState) -> None:
+        self.real.commit(call)
+
+
+@pytest.fixture
+def late_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = chain_module._steps_for  # noqa: SLF001 (the one seam a test has to the chain's steps)
+
+    def noisy(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
+        steps = real(slots, schemas)
+        return steps._replace(policy=LateNotes(steps.policy))
+
+    monkeypatch.setattr(chain_module, "_steps_for", noisy)
+
+
+def _late_notes_shown(answer: dict[str, Any]) -> int:
+    return sum(1 for each in answer.get("findings", []) if each["code"] == "policy.late_note")
+
+
+@pytest.mark.usefixtures("late_notes")
+def test_an_approval_after_a_refit_dropped_chain_findings_is_refused(assembly: Built) -> None:
+    """The assembly's paged first part is cut again when a step adds more warnings than the reserve holds. The
+    fallback shows some and counts the rest, which no part holds. Every part is retrieved, and the approval of the
+    digest is refused with nothing written."""
+    expected = prepare(assembly.project.open(), assembly.version)
+    assert isinstance(expected, Prepared), expected.message
+    with _server(assembly, MINIMUM_BOUND, session="refit-lossy") as server:
+        answer = server.call("release.prepare", {"version": assembly.version})
+        parts = _retrieved(server, answer)
+        before = _pending(assembly)
+        refused = server.call(
+            "release.approve", _approval(assembly.version, expected.view_sha256, expected.view)
+        )
+
+    assert answer["status"] == "ok" and "payload" not in answer
+    assert 0 < _late_notes_shown(answer) < LATE_NOTES and "chain.result.over_bound" in _codes(answer)
+    assert parts[0]["payload"]["payload"]["view_sha256"] == expected.view_sha256
+    assert all(_codes(part) == [] and "lossy" not in part["payload"] for part in parts)
+    assert (refused["status"], _codes(refused)) == ("refused", [VIEW_UNSERVED]), refused
+    assert "payload" not in refused and _pending(assembly) == before
+
+
+@pytest.mark.usefixtures("late_notes")
+def test_an_approval_after_a_refit_that_saved_every_chain_finding_is_recorded(single: Built) -> None:
+    """The one-part bracket's view fits whole, so the notes make it over the bound for the first time: the cut saves
+    it with every note, each part retrieved holds them, and nothing was dropped, so the approval is recorded."""
+    expected = prepare(single.project.open(), single.version)
+    assert isinstance(expected, Prepared), expected.message
+    with _server(single, MINIMUM_BOUND, session="refit-saved") as server:
+        answer = server.call("release.prepare", {"version": single.version})
+        parts = _retrieved(server, answer)
+        approved = server.call(
+            "release.approve", _approval(single.version, expected.view_sha256, expected.view)
+        )
+
+    assert "truncated" in answer and "chain.result.over_bound" not in _codes(answer)
+    assert sum(_late_notes_shown(part) for part in parts) + _late_notes_shown(answer) == LATE_NOTES
+    assert (approved["status"], _codes(approved)) == ("ok", []), approved
