@@ -76,6 +76,23 @@ export function fill(el: Element, ...children: Child[]): Element {
   return el;
 }
 
+/** A table whose rows the style sheet lays out as cards on a phone: `display` other than `table` drops a table's
+ * semantics, so each part says its role. */
+export function reflowing(table: HTMLElement): HTMLElement {
+  const roles: [string, string][] = [
+    ["table", "table"],
+    ["thead, tbody", "rowgroup"],
+    ["tr", "row"],
+    ['th[scope="col"]', "columnheader"],
+    ['th[scope="row"]', "rowheader"],
+    ["td", "cell"],
+  ];
+  table.setAttribute("role", "table");
+  for (const [selector, role] of roles)
+    for (const el of table.querySelectorAll(selector)) el.setAttribute("role", role);
+  return table;
+}
+
 /** The element with `id`, which the page's one HTML file holds. A missing one is a broken page, so it throws. */
 export function byId(id: string): HTMLElement {
   const el = document.getElementById(id);

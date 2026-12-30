@@ -15,7 +15,7 @@
 import type { ServeDecision, ServeRequirement, ServeVersion } from "./adapter/contract";
 import { getDecisions, getFiles, getRequirements, getText } from "./adapter/api";
 import { copy } from "./copy";
-import { byId, type Child, emptyState, errorState, fill, h, icon, skeleton, status } from "./dom";
+import { byId, type Child, emptyState, errorState, fill, h, icon, reflowing, skeleton, status } from "./dom";
 import { edgesOf, evaluated, stageTitle, unmet } from "./flow";
 import { latestOf, type RecordModel } from "./record";
 import { type Page, set, state, subscribe } from "./state";
@@ -105,25 +105,27 @@ async function briefPage(): Promise<Child[]> {
       req.build_commit === null && kept === null ? h("p.muted", {}, c.noBuild(version)) : null,
       unconfirmed ? h("p.muted.credit-note", {}, unconfirmed) : null,
       req.requirements.length
-        ? h(
-            "table.data.req-table",
-            {},
+        ? reflowing(
             h(
-              "thead",
+              "table.data.req-table",
               {},
               h(
-                "tr",
+                "thead",
                 {},
-                h("th", { scope: "col" }, c.cols.id),
-                h("th", { scope: "col" }, c.cols.text),
-                h("th", { scope: "col" }, c.cols.priority),
-                h("th", { scope: "col" }, c.cols.credit),
+                h(
+                  "tr",
+                  {},
+                  h("th", { scope: "col" }, c.cols.id),
+                  h("th", { scope: "col" }, c.cols.text),
+                  h("th", { scope: "col" }, c.cols.priority),
+                  h("th", { scope: "col" }, c.cols.credit),
+                ),
               ),
-            ),
-            h(
-              "tbody",
-              {},
-              req.requirements.map((r) => requirementRow(r, unconfirmed === null)),
+              h(
+                "tbody",
+                {},
+                req.requirements.map((r) => requirementRow(r, unconfirmed === null)),
+              ),
             ),
           )
         : emptyState(c.none(version)),
@@ -167,21 +169,23 @@ async function designPage(): Promise<Child[]> {
       h("h2.page-heading", { id: "dr-title" }, c.decisions(decisions.length)),
       h("p.muted", {}, c.approvalNote),
       decisions.length
-        ? h(
-            "table.data.dr-table",
-            {},
+        ? reflowing(
             h(
-              "thead",
+              "table.data.dr-table",
               {},
               h(
-                "tr",
+                "thead",
                 {},
-                (["id", "title", "status", "approval", "date"] as const).map((k) =>
-                  h("th", { scope: "col" }, c.cols[k]),
+                h(
+                  "tr",
+                  {},
+                  (["id", "title", "status", "approval", "date"] as const).map((k) =>
+                    h("th", { scope: "col" }, c.cols[k]),
+                  ),
                 ),
               ),
+              h("tbody", {}, decisions.map(decisionRow)),
             ),
-            h("tbody", {}, decisions.map(decisionRow)),
           )
         : emptyState(c.none(version)),
     ),

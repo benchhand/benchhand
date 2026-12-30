@@ -210,8 +210,9 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 }
 .panel-handle:hover::after, .panel-handle.is-dragging::after, .panel-handle:focus-visible::after { background: var(--color-accent); height: var(--space-7); }
 .panel-handle:focus-visible { outline-offset: -2px; }
-/* The hit area is 24 px wide, over the edges either side of the 8 px handle (WCAG 2.5.8). */
-.panel-handle::before { content: ""; position: absolute; inset: 0 calc((var(--size-step) - 100%) / -2); }
+/* The handle is 24 px wide, over the edges either side of its 8 px column (WCAG 2.5.8): its own box, so the target
+ * is measured as it is drawn. */
+.panel-handle { margin: 0 calc((var(--space-2) - var(--size-step)) / 2); }
 
 /* The band. */
 .band {
@@ -244,6 +245,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .phase { display: grid; gap: var(--space-1); align-content: start; padding: var(--space-1) var(--space-2); border-top: 3px solid var(--color-line); min-width: 0; }
 .phase.is-current { border-top-color: var(--color-accent); }
 .phase-title { font-weight: var(--weight-bold); font-size: var(--text-sm); }
+.phase-short { display: none; }
 .phase-open {
   display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--size-step); padding: 0;
   border: 0; background: transparent; color: var(--color-ink); cursor: pointer; font: inherit; text-align: left;
@@ -354,7 +356,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .callout-value { font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 .callout-list li[hidden] { display: none; }
 .callout-more {
-  pointer-events: auto; flex: none; padding: 0 var(--space-2); min-height: var(--size-step);
+  pointer-events: auto; flex: none; padding: 0 var(--space-2); min-height: var(--size-step); min-width: var(--size-step);
   border: 0; background: var(--color-surface); cursor: pointer; color: var(--color-accent); font-size: var(--text-label); font-weight: var(--weight-medium);
   text-decoration: underline; text-underline-offset: 0.2em;
 }
@@ -566,3 +568,71 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
 .param-table th, .param-table td { padding: var(--space-1) var(--space-2); text-align: left; border-bottom: var(--line-1) solid var(--color-line); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .param-table thead th { color: var(--color-ink-muted); font-weight: var(--weight-medium); }
 .param-table tr.is-changed td:last-child { background: var(--color-changed-tint); font-weight: var(--weight-medium); }
+
+/* The sheet's toggle is for a phone. */
+.sheet-toggle { display: none; }
+
+/* A phone, below 720 px: one column. The band is two rows and a strip of five short phase names. The model is on top,
+ * its timeline scrolling inside itself, and the record is a sheet under it that the toggle raises to the full height.
+ * The pages reflow. Side by side, the camera pad and full screen are for a wider screen: the phone follows and checks,
+ * it doesn't edit, and one finger orbits and two zoom. */
+@media (max-width: 719.98px) {
+  :root { --size-target: 2.5rem; }
+  body { min-width: 0; }
+  .visually-hidden-phone, .follow > span:not(.icon), .view-toggle > span:not(.icon), .phases-row > .phase-open > span:not(.icon) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+
+  .band { padding-left: var(--space-3); padding-right: var(--space-3); gap: var(--space-1); }
+  .band-top { gap: 0 var(--space-2); }
+  .band-top .brand { order: 1; flex: 1 1 10rem; min-width: 0; margin-right: 0; }
+  .product { flex: none; }
+  .project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .band-end { order: 2; gap: var(--space-2); }
+  .band-top .stage { order: 3; flex: 1 1 auto; min-width: 0; }
+  .band-top .unmet-item { order: 4; }
+  .unmet-pop { position: fixed; left: var(--space-3); right: var(--space-3); top: auto; width: auto; max-height: 60dvh; overflow: auto; }
+  .phases-row { gap: var(--space-2); }
+  .phases { gap: var(--space-1); }
+  .phase { padding: 0; }
+  .phase-open, .phase > .phase-title { display: flex; align-items: center; min-height: var(--size-target); }
+  .phase-stages, .phase-empty, .phase-long { display: none; }
+  .phase-short { display: inline; }
+  .phases-row > .phase-open { width: var(--size-target); padding: 0; justify-content: center; }
+
+  .workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 62fr) minmax(0, 38fr); }
+  .workbench[data-sheet="full"] { grid-template-rows: minmax(0, 1fr); }
+  .workbench[data-sheet="full"] .viewer-col { display: none; }
+  .panel-handle { display: none; }
+  .panel { position: relative; grid-template-rows: auto auto minmax(0, 1fr); }
+  .tabs { padding-right: calc(var(--size-target) + var(--space-3)); }
+  .tab { padding: 0 var(--space-2); }
+  .sheet-toggle { display: inline-flex; position: absolute; top: 0; right: var(--space-2); z-index: 2; border-color: transparent; background: transparent; }
+  .panel-body { padding: var(--space-3) var(--space-3) var(--space-5); }
+
+  .viewer-bar { padding: var(--space-1) var(--space-3); gap: var(--space-1) var(--space-2); }
+  .viewer-title { font-size: var(--text-lg); flex: 1 1 100%; }
+  .viewer-controls { margin-left: 0; flex: 1 1 100%; gap: var(--space-1) var(--space-2); }
+  .viewer-bar .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .seg { padding: 0 var(--space-2); }
+  .viewer-bar .select { width: 5.5rem; }
+  [data-key="mode:side"], details.camera, #full-toggle { display: none; }
+  .views.side { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
+  .views.side .view + .view { border-left: 0; border-top: var(--kit-rule) solid var(--color-line-strong); }
+  .viewer-tools { right: var(--space-2); bottom: var(--space-2); }
+  .legend { left: var(--space-2); bottom: var(--space-2); }
+  .timeline { padding: var(--space-1) var(--space-3) var(--space-2); }
+  .step { flex-basis: 2.75rem; }
+
+  .page { padding: var(--space-3) var(--space-3) var(--space-6); }
+
+  /* The requirements and the decisions are cards: the id and one more beside it, the rest under. Their header row
+   * stays for a screen reader. */
+  .req-table, .dr-table, .req-table tbody, .dr-table tbody { display: block; }
+  .req-table thead, .dr-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .req-table tr, .dr-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-bottom: var(--line-1) solid var(--color-line); }
+  .req-table tr:last-child, .dr-table tr:last-child { border-bottom: 0; }
+  .req-table th, .req-table td, .dr-table th, .dr-table td { display: block; padding: 0; border: 0; }
+  .req-table td:nth-child(2), .req-table td:nth-child(4), .dr-table td:nth-child(3), .dr-table td:nth-child(4), .dr-table td:nth-child(5) { grid-column: 1 / -1; }
+  .req-table td:nth-child(3) { grid-column: 2; justify-self: end; }
+}

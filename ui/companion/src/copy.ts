@@ -29,6 +29,8 @@ export const copy = {
       issue: "Issue a revision",
       make: "Make and test",
     },
+    /** The short names the band's strip shows on a phone, where five full ones don't fit across. */
+    short: { brief: "Brief", design: "Design", develop: "Develop", issue: "Issue", make: "Make" },
     current: "Current stage",
     noStage: "No stage",
     openTip: (title: string) => `Open the ${title.toLowerCase()} page`,
@@ -329,6 +331,9 @@ export const copy = {
   },
 
   layout: {
+    /** On a phone the record column is a sheet under the model; this toggle gives it the height of the screen. */
+    sheet: "Record at full height",
+    sheetTip: "Show the record over the whole screen; press again to bring the model back",
     handle: "Record column width",
     handleTip: "Drag, or use the arrow keys, to resize. Double-click resets.",
   },

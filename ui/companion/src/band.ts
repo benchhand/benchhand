@@ -123,6 +123,15 @@ function pageLink(page: Page, label: string, tip: string, ...children: (HTMLElem
   );
 }
 
+/** A phase's name: the full title, and on a phone, where the strip is five across, a short one for the eye alone. */
+const phaseTitle = (phase: Phase) =>
+  h(
+    "span.phase-title",
+    {},
+    h("span.phase-long", {}, copy.phases.titles[phase]),
+    h("span.phase-short", { "aria-hidden": "true" }, copy.phases.short[phase]),
+  );
+
 /** The phases with a page of their own, and the page each opens. */
 const PAGE_OF: Partial<Record<Phase, Page>> = { brief: "brief", design: "design", develop: "develop" };
 
@@ -144,9 +153,7 @@ function phases() {
         return h(
           `li.phase${here ? ".is-current" : ""}`,
           { "data-phase": phase, "aria-current": here ? "step" : null },
-          page
-            ? pageLink(page, title, p.openTip(title), h("span.phase-title", {}, title))
-            : h("span.phase-title", {}, title),
+          page ? pageLink(page, title, p.openTip(title), phaseTitle(phase)) : phaseTitle(phase),
           stages.length
             ? h(
                 "ol.phase-stages",
