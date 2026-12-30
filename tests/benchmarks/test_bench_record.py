@@ -82,8 +82,6 @@ PRINT_SETTINGS = {
 }
 
 
-
-
 def test_check_the_bom_of_50_parts(
     read: RecordRead, placed: Inventory, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:

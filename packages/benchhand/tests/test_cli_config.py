@@ -692,7 +692,9 @@ def test_config_set_with_project_writes_that_projects_file(
         out
         == "chain.max_arguments_bytes = 5000 (project, benchhand.toml); default 1048576, range 1 to 16777216 bytes\n"
     )
-    assert (project / CONFIG_FILE).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 5000\n"
+    assert (
+        project / CONFIG_FILE
+    ).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 5000\n"
     assert not (user_config_path(APP_NAME) / CONFIG_FILE).exists()
     assert not (elsewhere / CONFIG_FILE).exists()
 
@@ -708,7 +710,9 @@ def test_config_set_with_project_may_raise_a_value_over_the_users(
 
     assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     assert _limit_of(_envelope(out), BYTES)["value"] == 3000
-    assert (project / CONFIG_FILE).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 3000\n"
+    assert (
+        project / CONFIG_FILE
+    ).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 3000\n"
 
 
 def test_config_set_with_project_may_lower_a_value_under_the_users(
@@ -721,7 +725,9 @@ def test_config_set_with_project_may_lower_a_value_under_the_users(
     assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     got = _limit_of(_envelope(out), BYTES)
     assert (got["value"], got["source"], got["file"]) == (800, "project", CONFIG_FILE)
-    assert (project / CONFIG_FILE).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 800\n"
+    assert (
+        project / CONFIG_FILE
+    ).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 800\n"
 
 
 def test_config_set_of_the_user_file_reports_the_project_value_that_overrides_it(
