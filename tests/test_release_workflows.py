@@ -27,6 +27,7 @@ The rules of the file:
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -34,6 +35,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -90,6 +92,10 @@ def run_step(
     )
 
 
+RUN_TAG, RUN_SHA, RUN_ID, RUN_REPO = "rc/v0.3.0-rc.1", "a" * 40, "42", "o/r"
+BOT = "benchhand-release[bot]"
+
+
 WORKFLOW = workflow("release.yml")
 JOBS = WORKFLOW["jobs"]
 RC_RELEASE = JOBS["release-rc"]
@@ -117,6 +123,22 @@ def test_release_yml_runs_on_a_tag_of_either_kind_and_a_dispatch_only() -> None:
     # The provenance checker still counts its old runs (tools/release/release_gate/provenance.py), and a file at
     # that path would satisfy a stable tag's provenance with no PyPI upload behind it.
     assert not (WORKFLOWS / "release-candidate.yml").exists()
+
+
+# What GitHub puts where an expression names a context, for a step's env or a concurrency group. A context a test
+# does not list raises KeyError, so a workflow that starts to read another one fails the test that expands it.
+def fill(text: str, context: dict[str, str]) -> str:
+    return re.sub(r"\$\{\{\s*([\w.\-]+)\s*\}\}", lambda found: context[found.group(1)], text)
+
+
+def test_each_tag_gets_a_concurrency_group_of_its_own_and_a_run_is_never_cancelled() -> None:
+    # A pushed tag runs with github.ref a tag ref and no input; a dispatch runs on a branch with the tag as input.
+    group = WORKFLOW["concurrency"]["group"]
+    runs = [(f"refs/tags/{tag}", "") for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2", "v0.3.0")]
+    runs += [("refs/heads/main", tag) for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2", "v0.3.0")]
+    keys = [fill(group, {"github.ref": ref, "inputs.tag": tag}) for ref, tag in runs]
+    assert len(set(keys)) == len(keys), keys
+    assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
 
 
 TAG_KINDS = {
@@ -219,18 +241,92 @@ def test_release_docs_is_not_a_workflow_anything_calls() -> None:
 # --- every asset goes on the draft, once ---
 
 
-def test_no_release_workflow_writes_a_release_by_its_tag_or_replaces_an_asset() -> None:
-    for path in WORKFLOWS.glob("*.yml"):
-        text = path.read_text(encoding="utf-8")
-        assert "--clobber" not in text, path.name
-        for command in ("gh release create", "gh release edit", "gh release upload", "gh release delete"):
-            assert command not in text, f"{path.name}: {command}"
+def test_the_release_docs_workflow_never_writes_to_the_repository() -> None:
+    # The permissions of every job, workflow default included: a job with none would take the repository's default.
+    docs = workflow("release-docs.yml")
+    for name, job in docs["jobs"].items():
+        permissions = job.get("permissions", docs.get("permissions"))
+        assert isinstance(permissions, dict), f"{name}: permissions are not a mapping"
+        assert permissions.get("contents", "none") in {"read", "none"}, name
 
 
-def test_the_release_docs_workflow_checks_the_schemas_it_downloads() -> None:
-    # What the jobs may write is zizmor's excessive-permissions audit (`task lint-workflows`).
-    run = script(workflow("release-docs.yml")["jobs"]["schemas"])
-    assert run.index("gh release download") < run.index("sha256sum --check SCHEMAS-SHA256SUMS")
+def schemas_check(
+    tmp_path: Path, assets: dict[str, bytes]
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run release-docs.yml's schemas step in ``tmp_path``, with a `gh release download` that copies ``assets``."""
+    job = workflow("release-docs.yml")["jobs"]["schemas"]
+    [check] = steps(job)
+    offered = tmp_path / "offered"
+    offered.mkdir()
+    for name, data in assets.items():
+        (offered / name).write_bytes(data)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = f"""#!{sys.executable}
+import json, pathlib, shutil, sys
+args = sys.argv[1:]
+pathlib.Path({str(tmp_path / "args")!r}).write_text(json.dumps(args))
+target = pathlib.Path(args[args.index("--dir") + 1])
+target.mkdir()
+for file in pathlib.Path({str(offered)!r}).iterdir():
+    shutil.copy(file, target)
+"""
+    (bin_dir / "gh").write_text(fake, encoding="utf-8")
+    (bin_dir / "gh").chmod(0o755)
+    context = {
+        "github.event.release.tag_name": "v0.3.0",
+        "github.token": "token",
+        "github.repository": RUN_REPO,
+    }
+    env = {k: fill(v, context) for k, v in job["env"].items()} | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    }
+    done = subprocess.run(
+        ["bash", "-c", check["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, json.loads((tmp_path / "args").read_text(encoding="utf-8"))
+
+
+def schema_archive() -> bytes:
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+        member = tarfile.TarInfo("schemas/a.schema.json")
+        member.size = 2
+        archive.addfile(member, io.BytesIO(b"{}"))
+    return stream.getvalue()
+
+
+ARCHIVE = "benchhand-schemas-v0.3.0.tar.gz"
+SUMS = "SCHEMAS-SHA256SUMS"
+
+
+@pytest.mark.skipif(shutil.which("sha256sum") is None, reason="needs GNU sha256sum, which every runner has")
+@pytest.mark.parametrize(
+    ("manifest", "passes"),
+    [
+        ("good", True),
+        ("another archive's checksum", False),
+        ("absent", False),
+    ],
+)
+def test_the_release_docs_workflow_passes_only_an_archive_that_matches_its_checksum(
+    manifest: str, passes: bool, tmp_path: Path
+) -> None:
+    archive = schema_archive()
+    digests = {"good": archive, "another archive's checksum": archive + b"x"}
+    assets = {ARCHIVE: archive}
+    if manifest != "absent":
+        assets[SUMS] = f"{hashlib.sha256(digests[manifest]).hexdigest()}  {ARCHIVE}\n".encode()
+    done, args = schemas_check(tmp_path, assets)
+    assert args[:3] == ["release", "download", "v0.3.0"]
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    if passes:
+        assert done.stdout.split()[-1] == "1", "the archive's one member is listed and counted"
 
 
 @pytest.mark.parametrize("job_name", ["release-rc", "release"])
@@ -270,6 +366,25 @@ def test_validate_asks_the_api_that_the_tag_points_at_the_events_commit() -> Non
     assert command[command.index("--sha") + 1] == "${GITHUB_SHA}"
     assert found["env"]["TAG"] == "${{ steps.tag.outputs.tag }}"
     assert found["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+@pytest.mark.parametrize(
+    ("tag_now_at", "passes"), [(RUN_SHA, True), ("b" * 40, False)], ids=["unmoved", "moved"]
+)
+def test_the_tag_target_check_asks_the_api_for_the_pushed_tag_of_this_repository(
+    tag_now_at: str, passes: bool, tmp_path: Path
+) -> None:
+    [found] = [s for s in steps(JOBS["validate"]) if "check-tag-target" in str(s.get("run", ""))]
+    route = f"GET repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}"
+    answer = {"ref": f"refs/tags/{RUN_TAG}", "object": {"type": "commit", "sha": tag_now_at}}
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {route: answer}, "after": {}})
+    # The step's own env, with each expression filled as the runner fills it for a push of RUN_TAG to RUN_REPO.
+    context = {"steps.tag.outputs.tag": RUN_TAG, "github.repository": RUN_REPO, "github.token": "token"}
+    env = {k: fill(v, context) for k, v in found["env"].items()}
+    env |= {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_SHA": RUN_SHA}
+    done = run_step(found["run"], env, tmp_path)
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    assert logged_calls(bin_dir) == [["api", f"repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}"]]
 
 
 def test_the_on_main_check_runs_before_any_checked_out_code_or_token() -> None:
@@ -429,9 +544,6 @@ def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret(
 
 # --- the publication is bound to the uploaded bytes ---
 
-
-RUN_TAG, RUN_SHA, RUN_ID, RUN_REPO = "rc/v0.3.0-rc.1", "a" * 40, "42", "o/r"
-BOT = "benchhand-release[bot]"
 
 # A stand-in for `gh api`: it answers each call from state.json, applies --jq with the real jq, logs every call,
 # and once a PATCH has run answers from the "after" routes, so a test can change the release under the job. A route

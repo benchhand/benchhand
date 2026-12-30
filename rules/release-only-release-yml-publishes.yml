@@ -14,6 +14,7 @@ message: Only release.yml publishes a release.
 note: Publish through release.yml's publish step, which compares the release's assets with the uploaded files first.
 files:
   - .github/workflows/*.yml
+  - .github/workflows/*.yaml
 ignores:
   - .github/workflows/release.yml
 rule:
@@ -24,12 +25,15 @@ rule:
         - kind: single_quote_scalar
         - kind: block_scalar
       regex: 'draft\s*=\s*false\b|\bdraft\s*:\s*false\b'
-    # A release action's `draft: false` input.
-    - kind: block_mapping_pair
+    # A release action's `draft: false` input, as a block mapping (`with:\n  draft: false`) or an inline one
+    # (`with: {draft: false}`, a flow_pair); YAML reads False and FALSE as false too.
+    - any:
+        - kind: block_mapping_pair
+        - kind: flow_pair
       all:
         - has:
             field: key
             regex: '^["'']?draft["'']?$'
         - has:
             field: value
-            regex: '^["'']?false["'']?$'
+            regex: '(?i)^["'']?false["'']?$'

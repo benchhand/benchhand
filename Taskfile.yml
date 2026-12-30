@@ -372,9 +372,10 @@ tasks:
   # The structural lint rules of rules/ (sgconfig.yml), run with ast-grep: the guard that a test reaches the checkout
   # through repo_support and not by counting `parents[N]` from its own file (bhn-qq06h), and the rules on the
   # workflows under .github/ (no runner selector, no literal shard count, no secret but GITHUB_TOKEN in a nightly
-  # or smoke job), and the guard that nothing imports the deleted record migrate code. `ast-grep test` runs the rule
-  # tests of rule-tests/ (a folder of its own: ruleDirs reads every yml below rules/ as a rule). `--no-ignore hidden`
-  # lets the scan into `.github/`; .gitignore still applies.
+  # or smoke job), and the guard that nothing imports the deleted record migrate code. `--no-ignore hidden` lets the
+  # scan into `.github/`; .gitignore still applies. `ast-grep test` runs the snippets of rule-tests/ (sgconfig.yml
+  # testConfigs): each of a rule's valid snippets passes it, each invalid one fails it, so a rule that stops matching a
+  # form of the YAML it was written for fails here.
   lint-ast:
     desc: The ast-grep rules of rules/ (sgconfig.yml).
     cmds:
