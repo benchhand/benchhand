@@ -322,7 +322,9 @@ test("on a phone the timeline's Try again stays visible and reachable with the s
   expect(whole?.height).toBeGreaterThan(812 - 203);
 });
 
-test("on a short phone the timeline's notice leaves the sheet its controls and room for the record", async ({ page }) => {
+test("on a short phone the timeline's notice leaves the sheet its controls and room for the record", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 375, height: 340 });
   await page.goto(site.url);
   await settled(page);

@@ -35,7 +35,9 @@ test("a model that redirects to another site is refused and the other site is ne
   expect(witness.hits).toEqual([]);
 });
 
-test("on a phone a refused model with the sheet expanded leaves no empty Timeline above the record", async ({ page }) => {
+test("on a phone a refused model with the sheet expanded leaves no empty Timeline above the record", async ({
+  page,
+}) => {
   site.override("model/0.6.0", elsewhere("model"));
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(site.url);
