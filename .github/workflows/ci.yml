@@ -733,7 +733,10 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
+      # The last setup step: the checks below that were jobs or parts of their own run when it passed, whatever an
+      # earlier check did, so each still reports.
       - name: Contract tools pinned in contracts/package.json
+        id: toolchain
         run: pnpm install --frozen-lockfile
         working-directory: contracts
       # `task reuse` (uvx), not fsfe/reuse-action: a Docker action needs Docker, which the self-hosted pool lacks.
@@ -793,28 +796,28 @@ jobs:
       # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers,
       # the cel-spec gate, and the compile and stale-bundle checks of the shipped rule lists. Its lint is a hook.
       - name: The compile tool's Go tests
-        if: matrix.part == 'contracts'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' }}
         run: task test-go
       - name: The compile tool builds
-        if: matrix.part == 'contracts'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' }}
         run: task cel-tool
       - name: Both checkers of record agree on every standalone expression of the flow
-        if: matrix.part == 'contracts'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' }}
         run: task cel-crosscheck
       - name: The CEL specification's simple tests on both engines, against the baselines
-        if: matrix.part == 'contracts'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' }}
         run: task cel-spec
       - name: Each shipped rule list compiles to its committed bundle, byte for byte
-        if: matrix.part == 'contracts'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' }}
         run: task cel-bundles-recompile
       - name: Each shipped rule list's bundle is current
-        if: matrix.part == 'contracts'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' }}
         run: task cel-bundles-check
       # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
       # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run. It runs
       # outside pull requests only.
       - name: The shards run the same tests as the full run
-        if: matrix.part == 'contracts' && needs.changes.outputs.shards == 'true'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && needs.changes.outputs.shards == 'true' }}
         env:
           SPLITS: ${{ needs.changes.outputs.splits }}
         run: task test-shards-complete -- "$SPLITS"
@@ -824,10 +827,11 @@ jobs:
       # (bead bhn-s0qhw). It is fast and writes nothing. The heavy tier's `provider-conformance` runs the same check,
       # so no other event selects it here.
       - name: CPython 3.12, which the kernel environments' locks name
-        if: matrix.part == 'contracts' && needs.changes.outputs.kernel-lock == 'true'
+        id: kernel-python
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && needs.changes.outputs.kernel-lock == 'true' }}
         run: uv python install 3.12
       - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
-        if: matrix.part == 'contracts' && needs.changes.outputs.kernel-lock == 'true'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.kernel-python.outcome == 'success' && matrix.part == 'contracts' && needs.changes.outputs.kernel-lock == 'true' }}
         run: task kernel-lock -- --check
       # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a
       # pull request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins
@@ -835,7 +839,7 @@ jobs:
       # it. It downloads veraPDF and a Java runtime, each held to the sha256 of tools/ci/verapdf-pins.toml, into a
       # folder the task deletes.
       - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
-        if: matrix.part == 'contracts' && needs.changes.outputs.verapdf == 'true'
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && needs.changes.outputs.verapdf == 'true' }}
         run: task verapdf
       # The local dependency audit, folded in from security.yml's own job to save a runner slot (bead bhn-2dwcw). The shared
       # audit passes an advisory scored CVSS 0.0; `task audit` fails on any unwaived finding in uv.lock and both pnpm
@@ -843,7 +847,7 @@ jobs:
       # group or a release candidate's call. osv.dev can report a new advisory against a dependency that did not change,
       # so on a pull request it reports without failing `check` (docs/tooling.md); the nightly and on-demand runs fail.
       - name: Known vulnerabilities in the locked dependencies
-        if: matrix.part == 'contracts' && contains(fromJSON('["pull_request","schedule","workflow_dispatch"]'), github.event_name)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && contains(fromJSON('["pull_request","schedule","workflow_dispatch"]'), github.event_name) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: task audit
       # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead

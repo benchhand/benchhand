@@ -670,8 +670,8 @@ tasks:
         uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together run exactly the tests `test` runs: every test in one
-  # shard, none in two. A mismatch would mean a test CI never runs. It collects once and computes every shard's split
-  # in that process (tools/ci/shard_coverage.py). CI runs it in the `lint (contracts)` job, for the shard count the
+  # shard, none in two. A mismatch would mean a test CI never runs. It collects the full run and each shard, as the
+  # `test-shard` tasks select them, side by side (tools/ci/shard_coverage.py). CI runs it in the `lint (contracts)` job, for the shard count the
   # `changes` job of ci.yml sets. `task test-shards-complete -- SPLITS`.
   test-shards-complete:
     desc: 'Fail unless the shards together run exactly the full run''s tests: `task test-shards-complete -- SPLITS`.'
@@ -681,7 +681,7 @@ tasks:
         set -euo pipefail
         set -- {{.CLI_ARGS}}
         [ $# -eq 1 ] || { echo "test-shards-complete takes one argument: task test-shards-complete -- SPLITS" >&2; exit 1; }
-        uv run python tools/ci/shard_coverage.py --randomly-seed=0 "$1"
+        uv run python tools/ci/shard_coverage.py "$1" --randomly-seed=0 --splitting-algorithm least_duration --durations-path tests/.test_durations
 
   # Refresh the durations `test-shard` splits by, after tests are added or slowed down. A stale file only costs
   # balance between the shards, never a test. The echo ends the file with a newline, which the pre-commit
@@ -726,10 +726,10 @@ tasks:
   # The release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`verapdf`, bead
   # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
   # installed into a temporary folder that is deleted when the task ends. Needs the network. `addopts` leaves the
-  # marker out of every other task; ci.yml's `verapdf` job calls this one, on a pull request that changes its inputs
+  # marker out of every other task; ci.yml's veraPDF step in `lint (contracts)` calls this one, on a pull request that changes its inputs
   # and on every merge group.
   verapdf:
-    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's verapdf job; downloads veraPDF).
+    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's veraPDF step in lint (contracts); downloads veraPDF).
     cmds:
       - |
         home=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-verapdf.XXXXXX")

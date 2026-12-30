@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -715,6 +716,22 @@ def lint_step(marker: str) -> dict[str, Any]:
     return step
 
 
+# The checks of `lint (contracts)` that reported on their own when they were jobs, or the `cel` part.
+FORMERLY_SEPARATE = (
+    "task test-go",
+    "task cel-tool",
+    "task cel-crosscheck",
+    "task cel-spec",
+    "task cel-bundles-recompile",
+    "task cel-bundles-check",
+    "task test-shards-complete",
+    "uv python install 3.12",
+    "task kernel-lock",
+    "task verapdf",
+    "task audit",
+)
+
+
 def test_the_small_checks_are_steps_of_one_lint_part_and_not_jobs() -> None:
     assert JOBS["lint"]["strategy"]["matrix"]["part"] == ["hooks", "contracts"]
     assert not set(LINT_FOLDED) & set(JOBS)
@@ -723,11 +740,24 @@ def test_the_small_checks_are_steps_of_one_lint_part_and_not_jobs() -> None:
     for output, marker in LINT_FOLDED.items():
         assert JOBS["changes"]["outputs"][output] == f"${{{{ steps.plan.outputs.{output} }}}}"
         step = lint_step(marker)
-        assert step["if"] == f"matrix.part == 'contracts' && needs.changes.outputs.{output} == 'true'"
+        assert step["if"].endswith(
+            f"matrix.part == 'contracts' && needs.changes.outputs.{output} == 'true' }}}}"
+        )
         assert "continue-on-error" not in step
-    python = lint_step("uv python install 3.12")
-    assert python["if"] == lint_step("task kernel-lock")["if"]
     assert lint_step("task kernel-lock")["run"] == "task kernel-lock -- --check"
+
+
+def test_a_failed_check_does_not_skip_the_checks_that_were_jobs_or_parts_of_their_own() -> None:
+    steps = JOBS["lint"]["steps"]
+    ids = [step.get("id") for step in steps]
+    for marker in FORMERLY_SEPARATE:
+        step = lint_step(marker)
+        # Without a status function Actions adds `success()`, which skips a step after any failed one.
+        assert step["if"].startswith("${{ !cancelled() && steps.toolchain.outcome == 'success' && "), marker
+        # An outcome of a step that isn't there is empty, which would skip the check and leave the job green.
+        for needed in re.findall(r"steps\.([\w-]+)\.outcome", step["if"]):
+            assert needed in ids[: steps.index(step)], (marker, needed)
+    assert ids.index("toolchain") > steps.index(lint_step("uv sync"))
 
 
 def test_the_plans_keys_are_the_jobs_the_gate_judges() -> None:

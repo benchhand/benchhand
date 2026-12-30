@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""`task test-shards-complete` (tools/ci/shard_coverage.py): it fails when the split leaves a test out of every shard
-or deals it into two, and it splits the way the `test-shard` tasks do."""
+"""`task test-shards-complete` (tools/ci/shard_coverage.py): it fails when the shard runs leave a test out or run it
+twice, and it selects tests the way the `test-shard` tasks do."""
 
 from __future__ import annotations
 
-import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,28 +17,29 @@ from taskfile_support import commands
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "ci" / "shard_coverage.py"
+SPLIT_OPTIONS = ("--randomly-seed", "--splitting-algorithm", "--durations-path")
 
-# A split that goes wrong, as a conftest of the scratch project: it changes the groups pytest-split's algorithm returns.
-BROKEN = """
-from pytest_split.algorithms import LeastDurationAlgorithm
-
-split = LeastDurationAlgorithm.__call__
-
-
-def broken(self, splits, items, durations):
-    groups = split(self, splits, items, durations)
-    {change}
-    return groups
-
-
-LeastDurationAlgorithm.__call__ = broken
+# Conftest hooks of the scratch project that change what a shard run selects and leave the full run alone.
+DROPPED_UNDER_GROUP = """
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--group") is not None:
+        items[:] = [item for item in items if item.name != "test_c"]
 """
-DROPPED = "for group in groups: group.selected[:] = [i for i in group.selected if i.name != 'test_c']"
-TWICE = "groups[0].selected.extend(i for i in groups[1].selected if i.name == 'test_b')"
+IN_EVERY_GROUP = """
+import pytest
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(config, items):
+    smoke = [item for item in items if item.name == "test_b"]
+    yield
+    if config.getoption("--group") is not None:
+        items.extend(item for item in smoke if item not in items)
+"""
 
 
 def scratch_project(tmp_path: Path, conftest: str = "") -> Path:
-    """Four tests in the default run and one that `addopts` leaves out, with recorded durations."""
+    """Four tests in the default run and one that `addopts` leaves out."""
     (tmp_path / "tests").mkdir()
     (tmp_path / "pyproject.toml").write_text(
         "[tool.pytest.ini_options]\naddopts = \"-q -m 'not wheel'\"\nmarkers = ['wheel']\ntestpaths = ['tests']\n",
@@ -47,19 +48,15 @@ def scratch_project(tmp_path: Path, conftest: str = "") -> Path:
     tests = "".join(f"def test_{name}():\n    pass\n\n\n" for name in "abcd")
     tests += "@pytest.mark.wheel\ndef test_wheel():\n    pass\n"
     (tmp_path / "tests" / "test_scratch.py").write_text(f"import pytest\n\n\n{tests}", encoding="utf-8")
-    durations = {
-        f"tests/test_scratch.py::test_{name}": seconds
-        for name, seconds in zip("abcd", (4, 3, 2, 1), strict=True)
-    }
-    (tmp_path / "tests" / ".test_durations").write_text(json.dumps(durations), encoding="utf-8")
     if conftest:
         (tmp_path / "conftest.py").write_text(conftest, encoding="utf-8")
     return tmp_path
 
 
-def run_check(project: Path, splits: str = "2") -> subprocess.CompletedProcess[str]:
+def run_check(project: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    split = ["--randomly-seed=0", "--splitting-algorithm", "least_duration", "--durations-path", "durations"]
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--randomly-seed=0", splits],
+        [sys.executable, str(SCRIPT), "2", *split, *options],
         cwd=project,
         capture_output=True,
         text=True,
@@ -67,63 +64,30 @@ def run_check(project: Path, splits: str = "2") -> subprocess.CompletedProcess[s
     )
 
 
-def shard_of_a_run(project: Path, group: int) -> list[str]:
-    """The tests shard `group` of 2 runs, collected with the flags of the `test-shard` tasks."""
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--collect-only",
-            "--randomly-seed=0",
-            "--splits",
-            "2",
-            "--group",
-            str(group),
-        ]
-        + ["--splitting-algorithm", "least_duration", "--durations-path", "tests/.test_durations"],
-        cwd=project,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return [line for line in completed.stdout.splitlines() if "::" in line]
-
-
-def test_the_check_reports_the_shards_the_shard_tasks_run(tmp_path: Path) -> None:
-    project = scratch_project(tmp_path)
-    durations = json.loads((project / "tests" / ".test_durations").read_text(encoding="utf-8"))
-    shards = [shard_of_a_run(project, group) for group in (1, 2)]
-
-    completed = run_check(project)
+def test_the_check_passes_when_the_shard_runs_select_every_test_of_the_full_run_once(tmp_path: Path) -> None:
+    completed = run_check(scratch_project(tmp_path))
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert completed.stdout.splitlines() == [
-        *(
-            f"shard {group}/2: {len(shard)} tests, {sum(durations[test] for test in shard):.1f} recorded s"
-            for group, shard in enumerate(shards, start=1)
-        ),
-        "shards: 2 shards run the 4 tests of the full run, each once",
-    ]
+    assert "2 shards run the 4 tests of the full run, each once" in completed.stdout
 
 
 @pytest.mark.parametrize(
-    ("change", "reason"),
+    ("conftest", "reason"),
     [
-        (DROPPED, "in no shard: tests/test_scratch.py::test_c"),
-        (TWICE, "in more than one shard: tests/test_scratch.py::test_b"),
+        (DROPPED_UNDER_GROUP, "in no shard: tests/test_scratch.py::test_c"),
+        (IN_EVERY_GROUP, "in more than one shard, or not in the full run: tests/test_scratch.py::test_b"),
     ],
 )
-def test_the_check_fails_when_a_test_is_in_no_shard_or_in_two(
-    tmp_path: Path, change: str, reason: str
+def test_the_check_fails_when_the_shard_runs_leave_a_test_out_or_run_it_twice(
+    tmp_path: Path, conftest: str, reason: str
 ) -> None:
-    completed = run_check(scratch_project(tmp_path, BROKEN.format(change=change)))
+    completed = run_check(scratch_project(tmp_path, conftest))
 
     assert completed.returncode == 1, completed.stdout + completed.stderr
     assert reason in completed.stderr
 
 
-def test_the_check_fails_when_the_tests_cannot_be_collected(tmp_path: Path) -> None:
+def test_the_check_fails_when_a_collection_fails(tmp_path: Path) -> None:
     project = scratch_project(tmp_path)
     (project / "tests" / "test_broken.py").write_text(
         "import a_module_that_does_not_exist\n", encoding="utf-8"
@@ -135,20 +99,24 @@ def test_the_check_fails_when_the_tests_cannot_be_collected(tmp_path: Path) -> N
     assert "a_module_that_does_not_exist" in completed.stderr
 
 
-def test_the_check_fails_when_no_test_is_collected(tmp_path: Path) -> None:
-    project = scratch_project(tmp_path)
-    (project / "tests" / "test_scratch.py").unlink()
+def test_the_check_fails_when_the_collections_list_no_test_id(tmp_path: Path) -> None:
+    # A second `-q` turns the ids into per-file counts: every list is then empty, and empty lists would agree.
+    completed = run_check(scratch_project(tmp_path), "-q")
 
-    assert run_check(project).returncode == 1
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert "lists no test id" in completed.stderr
 
 
-def test_the_task_runs_the_check_that_splits_as_the_shard_tasks_do() -> None:
-    (script,) = commands("test-shards-complete")
-    assert 'uv run python tools/ci/shard_coverage.py --randomly-seed=0 "$1"' in script
-    source = SCRIPT.read_text(encoding="utf-8")
-    assert 'ALGORITHM = "least_duration"' in source
-    assert 'DURATIONS_PATH = "tests/.test_durations"' in source
+def split_options(task: str) -> dict[str, str]:
+    """The options of task `task` that decide which tests a shard gets."""
+    (command,) = commands(task)
+    found = {option: re.search(rf"{option}[= ](\S+)", command) for option in SPLIT_OPTIONS}
+    return {option: match[1] for option, match in found.items() if match}
+
+
+def test_the_check_selects_tests_with_the_options_of_every_shard_task() -> None:
+    check = split_options("test-shards-complete")
+
+    assert set(check) == set(SPLIT_OPTIONS)
     for task in ("test-shard", "test-shard-no-cov", "test-shard-pr"):
-        (command,) = commands(task)
-        assert "--splitting-algorithm least_duration --durations-path tests/.test_durations" in command, task
-        assert "--randomly-seed=0" in command, task
+        assert split_options(task) == check, task
