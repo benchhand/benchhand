@@ -50,8 +50,8 @@ known_first_party = ["benchhand"]
 [tool.deptry.per_rule_ignores]
 DEP002 = [
   "benchhand-celcheck", # the executable benchhand_core's `find_celcheck` finds through the distribution's file list
-  "benchhand-kernel", # registers the kernel providers through its entry points; the server never imports it
-  "benchhand-sdk",    # installed for the user's part models, which import benchhand_sdk; the server itself doesn't
+  "benchhand-kernel",   # registers the kernel providers through its entry points; the server never imports it
+  "benchhand-sdk",      # installed for the user's part models, which import benchhand_sdk; the server itself doesn't
 ]
 DEP003 = [
   "benchhand_contracts", # the workspace contracts, pinned through benchhand-core
