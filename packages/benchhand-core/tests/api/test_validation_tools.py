@@ -347,7 +347,9 @@ def test_a_pass_row_naming_evidence_is_not_assessed_never_a_pass(lamp_arm: Path)
     with matrix.open("w", encoding="utf-8", newline="") as stream:
         csv.writer(stream, lineterminator="\n").writerows(rows)
     result = call(lamp_arm, VALIDATE)
-    assert skips(result, "evidence check not assessed") == [("record.check_skipped", "design/verification.csv")]
+    assert skips(result, "evidence check not assessed") == [
+        ("record.check_skipped", "design/verification.csv")
+    ]
     assert result.verdict is Verdict.not_assessed
 
 
@@ -359,12 +361,14 @@ def test_a_freeze_anchoring_an_evidence_digest_under_an_approving_decision_is_no
     plant_gate_decision(lamp_arm)
     product = lamp_arm / "design/product.yaml"
     frozen = (
-        f"flow:\n  frozen:\n    version: v3\n    manifest_sha256: \"{'cd' * 32}\"\n"
-        f"    decision: DR-021\n    evidence_sha256: \"{FREEZE_DIGEST}\"\n"
+        f'flow:\n  frozen:\n    version: v3\n    manifest_sha256: "{"cd" * 32}"\n'
+        f'    decision: DR-021\n    evidence_sha256: "{FREEZE_DIGEST}"\n'
     )
     product.write_text(product.read_text(encoding="utf-8").replace("flow:\n", frozen, 1), encoding="utf-8")
     result = call(lamp_arm, VALIDATE)
-    assert skips(result, "freeze anchor check not assessed") == [("record.check_skipped", "design/product.yaml")]
+    assert skips(result, "freeze anchor check not assessed") == [
+        ("record.check_skipped", "design/product.yaml")
+    ]
     assert result.verdict is Verdict.not_assessed
 
 

@@ -51,7 +51,11 @@ def _skipped_evidence(read: RecordRead) -> Finding | None:
 
 def _skipped_freeze(read: RecordRead) -> Finding | None:
     frozen = read.product.flow.frozen if read.product is not None else None
-    if frozen is None or frozen.evidence_sha256 is None or not cites_approval(frozen.decision, read.decisions):
+    if (
+        frozen is None
+        or frozen.evidence_sha256 is None
+        or not cites_approval(frozen.decision, read.decisions)
+    ):
         return None
     return info(
         CHECK_SKIPPED,
