@@ -3,6 +3,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
+path = "tests/test_acceptance_rc1.py"
+disposition = "keep"
+reason = "the release gate's acceptance-rc1: the installed wheels report their version and validate() reads a prototype hw/ record as shipped; its migrate cases left with M5.7 slice (d)"
+
+[[module]]
 path = "tests/test_acceptance_rc2.py"
 disposition = "retire"
 reason = "§13 and INV-16: converts the lamp with migrate, validates the old record and uses the record transaction and the state database; the M5.6 journey replaces it"
