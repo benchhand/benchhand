@@ -677,4 +677,3 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .concepts .concept-score { grid-column: 3; grid-row: 1; text-align: end; }
   .concepts .concept-marks { grid-column: 1 / -1; }
 }
-
