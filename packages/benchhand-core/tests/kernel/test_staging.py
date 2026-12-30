@@ -9,7 +9,6 @@ security review S4): the host's verified copies and one ``PartBuildRecord`` per 
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,7 +18,6 @@ import pytest
 from benchhand_core.kernel.staging import (
     KERNEL_ARTIFACT_UNMATCHED,
     KERNEL_DESTINATION_REFUSED,
-    BuiltPart,
     ExpectedOutput,
     KernelStagingError,
     match_outputs,
@@ -37,7 +35,6 @@ from benchhand_core.storage.layout import ProjectLayout
 
 GIB = 1 << 30
 FIXED = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
-INPUTS = {"design/parts/LMP-0001/part.yaml": hashlib.sha256(b"part one").hexdigest()}
 PART_KEY = hashlib.sha256(b"part key").hexdigest()
 
 
@@ -55,58 +52,11 @@ def artifact(name: str, role: str, data: bytes) -> VerifiedArtifact:
     return VerifiedArtifact(name, "application/octet-stream", role, len(data), sha(data), data)
 
 
-def record_document(pn: str, step: bytes, glb: bytes, **extra: Any) -> dict[str, Any]:
-    return {
-        "pn": pn,
-        "kernel": {"name": "build123d", "version": "0.9.1"},
-        "outputs": [
-            {"path": f"parts/{pn}.step", "sha256": sha(step), "step_data_sha256": sha(b"data of " + step)},
-            {"path": f"parts/{pn}.glb", "sha256": sha(glb)},
-        ],
-        "metrics": {
-            "volume_mm3": 1200.0,
-            "solids": 1,
-            "faces": 6,
-            "bounds_mm": {"min": [0.0, 0.0, 0.0], "max": [20.0, 10.0, 6.0]},
-        },
-        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
-        "glb": {"faces": 6, "edges_node": 1},
-        "warnings": [],
-        **extra,
-    }
-
-
-def built_part(pn: str, part_key: str | None = PART_KEY, **extra: Any) -> BuiltPart:
-    step, glb = b"ISO-10303-21; " + pn.encode(), b"glTF " + pn.encode()
-    record = json.dumps(record_document(pn, step, glb, **extra)).encode()
-    return BuiltPart(
-        pn=pn,
-        source_sha256=sha(b"model " + pn.encode()),
-        artifacts={
-            "step": artifact(f"parts/{pn}/part.step", "step", step),
-            "glb": artifact(f"parts/{pn}/part.glb", "glb", glb),
-            "part-build": artifact(f"parts/{pn}/build.json", "part-build", record),
-        },
-        part_key=part_key,
-        rev="A",
-    )
-
-
-def staged_manifest(layout: ProjectLayout, job_id: str) -> dict[str, Any]:
-    return json.loads(layout.staged_build_manifest(job_id).read_bytes())
-
-
 # --------------------------------------------------------------------------- the staged build
 
 
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 BOX = [0.0, 0.0, 0.0, 20.0, 10.0, 6.0]
-
-
-def measured_part(**measured: Any) -> BuiltPart:
-    """``LMP-0001`` with its record's ``metrics`` holding ``measured`` as well: its one solid's ``per_solid``."""
-    metrics = record_document("LMP-0001", b"", b"")["metrics"] | measured
-    return built_part("LMP-0001", metrics=metrics)
 
 
 # --------------------------------------------------------------------------- before dispatch

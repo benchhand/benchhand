@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import Finding
-from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.model import Interfaces, Part
 from benchhand_core.record.rules import interfaces as rule
 from benchhand_core.record.rules.assembly import Inventory, Occurrence
@@ -51,12 +50,6 @@ def interface(ident: str, from_: str, to: str) -> dict[str, Any]:
     return {"id": ident, "from": from_, "to": to, "type": "mounting", "description": "Synthetic mount"}
 
 
-def add_part(root: Path, pn: str) -> None:
-    folder = root / "design/parts" / pn
-    folder.mkdir()
-    (folder / "part.yaml").write_text(yaml.safe_dump(part_document(pn, "existing")), encoding="utf-8")
-
-
 def edit(root: Path, name: str, change: Any) -> None:
     file = root / "design" / name
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
@@ -64,43 +57,7 @@ def edit(root: Path, name: str, change: Any) -> None:
     file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-def with_mount(root: Path, *ends: tuple[str, str], occurrence: bool = False) -> Path:
-    """The lamp arm plus existing equipment MOUNT (placed in base_sub, or as the occurrence `mount`), with one
-    interface per (from, to) in `ends`."""
-    add_part(root, MOUNT)
-
-    def place(document: dict[str, Any]) -> None:
-        group = next(item for item in document["subassemblies"] if item["id"] == "base_sub")
-        if occurrence:
-            document["occurrences"].append({"id": "mount", "PN": MOUNT})
-            group.setdefault("occurrences", []).append("@mount")
-        else:
-            group["parts"].append(MOUNT)
-
-    def join(document: dict[str, Any]) -> None:
-        document["interfaces"] += [interface(f"IF-9{n:02}", *pair) for n, pair in enumerate(ends)]
-
-    edit(root, "assembly.yaml", place)
-    edit(root, "interfaces.yaml", join)
-    return root
-
-
-def press(part: str, into: str) -> Any:
-    """#333's `mount` step: a press fit of `part` into `into` across the mount interface IF-900, appended."""
-    step = {
-        "id": "mount",
-        "kind": "press_fit",
-        "part": part,
-        "into": into,
-        "interface": "IF-900",
-        "direction": [0, 0, -1],
-        "acceptance": {"kind": "seated", "features": ["bearing_face", "seat_floor"]},
-    }
-    return lambda document: document["operations"].append(step)
-
-
 # A stage where the shipped flow has produced interfaces.yaml (specify) but not assembly.yaml (layout).
-INTERFACES_DUE_BEFORE_ASSEMBLY = Stage.specify
 
 
 # --- an inventory that resolves nothing, and a refused part record, are never read as "no interface" -----------

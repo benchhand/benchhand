@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Any, NamedTuple
+from typing import Any
 
 import yaml
 
@@ -209,29 +209,6 @@ def parse_yaml(text: str, *, line_offset: int = 0) -> Any:
         raise
     except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:
         raise _not_yaml(error, text, line_offset) from error
-    finally:
-        loader.dispose()
-
-
-class ComposedYaml(NamedTuple):
-    """A composed document: its root, and where each anchor (&name) starts in the text, in order."""
-
-    root: yaml.Node | None
-    anchor_starts: tuple[int, ...]
-
-
-def compose_yaml(text: str, *, alias_occurrences: bool = False) -> ComposedYaml:
-    """The composed one document of `text`, under the bounds of `parse_yaml`, for an editor or a locator that
-    works on nodes and marks. With `alias_occurrences`, each alias is a copy of the node it names, marked where
-    the alias is written, so each use has its own place."""
-    loader = _bounded_loader(text, alias_occurrences)
-    try:
-        root = loader.get_single_node()
-        return ComposedYaml(root, tuple(sorted(loader.anchor_starts)))
-    except FormatError:
-        raise
-    except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:
-        raise _not_yaml(error, text) from error
     finally:
         loader.dispose()
 

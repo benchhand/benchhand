@@ -6,13 +6,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
-from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import assembly_steps as ops
@@ -167,59 +163,3 @@ def test_base_removed_looks_each_unit_up_once_without_rescanning_steps(
 
 
 # ------------------------------------------------------- the same rules through the public validate (FR-024)
-
-ARM_BASE = "LMP-0002"
-
-
-ARM_INSTALL = "place_arm"
-
-
-HEAT_SET_ARM: dict[str, Any] = {
-    "id": ARM_INSTALL,
-    "kind": "heat_set",
-    "part": "arm_sub",
-    "into": "LMP-0001",
-    "interface": "IF-001",
-    "verify_joint": "J-001",
-    "direction": [0, 0, -1],
-    "acceptance": {"kind": "flush", "features": ["top_end", "boss_top_face"]},
-}
-
-
-DROP_ARM_BASE: dict[str, Any] = {
-    "id": "drop_arm_base",
-    "kind": "disassemble",
-    "part": ARM_BASE,
-    "into": "LMP-0001",
-    "direction": [0, 0, 1],
-}
-
-
-def install_arm_by(install: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
-    """Replace the arm unit's `place_arm` with `install`."""
-
-    def change(assembly: dict[str, Any]) -> None:
-        assembly["operations"] = [
-            install if step["id"] == ARM_INSTALL else step for step in assembly["operations"]
-        ]
-
-    return change
-
-
-def drop_arm_base(*, before_install: bool) -> Callable[[dict[str, Any]], None]:
-    """Disassemble the arm unit's base in its own sub-build before the install, or in the main build after it."""
-
-    def change(assembly: dict[str, Any]) -> None:
-        step = {**DROP_ARM_BASE, "sub_build": "arm_sub"} if before_install else dict(DROP_ARM_BASE)
-        steps = assembly["operations"]
-        at = next(index for index, item in enumerate(steps) if item["id"] == ARM_INSTALL)
-        steps.insert(at if before_install else at + 1, step)
-
-    return change
-
-
-def arm_pairs(root: Path) -> list[tuple[str, str, str]]:
-    """`declared_interference` on the record's own assembly.yaml, as (step, part, into)."""
-    document = yaml.safe_load((root / documents.ASSEMBLY.path).read_text(encoding="utf-8"))
-    placed, _ = inventory(Assembly.model_validate(document), {})
-    return [(pair.step, pair.part, pair.into) for pair in ops.declared_interference(document, placed)]

@@ -171,32 +171,8 @@ def test_a_malformed_link_in_a_raw_record_is_left_to_the_schema(entry: dict[str,
     assert assembly_steps.normalize(raw).items == ()
 
 
-def nest_a_deep_chain(lamp_arm: Path) -> None:
-    """33 subassemblies nested under the second one: past the depth limit."""
-    file = lamp_arm / "design" / "assembly.yaml"
-    record = yaml.safe_load(file.read_text(encoding="utf-8"))
-    above = record["subassemblies"][1]["id"]
-    for index in range(33):
-        record["subassemblies"].append(subassembly(f"nested{index}", parent=above))
-        above = f"nested{index}"
-    file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True), encoding="utf-8")
-
-
 def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
     file = root / "design" / "assembly.yaml"
     record = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(record)
     file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True), encoding="utf-8")
-
-
-def occurrences_up_to(total: int) -> Callable[[dict[str, Any]], None]:
-    """Explicit occurrences added to the second subassembly until the record holds `total`: shallow, and a valid
-    record under the contract, as the fixture's own occurrences are."""
-
-    def change(record: dict[str, Any]) -> None:
-        implicit = sum(len(entry.get("parts") or []) for entry in record["subassemblies"])
-        extra = [f"extra{index}" for index in range(total - len(record.get("occurrences") or []) - implicit)]
-        record["occurrences"] += [{"id": ident, "PN": PN} for ident in extra]
-        record["subassemblies"][1]["occurrences"] += [f"@{ident}" for ident in extra]
-
-    return change

@@ -57,8 +57,6 @@ from benchhand_core.record.store import load_record
 from .conftest import REFERENCE_ROOT
 
 COMMON = "https://benchhand.dev/contracts/record/common.schema.json"
-ASSEMBLY_SCHEMA = "https://benchhand.dev/contracts/record/assembly.schema.json"
-ASSEMBLY_YAML = "design/assembly.yaml"
 
 PRESS = {
     "id": "fit-bearing",
@@ -721,62 +719,3 @@ def test_each_corpus_mutant_fails_the_order_and_its_twin_passes(pair: Any, code:
 
 
 # validate: the order findings it gives (research R6; the supervisor's ruling on bhn-bwpw)
-
-
-def lamp_arm_steps(root: Path, change: Any) -> None:
-    """Apply `change` to the lamp-arm record's operations list in place."""
-    document = read_yaml(root, "assembly.yaml")
-    change(document["operations"])
-    write_yaml(root, "assembly.yaml", document)
-
-
-def swap_ring_base_before_its_pin(steps: list[dict[str, Any]]) -> None:
-    steps[3], steps[4] = steps[4], steps[3]
-
-
-def unknown_predecessor(steps: list[dict[str, Any]]) -> None:
-    steps[0]["predecessors"] = ["nope"]
-
-
-def zero_direction(steps: list[dict[str, Any]]) -> None:
-    steps[0]["direction"] = [0, 0, 0]
-
-
-def seated_with_one_feature(steps: list[dict[str, Any]]) -> None:
-    steps[3]["acceptance"] = {"kind": "seated", "features": ["a"]}
-
-
-def repeated_id(steps: list[dict[str, Any]]) -> None:
-    steps.append(copy.deepcopy(steps[0]))
-
-
-def zero_tool_approach(steps: list[dict[str, Any]]) -> None:
-    steps[0]["tool_access"] = [{"tool": "press", "approach": [0, 0, 0]}]
-
-
-def last_leg_across(steps: list[dict[str, Any]]) -> None:
-    steps[0]["path"] = {"start": [10, 0, 30]}
-
-
-def last_leg_against(steps: list[dict[str, Any]]) -> None:
-    steps[0]["path"] = {"start": [0, 0, -5]}
-
-
-def zero_length_leg(steps: list[dict[str, Any]]) -> None:
-    steps[0]["path"] = {"start": [0, 0, 30], "via": [[0, 0, 30]]}
-
-
-def blank_tool_name(steps: list[dict[str, Any]]) -> None:
-    steps[0]["tools"] = ["  "]
-
-
-def blank_consumable(steps: list[dict[str, Any]]) -> None:
-    steps[0]["consumables"] = [" "]
-
-
-def blank_tool_access_tool(steps: list[dict[str, Any]]) -> None:
-    steps[0]["tool_access"] = [{"tool": "   "}]
-
-
-def blank_inspection(steps: list[dict[str, Any]]) -> None:
-    steps[0]["inspection"] = "\t"

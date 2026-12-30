@@ -30,7 +30,6 @@ from .assembly_steps_support import (
     MAIN_ONLY,
     PLACE,
     TAB,
-    benched_steps,
     bond,
     codes,
     counting_step_visits,
@@ -50,41 +49,6 @@ def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
     assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
     change(assembly)
     path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
-
-
-def bench_on(base: str) -> Callable[[dict[str, Any]], None]:
-    def change(assembly: dict[str, Any]) -> None:
-        assembly["operations"] = benched_steps(assembly, base)
-
-    return change
-
-
-def two_homes(assembly: dict[str, Any]) -> None:
-    """`@ring-base` in base_sub as well as arm_sub: `assembly.occurrence` refuses the inventory."""
-    assembly["subassemblies"][0]["occurrences"] = ["@ring-base"]
-
-
-def too_deep(assembly: dict[str, Any]) -> None:
-    """32 subassemblies nested below arm_sub: 33 levels, one past the default depth budget."""
-    above = "arm_sub"
-    for index in range(32):
-        ident = f"nested{index}"
-        assembly["subassemblies"].append(
-            {"id": ident, "title": ident, "parts": ["LMP-0001"], "parent": above}
-        )
-        above = ident
-
-
-def into_nothing(assembly: dict[str, Any]) -> None:
-    assembly["operations"][0]["into"] = "TST-9999"
-
-
-def part_nowhere(assembly: dict[str, Any]) -> None:
-    assembly["operations"][1]["part"] = "@nowhere"
-
-
-def ring_by_its_pn(assembly: dict[str, Any]) -> None:
-    assembly["operations"][4]["part"] = "LMP-0011"
 
 
 @pytest.mark.parametrize(
