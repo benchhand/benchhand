@@ -716,8 +716,7 @@ def test_a_save_check_that_breaks_the_check_result_contract_is_refused_before_th
         False,
     )
     assert refused.finding.message == (
-        f"the save's checks break their contract at {pointer}: {reason}, so nothing was written and no version "
-        "was made"
+        f"the save's checks break their contract at {pointer}: {reason}, so no version was made"
     )
     assert (tags(bracket.root), pending(bracket.root), tokens(bracket.root)) == ([], [], [])
     assert usable(bracket.root)

@@ -34,10 +34,10 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.release.view_schema import ReleaseResult, ReleaseView
-from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
 
+from benchhand_core.checks.result_contract import first_breach
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
 from benchhand_core.kernel.build_evidence import unbound_part, unbound_rows
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
@@ -199,11 +199,16 @@ def _pin(store: Store, opened: Opened, version: str) -> Pinned:
 
 
 def _results(data: bytes, what: str, version: str) -> list[CheckResult]:
+    """The check results of a version's ``checks.json`` (a bare array, or a ``store/checks`` document), each held
+    to the published ``process/check-result`` schema first: the generated model leaves its ``if`` and
+    ``dependentRequired`` out, so a result with a ``limit`` and no ``measured`` value passes the model alone."""
     try:
         document = json.loads(data)
-        listed = document if isinstance(document, list) else BuildChecks.model_validate(document).checks
+        listed = document["checks"] if isinstance(document, dict) else document
+        if not isinstance(listed, list) or first_breach(listed) is not None:
+            raise ValueError(what)
         return [CheckResult.model_validate(each) for each in listed]
-    except (ValueError, ValidationError):
+    except (KeyError, ValueError, ValidationError):
         raise _stop(
             RECORD_UNREADABLE, f"{version}: its {what} can't be read as check results", version
         ) from None

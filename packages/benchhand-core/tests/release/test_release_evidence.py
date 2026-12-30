@@ -36,6 +36,7 @@ from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release import view
 from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
@@ -338,3 +339,33 @@ def test_an_approval_killed_after_its_ref_before_b2_reopens_as_release_interrupt
     manifest = ReleaseManifest.model_validate_json(_data(commit.tree, "manifest.json"))
     assert stored.view_sha256 == manifest.view_sha256 == prepared.view_sha256
     assert _refs(project) == refs
+
+
+def test_a_save_check_result_that_breaks_the_published_contract_is_release_record_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-iicsz: the reader holds each result of the version's ``checks.json`` to the ``process/check-result``
+    schema, which the generated model lets a ``limit`` with no ``measured`` value through. Neither the save nor its
+    pending record writes such a result now, so the blob the reader gets has one added, as an older save left it."""
+    project, version = _built(tmp_path)
+    real = view._blob
+    broken = {
+        "milestone": "save",
+        "check": "mass_target",
+        "subject": _HEAD,
+        "status": "pass",
+        "message": "the mass is within its band",
+        "limit": {"quantity": "mass", "comparison": "within", "lower": 9.0, "upper": 11.0, "unit": "g"},
+    }
+
+    def blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, what: str, version: str) -> bytes:
+        data = real(repo, tree, path, what, version)
+        return json.dumps([*json.loads(data), broken]).encode() if what == "save checks" else data
+
+    monkeypatch.setattr(view, "_blob", blob)
+
+    found = prepare(project.open(), version)
+
+    assert _code(found) == "release.record_unreadable"
+    assert isinstance(found, Finding)
+    assert found.message == f"{version}: its save checks can't be read as check results"

@@ -1073,13 +1073,13 @@ def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
 def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:
     """``save.checks_invalid`` for the first result that breaks the published check-result contract, which the
     generated model lets through (a ``limit`` with no ``measured`` value), so that no version holds a ``checks.json``
-    its readers refuse. None when each keeps it (bead bhn-po3d4)."""
+    that breaks it. None when each keeps it (bead bhn-po3d4)."""
     breach = first_breach(_checks_wire(checks))
     if breach is None:
         return None
     message = (
         f"the save's checks break their contract at {breach.pointer or '/'}: {breach_reason(breach)}, "
-        "so nothing was written and no version was made"
+        "so no version was made"
     )
     return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=breach.pointer or None, subject=PROJECT)
 
