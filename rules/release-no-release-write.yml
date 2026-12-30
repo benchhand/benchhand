@@ -14,6 +14,7 @@ message: A workflow writes a release with `gh release` or replaces an asset with
 note: Adopt the draft by id and upload through release.yml's assets step; never write a release by its tag or replace an uploaded asset.
 files:
   - .github/workflows/*.yml
+  - .github/workflows/*.yaml
 rule:
   any:
     - kind: plain_scalar

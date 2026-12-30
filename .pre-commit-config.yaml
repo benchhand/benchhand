@@ -58,7 +58,7 @@ repos:
         entry: task lint-ast
         language: system
         pass_filenames: false
-        files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/|\.github/.*\.ya?ml$)
+        files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/|rule-tests/|\.github/.*\.ya?ml$)
       - id: lychee
         name: lychee (links of the generated contract pages, offline)
         entry: task lint-links
