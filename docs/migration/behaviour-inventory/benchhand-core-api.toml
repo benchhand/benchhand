@@ -138,3 +138,9 @@ path = "packages/benchhand-core/tests/api/test_jobs_tools_shutdown.py"
 disposition = "port"
 bead = "M5.7b"
 reason = "new v8 test module: a jobs.* call whose operation the job thread's closed queue refused at shutdown, and a succeeded build whose evidence read it refused, answered refused with jobs.shutting_down through the shipped chain (bhn-3ca0.speckit.implement.8)"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_guide_bound.py"
+disposition = "port"
+bead = "M5.7h"
+reason = "new v8 test module: the live flow.guide of the lamp at every shipped stage and role stays ok, whole and 1024 bytes under the result bound through the shipped chain (FR-063; bhn-bn3w.9.7); it reaches the M5.7h bundle-manifest model through api/test_build_tools.py, so it moves with that slice"
