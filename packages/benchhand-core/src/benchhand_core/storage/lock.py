@@ -127,6 +127,16 @@ def hold_existing_store_lock(common_dir: Path, project_id: str) -> Iterator[Path
         yield path
 
 
+@contextlib.contextmanager
+def hold_file_lock(path: Path) -> Iterator[Path]:
+    """Take an exclusive `flock` on the file `path`, waiting at most `LOCK_WAIT_SECONDS`, and hold it for the block;
+    yields the file. The file is created when missing and its folder never is: a missing folder raises
+    `FileNotFoundError`. A wait past the bound raises `StorageBusyError` naming the file. For a file of its own
+    beside a disposable one, such as a cache's reset lock; a step never takes it while it holds it."""
+    with _held(os.open(path, _OPEN, _LOCK_FILE_MODE), path):
+        yield path
+
+
 LIBRARY_LOCK = "machines.lock"  # the machine library's lock file, beside machines.toml
 
 

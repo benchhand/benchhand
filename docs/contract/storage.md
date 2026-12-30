@@ -70,7 +70,7 @@ Paths that the layout doesn't name, because the module that writes them owns the
 | `.benchhand/staging/.bundle-<16 hex>/` | A bundle's assembly folder, such as a check writer's. It may be live, so seal recovery leaves it. | `storage/bundles.py` |
 | `.benchhand/staging/.seal-assembly-<16 hex>/` | The seal's own assembly folder. Only the seal makes one, under the project lock, so the next seal removes one it finds. | `storage/seal.py`, `storage/recovery.py` |
 | `.benchhand/logs/chain.log` | The chain's own failures, beside the audit folder. | `middleware/chain_log.py` |
-| `.benchhand/cache/handles.sqlite` | The result-handle rows, a disposable cache: a damaged file or a table that differs is made again (M5.7 slice (f)). | `envelope/handle_store.py` |
+| `.benchhand/cache/handles.sqlite` | The result-handle rows, a disposable cache: a damaged file or a table that differs is made again (M5.7 slice (f)). Two writers that find the same damaged file reset it one at a time, under `.benchhand/cache/handles.sqlite.lock` (a wait of at most 10 s), and a writer that finds a healthy replacement keeps it. | `envelope/handle_store.py` |
 | `.benchhand/state.sqlite-wal`, `.benchhand/state.sqlite-shm` | SQLite's sidecars. | SQLite |
 | `.benchhand/state.sqlite.corrupt-<UTC stamp>` | A corrupt database a reset moved aside, with its sidecars. Nothing deletes it. | `storage/state.py` |
 | `.benchhand/migrate-backups/` | Left by the prototype or an earlier migrate apply. It stays as it is, and nothing writes it. | none |
@@ -252,7 +252,7 @@ The common `.gitattributes` line is `sealed/** linguist-generated -diff -text -e
 
 `storage/state.py` (FR-039 to FR-043; research R11, partly history).
 
-**Location.** The database is `.benchhand/state.sqlite` in WAL mode. The registry's `open` takes an optional state directory, which the edge reads from `BENCHHAND_STATE_DIR` and passes as a value. An open with one writes no database inside the project (FR-042). No caller passes one today: the envelope's handle rows, which did, keep their own cache, `.benchhand/cache/handles.sqlite` (`envelope/handle_store.py`). The staged-result writer, the seal's carry-forward and the garbage collection open `.benchhand/state.sqlite` and pass none.
+**Location.** The database is `.benchhand/state.sqlite` in WAL mode. The registry's `open` takes an optional state directory, which the edge reads from `BENCHHAND_STATE_DIR` and passes as a value. An open with one writes no state database inside the project (FR-042). No caller passes one today. In 0.3.0 `BENCHHAND_STATE_DIR` relocates no-project logs only: it doesn't move the envelope's handle cache, `.benchhand/cache/handles.sqlite` in the project (`envelope/handle_store.py`), so with the variable set that file is still a database inside the project. Handles saved before the upgrade read as `handle_unknown`: the new cache doesn't read the old `state.sqlite` handle rows, wherever they are. The staged-result writer, the seal's carry-forward and the garbage collection open `.benchhand/state.sqlite` and pass none.
 
 **The state folder** is the user state folder. `user_folders` names it: the folder the edge passes, else `platformdirs.user_state_path("benchhand")`. The same helper names the user cache folder, `platformdirs.user_cache_path("benchhand")`, which holds spec 010's provider environments. The state folder holds one subfolder per project, and spec 011's audit of calls with no project (ledger 003-M11; spec 011, FR-045):
 

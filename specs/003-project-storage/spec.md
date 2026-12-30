@@ -233,8 +233,9 @@ corrupt the file and start again. Then set `BENCHHAND_STATE_DIR` for two project
    **Given** a disposable table whose version differs, **When** benchhand opens the file, **Then** it drops and
    recreates only that table.
 3. **Given** `BENCHHAND_STATE_DIR` set for two projects, **When** both run, **Then** the directory holds one
-   subfolder for each project, each recording its project's path. Neither project writes a database inside
-   its own folder, and neither reads the other's state.
+   subfolder for each project, each recording its project's path. Neither project writes a state database
+   inside its own folder, and neither reads the other's state. Each still has its own result-handle cache,
+   `.benchhand/cache/handles.sqlite`, which the variable doesn't move.
 
 ---
 
@@ -610,7 +611,9 @@ seal the same label, merge them, and validate.
   user cache folder. The state folder MUST hold one subfolder per project, named by 32 hex digits of the
   sha256 of the project's absolute path, with a file in it that records that path. It also holds spec 011's
   `logs/audit/` for calls with no project, which a hex name can't clash with. With the variable set, benchhand
-  MUST write no database inside the project. It MUST NOT read a subfolder whose recorded path differs from the
+  MUST write no state database inside the project. The variable doesn't move the result-handle cache, which is
+  `.benchhand/cache/handles.sqlite` in the project whatever the variable says (0.3.0; amended after M5.7 slice
+  (f1)); the variable relocates the logs of calls with no project only. It MUST NOT read a subfolder whose recorded path differs from the
   project's path, so two projects that share the directory never read each other's state. (Source: owner
   decision, clarify 2026-11-28; ADR-0023 Decision 5 and Consequences; ledger 003-M11 and 010-M5; spec 011,
   FR-045.)

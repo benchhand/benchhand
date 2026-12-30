@@ -2,6 +2,13 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## The result-handle cache (0.3.0)
+
+The handle cache is now `.benchhand/cache/handles.sqlite`, inside the project. It is a disposable cache: delete it and nothing but a replay hint is lost.
+
+- **`BENCHHAND_STATE_DIR` no longer moves it.** The variable relocates the logs of calls with no project only. Earlier builds kept the handle rows in the relocated state database, so with the variable set no handle database was written inside the project. Now one is.
+- **Handles from before the upgrade read as `handle_unknown`.** The new cache doesn't read the handle rows of `.benchhand/state.sqlite` or of the relocated state database, and doesn't delete them. A call that gave `handle_expired` before can give `handle_unknown` now, and points to `flow.guide`. No saved record is touched.
+
 ## Legacy flow state (security cut S26)
 
 The settler for legacy flow state is deleted. A build after `rc/v0.3.0-rc.3` doesn't read `.benchhand/flow/commits/`, doesn't settle anything, and refuses an interrupted settle's journal entry as `record.transaction_unrecoverable`.
