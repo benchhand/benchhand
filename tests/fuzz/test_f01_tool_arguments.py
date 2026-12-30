@@ -600,7 +600,9 @@ def build_f01_run(
             stdio.open(copies)
         return context.cell(case, caller, copies, deadline)
 
-    return FuzzRun("F1", CASE_IDS, make, unavailable=lambda case: unavailable_reason(case, context.debug_view))
+    return FuzzRun(
+        "F1", CASE_IDS, make, unavailable=lambda case: unavailable_reason(case, context.debug_view)
+    )
 
 
 @pytest.fixture(scope="session")
