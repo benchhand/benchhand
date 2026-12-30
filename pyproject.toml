@@ -154,7 +154,7 @@ timeout = 120
 # through a gate tool) run only on their own: `pytest -m gate_run`. So do the M1 and M2 gates' owner scenarios, which
 # need the owner's private record: `pytest -m m1_gate`, `-m m2_gate` and `-m m3_gate`, from the full release gate,
 # and so does rc.9's acceptance, which builds every provider environment: `pytest -m rc9`. The verapdf
-# checks need a downloaded veraPDF and run only in ci.yml's `verapdf` job: `task verapdf`. The user journeys run only
+# checks need a downloaded veraPDF and run only in the veraPDF step of ci.yml's `lint (contracts)`: `task verapdf`. The user journeys run only
 # on demand, never in CI: `task journeys -- <id>` (docs/journeys.md).
 addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not rc10 and not verapdf and not journey'"
 markers = [
@@ -179,7 +179,7 @@ markers = [
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `task bench`, never in the suite",
   "not_on_pr: a CodSpeed benchmark that a pull request run leaves out (`-m \"not not_on_pr\"` in codspeed.yml); a push to main, nightly and release candidates run it",
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
-  "verapdf: the release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1; needs the install that VERAPDF_HOME names, fails without it; `task verapdf`, from ci.yml's verapdf job",
+  "verapdf: the release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1; needs the install that VERAPDF_HOME names, fails without it; `task verapdf`, from the veraPDF step of ci.yml's lint (contracts)",
   "agent: an agent-driven eval task (spec 017); never in CI",
   "journey: a scripted user journey of journeys/ through the relay and the checkout's `benchhand mcp` (spec 017, US3); on demand with `task journeys -- <id>`, never in CI",
   "eval_smoke: the candidate's eval smoke (spec 017): the simple suite and the corpus replay; the release gate runs `pytest -m eval_smoke`, and `task eval-smoke` runs it on the wheels about to be published",
