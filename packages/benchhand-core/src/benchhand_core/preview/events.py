@@ -34,9 +34,12 @@ poll that fails in any other way keeps the last state and is tried again at the 
 
 The work of one poll is bounded, whatever the project holds (beads bhn-asfud, bhn-86eah). The walk of the repository's
 refs reads at most :data:`MOST_REFS_WALKED` names and keeps at most :data:`MOST_REFS_KEPT`, and a repository with more
-than :data:`MOST_TAGS_WALKED` tags of this project (those under its own tag prefix, never another project's or a
-release's) is read before any tag's manifest is; a repository past any of these has its tags and refs read as
-unreadable, so the last state stays and no tag or ref event is told, never a part of them. That is no silence: the
+than :data:`MOST_TAGS_WALKED` tags of this project (a name that is a tag prefix of it and a valid semver: ``ver-0.1.0``
+under ``v`` isn't, nor is a release; a tag of another project named so counts, as a name can't tell it) is read before
+any tag's manifest is. Each poll makes one pass: it reads the ref names once, derives the project's prefixes from that
+list (its setting's, and those of the versions it saved, read with the cap of an object), and counts the tags by
+them, so a prefix the settings no longer name is counted at once and one the project never used is not kept. A pass
+that can't finish, its reads failing or a limit passed, leaves the feed degraded, never healthy; a repository past any of these has its tags and refs read as unreadable, so the last state stays and no tag or ref event is told, never a part of them. That is no silence: the
 feed is *degraded*, and says so once with ``feed.degraded``, and to each stream that opens, or gets a ``resync``, while
 it is. The first poll that reads them again ends it with ``resync``, also when the project was past a limit as serve
 started, so the events missed meanwhile are read from the routes. A job the last poll saw live that this poll finds in
@@ -84,7 +87,8 @@ from benchhand_core.project.read import Refused
 from benchhand_core.project.refs import REF_ROOT
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.project.store import Store
-from benchhand_core.project.versions import TAGS
+from benchhand_core.project.suggest import semver_core
+from benchhand_core.project.versions import TAGS, SavedVersions, TooManyVersions, saved_versions
 from benchhand_core.storage.inside import read_regular
 
 __all__ = [
@@ -336,11 +340,10 @@ class EventSource:
         over: bool | None = None
         if not isinstance(store, Finding):
             try:
-                names = _names(store.repo)
-                _within_tags(names, _own_prefixes(self._kept.opened.folder, held))
+                names, saved = self._walk(store)
                 tags = {
                     tag.version: (tag.name, str(tag.commit))
-                    for tag in self._kept.tags(store)
+                    for tag in self._kept.tags_of(saved)
                     if tag.commit is not None
                 }
                 refs = dict(_refs(store.repo, self._kept.opened.project_id, tags, names))
@@ -358,6 +361,27 @@ class EventSource:
             tags = refs = None
             over = True
         return _State(tags, refs, stage, isinstance(opened, Opened), jobs, over)
+
+    def _walk(self, store: Store) -> tuple[list[str], SavedVersions]:
+        """One bounded pass over the repository's refs: their names (:func:`_names`), then the project's saved versions
+        read from those names alone, at most :data:`MOST_TAGS_WALKED` of them, and the tags counted under the prefix
+        of the settings and those of the saved versions. It fails closed: :class:`_OverLimit` when a name or tag limit
+        is passed, and also when the read of the names or of the versions fails, since then the prefixes aren't
+        known and the count can't be made."""
+        opened = self._kept.opened
+        current = _current_prefix(opened.folder)
+        try:
+            names = _names(store.repo)
+            _within_tags(names, (current,))  # before any tag object is opened
+            saved = saved_versions(
+                store.repo, opened.project_id, opened.project_path, names, MOST_TAGS_WALKED
+            )
+        except TooManyVersions as error:
+            raise _OverLimit(f"more than {MOST_TAGS_WALKED} tags") from error
+        except (OSError, pygit2.GitError) as error:
+            raise _OverLimit("the tag prefixes of the project can't be read") from error
+        _within_tags(names, tuple(sorted({current, *saved.prefixes})))
+        return names, saved
 
     def _first(self, event: Mapping[str, Any]) -> bool:
         """Whether ``event`` is news: a job's failure is told once, by the journal or by its failure ref."""
@@ -391,22 +415,27 @@ def _names(repo: pygit2.Repository) -> list[str]:
     return names
 
 
-def _own_prefixes(folder: Path, held: _State | None) -> tuple[str, ...]:
-    """The tag prefixes of this project: the ``[git] tag_prefix`` of its settings, which is ``v`` unless set, and the
-    prefix of each version the last poll read, which a changed setting leaves in place."""
+def _current_prefix(folder: Path) -> str:
+    """The ``[git] tag_prefix`` of the project's settings, which is ``v`` unless set."""
     loaded = load_project_settings(folder)
     git = loaded.model.git if loaded.model is not None else None
-    found = {git.tag_prefix if git is not None else DEFAULT_TAG_PREFIX}
-    if held is not None and held.tags is not None:
-        found.update(name[: len(name) - len(version)] for version, (name, _) in held.tags.items())
-    return tuple(sorted(found))
+    return git.tag_prefix if git is not None else DEFAULT_TAG_PREFIX
+
+
+def _is_own_tag(name: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether the ref ``name`` is a version tag of this project by its name: a prefix of the project and a valid
+    semver, the rule of :func:`~benchhand_core.project.versions.overlapping`. ``ver-0.1.0`` under ``v`` and
+    ``release/v1.0.0`` under ``v`` are not; a tag of another project named so is."""
+    tag = name.removeprefix(TAGS)
+    return name != tag and any(
+        tag.startswith(prefix) and semver_core(tag[len(prefix) :]) is not None for prefix in prefixes
+    )
 
 
 def _within_tags(names: list[str], prefixes: tuple[str, ...]) -> None:
-    """:class:`_OverLimit` when ``names`` hold more than :data:`MOST_TAGS_WALKED` tags under one of ``prefixes``, the
-    project's own, before one's object is read; the tags of other projects and release tags aren't counted."""
-    own = tuple(f"{TAGS}{prefix}" for prefix in prefixes)
-    tags = sum(1 for name in names if name.startswith(own))
+    """:class:`_OverLimit` when ``names`` hold more than :data:`MOST_TAGS_WALKED` tags of this project by name
+    (:func:`_is_own_tag`), before one's object is read; the tags of other projects and release tags aren't counted."""
+    tags = sum(1 for name in names if _is_own_tag(name, prefixes))
     if tags > MOST_TAGS_WALKED:
         raise _OverLimit(f"more than {MOST_TAGS_WALKED} tags")
 
