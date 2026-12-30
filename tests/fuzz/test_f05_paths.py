@@ -336,4 +336,4 @@ def test_f05_path_cell(parameter: PathParameter, f05_run: F05, round_dir: Path) 
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.spent, cell.budget.report()
+    assert cell.budget.finished, cell.budget.report()

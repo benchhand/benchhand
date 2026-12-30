@@ -677,7 +677,7 @@ def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzR
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.spent, cell.budget.report()
+    assert cell.budget.finished, cell.budget.report()
 
 
 @pytest.mark.fuzz_generation

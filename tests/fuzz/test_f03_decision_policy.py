@@ -200,4 +200,4 @@ def test_f03_file_cell(kind: str, f03_run: FuzzRun, seed_project: Path, round_di
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.spent, cell.budget.report()
+    assert cell.budget.finished, cell.budget.report()
