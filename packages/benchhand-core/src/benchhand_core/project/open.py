@@ -862,7 +862,7 @@ def _open_locked(
     if isinstance(edited, Finding):
         return Refused(edited)
     edit_findings, settings_write = edited
-    if asked.init:
+    if asked.init and where.recorded is None:
         edit_findings = (*edit_findings, *_write_flow_lists(examined.folder))
     with _pinned_folder(examined.folder) as pinned:
         changed = _site_changed(store, state, examined, asked, where)
@@ -1126,7 +1126,9 @@ def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
     §2, Checks per milestone, and §22, "``flow.toml``'s shipped ``[build]`` list"), created by a one-path write when
     the folder holds no ``flow.toml``, so a new project's first build expects ``outputs_present`` and can be
     attached (bead bhn-uapln). An init that finds the project's id already there writes it too, since a kill between
-    the two writes leaves an id and no ``flow.toml`` (bead bhn-xyvgk). A file already there, the user's own included, is left as it is. A write refused
+    the two writes leaves an id and no ``flow.toml`` (bead bhn-xyvgk); the caller calls this only for a worktree
+    whose ``<W>/location`` records no folder yet, so an established project whose ``flow.toml`` was deleted opens
+    as it is (bead bhn-lc7fv). A file already there, the user's own included, is left as it is. A write refused
     because a file appeared meanwhile is a warning, since the open already wrote the project's id: the file there
     stays, and the warning names the lists to add."""
     if os.path.lexists(folder / FLOW_FILE):
