@@ -15,6 +15,19 @@ Your agent host starts it from its MCP configuration, so registering benchhand w
   Other MCP hosts work through the fallbacks, without a guarantee ([Agent hosts](/concepts/clients/hosts/)).
 - A supported FreeCAD, which benchhand can download for you, or a container runtime if you use the container instead.
 
+## Supported platforms
+
+benchhand 0.3.0 supports these platforms. Each one has a wheel of `benchhand-celcheck`, the CEL compile tool, and the table names each by its `sysconfig.get_platform()` value:
+
+| Platform | `sysconfig` platform |
+|---|---|
+| Linux on x86-64, with glibc | `linux-x86_64` |
+| Linux on arm64, with glibc | `linux-aarch64` |
+| macOS 13 or later, on Apple silicon | `macosx-13.0-arm64` |
+
+Linux on musl, such as Alpine, isn't supported in 0.3.0.
+`benchhand-core` needs `cel-expr-python`, and its newest release, 0.1.4, publishes no `musllinux` wheel, so the install can't resolve there.
+
 ## Run benchhand with uvx
 
 Each host's MCP configuration runs one command:
