@@ -113,11 +113,6 @@ def test_a_lint_over_no_journey_never_passes(tmp_path: Path) -> None:
     assert lint(empty) == ["journeys/ holds no journey"]
 
 
-def test_agent_mode_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", "J01", "--mode", "agent"]) == 2
-    assert "agent mode isn't built yet" in capsys.readouterr().err
-
-
 # --- the runner, against a fake relay -----------------------------------------------------------------------------
 
 
@@ -166,7 +161,7 @@ def _ok(tool: str, **payload: Any) -> dict[str, Any]:
 def _run(tmp_path: Path, client: FakeClient, steps: list[dict[str, Any]]) -> list[tuple[str, str, list[str]]]:
     project = tmp_path / "project"
     project.mkdir(exist_ok=True)
-    run = JourneyRun(lambda: client, client.log, project)
+    run = JourneyRun(client, client.log, project)
     return [(step.id, step.result, step.problems) for step in run.run_steps(_journey(tmp_path, steps))]
 
 
@@ -592,7 +587,7 @@ def test_a_client_that_fails_to_close_fails_the_run_with_a_problem(tmp_path: Pat
             raise AssertionError("exit status 3")
 
     client = Dies(tmp_path / "relay.jsonl", {})
-    run = JourneyRun(lambda: client, client.log, tmp_path)
+    run = JourneyRun(client, client.log, tmp_path)
 
     run.stop()
 
@@ -643,7 +638,12 @@ def test_a_run_whose_manifest_isnt_a_pass_is_no_pass(monkeypatch: pytest.MonkeyP
 def test_a_run_that_wrote_a_passing_manifest_exits_zero(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    assert _journeys_run(monkeypatch, _Pytest(tmp_path, manifest={"journey": "J01", "result": "pass"})) == 0
+    assert (
+        _journeys_run(
+            monkeypatch, _Pytest(tmp_path, manifest={"journey": "J01", "mode": "scripted", "result": "pass"})
+        )
+        == 0
+    )
 
 
 def test_pytests_own_failure_is_passed_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

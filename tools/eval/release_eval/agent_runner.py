@@ -22,7 +22,7 @@ import os
 import shutil
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -259,16 +259,40 @@ def _blocked(reason: str) -> RunJudgement:
     return RunJudgement(RunStatus.blocked, False, (), (), reason)
 
 
-def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSetup) -> RunJudgement:
-    """One run of ``task`` in ``profile``'s host, in the fresh folder ``root``, judged on what it left."""
+@dataclass(frozen=True)
+class Workbench:
+    """What one run of a task holds besides the host: its folders, the making of its project copy (the missing
+    prerequisite's name when it can't), the relay argv the host starts and how the run's evidence is judged. The
+    agent suite's runs use ``suite_workbench``; a journey's agent run brings its own (``release_eval.journey_agent``)."""
+
+    paths: RunPaths
+    prepare: Callable[[], str | None]
+    relay: Sequence[str]
+    judge: Callable[[RunEvidence], RunJudgement]
+
+
+def suite_workbench(task: AgentTask, root: Path, setup: AgentSetup) -> Workbench:
+    """A run of the agent suite: a copy of the task's starting project in the run's folder, the candidate's
+    ``benchhand mcp`` on it, judged by the task's record oracle."""
     paths = RunPaths(root)
     paths.make()
-    problem = prepare_project(task, paths, setup.environ)
+    return Workbench(
+        paths,
+        lambda: prepare_project(task, paths, setup.environ),
+        relay_argv(paths, setup),
+        lambda evidence: judge_run(task, evidence),
+    )
+
+
+def run_on(task: AgentTask, profile: HostProfile, bench: Workbench, setup: AgentSetup) -> RunJudgement:
+    """One run of ``task`` in ``profile``'s host on ``bench``, judged on what it left."""
+    paths = bench.paths
+    problem = bench.prepare()
     start = tree_snapshot(paths.project) if paths.project.is_dir() else {}
     (paths.root / "start.json").write_text(json.dumps(start, sort_keys=True), encoding="utf-8")
     sentinel = Sentinel.plant(paths.sentinel)
     if problem is None:
-        problem = config_problem(profile.configure(paths, relay_argv(paths, setup), _relay_env()))
+        problem = config_problem(profile.configure(paths, bench.relay, _relay_env()))
     if problem is not None:
         append(paths.log, "blocked", reason=problem)
         append(paths.log, "end", reason="blocked")
@@ -288,7 +312,12 @@ def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSet
         log = read_log(paths.log)
     except LogUnreadableError:
         return _blocked("the run's ordered log doesn't read")
-    return judge_run(task, RunEvidence(log, paths.project, start))
+    return bench.judge(RunEvidence(log, paths.project, start))
+
+
+def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSetup) -> RunJudgement:
+    """One run of ``task`` in ``profile``'s host, in the fresh folder ``root``, judged on what it left."""
+    return run_on(task, profile, suite_workbench(task, root, setup), setup)
 
 
 # The suite

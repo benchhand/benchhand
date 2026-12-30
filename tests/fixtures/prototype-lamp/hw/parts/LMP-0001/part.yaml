@@ -1,0 +1,6 @@
+# The prototype's part record: YAML, supply and process beside the id.
+id: LMP-0001
+title: Base plate and pivot boss
+supply: make
+process: fdm
+material: petg

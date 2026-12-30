@@ -14,8 +14,9 @@ static, so CI may run the lint; it never runs a journey.
 
 ``python -m release_eval.journeys lint`` exits 1 on any problem. ``python -m release_eval.journeys run <id>
 [--mode scripted|agent]`` runs one journey as pytest under the ``journey`` marker, with no pytest argument passed on
-and none of the user's pytest environment left in; it exits 0 only when the run wrote a manifest that says
-``pass``. Agent mode isn't built and is refused."""
+and none of the user's pytest environment left in; ``--mode agent --host <host>`` runs it through an agent host
+(``release_eval.journey_agent``). Either exits 0 only when the run wrote a new manifest of its mode that says
+``pass``."""
 
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-from release_eval.agent_tasks import registered_tool_ids
+from release_eval.agent_hosts import PROFILES
+from release_eval.agent_tasks import named_tools, registered_tool_ids
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 JOURNEYS_DIR = REPO_ROOT / "journeys"
@@ -49,13 +51,10 @@ JOURNEY_FILE = "journey.md"
 SCHEMA_FILE = "steps.schema.json"
 HELPER_FILE = "journeys.py"
 JOURNEY_ID = re.compile(r"^J[0-9]+$")
+DO_PREFIX = "- **Do:**"
 RUNS_DIR = REPO_ROOT / ".benchhand" / "journeys"
 """Where each run keeps its project copy, relay log and manifest: ``<id>/<run>/``, which git ignores."""
 MODES = ("scripted", "agent")
-AGENT_REFUSAL = (
-    "agent mode isn't built yet: a later slice of bhn-y884v builds a task from the journey's Do lines and runs it "
-    "through the agent suite's relay; run --mode scripted"
-)
 PYTEST_TARGET = "tests/test_journeys.py"
 SELECTED = "BENCHHAND_JOURNEY"
 
@@ -75,6 +74,8 @@ class Journey:
     steps: Mapping[str, Any]
     digests: Mapping[str, str] = field(default_factory=dict)
     """The sha256 of each file's bytes as ``load_journey`` read them, which the run's manifest names."""
+    do: Mapping[str, str] = field(default_factory=dict)
+    """Each step's Do line of ``journey.md``, by step id, which an agent run builds its task from."""
 
 
 @cache
@@ -106,11 +107,29 @@ def journey_folders(journeys_dir: Path = JOURNEYS_DIR) -> list[Path]:
     )
 
 
-def _intent(text: str, helper: ModuleType) -> tuple[str, str, tuple[str, ...]]:
-    """The id, version and step ids, in order, of a ``journey.md``'s text."""
+def _do_lines(text: str, helper: ModuleType) -> dict[str, str]:
+    """Each step's Do line of a ``journey.md``'s text, its continuation lines joined to it by single spaces. A step
+    with none, or an empty one, is left out."""
+    found: dict[str, list[str]] = {}
+    step: str | None = None
+    taking = False
+    for line in text.splitlines():
+        if match := helper.STEP_HEADING.match(line):
+            step, taking = match[1], False
+        elif step is not None and line.startswith(DO_PREFIX):
+            found[step], taking = [line.removeprefix(DO_PREFIX).strip()], True
+        elif step is not None and taking and line.startswith("  ") and line.strip():
+            found[step].append(line.strip())
+        else:
+            taking = False
+    return {name: " ".join(part for part in parts if part) for name, parts in found.items() if any(parts)}
+
+
+def _intent(text: str, helper: ModuleType) -> tuple[str, str, tuple[str, ...], dict[str, str]]:
+    """The id, version, step ids, in order, and Do lines of a ``journey.md``'s text."""
     front = helper.parse_frontmatter(text) or {}
     ids = tuple(match[1] for line in text.splitlines() if (match := helper.STEP_HEADING.match(line)))
-    return str(front.get("id", "")), str(front.get("version", "")), ids
+    return str(front.get("id", "")), str(front.get("version", "")), ids, _do_lines(text, helper)
 
 
 def load_journey(folder: Path, journeys_dir: Path = JOURNEYS_DIR) -> Journey:
@@ -122,7 +141,7 @@ def load_journey(folder: Path, journeys_dir: Path = JOURNEYS_DIR) -> Journey:
             raise JourneyError(f"{folder.name}: no {name} beside {other}")
     try:
         raw = {name: (folder / name).read_bytes() for name in (JOURNEY_FILE, STEPS_FILE)}
-        journey_id, version, step_ids = _intent(raw[JOURNEY_FILE].decode("utf-8"), helper)
+        journey_id, version, step_ids, do = _intent(raw[JOURNEY_FILE].decode("utf-8"), helper)
         steps = yaml.safe_load(raw[STEPS_FILE].decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise JourneyError(f"{folder.name}/{STEPS_FILE} doesn't read: {error}") from error
@@ -133,11 +152,24 @@ def load_journey(folder: Path, journeys_dir: Path = JOURNEYS_DIR) -> Journey:
         where = "/".join(str(part) for part in problems[0].absolute_path) or "the file"
         raise JourneyError(f"{folder.name}/{STEPS_FILE}: {where} breaks the schema: {problems[0].message}")
     digests = {name: hashlib.sha256(content).hexdigest() for name, content in raw.items()}
-    return Journey(journey_id, folder, version, step_ids, steps, digests)
+    return Journey(journey_id, folder, version, step_ids, steps, digests, do)
 
 
 def _calls(journey: Journey) -> list[Mapping[str, Any]]:
     return [call for step in journey.steps["steps"] for call in step["calls"]]
+
+
+def _do_problems(journey: Journey) -> list[str]:
+    """Each step needs a Do line, since an agent run is asked what it says, and no Do line may name a tool, since
+    the agent suite's prompts never do: a run measures the server's guidance."""
+    name = f"{journey.folder.name}/{JOURNEY_FILE}"
+    problems = [f"{name}: step {step} has no Do line" for step in journey.step_ids if step not in journey.do]
+    tools = registered_tool_ids()
+    for step, text in journey.do.items():
+        problems += [
+            f"{name}: the Do line of {step} names the tool {tool}" for tool in named_tools(text, tools)
+        ]
+    return problems
 
 
 def sync_problems(journey: Journey, fixtures_dir: Path = FIXTURES_DIR) -> list[str]:
@@ -155,12 +187,23 @@ def sync_problems(journey: Journey, fixtures_dir: Path = FIXTURES_DIR) -> list[s
         problems.append(f"{name}: step {extra} isn't a step of {JOURNEY_FILE}")
     if not problems and tuple(scripted) != journey.step_ids:
         problems.append(f"{name}: the steps are in another order than {JOURNEY_FILE}'s: {scripted}")
+    problems += _do_problems(journey)
     if not (fixtures_dir / journey.steps["project"]).is_dir():
         problems.append(f"{name}: project {journey.steps['project']} is no folder of tests/fixtures/")
     registered = set(registered_tool_ids())
     for tool in sorted({call["tool"] for call in _calls(journey)} - registered):
         problems.append(f"{name}: {tool} is no registered tool")
     return problems
+
+
+def journey_chain(journey: Journey, journeys: Mapping[str, Journey]) -> list[Journey]:
+    """``journey`` with its ``after`` journeys before it, the first to run first."""
+    chain = [journey]
+    while (after := chain[0].steps.get("after")) is not None:
+        if after not in journeys or any(after == each.id for each in chain):
+            raise JourneyError(f"{journey.id}: after names no journey, or comes back to {after}")
+        chain.insert(0, journeys[after])
+    return chain
 
 
 def _after_problems(journeys: Mapping[str, Journey]) -> list[str]:
@@ -232,12 +275,13 @@ def _manifests(journey_id: str, runs_dir: Path) -> set[Path]:
     return set((runs_dir / journey_id).glob("*/manifest.json"))
 
 
-def _completed(journey_id: str, known: set[Path], runs_dir: Path) -> str | None:
-    """Why no new run of ``journey_id`` passed, or None when one wrote a manifest that says ``pass``: pytest's exit
-    status alone is no proof that a journey ran, as a collect-only or a deselected run exits 0 too."""
+def _completed(journey_id: str, known: set[Path], runs_dir: Path, mode: str = "scripted") -> str | None:
+    """Why no new ``mode`` run of ``journey_id`` passed, or None when one wrote a manifest that says ``pass``: a
+    process's exit status alone is no proof that a journey ran, as a collect-only or a deselected pytest run exits 0
+    too."""
     written = sorted(_manifests(journey_id, runs_dir) - known)
     if not written:
-        return f"pytest exited 0 but no run of {journey_id} wrote a manifest, so no journey ran"
+        return f"the {mode} run exited 0 but no run of {journey_id} wrote a manifest, so no journey ran"
     try:
         manifest = json.loads(written[-1].read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -245,37 +289,72 @@ def _completed(journey_id: str, known: set[Path], runs_dir: Path) -> str | None:
     if (
         not isinstance(manifest, dict)
         or manifest.get("journey") != journey_id
+        or manifest.get("mode") != mode
         or manifest.get("result") != "pass"
     ):
-        return f"{written[-1]} doesn't say that {journey_id} passed"
+        return f"{written[-1]} doesn't say that the {mode} run of {journey_id} passed"
     return None
 
 
-def _run(journey_id: str, mode: str, runs_dir: Path = RUNS_DIR) -> int:
-    """Run one journey as pytest, with no argument of the user's passed on and no option of their environment left
-    in: the exit status is 0 only when pytest passed and the run it made wrote a manifest that says ``pass``."""
-    if mode == "agent":
-        print(f"refused: {AGENT_REFUSAL}", file=sys.stderr)
-        return 2
+def _refused(why: str) -> int:
+    print(f"refused: {why}", file=sys.stderr)
+    return 2
+
+
+def _scripted(journey_id: str) -> int:
+    """Pytest's status for the journey, run with no argument of the user's passed on and no option of their
+    environment left in."""
+    command = [sys.executable, "-m", "pytest", "-m", "journey", "-p", "no:randomly", "--timeout=0", "-rA"]
+    environ = {name: value for name, value in os.environ.items() if name not in PYTEST_ENVIRONMENT}
+    environ[SELECTED] = journey_id
+    return subprocess.run([*command, PYTEST_TARGET], cwd=REPO_ROOT, env=environ, check=False).returncode
+
+
+def _agent(journey: Journey, journeys: Mapping[str, Journey], host: str, runs_dir: Path) -> int:
+    """The agent run's status, 0 when its result is ``pass``; a host that isn't installed, or has no credential, is
+    refused before anything is made."""
+    from release_eval.journey_agent import (  # noqa: PLC0415 - journey_agent imports this module
+        AgentLaunch,
+        host_problem,
+        run_agent_journey,
+    )
+
+    profile = PROFILES[host]
+    if (why := host_problem(profile, os.environ)) is not None:
+        return _refused(why)
+    outcome = run_agent_journey(
+        journey, journeys, AgentLaunch(profile, dict(os.environ), Path(sys.prefix), runs_dir)
+    )
+    print(outcome.report())
+    return 0 if outcome.result == "pass" else 1
+
+
+def _run(journey_id: str, mode: str, runs_dir: Path = RUNS_DIR, host: str | None = None) -> int:
+    """Run one journey: scripted, as pytest, or through an agent host. The exit status is 0 only when the run
+    passed and wrote a new manifest of its mode that says ``pass``."""
+    if mode == "scripted" and host is not None:
+        return _refused(f"--host {host} belongs to --mode agent; a scripted run has no host")
+    if mode == "agent" and host is None:
+        return _refused(f"agent mode needs --host, one of {', '.join(PROFILES)}")
     journeys, problems = load_all()
     if journey_id not in journeys:
         known = ", ".join(sorted(journeys)) or "none"
-        print(f"refused: no journey {journey_id} loads (journeys: {known})", file=sys.stderr)
-        return 2
-    problems += sync_problems(journeys[journey_id])
+        return _refused(f"no journey {journey_id} loads (journeys: {known})")
+    for each in journey_chain(journeys[journey_id], journeys) if mode == "agent" else [journeys[journey_id]]:
+        problems += sync_problems(each)
     problems += _after_problems(journeys)
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
         return 1
-    command = [sys.executable, "-m", "pytest", "-m", "journey", "-p", "no:randomly", "--timeout=0", "-rA"]
-    environ = {name: value for name, value in os.environ.items() if name not in PYTEST_ENVIRONMENT}
-    environ[SELECTED] = journey_id
     before = _manifests(journey_id, runs_dir)
-    status = subprocess.run([*command, PYTEST_TARGET], cwd=REPO_ROOT, env=environ, check=False).returncode
+    if mode == "agent" and host is not None:
+        status = _agent(journeys[journey_id], journeys, host, runs_dir)
+    else:
+        status = _scripted(journey_id)
     if status != 0:
         return status
-    why = _completed(journey_id, before, runs_dir)
+    why = _completed(journey_id, before, runs_dir, mode)
     if why is not None:
         print(f"refused: {why}", file=sys.stderr)
         return 1
@@ -289,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="run one journey on demand")
     run.add_argument("journey")
     run.add_argument("--mode", choices=MODES, default="scripted")
+    run.add_argument("--host", choices=sorted(PROFILES), help="the agent host, for --mode agent")
     arguments = parser.parse_args(argv)
     if arguments.command == "lint":
         problems = lint()
@@ -297,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if problems else 0
     if not JOURNEY_ID.fullmatch(arguments.journey):
         parser.error(f"a journey id is J<n>, not {arguments.journey!r}")
-    return _run(arguments.journey, arguments.mode)
+    return _run(arguments.journey, arguments.mode, host=arguments.host)
 
 
 if __name__ == "__main__":

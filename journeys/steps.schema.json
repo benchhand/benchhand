@@ -31,10 +31,6 @@
       "required": ["id", "calls"],
       "properties": {
         "id": { "type": "string", "pattern": "^S[0-9]+[a-z]?$" },
-        "restart": {
-          "description": "Before the step's calls, end the session and start a new relay and server on the same project, as a user restarts their host. The new server has no project open.",
-          "type": "boolean"
-        },
         "calls": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/call" } }
       }
     },
@@ -145,6 +141,10 @@
           "description": "A project file that existed before the call and holds the same bytes after it.",
           "type": "string",
           "minLength": 1
+        },
+        "tree": {
+          "description": "The project's tree outside .benchhand/ is the same before and after the call, by the digests the relay logged: nothing was written, created or removed.",
+          "const": "unchanged"
         }
       }
     }

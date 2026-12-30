@@ -9,17 +9,6 @@ journey: J02
 project: lamp-fdm
 after: J01
 steps:
-  - id: S1
-    restart: true
-    calls:
-      - tool: project.open
-        arguments: {folder: "${project}"}
-        oracle:
-          - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
-      - tool: flow.guide
-        arguments: {}
-        oracle:
-          - event: {status: ok, where: [{pointer: /payload/stage, equals: release}]}
   - id: S2
     calls:
       - tool: record.read

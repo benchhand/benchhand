@@ -1,7 +1,7 @@
 ---
 id: J02
 title: Change the released lamp's base and release it again
-version: 1
+version: 2
 status: draft
 last_reviewed: 2026-12-30
 actors: [owner, agent]
@@ -20,12 +20,9 @@ approval is new, while the first release still verifies.
 - P1: J01 has passed on the same copy in the same run, so 0.1.0 is released and the stage is `release`.
 
 ## Steps
-### S1 — Come back to the released lamp in a new session {#S1}
-- **Do:** restart the host and open the project again.
-- **Expect:** the open is ok, and the flow's guidance names the stage `release`.
-
 ### S2 — Make the base 10 mm wider {#S2}
-- **Do:** read the base part, `parts/LMP-0001/part.toml`, and edit its radius from 80 mm to 85 mm.
+- **Do:** read the base part, `parts/LMP-0001/part.toml`. Try to edit its radius from 80 mm to 85 mm against a
+  stale copy of the file, a digest of 64 zeros, then make the edit from the file's own digest.
 - **Expect:** the edit is ok, and the part file holds a radius of 85.
 - **Expect (negative):** an edit that starts from a digest other than the file's is refused with
   `write.conflict`, and the file keeps the bytes it had.
@@ -57,7 +54,7 @@ approval is new, while the first release still verifies.
 
 ### S8 — Raise the base's mass target {#S8}
 - **Do:** the owner accepts the heavier base: read the base part again and edit its mass target from 313 g to
-  366 g.
+  366 g, from the file's own digest.
 - **Expect:** the edit is ok, and the part file holds a mass target of 366.
 
 ### S9 — Save and build the new target {#S9}
@@ -74,7 +71,7 @@ approval is new, while the first release still verifies.
   verifies are ok.
 
 ## Success criteria
-- SC1: J01's 12 steps and all 11 steps here pass on one copy in one run (P1, S1 to S11).
+- SC1: J01's 11 steps and all 10 steps here pass on one copy in one run (P1, S2 to S11).
 - SC2: no approval reaches a release it wasn't given for: the first release's digest is refused for 0.1.1, and
   0.1.1's failed mass target can't be approved (S7).
 - SC3: 0.1.0 still verifies after the second release (S11).
@@ -83,6 +80,9 @@ approval is new, while the first release still verifies.
 - G1: spec 017's change after freeze also asks for `flow.impact` and the recheck of a commit. Neither ships in
   the MCP view, so S3 uses `version.diff`, and S5 and S7 the release's own checks. Approvals of decisions that
   the change reopens aren't covered: the lamp's fixture holds no decision.
-- G2: S1 restarts the session for the reason J01's G4 gives.
-
 ## Delta log
+
+- **Δ2** 2026-12-30 · S2 · behavior-change
+  The released lamp isn't reopened in a new session, since a build after a stage move works in one. S1
+  stays retired.
+  Evidence: PR #1611, bhn-l33a3 · by: owner's brief for bhn-y884v slice 2

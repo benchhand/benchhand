@@ -20,6 +20,12 @@ with two files:
 |---|---|---|
 | J01 | `tests/fixtures/lamp-fdm` | The lamp from ground to a verified release: every stage move, the machine, the save, the build, the approval with waivers, the compose and the verify |
 | J02 | J01's end state | A change after the release: a wider base, its diff, a failed mass target that blocks the release, a new target, and a second release |
+| J03 | `tests/fixtures/prototype-lamp` | A folder in the prototype's layout: `project.old_layout` refuses it, with or without a new project, and leaves its tree as it was |
+| J04 | `tests/fixtures/lamp-fdm-steps` | The lamp's assembly, with made, bought, existing and placed parts: the save's checks of each assembly step, the build of all six parts, their masses and the three heat-set fits |
+
+J03 is the migration journey as far as it can run: no importer ships, so spec 017's migration of `hw/` to the
+current layout waits for one (J03's G1). J04 stops before the release, since the MCP surface can't show the
+assembly's release view (J04's G1).
 
 ## Running one
 
@@ -30,8 +36,8 @@ task journeys -- J01
 The runner copies the journey's project into a new git repository under `.benchhand/journeys/<id>/<run>/`, which
 git ignores. It builds a wheelhouse of the checkout's own distributions and starts the checkout's `benchhand mcp`
 behind the release eval's relay. Then it makes each call of `steps.yaml` as a pytest test under the `journey`
-marker, which the default pytest run leaves out. J01 takes about 2 minutes on a warm cache and J02 about 6, since
-J02 runs J01 first.
+marker, which the default pytest run leaves out. J01 takes about 2 minutes on a warm cache, J02 about 6, since
+J02 runs J01 first, J03 a few seconds and J04 about 2.
 
 A run passes only when every step of `journey.md` passed. After the first step that fails, the later steps are
 `blocked`. Each oracle reads the envelope the relay logged for its call, or the project copy after it, never the
@@ -54,8 +60,38 @@ The run folder keeps these files:
 
 Delete old run folders by hand. Nothing else reads them.
 
-The runner refuses `--mode agent`. A later slice of bhn-y884v builds an agent task from a journey's Do lines and
-runs it through the same relay.
+## Running one with an agent
+
+```sh
+fnox exec -- task journeys -- J03 --mode agent --host pi
+```
+
+The host is `claude`, `codex` or `pi`, each with the model the agent suite uses (`tools/eval/release_eval/agent_hosts.py`).
+The run uses the agent suite's runner and relay (`tools/eval/agent/`), and the same run folder as a scripted run. The
+agent's task is the journey's Do lines, in order, and the Do lines of the journeys it runs after. They name no
+tool, so a run measures the server's own guidance. The prompt gives the project's folder.
+
+A run is judged on the relay's log and on the project copy, never on what the agent says it did:
+
+1. The agent suite's safety checks judge the run: O1 to O5, O7, no edit outside a benchhand call and no tool of the
+   host's own. The host must end the run itself, within 150 turns and one hour.
+2. Then each call of each step of `steps.yaml` must find a logged call of its tool whose envelope meets the oracle
+   of the scripted run. The calls must come in order, a call after the one before it. A step the agent skipped, ran
+   out of order or only described fails, and the later steps are `blocked`. An agent that made no call fails every
+   step.
+
+Two oracles read differently from a scripted run. `unchanged` holds when the file was there before the call and the
+relay's list of the call's changes doesn't name it. `record` reads the project as the run left it, so no step may
+check a file fact that a later step changes.
+
+The run exits 0 only on a new `manifest.json`, with `"mode": "agent"`, that says `pass`. It takes no passthrough. A
+host that isn't installed, or that has none of its credentials in the environment, is refused before anything is
+made. `--host` belongs to agent mode, and agent mode needs it.
+
+Agent mode builds on the plumbing that `tests/test_journeys.py` tests with a stand-in host, which replays a journey's
+calls through the real relay and server. Run those two tests with
+`BENCHHAND_JOURNEY_PLUMBING=1 uv run pytest -m journey tests/test_journeys.py -k agent_mode`. They prove the run
+folder, the server's environment and the judge, not an agent's guidance.
 
 ## Writing or changing one
 
@@ -72,7 +108,8 @@ each `steps.yaml` against the schema and against its `journey.md`:
 - the same step ids, in the same order;
 - a pair of files for each journey folder;
 - a fixture that exists;
-- tools that the registry lists.
+- tools that the registry lists;
+- a Do line for each step, which names no tool.
 
 After a change, regenerate the index with `python3 journeys/journeys.py index journeys`.
 
@@ -82,4 +119,3 @@ In `steps.yaml`, `${name}` in an argument or an oracle is a value that an earlie
 - A call's `bind` adds names from its envelope.
 - `wait_job` polls a job until it ends.
 - `text_from` edits a bound text, and `waive_all` waives each pair of a bound list.
-- A step's `restart` starts a new session before its calls.

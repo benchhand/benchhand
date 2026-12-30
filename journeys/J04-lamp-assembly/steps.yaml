@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=../steps.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# J04's calls, joined to journey.md by step id. Each oracle reads the envelope the relay logged for its call, or
+# the project copy after it.
+journey: J04
+project: lamp-fdm-steps
+steps:
+  - id: S1
+    calls:
+      - tool: project.open
+        arguments: {folder: "${project}", init: true}
+        oracle:
+          - event: {status: refused, finding: {code: git.enclosing_repo}}
+          - unchanged: benchhand.toml
+      - tool: project.open
+        arguments: {folder: "${project}", init: true, adopt_repository: true}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
+  - id: S2
+    calls:
+      - tool: version.save
+        arguments: {message: The assembled lamp, op_id: "${ulid}"}
+        bind: {version: /payload/version}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: 0.1.0}
+                - {pointer: /payload/tag, equals: v0.1.0}
+                - {pointer: /payload/checks, has: {check: assembly_lint, status: pass}}
+                - {pointer: /payload/checks, has: {check: assembly_operations, status: pass}}
+                - {pointer: /payload/checks, has: {check: assembly_order, subject: heat_set_base_bushing, status: pass}}
+                - {pointer: /payload/checks, has: {check: assembly_order, subject: heat_set_head_bushing, status: pass}}
+                - {pointer: /payload/checks, has: {check: assembly_order, subject: heat_set_socket_insert, status: pass}}
+                - {pointer: /payload/checks, has: {check: assembly_order, subject: PRODUCT, status: pass}}
+                - {pointer: /payload/checks, has: {check: assembly_order, subject: place_head, status: unknown, reason: order.undecided}}
+                - {pointer: /payload/checks, has: {check: references, status: unknown, reason: part.sourcing_unresolved}}
+                - {pointer: /payload/checks, lacks: '"status": "fail"'}
+  - id: S3
+    calls:
+      - tool: model.build
+        arguments: {version: "${version}"}
+        bind: {job: /job/jobId}
+        oracle:
+          - event: {status: pending}
+      - tool: jobs.result
+        arguments: {job_id: "${job}"}
+        wait_job: 3600
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/job/status, equals: succeeded}
+                - {pointer: /payload/result/payload/version, equals: "${version}"}
+                - {pointer: /payload/result/payload/assembly, equals: built}
+                - {pointer: /payload/result/payload/parts, length: 6}
+                - {pointer: /payload/result/payload/parts, has: {pn: LMP-0001, state: built}}
+                - {pointer: /payload/result/payload/parts, has: {pn: LMP-0003, state: built}}
+                - {pointer: /payload/result/payload/parts, has: {pn: LMP-0004, state: built}}
+                - {pointer: /payload/result/payload/parts, has: {pn: LMP-0008, state: built}}
+                - {pointer: /payload/result/payload/parts, has: {pn: LMP-0009, state: built}}
+                - {pointer: /payload/result/payload/parts, has: {pn: LMP-0010, state: built}}
+  - id: S4
+    calls:
+      - tool: model.mass_props
+        arguments: {version: "${version}"}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/parts, length: 6}
+                - {pointer: /payload/parts/0/pn, equals: LMP-0001}
+                - {pointer: /payload/parts/1/pn, equals: LMP-0003}
+                - {pointer: /payload/parts/2/pn, equals: LMP-0004}
+                - {pointer: /payload/parts/3/pn, equals: LMP-0008}
+                - {pointer: /payload/parts/4/pn, equals: LMP-0009}
+                - {pointer: /payload/parts/5/pn, equals: LMP-0010}
+  - id: S5
+    calls:
+      - tool: model.interference
+        arguments: {version: "${version}"}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/pairs, length: 3}
+                - {pointer: /payload/pairs, has: {a: base, b: base-bushing}}
+                - {pointer: /payload/pairs, has: {a: head, b: head-bushing}}
+                - {pointer: /payload/pairs, has: {a: head, b: head-insert}}
+                - {pointer: /payload/pairs, lacks: upper-link}
