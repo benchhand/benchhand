@@ -14,69 +14,101 @@ release gate runs this as `pytest -m m4_gate`; the default test run and CI's `--
 The record is copied outside this checkout, without its `.git/` and benchhand's local state, and with each link
 resolved to a regular file, so the source folder is never written: the test checks every file's digest after.
 
-`WAIVERS` is the owner's reason for each waiver, by check and reason code. The flow waives a pair only for a reason
-listed here, fails on a waivable pair the list doesn't name, and fails on an entry no pair needed, so the list is
-held to the record both ways. Each entry is something the record or this host lacks, never a change to the record."""
+`RECORD_WAIVERS` and `host_waivers` are the owner's waivers, each of one check and subject, with the status and reason
+codes it is for (tests/_rc_m4.py's `Waiver`). The flow refuses a waivable pair no waiver names, one that shows another
+status or codes, one whose code the record or the build doesn't bear out, and a waiver that names no pair, before
+any approval, so the list is held to the record both ways. Each entry is something the record or this host lacks,
+never a change to the record. The FreeCAD lookup runs on this host before the flow isolates its child, so a managed
+install the child's own home would hide is passed to it, and `cad.document` is waived only when the lookup finds
+none."""
 
 from __future__ import annotations
 
-import os
 import platform
-import shutil
 import sys
 from pathlib import Path
 
 import pytest
 from _rc_candidate import build_candidate
-from _rc_m4 import Waivers, check_m4, run_m4
+from _rc_m4 import Waiver, check_m4, host_freecad, run_m4
 from _rc_mcp import gate_record, record_digests
 from _rc_wheels import UV
+from benchhand_core.freecad.host import Host
 
 pytestmark = [pytest.mark.m4_gate]
 
-RECORD_WAIVERS: Waivers = {
-    ("features_present", "features.unread"): (
+MADE = ("GHA-0001", "GHA-0002")
+"""The record's made FDM parts."""
+REQUIREMENTS = ("REQ-002", "REQ-004", "REQ-005", "REQ-008", "REQ-009")
+"""The record's requirements, none of which binds a check."""
+NO_FDM_TABLE = (
+    "the record's material has no [<id>.fdm] table: its source gives no nozzle, bed or enclosure values"
+)
+
+
+def _each(
+    check: str, subjects: tuple[str, ...], status: str, codes: tuple[str, ...], reason: str
+) -> list[Waiver]:
+    return [Waiver(check, subject, status, codes, reason) for subject in subjects]
+
+
+RECORD_WAIVERS: list[Waiver] = [
+    Waiver(
+        "features_present",
+        "project",
+        "unknown",
+        ("features.unread",),
         "the record's parts are STEP imports, and only a model's drawing_features emits features, so the features its "
-        "interfaces name can't be looked up"
+        "interfaces name can't be looked up",
     ),
-    ("fdm.enclosure", "material.missing"): (
-        "the record's material has no [<id>.fdm] table: its source gives no nozzle, bed or enclosure values"
+    *_each("fdm.enclosure", MADE, "unknown", ("material.missing",), NO_FDM_TABLE),
+    *_each("fdm.temperatures", MADE, "unknown", ("material.missing",), NO_FDM_TABLE),
+    *_each(
+        "fdm.material_supported",
+        MADE,
+        "warn",
+        (),
+        "the owner accepts the exception the design permits: the printer made from machine.new's examples lists no "
+        "materials, so nothing confirms it prints the material, and no temperature is checked either, as the material "
+        "has no [<id>.fdm] table",
     ),
-    ("fdm.temperatures", "material.missing"): (
-        "the record's material has no [<id>.fdm] table: its source gives no nozzle, bed or enclosure values"
+    *_each(
+        "fdm.nozzle_layer",
+        MADE,
+        "unknown",
+        ("hint.missing",),
+        "the parts' [hints.fdm] state no nozzle or layer height: the source names neither, only an orientation and "
+        "supports",
     ),
-    ("fdm.material_supported", "warn"): (
-        "the printer made from machine.new's examples lists no materials, so only the material's temperatures are "
-        "checked against it"
+    Waiver(
+        "fdm.min_feature",
+        "GHA-0001",
+        "unknown",
+        ("wall.sampled",),
+        "the sampled thinnest wall is above the limit; sampling bounds nothing, so the part is accepted on the sample",
     ),
-    ("fdm.nozzle_layer", "hint.missing"): (
-        "the parts' [hints.fdm] state an orientation only: the source names no nozzle or layer height"
-    ),
-    ("fdm.min_feature", "wall.sampled"): (
-        "the sampled thinnest wall is above the limit; sampling bounds nothing, so the part is accepted on the sample"
-    ),
-    ("requirements_met", "requirement.not_measured"): (
+    *_each(
+        "requirements_met",
+        REQUIREMENTS,
+        "unknown",
+        ("requirement.not_measured",),
         "the record's requirements bind no check (no quantity, limit or verified_by): its source verifies them by "
-        "inspection and physical test"
+        "inspection and physical test",
     ),
-}
+]
 """What the gate-test record lacks for a release check, which the owner waives rather than change the record's
-design."""
+design. GHA-0002's `fdm.min_feature` fails (bhn-3hgx2), and no waiver can clear a fail."""
 
 
-def host_waivers() -> Waivers:
-    """What this host lacks for a check, so the record can't be judged on it here."""
-    found: dict[tuple[str, str], str] = {}
-    if sys.platform == "linux" and platform.machine() in ("aarch64", "arm64"):
-        found[("fdm.print_readback", "readback.oracle_missing")] = (
-            "lib3mf has no Linux arm64 wheel, so this host can't read the print files back; CI's x86-64 and macOS "
-            "runs read them"
-        )
-    if not (os.environ.get("FREECADCMD") or shutil.which("freecadcmd") or shutil.which("FreeCADCmd")):
-        found[("cad.document", "fcstd.freecad_missing")] = (
-            "this host has no FreeCAD, so the build makes no FreeCAD document and the handover holds none"
-        )
-    return found
+def host_waivers() -> list[Waiver]:
+    """What this host's kernel lacks for a check, so the record can't be judged on it here."""
+    if not (sys.platform == "linux" and platform.machine() in ("aarch64", "arm64")):
+        return []
+    reason = (
+        "lib3mf has no Linux arm64 wheel, so the kernel on this host can't read the print files back; no host has "
+        "read this record's print files back"
+    )
+    return _each("fdm.print_readback", MADE, "unknown", ("readback.oracle_missing",), reason)
 
 
 @pytest.mark.timeout(7200)
@@ -87,11 +119,15 @@ def test_the_installed_server_releases_a_copy_of_the_gate_test_record_and_a_reci
     record = gate_record()
     assert UV is not None, "the M4 gate installs the wheels with uv"
     before = record_digests(record)
-    candidate = build_candidate(tmp_path / "candidate")
-    (tmp_path / "user").mkdir()
-    waivers = {**RECORD_WAIVERS, **host_waivers()}
+    freecad, freecad_waivers = host_freecad(Host.current())
+    waivers = [*RECORD_WAIVERS, *host_waivers(), *freecad_waivers]
+    try:
+        candidate = build_candidate(tmp_path / "candidate")
+        (tmp_path / "user").mkdir()
 
-    run = run_m4(candidate, tmp_path / "user", record, waivers)
+        run = run_m4(candidate, tmp_path / "user", record, waivers, freecad)
 
-    check_m4(run, waivers)
-    assert record_digests(record) == before, "the flow changed the gate-test record it copied"
+        check_m4(run, waivers)
+    finally:
+        assert record_digests(record) == before, "the flow changed the gate-test record it copied"
+        print(f"the {len(before)} files of the gate-test record are unchanged")  # noqa: T201 - the failure's evidence

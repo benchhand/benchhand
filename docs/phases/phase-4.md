@@ -14,10 +14,10 @@ Verdict: M4 of design-v8.7 §14, "Release to someone else", is built. Through an
 - build a saved version and attach it to `builds/<version commit>`, or record a failed build under `build-failed/`, so that a retry can attach;
 - prepare a release, getting its gate view, the view's digest, the pairs that fail and the pairs that need a waiver;
 - approve it with a waiver for each waivable pair, naming the person, the channel and their words;
-- compose the handover zip under `exports/` and sign its release tag;
+- compose the handover zip under `exports/` and sign its release tag where a signing key is set up. The gate's compose on this host had none: it warned `release.unsigned` and the tag is unsigned;
 - verify the version, the release tag and the zip, with `version.verify` or the owner's `benchhand verify`.
 
-The zip holds the report as HTML and PDF, the BOM, the offline viewer, the product's STEP and each shipped made part's STEP, the print files and print hints, the cut files and bend tables of sheet parts, a sheet for each made part with a `[drawing]` table, the FreeCAD document where a supported FreeCAD built one, the assembly guide where the record has operations, and the version's source. `manifest.json` lists each entry's digest, each waiver with its reason, and `mates_with`. A recipient with no benchhand opens it with the standard library alone.
+The zip holds the report as HTML and PDF, the BOM, the offline viewer, the product's STEP and each shipped made part's STEP, the print files and print hints, the cut files and bend tables of sheet parts, a sheet for each made part with a `[drawing]` table, unless that part's `drawing.sheet` is `unknown` with `drawing.unsupported` and waived, which ships no sheet for it, the FreeCAD document where a supported FreeCAD built one, the assembly guide where the record has operations, and the version's source. `manifest.json` lists each entry's digest, each waiver with its reason, and `mates_with`. A recipient with no benchhand opens it with the standard library alone.
 
 ## What M4 built
 
@@ -37,7 +37,7 @@ Each item names its bead and pull request.
 - **M4.12** (#1444, `bhn-hdcaj.12`): part sheets in the build and the handover. **M4.12a** (#1054, `bhn-hdcaj.29`): the Typst sheet painter. The golden sheets through veraPDF: #1074 (`bhn-hdcaj.31`).
 - **M4.13** (#1120, `bhn-hdcaj.13`): section views.
 - **M4.14** (#1100, `bhn-hdcaj.14`): detail views.
-- **M4.15** (#1471, `bhn-hdcaj.15`): the lamp's sheets, with auto scale, the open texture note and fit text. **M4.15b** (`bhn-hdcaj.36`): the drawing layer draws both lamp reference sheets, in #1483, #1498, #1522, #1527, #1531, #1532, #1543, #1568, #1582, #1595, #1604, #1608, #1614, #1623, #1630, #1635 and #1642. `KNOWN_UNSUPPORTED` in `tests/_rc_sheets.py` is empty.
+- **M4.15** (#1471, `bhn-hdcaj.15`): the lamp's sheets, with auto scale, the open texture note and fit text. **M4.15b** (`bhn-hdcaj.36`): the drawing layer draws both lamp reference sheets, in #1483, #1498, #1522, #1527, #1531, #1532, #1543, #1568, #1582, #1595, #1604, #1608, #1614, #1623, #1630, #1635 and #1642. Of its sub-beads, `bhn-hdcaj.36.1` is #1604, `bhn-hdcaj.36.2` is #1614 and `bhn-hdcaj.36.3` is #1635. `KNOWN_UNSUPPORTED` in `tests/_rc_sheets.py` is empty.
 - **M4.16** (#1510, `bhn-hdcaj.16`): sheet parts in the handover. **M4.16a** (#1486, `bhn-hdcaj.37`): the sheet plugin in `model.build`.
 - **M4.17** (#972, `bhn-hdcaj.17`): the `cad-app/document-export` hook and contract. **M4.17b** (#978, `bhn-hdcaj.25`): FreeCAD 1.1.4 promoted to `supported`.
 - **M4.18** (#1257, `bhn-hdcaj.18`): the document builder. **M4.18a** (#1057, `bhn-hdcaj.27`; #1090 covered `bhn-hdcaj.34`): the builder hook and the tree reader. The readback catches a move baked into a solid (#1090, `bhn-hdcaj.30`). Each solid's world box and pose in the kernel's build reply (#1202, `bhn-hdcaj.35`).
@@ -46,9 +46,9 @@ Each item names its bead and pull request.
 - **M4.21** (#1479, `bhn-hdcaj.21`): `cad.document` in every build, and the FreeCAD document in the handover.
 - **M4.22** (#1296, `bhn-hdcaj.22`): `mount` on fixed joints. **M4.22a** (#1078, `bhn-hdcaj.28`): the kernel's mount distance.
 - **M4.23** (#1495, `bhn-hdcaj.23`): `mates_with` in the release manifest.
-- **M4.R** (this branch, `bhn-hdcaj.24`):
-  - `tests/_rc_m4.py`, M4's release flow through the installed server, and `tests/test_gate_m4.py`, the M4 gate (`m4_gate`), on `gate-test`.
-  - `tests/_rc_release.py`: the installed `benchhand verify` and §10's recipient test. These moved out of `tests/test_acceptance_journey.py` so that the M4 flow and M5.6's journey share them. The recipient now also reports the manifest's waiver reasons and `mates_with`.
+- **M4.R** (#1651, `bhn-hdcaj.24`):
+  - `tests/_rc_m4.py`, M4's release flow through the installed server, and `tests/test_gate_m4.py`, the M4 gate (`m4_gate`), on `gate-test`. `tests/test_rc_m4.py` holds what the gate refuses on records and zips made in the test, so the default run covers it.
+  - `tests/_rc_release.py`: the installed `benchhand verify` and §10's recipient test. These moved out of `tests/test_acceptance_journey.py` so that the M4 flow and M5.6's journey share them. The recipient now also reports the manifest's waiver reasons and `mates_with`, reads the text of every page of each PDF with `tests/_rc_pdf.py`, a reader built on the standard library alone, and opens the viewer offline in a Chrome.
   - The release-gate entries: rc.10's `summary` and `owner_scenario`, and the `gate-m4` scenario, with its trusted argv in `tools/release/release_gate/gate.py`.
   - Three seams fixed; see [Seams found](#seams-found).
 
@@ -84,34 +84,34 @@ The M4 gate runs on `gate-test`, the same private record as the M1 to M3 gates, 
 1. A server started outside the copy opens it, with `init`, and creates each machine the project lacks through the guided `machine.new`.
 2. A server started with `--project` saves 0.1.0 and builds it with `model.build` as a job. The job passes M3's checks of its directory, and its `attach` is `attached` at `builds/<version commit>`.
 3. `release.compose` before any approval is `release.not_approved`, and `exports/` gains no file.
-4. `release.prepare` must list no failed pair. The test waives each waivable pair only for a reason it states for each of the pair's reason codes. A waivable pair with no stated reason fails the run, and so does a stated reason that no pair needed, so the waivers are held to the record both ways. An approval with no waivers must be `release.blocked` while a pair needs one. An approval with another digest must be `release.stale`.
+4. `release.prepare` must list no failed pair. Each waiver names one check and subject, and the status and reason codes it is for. A pair is waived only by the waiver that names it, only while it shows that status and those codes, and only when the copy of the record or the build's results bear out each code: a sampled minimum at or above its limit for `wall.sampled`, a requirement that the record holds, that binds no check and isn't stated `not-met` for `requirement.not_measured`, unread features of STEP imports only for `features.unread`, a material with no `[<id>.fdm]` table for `material.missing`, and `[hints.fdm]` with no nozzle or layer height for `hint.missing`. A pair that no waiver clears and a waiver that names no pair fail the run before any approval, and the failure lists both. An approval with no waivers must be `release.blocked` while a pair needs one. An approval with another digest must be `release.stale`.
 5. `release.approve` with the waivers, then `release.compose`. The zip lands under `exports/`, and the tag is `refs/tags/release/v0.1.0`. Composing again is `release.released`, and `exports/` still holds that one zip.
 6. `version.verify`, plain and with `recompose`, and the owner's `benchhand verify --json` pass every check. The recomposed zip is `equal`.
-7. The recipient opens the zip with an isolated Python and no benchhand, under a path with spaces. The zip must hold exactly its manifest's entries, each with its sha256 and size, and every link on every page must be local and present. The report and each sheet must be PDFs. The zip must hold the report, the BOM, the viewer, the product's STEP, each made part's STEP and the print files. It must hold `drawings/<PN>.pdf` exactly for each made part with a `[drawing]` table, and `cad/` exactly when the build's `cad.document` passed. It must hold `assembly.html` exactly when the record has operations. `manifest.json` must list each approved waiver with its reason, `mates_with` must list each interface between an existing part and another, and `bom.csv` must have a row for each made and bought part.
+7. The recipient opens the zip with an isolated Python and no benchhand, under a path with spaces. The zip must hold exactly its manifest's entries, each with its sha256 and size, and every link on every page must be local and present. The report and each sheet must open as PDFs, with text on every page. The report must name the version and each made and bought part, and each sheet its part. The viewer must open offline in a Chrome with no error and no request beyond the file. It must show every made part, and switching the first part off must hide it and change the drawing, and switching it on must restore the drawing. The zip must hold the report, the BOM, the viewer, the product's STEP, each made part's STEP, each FDM part's 3MF and STL, each checked on its own, and the print hints. It must hold `drawings/<PN>.pdf` exactly for each made part with a `[drawing]` table, and `cad/` exactly when the build's `cad.document` passed. It must hold `assembly.html` exactly when the record has operations. `manifest.json` must list each approved waiver with its reason, `mates_with` must list each interface between an existing part and another, and `bom.csv` must have a row for each made and bought part.
 
 `gate-test` has no `[drawing]` table and no operations, so its zip must hold no `drawings/` and no `assembly.html`. Without FreeCAD it must hold no `cad/`.
 
 ### Waivers
 
-`tests/test_gate_m4.py` states each reason. Each one waives something that the record or this host lacks. None changes the record.
+`tests/test_gate_m4.py` states each waiver, with its subjects. Each one waives something that the record or this host lacks. None changes the record.
 
 What the record lacks:
 
-| Check | Reason code | Reason |
-|---|---|---|
-| `features_present` | `features.unread` | The record's parts are STEP imports, and only a model's `drawing_features` emits features. |
-| `fdm.enclosure`, `fdm.temperatures` | `material.missing` | The record's material has no `[<id>.fdm]` table, because its source gives no nozzle, bed or enclosure values. |
-| `fdm.material_supported` | `warn` | The printer made from `machine.new`'s examples lists no materials, so only the material's temperatures are checked against it. |
-| `fdm.nozzle_layer` | `hint.missing` | The parts' `[hints.fdm]` state only an orientation. The source names no nozzle or layer height. |
-| `fdm.min_feature` | `wall.sampled` | The sampled thinnest wall is above the limit. Sampling bounds nothing, so the part is accepted on the sample. |
-| `requirements_met` | `requirement.not_measured` | The record's requirements bind no check: their source verifies them by inspection and physical test. |
+| Check | Subjects | Status and code | Reason |
+|---|---|---|---|
+| `features_present` | `project` | `unknown`, `features.unread` | The record's parts are STEP imports, and only a model's `drawing_features` emits features. |
+| `fdm.enclosure`, `fdm.temperatures` | GHA-0001, GHA-0002 | `unknown`, `material.missing` | The record's material has no `[<id>.fdm]` table, because its source gives no nozzle, bed or enclosure values. |
+| `fdm.material_supported` | GHA-0001, GHA-0002 | `warn`, no code | The owner accepts the exception the design permits: the printer made from `machine.new`'s examples lists no materials, so nothing confirms that it prints the material. No temperature is checked either, because the material has no `[<id>.fdm]` table. |
+| `fdm.nozzle_layer` | GHA-0001, GHA-0002 | `unknown`, `hint.missing` | The parts' `[hints.fdm]` state no nozzle or layer height, only an orientation and supports, as the source names neither. |
+| `fdm.min_feature` | GHA-0001 | `unknown`, `wall.sampled` | The sampled thinnest wall, 1 mm, is above the 0.8 mm limit. Sampling bounds nothing, so the part is accepted on the sample. GHA-0002's pair fails, and no waiver names it. |
+| `requirements_met` | REQ-002, REQ-004, REQ-005, REQ-008, REQ-009 | `unknown`, `requirement.not_measured` | The record's requirements bind no check: their source verifies them by inspection and physical test. |
 
 What this host lacks:
 
-| Check | Reason code | When | Reason |
+| Check | Subjects | When | Reason |
 |---|---|---|---|
-| `fdm.print_readback` | `readback.oracle_missing` | Linux arm64 | lib3mf has no Linux arm64 wheel, so the print files can't be read back here. |
-| `cad.document` | `fcstd.freecad_missing` | no `freecadcmd` | With no FreeCAD on the host, the build makes no document, and the handover holds none. |
+| `fdm.print_readback` | GHA-0001, GHA-0002 | Linux arm64 | lib3mf has no Linux arm64 wheel, so the kernel here can't read the print files back. No host has read this record's print files back: CI never runs `gate-m4`. |
+| `cad.document` | `project` | benchhand's FreeCAD lookup finds none | The test runs the lookup on the host before it isolates the flow's child, and passes the FreeCAD it finds to the child as `FREECADCMD`, a managed install too. Only when the lookup finds no FreeCAD is the missing document waived. |
 
 With the three seam fixes, `drift_accepted` (a first build) and `drawing.sheet` (no `[drawing]` table) read `not_applicable` and need no waiver.
 
@@ -122,7 +122,9 @@ With the three seam fixes, `drift_accepted` (a first build) and `drawing.sheet` 
 - `no_interference` `collar+bearing` and `bearing+ring`, and `joint_sweep` `j-001/low` and `j-001/high` (`bhn-5ecrd`);
 - `fdm.min_feature` `GHA-0002` (`bhn-3hgx2`).
 
-Every waivable pair had a stated reason, and no stated reason went unused. The source folder's digests were the same after. Steps 5 to 7 didn't run on `gate-test`. They are the M5.6 journey's steps too, which passed on `sheet-bracket` from this branch's wheels (see [How it was verified](#how-it-was-verified)).
+The same failure lists the two checks that run before it, so the run shows them. No waivable pair was left without a waiver that its evidence bears out, and no waiver named a pair that wasn't there. The record's digest check runs whether the flow passes or fails, and printed that the record's 17 files were unchanged. An earlier run of the same code found a false claim: GHA-0002's `[hints.fdm]` states `supports` as well as the orientation, so the `hint.missing` waiver's reason now says that the hints state no nozzle or layer height, which is what the evidence checks.
+
+Steps 5 to 7 didn't run on `gate-test`. They are the M5.6 journey's steps too, which passed on `sheet-bracket` from this branch's wheels (see [How it was verified](#how-it-was-verified)). The recipient's PDF and viewer checks also passed on this run's own build of `gate-test`: its report opens as one page that names 0.1.0 and each made and bought part, and its viewer shows the four parts offline, with the first switched off and on again.
 
 IF-011 and IF-012 already carry the limits that `bhn-5ecrd`'s rule reads. Once that rule lands and the owner has decided `bhn-3hgx2`, the lead runs `gate-m4` again and records the result here.
 
@@ -135,6 +137,8 @@ IF-011 and IF-012 already carry the limits that `bhn-5ecrd`'s rule reads. Once t
 - **Fail, the rc.10 beads:** besides this bead and its epic, `bhn-1nxul`, `bhn-9u8s3` and `bhn-qffyw` are open, each another lane's. `bhn-5ecrd` and `bhn-3hgx2` now carry `release:0.3.0` too, so the item counts them.
 - **Fail, the sign-offs:** a linked worktree holds no `tools/release/release-evidence.toml`, which git ignores. Read against the lead's file, rc.1 to rc.8 pass, and rc.9 has no record: the owner hasn't signed rc.9 off yet.
 
+After the review fixes (#1651 r1), the full gate ran again the same day, with a Chrome for the recipient's viewer. It exited 1 with the same rows: every item above passed, and `gate-m4`, the open rc.10 beads and the sign-offs failed for the same reasons. `gate-m4`'s failure lists the five pairs and nothing else.
+
 `task release-gate-ci -- rc/v0.3.0-rc.10`, the same day: exit 0. Every item passed: the trusted pins, the candidate, `acceptance-rc1` to `rc6`, `rc9`, `rc10` and the eval smoke.
 
 ## 0.3.0 as it ships at rc.10
@@ -142,7 +146,7 @@ IF-011 and IF-012 already carry the limits that `bhn-5ecrd`'s rule reads. Once t
 - **Install:** the host wheels with `pip` or `uv`; the providers build their own environments from their locks, with each pinned wheel from PyPI or `BENCHHAND_WHEELHOUSE`.
 - **Record and versions:** a v8 TOML record, saved as versions with tags, diffed and restored, over `benchhand mcp` (M1, M2).
 - **Build:** `model.build` builds a saved version as a job: CadQuery or build123d parts, STEP imports, the FDM and sheet plugins, the print-file readback, joint sweeps, static analysis where gmsh and ccx are installed, part sheets, and a FreeCAD document where a supported FreeCAD is installed. Parts come from the part cache when their key's inputs didn't change (M3, M4.3, M4.12, M4.21).
-- **Release:** prepare, approve with waivers, compose a signed release tag and a deterministic zip, and verify it (M4.5 to M4.7).
+- **Release:** prepare, approve with waivers, compose a release tag, signed where a signing key is set up, and a deterministic zip, and verify it (M4.5 to M4.7).
 - **Also in the tree, ahead of their gate:** M5's automatic drafts, GC ownership, delete with tombstones and `release.withdraw`, two worktrees and two projects, fault injection, `benchhand serve` and `benchhand install --harness` are merged (`bhn-dvcjf.1` to `.5`, `.9` and `.10`). M5's own gate, M5.R, hasn't run, so rc.10 credits none of them.
 - **Not yet:** the installed-wheel journey on both hosts with `lamp-fdm-full` (M5.6, blocked), and the deletion of the old paths (M5.7).
 
@@ -151,7 +155,7 @@ IF-011 and IF-012 already carry the limits that `bhn-5ecrd`'s rule reads. Once t
 - **`bhn-5ecrd` and `bhn-3hgx2`**, which block `gate-m4`: the first is a separate lane, and the second waits on the owner.
 - **FreeCAD on this host.** No FreeCAD is installed here, so `cad.document` read `fcstd.freecad_missing`, and `tests/test_acceptance_document.py` skipped. Its real-tool cases run in `freecad-qualification.yml`.
 - **macOS.** `gate-m4` and `rc10` ran on Linux arm64 only. The lead dispatches `macos.yml`.
-- **A browser.** No test opens `viewer.html` in a browser and toggles a part. The recipient test checks that every link is local and present (M4.6's gap).
+- **A browser in CI's gate.** The recipient step opens `viewer.html` in a Chrome, so the full gate needs one, named by `PUPPETEER_EXECUTABLE_PATH` or on `PATH`, and `pnpm install` in `ui/`. Without them the gate fails. It never skips.
 
 ## Known gaps
 
@@ -173,7 +177,9 @@ From the beads' pull requests, the gaps that still stand. Each bead's own summar
 
 Results of 2026-12-30 on the M4.R branch, on Linux arm64 (no FreeCAD, gmsh, ccx or lib3mf on the host).
 
-- `env BENCHHAND_GATE_TEST=<gate-test> uv run --locked pytest -m m4_gate -p no:cacheprovider`, from this branch's wheels, run 3 times: each failed at `release.prepare` on the same five pairs, with no waivable pair left without a reason. The record's digests were the same after each run. Without `BENCHHAND_GATE_TEST`: 1 failed, "not run".
+- `env BENCHHAND_GATE_TEST=<gate-test> uv run --locked pytest -m m4_gate -p no:cacheprovider`, from this branch's wheels, run 3 times before the review fixes and twice after: each failed at `release.prepare` on the same five pairs. The last run's failure lists no waivable pair that no waiver clears and no unused waiver, and its output says the record's 17 files are unchanged. Without `BENCHHAND_GATE_TEST`: 1 failed, "not run".
+- The recipient step's PDF and viewer checks, run once on the report and viewer of that run's build of `gate-test`, zipped with a manifest (a scratch script, not committed): both passed.
+- `tests/test_rc_m4.py`, 16 tests with a Chrome: each refusal of the review's regressions fails the gate before approval or fails the recipient step.
 - `tests/_rc_m4.py`'s whole flow, run once from this branch's wheels on a copy of `sheet-bracket` with a waiver for each waivable pair (a scratch test, not committed): 1 passed. So steps 5 to 7 hold where nothing fails. Compose without approval was `release.not_approved`. Approval without waivers was `release.blocked`, and with a changed digest `release.stale`. Compose warned `release.unsigned`, as this host has no signing key, and composing again was `release.released`. Both verifies and the recipient passed.
 - `uv run --locked pytest -m wheel tests/test_acceptance_journey.py tests/test_acceptance_document.py`, from this branch's wheels: 6 passed, 9 skipped, 1 xfailed. The 6 passed are the `sheet-bracket` journey: open, build, prepare, approve, compose, `version.verify` with `recompose`, the owner's `benchhand verify`, the recipient and the backup. The 9 skipped are the document cases, which need FreeCAD. The xfail is `lamp-fdm-full`, whose fixture M5.6 owns.
 - The seams' regressions fail with each fix reversed and pass with it.

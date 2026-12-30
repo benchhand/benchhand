@@ -846,6 +846,12 @@ disposition = "keep"
 reason = "new v8 test module: M6.1d's acceptance from installed wheels, serve.start giving a loopback URL that answers, a second start giving the same URL, serve.status and serve.stop, and benchhand mcp --serve ending its serve with the server"
 
 [[module]]
+path = "tests/test_rc_m4.py"
+disposition = "keep"
+bead = "bhn-hdcaj.24"
+reason = "new v8 test module: what the M4 gate refuses before it credits a release, on records and zips made in the test: a waiver held to its pair, status, codes and evidence, the host's FreeCAD passed to the flow, and a recipient step that fails on a missing STL, a header-only PDF and a blank viewer"
+
+[[module]]
 path = "tests/test_rc_mcp.py"
 disposition = "keep"
 reason = "new v8 test module: the wheel tests' stdio client fails within its reply wait on a server that never answers, and kills it"
