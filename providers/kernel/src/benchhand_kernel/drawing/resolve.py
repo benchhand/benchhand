@@ -334,7 +334,7 @@ other kind with a face between an axis feature's cylinder faces is a feature of 
 apart (D5)."""
 
 
-def _extent(face: bd.Face | bd.Edge, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
+def axial_extent(face: bd.Face | bd.Edge, axis: tuple[bd.Vector, bd.Vector]) -> tuple[float, float]:
     """How far along the axis the face, or an edge, reaches at each end, from its exact geometry: the shape moved into
     the axis's own frame and boxed by its analytic bounds (``BRepBndLib.AddOptimal``, no triangulation, no
     tolerance)."""
@@ -345,6 +345,20 @@ def _extent(face: bd.Face | bd.Edge, axis: tuple[bd.Vector, bd.Vector]) -> tuple
     BRepBndLib.AddOptimal_s(BRepBuilderAPI_Transform(face.wrapped, frame, True).Shape(), box, False, False)
     low, high = box.CornerMin(), box.CornerMax()
     return low.Z(), high.Z()
+
+
+def held_to(face: bd.Face, own: tuple[bd.Vector, bd.Vector], axis: tuple[bd.Vector, bd.Vector]) -> bool:
+    """Whether ``own``, the axis line of a face of revolution, stands within ``AXIS_MM`` of ``axis`` at both ends of
+    the face's axial extent along ``own`` (``axial_extent``, from its exact geometry): not at its vertices, as an end
+    trimmed at a slant reaches furthest between them. ``own`` and ``axis`` are each a point and a unit direction, as
+    the STEP gives them, unrounded; a rounded line may lie nearer a drifting face than the true one."""
+    origin, direction = own
+    point, along = axis
+    for station in axial_extent(face, own):
+        delta = origin + direction * station - point
+        if (delta - along * delta.dot(along)).length > AXIS_MM:
+            return False
+    return True
 
 
 def _bridge(
@@ -364,7 +378,9 @@ def _bridge(
         if not any(face.is_same(o) for o in own)
         and all(low <= _axial(v.center(), axis)[0] <= high for v in face.vertices())
     ]
-    inside = [face for face in near if low <= _extent(face, axis)[0] and _extent(face, axis)[1] <= high]
+    inside = [
+        face for face in near if low <= axial_extent(face, axis)[0] and axial_extent(face, axis)[1] <= high
+    ]
     first, second = ([e for f in side for e in f.edges()] for side in pair)
     reached = [face for face in inside if _touch(face.edges(), first)]
     queue = list(reached)
@@ -476,7 +492,7 @@ def _bridged(
         return
     spans = [
         (min(s[0] for s in ex), max(s[1] for s in ex))
-        for ex in ([_extent(f, axis) for f in g] for g in groups)
+        for ex in ([axial_extent(f, axis) for f in g] for g in groups)
     ]
     order = sorted(range(len(groups)), key=lambda i: spans[i][0])
     bore = _bore(name, cylinders, axis)
@@ -729,8 +745,8 @@ def _rims(
     cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float
 ) -> tuple[Vector, Vector] | None:
     """``AxisFeature.rims``: the centres of the rims at the two ends of the faces' exact extent along the axis
-    (``_extent``), lower first, or None unless each end is one (``_rim_edges``)."""
-    extents = [_extent(face, axis) for face in cylinders]
+    (``axial_extent``), lower first, or None unless each end is one (``_rim_edges``)."""
+    extents = [axial_extent(face, axis) for face in cylinders]
     edges = _unique([edge for face in cylinders for edge in face.edges()])
     low = _rim_edges(edges, axis, radius, min(e[0] for e in extents))
     high = _rim_edges(edges, axis, radius, max(e[1] for e in extents))
@@ -848,14 +864,16 @@ def _full_turn(edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: float) 
     return _whole_circle(edge, axis, radius, _axial(bd.Vector(*_rim_centre(edge)), axis)[0])
 
 
-def _ringed(feature: AxisFeature, cylinders: list[bd.Face]) -> bool:
-    """Whether each piece of the feature's wall, each edge-connected set of its cylinder faces (``_groups``), goes
-    once round the axis somewhere: a trim edge of the piece is one closed circle of the cylinder (``_full_turn``).
-    Flutes or a neck may cut the rest of the piece. A half wall, a wall a slot runs the whole length of, and a
-    piece whose every circle is split into arcs hold no such circle."""
-    axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
+def _ringed(cylinders: list[bd.Face], axis: tuple[bd.Vector, bd.Vector], radius: float) -> bool:
+    """Whether every cylinder face of the feature's wall turns about ``axis``, the first face's own unrounded line, at
+    both ends of its extent (``held_to``), and each piece of the wall, each edge-connected set of its cylinder faces
+    (``_groups``), goes once round the axis somewhere: a trim edge of the piece is one closed circle of the cylinder
+    (``_full_turn``). Flutes or a neck may cut the rest of the piece. A half wall, a wall a slot runs the whole length
+    of, and a piece whose every circle is split into arcs hold no such circle."""
+    if not all(held_to(face, _cylinder("", face)[:2], axis) for face in cylinders):
+        return False
     return all(
-        any(_full_turn(edge, axis, feature.radius) for index in group for edge in cylinders[index].edges())
+        any(_full_turn(edge, axis, radius) for index in group for edge in cylinders[index].edges())
         for group in _groups(cylinders)
     )
 
@@ -867,11 +885,13 @@ def _ringed_axis(context: _Context, name: str) -> AxisFeature | None:
         return None
     try:
         feature = _of_faces(name, context, _faces(name, faces, entry["locator"]["patches"]))
+        if not isinstance(feature, AxisFeature) or feature.radius <= 0:
+            return None
+        cylinders = [faces[number] for number in feature.faces]
+        origin, direction, radius = _one_cylinder(name, cylinders)
     except _Unresolved:
         return None
-    if not isinstance(feature, AxisFeature) or feature.radius <= 0:
-        return None
-    return feature if _ringed(feature, [faces[number] for number in feature.faces]) else None
+    return feature if _ringed(cylinders, (origin, direction), radius) else None
 
 
 def resolve_ringed_axes(
@@ -879,10 +899,11 @@ def resolve_ringed_axes(
 ) -> dict[str, AxisFeature]:
     """Each id in ``ids`` that resolves, as ``resolve_features`` resolves it, to one axis over an interrupted wall
     (lead's D13 on bead bhn-hdcaj.36, batch B3): batch E's rule holds every cylinder face of it to one axis line and
-    one radius within ``AXIS_MM`` and bridges each gap between its pieces (``_one_cylinder``, ``_bridged``), and each
-    piece goes once round the axis somewhere (``_ringed``). A whole wall is one. An id that doesn't resolve, or
-    resolves to a plane or to a piece of less than a turn, is left out, never refused: the caller keeps its own
-    refusal of it."""
+    one radius within ``AXIS_MM`` and bridges each gap between its pieces (``_one_cylinder``, ``_bridged``), each face
+    turns about the first face's own line at both ends of its extent, and each piece goes once round the axis somewhere
+    (``_ringed``), so a feature it gives is itself the proof of one exact axis. A whole wall is one. An id that doesn't
+    resolve, or resolves to a plane, to a piece of less than a turn or to a face that drifts off the line, is left out,
+    never refused: the caller keeps its own refusal of it."""
     if not ids or _not_one_solid(shape) is not None:
         return {}
     context = (shape, list(shape.faces()), features)
@@ -1020,7 +1041,7 @@ def _full_diameter(dimension: str, faces: list[bd.Face], feature: Feature) -> Fe
     origin, direction, radius = _one_cylinder(feature.id, cylinders)
     axis = (origin, direction)
     trims = _trims(cylinders)
-    spans = _bare_spans([_extent(edge, axis) for edge in trims]) if trims else []
+    spans = _bare_spans([axial_extent(edge, axis) for edge in trims]) if trims else []
     prefix = f"dimension {dimension}: length: basis full_diameter: {feature.id}'s wall"
     if len(spans) > 1:
         message = f"{prefix} keeps its full diameter over {len(spans)} intervals between its trims, so no one is its length"

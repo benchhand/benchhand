@@ -16,7 +16,7 @@ because nothing places a diameter for its indicator to stand on (Known gaps).
 
 No contract, code or protocol version changes.
 
-- **One axis over every piece** (`resolve.resolve_ringed_axes`, added; nothing in `resolve.py` changed). A feature
+- **One axis over every piece** (`resolve.resolve_ringed_axes`, added). A feature
   holds one axis over an interrupted wall when batch E's rule resolves it. Every cylinder face is on one axis line
   and one radius within `AXIS_MM` (1e-6 mm in STEP coordinates, at most 1e-6 × scale on the sheet), and each gap
   between its pieces is bridged as a groove is. Each piece, each edge-connected set of its cylinder faces, must also
@@ -27,7 +27,15 @@ No contract, code or protocol version changes.
   datum that no runout cites is proven when its feature is a whole bore or shaft, or holds one axis over an
   interrupted wall. Each of its cylinder faces must still turn about the feature's axis line at both ends of its own
   extent (B2), so the line is exact over every piece, never fitted. Otherwise the refusal reads `isn't a whole bore
-  or shaft by its face trims, nor one each piece of whose wall goes once round its axis, so it holds no axis`.
+  or shaft by its face trims, nor one each piece of whose wall goes once round its axis and each face of which turns
+  about its line, so it holds no axis`.
+- **The proof's line and each face's ends** (#1592 review r1, both P0s). The line is the first cylinder face's own,
+  as the STEP gives it. The feature's point and direction are rounded to nine decimals, and the rounded line can lie
+  nearer a drifting face than the true one. Each face's ends are its axial extent from its exact geometry
+  (`resolve.axial_extent`, renamed from `_extent`), not its vertices: an end trimmed at a slant reaches furthest
+  between them. `resolve.held_to` holds a face's own line to the proof's line at both of those ends. Both
+  `resolve_ringed_axes` and `turning._fits` apply it, so the ringed result is itself the proof, and B2's whole-wall
+  path and the turning axis get the same check.
 - **Unchanged:** a datum that a circular runout cites, or any datum on a turned part, still needs a whole datum
   feature on the part's turning axis (M6.4b). An axis datum's indicator still stands only on its feature's
   diameter.
@@ -64,13 +72,17 @@ No contract, code or protocol version changes.
 | A grooved shaft cut again: a cross hole holds the datum; a slot the piece's length, a piece 2e-6 mm across or 2e-6 mm wider doesn't | `test_drawing_turned.py::test_a_shaft_cut_beyond_its_groove_holds_datum_a_only_when_each_piece_goes_once_round_one_axis` | the cross hole fails: the same refusal; the slot fails on its message; the two 2e-6 cases pass (batch E's guard) |
 | A slot the small bore's whole length leaves no full turn | `test_drawing_turned.py::test_datum_a_on_a_small_bore_a_slot_runs_the_length_of_is_unsupported_before_layout` | fails on its message only: a guard of the full-turn rule |
 | A runout citing the cross-holed bore's datum still needs the turning axis | `test_drawing_turned.py::test_a_runout_about_a_cross_holed_small_bore_is_unsupported_before_layout` | passes: a guard |
+| A piece 0.95e-6 mm off and tilted 8e-10 rad, its slanted end from its vertex at z 20 to z 150: 0.966e-6 mm off at the vertex, 1.07e-6 mm at the far end | `test_drawing_turned.py::test_a_piece_whose_slanted_end_drifts_off_the_axis_between_its_vertices_holds_no_datum` | fails on 47e861ed: reaches layout |
+| A piece 1.03e-6 mm off the reference piece's own line at z 100, but at most 0.99e-6 mm off its rounded line | `test_drawing_turned.py::test_a_piece_that_drifts_off_the_true_axis_but_not_off_its_rounded_line_holds_no_datum` | fails on 47e861ed: reaches layout |
+| B2's whole-wall path with the same slanted face | `test_drawing_turned.py::test_an_axis_datum_off_a_turned_part_holds_no_axis_when_a_slanted_end_drifts_off_its_line` | fails on origin/main and on 47e861ed: no refusal |
 | B2's drift, half spindle and offset-bore guards | their tests; the drift test's last case, a wall that holds no axis, has the new message | pass, but the drift test fails on that message |
 
 ## Verified against copies of the real records
 
 The committed LMP-0004 and LMP-0001 STEPs and `features.json` are part one's kernel-cadquery build of `lamp-fdm`.
 The plan's strip probe ran on this branch in the kernel-build123d environment. Its evidence is
-`probe-evidence-B3.jsonl` beside the plan.
+`probe-evidence-B3.jsonl` beside the plan. After the review fixes it ran again, to `probe-evidence-B3-fix1.jsonl`:
+all 111 rows match B2's evidence apart from their timings.
 
 - **Verbatim and with fits:** the findings match B2's evidence row for row: 3 on LMP-0001 and 4 on LMP-0004.
 - **The strip ladders** match B2's step for step, with the same findings, stripped items and final tables.
