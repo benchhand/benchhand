@@ -13,7 +13,7 @@ after another, each with the parts' drawing blocks changed as tests/_rc_sheets.p
 1. **verbatim**: the reference's blocks. A sheet with entries in `KNOWN_UNSUPPORTED` is `unknown` with
    `drawing.unsupported`, and its findings name nothing the list doesn't hold; a sheet with none is drawn and paints
    every item of its block;
-2. **stripped**: each block with every listed item taken out (`strip`). Both sheets are drawn, as `pass` or
+2. **stripped**, while the list holds an entry: each block with every listed item taken out (`strip`). Both sheets are drawn, as `pass` or
    `unknown` with `drawing.texture_open` (the reference's open texture), and each paints every item left in its
    block (`unpainted`): so nothing beside the list is unsupported, and no item is silently missing from a sheet;
 3. **one round per entry**: each block with every entry but one, and what it requires, taken out, its prerequisites
@@ -118,9 +118,10 @@ def test_the_installed_server_draws_both_lamp_sheets_but_for_the_known_unsupport
     run = run_sheets(candidate, tmp_path / "user", planned)
 
     problems = check_verbatim(run.builds["verbatim"], reference)
-    problems += check_stripped(run.builds["stripped"], planned["stripped"])
+    if "stripped" in planned:
+        problems += check_stripped(run.builds["stripped"], planned["stripped"])
     unassessed: list[str] = []
-    for n in range(len(planned) - 2):
+    for n in range(sum(name.startswith("round-") for name in planned)):
         found, blocked = check_round(run.builds[f"round-{n}"], n)
         problems += found
         unassessed += blocked

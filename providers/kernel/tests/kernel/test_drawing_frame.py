@@ -1033,8 +1033,8 @@ def test_the_base_plate_s_section_holds_its_thicknesses_datum_a_and_the_seat_s_d
 def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(shapes: dict[str, Any]) -> None:
     """Verbatim, neither block is refused for its frame or its views any longer, nor for a general size: a whole bore
     or shaft gets its diameter, and every other one is defined by the 3D model under the sheet's one general note
-    (batch H(a)), and no clocking datum or note's reference either (batches I and J). What is left: interface sizes no
-    fit states, axis datums and profiles (Known gaps of docs/phases/m4-15b2-lamp-sheets.md)."""
+    (batch H(a)), no clocking datum or note's reference either (batches I and J), and no profile (batch G). What is
+    left: interface sizes no fit states."""
     left: dict[str, list[str]] = {}
     for pn in ("LMP-0001", "LMP-0004"):
         with pytest.raises(DrawingRefused) as refusal:
@@ -1050,10 +1050,8 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
         "LMP-0004": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
             "has no fit to draw",
-            "feature neck_transition: profile: the sheet draws no feature profile yet",
             "feature insert_hole: size interface: no fit interface states an ISO 286 class or limits for it, so the "
             "sheet has no fit to draw",
-            "feature shade_profile: profile: the sheet draws no feature profile yet",
         ],
     }
 
@@ -1148,12 +1146,10 @@ def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
     """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
     seat, LMP-0004's insert hole and LMP-0004's two-face seat, proven one whole wall across its full-circle junction
     (batch B1), are whole bores whose diameters the sheet adds (bead bhn-hdcaj.36, batches A and B1). LMP-0001's
-    block, with nothing left in ``KNOWN_UNSUPPORTED``, draws and passes every check (batch C)."""
-    assert check_sheet(_fitted(shapes, "LMP-0001", REFERENCE_BLOCKS["LMP-0001"])) == []
-    with pytest.raises(DrawingRefused) as refusal:
-        _fitted(shapes, "LMP-0004", REFERENCE_BLOCKS["LMP-0004"])
-    assert {f.code for f in refusal.value.findings} == {"drawing.unsupported"}
-    assert [f.message for f in refusal.value.findings if "size interface" in f.message] == []
+    block draws and passes every check (batch C), and so does LMP-0004's, its profiles under ``form_profile``'s two
+    frames (batch G). IF-006, a fit that states only its clearance, is the core's (bhn-hdcaj.36.3)."""
+    for pn in ("LMP-0001", "LMP-0004"):
+        assert check_sheet(_fitted(shapes, pn, REFERENCE_BLOCKS[pn])) == [], pn
 
 
 def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:

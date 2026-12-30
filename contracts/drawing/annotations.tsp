@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `drawing/annotations.schema.json` 0.7.0 lets `AnnotationFrame.characteristic` be `profile_surface` (bead `bhn-hdcaj.36`, batch G, the lead's ruling D6): a profile of a surface whose true profile the 3D model defines. The sheet draws one frame on each surface the tolerance controls, so `frames` holds one entry per surface, each with its own `id` (`<tolerance>_on_<feature>`) and `feature`, the surface. Migration note: none: an annotation model that 0.6.0 accepted still validates, and a consumer that matches on the characteristic meets one more value.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `drawing/annotations.schema.json` 0.6.0 lets `AnnotationFrame.characteristic` be `perpendicularity` or `coaxiality` (bead `bhn-hdcaj.36`, batch C): a part sheet draws a perpendicularity frame on a bore's or shaft's axis to one datum plane, and a coaxiality frame on one to one datum axis, each with a cylindrical zone, beneath the feature's diameter. Migration note: none: an annotation model that 0.5.0 accepted still validates, and a consumer that matches on the characteristic meets two more values.
@@ -59,7 +65,7 @@ namespace Drawing.Annotations;
 /** Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingAnnotations")
 @id("https://benchhand.dev/contracts/drawing/annotations.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 model DrawingAnnotations {
   format: "benchhand.annotations/1";
@@ -115,13 +121,16 @@ model AnnotationDimension {
 }
 
 model AnnotationFrame {
+  /** The tolerance's id; for a profile of a surface, the id of its frame on one surface, `<tolerance>_on_<feature>` */
   id: Drawing.Sheet.SheetSlug;
+
   characteristic:
     | "position"
     | "flatness"
     | "circular_runout"
     | "perpendicularity"
-    | "coaxiality";
+    | "coaxiality"
+    | "profile_surface";
   feature: Drawing.Sheet.SheetSlug;
 
   @minValueExclusive(0)
@@ -206,5 +215,36 @@ model AnnotationEdges {
       text: "Edges of undefined shape ISO 13715: external −0.3, internal +0.3.",
     },
     notes: #["Remove burrs; edges per ISO 13715."],
+  }
+);
+@@example(
+  DrawingAnnotations,
+  #{
+    format: "benchhand.annotations/1",
+    dimensions: #[],
+    frames: #[
+      #{
+        id: "form_profile_on_neck_transition",
+        characteristic: "profile_surface",
+        feature: "neck_transition",
+        zone_mm: 0.4,
+        zone: "0.4",
+        datums: #["A", "B", "C"],
+      },
+      #{
+        id: "form_profile_on_shade_profile",
+        characteristic: "profile_surface",
+        feature: "shade_profile",
+        zone_mm: 0.4,
+        zone: "0.4",
+        datums: #["A", "B", "C"],
+      }
+    ],
+    datums: #[
+      #{ label: "A", feature: "knuckle_seating_face" },
+      #{ label: "B", feature: "seat" },
+      #{ label: "C", feature: "cap" }
+    ],
+    notes: #[],
   }
 );

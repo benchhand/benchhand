@@ -29,10 +29,12 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -42,6 +44,19 @@ SHEETS = ("LMP-0001", "LMP-0004")
 MODEL_NOTE_PREFIX = "Undimensioned features"
 """How the general note starts that the layer draws for the sizes the model defines (lead's D1(a), batch H(a);
 `benchhand_kernel.drawing.general.MODEL_NOTE`)."""
+PROFILE_NOTE = "The 3D model is the true profile of each surface a profile tolerance controls."
+"""The general note the layer draws once on a sheet with a profile frame (ruling D6, batch G;
+`benchhand_kernel.drawing.profile.PROFILE_NOTE`)."""
+PROFILE = "profile_surface"
+
+
+def frame_owners(tolerance: Mapping[str, Any]) -> list[str]:
+    """The owners of the frames a tolerance of a block paints: its id, or for a profile of a surface one frame on
+    each surface it controls, `<id>_on_<feature>` (ruling D6; `benchhand_kernel.drawing.annotations.profile_frame_id`)."""
+    if tolerance.get("characteristic") != PROFILE:
+        return [tolerance["id"]]
+    return [f"{tolerance['id']}_on_{name}" for name in tolerance["features"]]
+
 
 DIAMETERS: dict[str, frozenset[str]] = {
     "LMP-0001": frozenset({"cavity_inner_wall", "clip_pocket"}),
@@ -64,18 +79,7 @@ class Known:
     requires: tuple[str, ...] = ()
 
 
-_G = "bhn-hdcaj.36 batch G (feature profiles and a profile_surface frame, D6)"
-
-KNOWN_UNSUPPORTED: tuple[Known, ...] = (
-    Known("LMP-0004", "feature neck_transition", _G),
-    Known("LMP-0004", "feature shade_profile", _G),
-    Known(
-        "LMP-0004",
-        "tolerance form_profile",
-        _G,
-        ("feature neck_transition", "feature shade_profile"),
-    ),
-)
+KNOWN_UNSUPPORTED: tuple[Known, ...] = ()
 """What each reference sheet can't draw on main, found by drawing its block and taking out the item the refusal named,
 until it drew (the strip ladder of the bhn-hdcaj.36 plan). The kernel refuses each one. The core's plan refuses a fit
 interface it can't send, which a refusal names as `interface IF-nnn <feature>`; LMP-0004's IF-006, a fit that states
@@ -188,8 +192,7 @@ def strip(table: Mapping[str, Any], items: Iterable[str]) -> dict[str, Any]:
 def drawable(table: Mapping[str, Any], entry: Known) -> tuple[dict[str, Any], list[str]]:
     """`table` with what `entry` requires made drawable where a rule can, so that its round asks about `entry` itself,
     and the prerequisites the round must then take out (`strip`). The one rule: a datum leaves `entry`'s own frame when
-    the frame keeps another one, so the datum goes. A profile has no drawable form: the kernel refuses a general size on
-    its bspline or revolution patches as it refuses the profile. What no rule makes drawable is kept, and a round whose
+    the frame keeps another one, so the datum goes. What no rule makes drawable is kept, and a round whose
     refusal names only that is `hidden`."""
     done = copy.deepcopy(dict(table))
     kind, _, name = entry.item.partition(" ")
@@ -211,14 +214,16 @@ Tables = dict[str, dict[str, Any] | None]
 
 
 def versions(reference: Mapping[str, Mapping[str, Any]]) -> dict[str, Tables]:
-    """The blocks of every version the acceptance builds, by its name: `verbatim`, `stripped`, and `round-<n>`, each
+    """The blocks of every version the acceptance builds, by its name: `verbatim`, `stripped` while the list holds an
+    entry, and `round-<n>`, each
     sheet's block with every entry but its n-th, and what that one requires, taken out, its prerequisites made
     drawable where a rule can (`drawable`)."""
     every = {pn: [entry.item for entry in known(pn)] for pn in SHEETS}
-    planned: dict[str, Tables] = {
-        "verbatim": {pn: dict(reference[pn]) for pn in SHEETS},
-        "stripped": {pn: strip(reference[pn], every[pn]) for pn in SHEETS},
-    }
+    planned: dict[str, Tables] = {"verbatim": {pn: dict(reference[pn]) for pn in SHEETS}}
+    if any(
+        every.values()
+    ):  # with nothing listed the stripped blocks are the verbatim ones, which a save refuses
+        planned["stripped"] = {pn: strip(reference[pn], every[pn]) for pn in SHEETS}
     for n in range(max(len(known(pn)) for pn in SHEETS)):
         tables: Tables = {}
         for pn in SHEETS:
@@ -252,6 +257,179 @@ def _owned(sheet: Mapping[str, Any], owner: str, roles: tuple[str, ...]) -> bool
     return any(each.get("owner") == owner and each.get("role") in roles for each in sheet.get("items", []))
 
 
+ON_POINT_MM = 0.01
+"""How far a painted point may be from the point it stands on: the kernel's ``extension.ON_GEOMETRY_MM``. The painted
+list rounds lengths to 0.1 µm."""
+DOT_MM = 0.75
+"""The radius of the dot that ends a profile frame's leader on its surface (``layout.DOT_MM``)."""
+DOT_AREA_MIN_MM2 = 0.5 * math.pi * DOT_MM**2
+"""The least area that dot encloses: half the nominal disc, as the kernel's reconciliation holds it
+(``checks.DOT_AREA_MIN_MM2``)."""
+
+Point = tuple[float, float]
+
+
+def exact(value: float) -> str:
+    """A value of the record as the sheet prints it: the shortest decimal that reads back as the same float, with no
+    exponent and no trailing zero (``annotations.exact``)."""
+    text = format(Decimal(repr(abs(value) + 0.0)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return ("-" if value < 0 else "") + text
+
+
+def _inside(outer: Mapping[str, float], inner: Mapping[str, float]) -> bool:
+    return (
+        outer["x0"] - ON_POINT_MM <= inner["x0"]
+        and inner["x1"] <= outer["x1"] + ON_POINT_MM
+        and outer["y0"] - ON_POINT_MM <= inner["y0"]
+        and inner["y1"] <= outer["y1"] + ON_POINT_MM
+    )
+
+
+def _on_outline(point: Point, box: Mapping[str, float]) -> bool:
+    x, y = point
+    within_x = box["x0"] - ON_POINT_MM <= x <= box["x1"] + ON_POINT_MM
+    within_y = box["y0"] - ON_POINT_MM <= y <= box["y1"] + ON_POINT_MM
+    on_side = min(abs(x - box["x0"]), abs(x - box["x1"])) <= ON_POINT_MM and within_y
+    on_edge = min(abs(y - box["y0"]), abs(y - box["y1"])) <= ON_POINT_MM and within_x
+    return on_side or on_edge
+
+
+def _near(a: Point, b: Point) -> bool:
+    return math.dist(a, b) <= ON_POINT_MM
+
+
+def _half_circle(points: list[Point]) -> bool:
+    """Whether ``points`` are a half circle above its chord, which a polygon closes into the profile-of-a-surface
+    symbol (ISO 1101; ``layout.symbol``): its ends level, every point as far from their midpoint, none below them."""
+    if len(points) < 5:
+        return False
+    (x0, y0), (x1, y1) = points[0], points[-1]
+    centre = ((x0 + x1) / 2, (y0 + y1) / 2)
+    radius = math.dist(points[0], centre)
+    return (
+        radius > ON_POINT_MM
+        and abs(y0 - y1) <= ON_POINT_MM
+        and all(abs(math.dist(p, centre) - radius) <= 2 * ON_POINT_MM for p in points)
+        and all(p[1] <= centre[1] + ON_POINT_MM for p in points)
+    )
+
+
+def _frame_reads(own: list[Mapping[str, Any]], box: Mapping[str, float], expected: list[str]) -> bool:
+    """Whether the frame's compartments read ``expected`` left to right, and its first holds the profile symbol."""
+    texts = sorted(
+        (each for each in own if each.get("kind") == "text" and each.get("role") == "value"),
+        key=lambda each: each["box"]["x0"],
+    )
+    if [str(each["text"]) for each in texts if _inside(box, each["box"])] != expected:
+        return False
+    side = box["y1"] - box["y0"]
+    cell = {"x0": box["x0"], "x1": box["x0"] + side, "y0": box["y0"], "y1": box["y1"]}
+    symbols = [each for each in own if each.get("role") == "symbol"]
+    if len(symbols) != 1 or symbols[0].get("kind") != "polygon" or symbols[0].get("filled"):
+        return False
+    points = [(float(x), float(y)) for x, y in symbols[0]["points"]]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    shape = {"x0": min(xs), "x1": max(xs), "y0": min(ys), "y1": max(ys)}
+    return _inside(cell, shape) and _half_circle(points)
+
+
+def _leader_tip(own: list[Mapping[str, Any]], box: Mapping[str, float]) -> Point | None:
+    """The end of the frame's one leader that isn't on its outline, or None unless it has exactly one leader and one
+    end on the outline."""
+    leaders = [each for each in own if each.get("kind") == "line" and each.get("role") == "leader"]
+    if len(leaders) != 1:
+        return None
+    line = leaders[0]
+    a: Point = (float(line["a"][0]), float(line["a"][1]))
+    b: Point = (float(line["b"][0]), float(line["b"][1]))
+    ends = [tip for start, tip in ((a, b), (b, a)) if _on_outline(start, box)]
+    return ends[0] if len(ends) == 1 else None
+
+
+def _area(points: list[Point]) -> float:
+    pairs = zip(points, [*points[1:], points[0]], strict=True)
+    return abs(sum(ax * by - bx * ay for (ax, ay), (bx, by) in pairs)) / 2
+
+
+def _dotted(own: list[Mapping[str, Any]], tip: Point) -> bool:
+    """Whether the frame paints one filled dot, centred on ``tip``, that encloses ``DOT_AREA_MIN_MM2`` and is no wider
+    than the nominal dot."""
+    dots = [each for each in own if each.get("kind") == "polygon" and each.get("role") == "arrow"]
+    if len(dots) != 1 or not dots[0].get("filled"):
+        return False
+    points = [(float(x), float(y)) for x, y in dots[0]["points"]]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    centre = (sum(xs) / len(xs), sum(ys) / len(ys))
+    return (
+        _near(centre, tip)
+        and _area(points) >= DOT_AREA_MIN_MM2
+        and max(xs) - min(xs) <= 2 * DOT_MM + ON_POINT_MM
+    )
+
+
+def _scale(sheet: Mapping[str, Any]) -> float:
+    n, _, d = str(sheet["scale"]).partition(":")
+    return float(n) / float(d)
+
+
+def witnesses(sheet: Mapping[str, Any], features: Mapping[str, Any], name: str) -> list[Point]:
+    """Each witness point of feature ``name`` (``features``, the part's entry of ``features.json``) as each
+    orthographic view of the sheet projects it: ``origin + scale * (p . right, -p . up)``, with ``right`` the view's
+    ``up`` crossed into its ``direction`` (``plan.View.to_sheet``). A detail or section view is not one a profile
+    frame's leader ends in (``compose.seen_profiles``)."""
+    patches = ((features.get(name) or {}).get("locator") or {}).get("patches", [])
+    scale = _scale(sheet)
+    out = []
+    for view in sheet.get("views", []):
+        if view.get("beside") in ("detail", "section") or "direction" not in view:
+            continue
+        (dx, dy, dz), (ux, uy, uz) = view["direction"], view["up"]
+        right = (-dy * uz + dz * uy, -dz * ux + dx * uz, -dx * uy + dy * ux)
+        ox, oy = view["origin_mm"]
+        for patch in patches:
+            p = patch["point_mm"]
+            across = sum(a * b for a, b in zip(p, right, strict=True))
+            upward = sum(a * b for a, b in zip(p, (ux, uy, uz), strict=True))
+            out.append((ox + scale * across, oy - scale * upward))
+    return out
+
+
+def profile_frame_painted(
+    sheet: Mapping[str, Any], features: Mapping[str, Any], tolerance: Mapping[str, Any], name: str
+) -> bool:
+    """Whether the sheet paints a profile tolerance's frame on its surface ``name`` (ruling D6): one outline, reading
+    the record's zone and datums (``0.4 | A | B | C``) with the profile symbol in its first compartment, and its one
+    leader from that outline to a witness point of ``name`` that an orthographic view projects (``witnesses``), where
+    it ends with one dot. What only the kernel knows, whether a view sees that point, its reconciliation holds."""
+    owner = f"{tolerance['id']}_on_{name}"
+    own = [each for each in sheet.get("items", []) if each.get("owner") == owner]
+    outlines = [each for each in own if each.get("kind") == "rect" and each.get("role") == "frame"]
+    if len(outlines) != 1:
+        return False
+    box = outlines[0]["box"]
+    expected = [exact(float(tolerance["zone_mm"])), *tolerance.get("datum_frame", [])]
+    if not _frame_reads(own, box, expected):
+        return False
+    tip = _leader_tip(own, box)
+    return (
+        tip is not None
+        and any(_near(tip, point) for point in witnesses(sheet, features, name))
+        and _dotted(own, tip)
+    )
+
+
+def _tolerance_painted(
+    sheet: Mapping[str, Any], features: Mapping[str, Any], tolerance: Mapping[str, Any]
+) -> bool:
+    """A profile tolerance is painted by its frame on each surface it controls (``profile_frame_painted``), any
+    other by its frame's owner."""
+    if tolerance.get("characteristic") != PROFILE:
+        return _owned(sheet, tolerance["id"], ("frame",))
+    return all(profile_frame_painted(sheet, features, tolerance, name) for name in tolerance["features"])
+
+
 def _texts(sheet: Mapping[str, Any], role: str) -> list[str]:
     return [
         str(each["text"])
@@ -260,10 +438,33 @@ def _texts(sheet: Mapping[str, Any], role: str) -> list[str]:
     ]
 
 
-def _feature_painted(pn: str, sheet: Mapping[str, Any], name: str, intent: Mapping[str, Any]) -> bool:
+def _profile_painted(
+    table: Mapping[str, Any], sheet: Mapping[str, Any], features: Mapping[str, Any], name: str
+) -> bool:
+    """A profile the model defines is painted by each profile tolerance's frame on it, as
+    ``profile_frame_painted`` holds it, and the note `PROFILE_NOTE`, once (ruling D6)."""
+    controlling = [
+        each
+        for each in table.get("geometric_tolerances", [])
+        if each.get("characteristic") == PROFILE and name in each["features"]
+    ]
+    noted = [text for text in _texts(sheet, "note") if text.endswith(f". {PROFILE_NOTE}")]
+    return (
+        len(noted) == 1
+        and bool(controlling)
+        and all(profile_frame_painted(sheet, features, each, name) for each in controlling)
+    )
+
+
+def _feature_painted(
+    pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any], features: Mapping[str, Any], name: str
+) -> bool:
     """A size is painted as the dimension the layer adds (`<feature>_diameter`) or, for a general size the model
-    defines, as the general note: one `DIAMETERS` names needs its diameter. A profile intent has no check yet, so it
-    never counts as painted."""
+    defines, as the general note: one `DIAMETERS` names needs its diameter. A profile the model defines is painted by
+    its frame and the profile note (`_profile_painted`)."""
+    intent = table["features"][name]
+    if intent.get("profile") == "controlled_model" and "size" not in intent:
+        return _profile_painted(table, sheet, features, name)
     if "size" not in intent:
         return False
     if _owned(sheet, f"{name}_diameter", ("value",)):
@@ -291,11 +492,16 @@ def _datum_painted(sheet: Mapping[str, Any], label: str, datum: Mapping[str, Any
     return datum.get("role") == "clocking_feature" or _owned(sheet, f"datum_{label}", ("datum",))
 
 
-def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> list[str]:
+def unpainted(
+    pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any], features: Mapping[str, Any] | None = None
+) -> list[str]:
     """Each item of `pn`'s `table` that the painted list `sheet` (`drawing/sheet`, as `sheet.json` holds it) doesn't
     paint: a view by its id, a dimension's value and a tolerance's frame by their owners, a datum's indicator
-    (`_datum_painted`), a note's text, a note's reference by its flag (`_flagged`), a feature's size
-    (`_feature_painted`), the edges' note and an open texture's note."""
+    (`_datum_painted`), a note's text, a note's reference by its flag (`_flagged`), a feature's size or profile
+    (`_feature_painted`), the edges' note and an open texture's note. A profile tolerance's frame is painted on each
+    surface it controls, held to the record and to a witness of that surface in `features`, the part's entry of the
+    `features.json` the sheet was drawn from (`profile_frame_painted`); without it no profile is painted."""
+    features = features or {}
     views = {str(each.get("id")) for each in sheet.get("views", [])}
     missing = [f"view {each['id']}" for each in table.get("views", []) if each["id"] not in views]
     missing += [
@@ -306,7 +512,7 @@ def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> li
     missing += [
         f"tolerance {each['id']}"
         for each in table.get("geometric_tolerances", [])
-        if not _owned(sheet, each["id"], ("frame",))
+        if not _tolerance_painted(sheet, features, each)
     ]
     missing += [
         f"datum {label}"
@@ -321,8 +527,8 @@ def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> li
             missing.append(f"note {number}")
     missing += [
         f"feature {name}"
-        for name, intent in table.get("features", {}).items()
-        if not _feature_painted(pn, sheet, name, intent)
+        for name in table.get("features", {})
+        if not _feature_painted(pn, table, sheet, features, name)
     ]
     if "edges" in table and not _owned(sheet, "edges", ("note",)):
         missing.append("edges")
@@ -424,6 +630,16 @@ def _reads(result: Mapping[str, Any] | None) -> str:
     )
 
 
+def part_features(build: Built, pn: str) -> dict[str, Any]:
+    """`pn`'s features, as the copy of its verified `features.json` the job drew its sheet from holds them
+    (`sheets/<PN>/features.json`; `benchhand_core.kernel.sheet_stage`), or none when the job has none: then no
+    profile frame is painted (`unpainted`)."""
+    path = build.folder / "sheets" / pn / "features.json"
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_bytes()).get("parts", {}).get(pn, {}).get("features", {})
+
+
 def check_verbatim(build: Built, reference: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """The problems of the verbatim build: a sheet with no entry must draw and paint its block; one with entries must
     be refused for items the list holds, and only those."""
@@ -439,7 +655,7 @@ def check_verbatim(build: Built, reference: Mapping[str, Mapping[str, Any]]) -> 
             else:
                 problems += [
                     f"verbatim {pn}: not painted: {item}"
-                    for item in unpainted(pn, reference[pn], sheet)
+                    for item in unpainted(pn, reference[pn], sheet, part_features(build, pn))
                     + clearance_unpainted(pn, reference[pn], sheet)
                 ]
         elif result is None or result.get("reason") != "drawing.unsupported":
@@ -461,7 +677,8 @@ def check_stripped(build: Built, tables: Tables) -> list[str]:
             continue
         problems += [
             f"stripped {pn}: not painted: {item}"
-            for item in unpainted(pn, table, sheet) + clearance_unpainted(pn, table, sheet)
+            for item in unpainted(pn, table, sheet, part_features(build, pn))
+            + clearance_unpainted(pn, table, sheet)
         ]
     return problems
 

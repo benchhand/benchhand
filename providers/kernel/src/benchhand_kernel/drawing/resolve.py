@@ -64,6 +64,7 @@ from benchhand_kernel.drawing.resolved import (
     AxisFeature,
     Feature,
     PlaneFeature,
+    SurfaceFeature,
     Vector,
     floor_id,
     sine,
@@ -934,6 +935,64 @@ def resolve_centres(shape: bd.Shape, features: Mapping[str, Any], ids: set[str])
     if findings:
         raise DrawingRefused(findings)
     return centres
+
+
+SURFACE_SUPPORTS = ("bspline", "revolution", "cone", "plane")
+"""The support types a surface whose profile the model defines may hold faces on (bead bhn-hdcaj.36, batch G): a
+B-spline, a surface of revolution or a cone, and the planes that may join them, as a shade's flat rim does."""
+
+
+def _surface(name: str, faces: list[bd.Face], entry: Mapping[str, Any] | None) -> SurfaceFeature:
+    """The surface ``entry``'s witnesses name: each lies on exactly one face of its support type with its normal
+    there (``_face``), and that type is one of ``SURFACE_SUPPORTS``; and one face at least is curved, as a profile is.
+    ``_Unresolved`` names the patch or the reason otherwise."""
+    if entry is None:
+        raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
+    patches = entry["locator"]["patches"]
+    held: set[int] = set()
+    for index, patch in enumerate(patches):
+        support = patch["support_type"]
+        if support not in SURFACE_SUPPORTS:
+            raise _Unresolved(
+                UNSUPPORTED,
+                f"feature {name}: patch {index} is on a {support}; a profile the sheet draws lies on B-spline, "
+                "revolution, cone and plane faces",
+            )
+        held.add(_face(name, faces, index, patch, bd.GeomType[support.upper()]))
+    numbers = sorted(held)
+    kinds = tuple(faces[number].geom_type.name.lower() for number in numbers)
+    if not kinds or set(kinds) == {"plane"}:
+        raise _Unresolved(
+            UNSUPPORTED,
+            f"feature {name}: its witnesses lie on no curved face, so it has no profile to control",
+        )
+    witnesses = tuple(
+        (float(p["point_mm"][0]), float(p["point_mm"][1]), float(p["point_mm"][2])) for p in patches
+    )
+    return SurfaceFeature(
+        name, tuple(numbers), kinds, witnesses, _centre([faces[number] for number in numbers])
+    )
+
+
+def resolve_surfaces(
+    shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
+) -> dict[str, SurfaceFeature]:
+    """Each id in ``ids``, a surface whose profile the model defines, resolved on ``shape`` from its exact faces
+    (``_surface``). ``DrawingRefused`` names every id that can't be: ``drawing.feature_unknown`` for a witness that
+    matches no face or several, ``drawing.unsupported`` for a support type the sheet draws no profile on."""
+    surfaces: dict[str, SurfaceFeature] = {}
+    findings = _solid_findings(shape, ids)
+    if findings:
+        raise DrawingRefused(findings)
+    faces = list(shape.faces()) if ids else []
+    for name in sorted(ids):
+        try:
+            surfaces[name] = _surface(name, faces, features.get(name))
+        except _Unresolved as failure:
+            findings.append(Finding(failure.code, str(failure)))
+    if findings:
+        raise DrawingRefused(findings)
+    return surfaces
 
 
 def resolve_features(

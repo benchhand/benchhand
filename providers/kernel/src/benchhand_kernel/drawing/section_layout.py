@@ -266,7 +266,7 @@ def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum
     """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary`` and the
     ``datums``."""
     across = tuple(d for d in ordinary.dimensions if d.across)
-    return replace(ordinary, dimensions=(*moved, *across), frames=(), datums=datums, flags=())
+    return replace(ordinary, dimensions=(*moved, *across), frames=(), datums=datums, flags=(), profiles=())
 
 
 def go_across(

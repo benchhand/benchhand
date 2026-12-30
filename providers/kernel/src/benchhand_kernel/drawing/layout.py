@@ -37,6 +37,7 @@ from benchhand_kernel.drawing.annotations import (
     Annotations,
     Dimension,
     NoteFlag,
+    ProfileFrame,
     ToleranceFrame,
     centred,
 )
@@ -152,7 +153,8 @@ class AcrossPlace:
 @dataclass(frozen=True)
 class FlagPlace:
     """A note's flag by its feature: its frame centred ``distance`` sheet mm from ``anchor``, a point of the feature
-    the view sees, at ``angle_deg`` anticlockwise from the sheet's +x."""
+    the view sees, at ``angle_deg`` anticlockwise from the sheet's +x. A profile frame (``profile_frame``) takes the
+    same place: its leader runs from ``anchor`` that far that way to the middle of the frame's near side."""
 
     view: str
     angle_deg: float
@@ -163,6 +165,10 @@ class FlagPlace:
 FLAG_DISTANCES = (5.0, 7.5, 10.0, 13.0, 16.0)  # never past annotations.FLAG_REACH_MM
 FLAG_ANGLES = (45.0, 135.0, 315.0, 225.0, 0.0, 90.0, 180.0, 270.0)
 MAX_FLAG_ANCHORS = 8  # the seen points of its feature a flag is tried by, per view
+PROFILE_DISTANCES = (6.0, 9.0, 12.0, 16.0, 22.0, 30.0)  # sheet mm from the surface's point to the frame
+DOT_MM = 0.75  # the radius of the dot that ends a leader on a surface (ISO 1101, ISO 128-2)
+DOT_SIDES = 12
+PROFILE_ARC_STEPS = 16  # the straight runs of the profile symbol's half circle
 
 
 Place = LinearPlace | AlignedPlace | LeaderPlace | SurfacePlace | AcrossPlace | FlagPlace
@@ -358,8 +364,16 @@ def frame_width(frame: ToleranceFrame) -> float:
 def symbol(characteristic: str, cell: Box, owner: str) -> list[Primitive]:
     """GD&T symbols as vectors, not glyphs (ADR-0029 decision 5): position is a circle and a cross, flatness a
     parallelogram, circular runout (ISO 1101) one arrow rising to the right with an open head, perpendicularity an
-    upright on a base line, and coaxiality two concentric circles."""
+    upright on a base line, coaxiality two concentric circles, and the profile of a surface a half circle closed by its
+    diameter, flat side down."""
     s, x, y = cell.width, cell.x0, cell.y0
+    if characteristic == "profile_surface":
+        centre, radius = Point(x + 0.5 * s, y + 0.68 * s), 0.34 * s
+        arc = tuple(
+            centre + Point(math.cos(a), -math.sin(a)).scaled(radius)
+            for a in (math.pi * k / PROFILE_ARC_STEPS for k in range(PROFILE_ARC_STEPS + 1))
+        )
+        return [Polygon(arc, False, NARROW_MM, "symbol", owner)]
     if characteristic == "perpendicularity":
         tag = Tag("symbol", owner)
         base = y + 0.75 * s
@@ -1021,8 +1035,9 @@ LEADER_OPERATIONS = ("diameter", "radius")
 
 
 def _items(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Item]:
-    """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, flags, then the
-    linear dimensions from the shortest."""
+    """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, flags, the
+    linear dimensions from the shortest, then the profile frames, which free leaders place where the rest leave
+    room."""
     on_size = _frames_on_size(annotations, features)
     axis_datums: dict[str, list[str]] = {}
     for datum in annotations.datums:
@@ -1055,7 +1070,8 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     ]
     items += [_flag_item(flag, views) for flag in annotations.flags]
     linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
-    return items + [_linear_item(d, features, views) for d in linear]
+    items += [_linear_item(d, features, views) for d in linear]
+    return items + [_profile_item(profile, views) for profile in annotations.profiles]
 
 
 def _walled(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> bool:
@@ -1145,20 +1161,65 @@ def note_flag(flag: NoteFlag, place: FlagPlace, view: View) -> Layout:
     )
 
 
+def _seen_places(
+    seen: NoteFlag | ProfileFrame, views: dict[str, View], distances: Sequence[float]
+) -> Iterator[Place]:
+    """Each place by a point of a feature a view sees: in each view, at each of ``distances``, round each of up to
+    ``MAX_FLAG_ANCHORS`` seen points, at each of ``FLAG_ANGLES``."""
+    for view_id in (v for v in seen.views if v in views):
+        anchors = seen.anchors(view_id)[:MAX_FLAG_ANCHORS]
+        for distance in distances:
+            for anchor in anchors:
+                for angle in FLAG_ANGLES:
+                    yield FlagPlace(view_id, angle, distance, anchor)
+
+
 def _flag_item(flag: NoteFlag, views: dict[str, View]) -> Item:
     def places() -> Iterator[Place]:
-        for view_id in (v for v in flag.views if v in views):
-            anchors = flag.anchors(view_id)[:MAX_FLAG_ANCHORS]
-            for distance in FLAG_DISTANCES:
-                for anchor in anchors:
-                    for angle in FLAG_ANGLES:
-                        yield FlagPlace(view_id, angle, distance, anchor)
+        return _seen_places(flag, views, FLAG_DISTANCES)
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
         assert isinstance(place, FlagPlace)
         return note_flag(flag, place, placed[place.view])
 
     return Item(f"note {flag.note}: flag", places, draw)
+
+
+def surface_dot(centre: Point, owner: str) -> Polygon:
+    """The filled dot a leader ends with on a surface, a polygon of ``DOT_SIDES`` round ``centre``."""
+    corners = tuple(
+        centre + Point(math.cos(a), math.sin(a)).scaled(DOT_MM)
+        for a in (2 * math.pi * k / DOT_SIDES for k in range(DOT_SIDES))
+    )
+    return Polygon(corners, True, NARROW_MM, "arrow", owner)
+
+
+def profile_frame(profile: ProfileFrame, place: FlagPlace, view: View) -> Layout:
+    """A profile tolerance's frame on one surface (ruling D6): its own leader runs from the middle of the frame's
+    near side to a point of the surface the view sees, where it ends with a dot (ISO 1101: a leader to a surface it
+    controls, not to its outline)."""
+    angle = math.radians(place.angle_deg)
+    u = Point(math.cos(angle), -math.sin(angle))
+    tip = view.to_sheet(place.anchor)
+    at = tip + u.scaled(place.distance)
+    frame = profile.frame
+    width = frame_width(frame)
+    x0 = at.x if u.x >= 0 else at.x - width
+    box, prims = tolerance_frame(frame, Point(x0, at.y - FRAME_HEIGHT_MM / 2))
+    leader = line(at, tip, NARROW_MM, Tag("leader", frame.id))
+    prims += [leader, surface_dot(tip, frame.id)]
+    return Layout(prims, [], [])
+
+
+def _profile_item(profile: ProfileFrame, views: dict[str, View]) -> Item:
+    def places() -> Iterator[Place]:
+        return _seen_places(profile, views, PROFILE_DISTANCES)
+
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, FlagPlace)
+        return profile_frame(profile, place, placed[place.view])
+
+    return Item(f"tolerance {profile.tolerance}: frame on {profile.frame.feature}", places, draw)
 
 
 def _surface_item(frame: ToleranceFrame, feature: PlaneFeature, views: dict[str, View]) -> Item:

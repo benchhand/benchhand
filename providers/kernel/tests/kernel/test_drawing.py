@@ -676,11 +676,17 @@ def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
             [
                 (
                     "drawing.unsupported",
-                    "feature base_top_face: profile: the sheet draws no feature profile yet",
+                    "feature base_top_face: profile_tolerance_mm: the sheet draws no feature profile_tolerance_mm yet",
                 ),
                 (
                     "drawing.unsupported",
-                    "feature base_top_face: profile_tolerance_mm: the sheet draws no feature profile_tolerance_mm yet",
+                    "feature base_top_face: profile controlled_model: no profile_surface frame controls it, and the "
+                    "sheet draws the profile only under one",
+                ),
+                (
+                    "drawing.unsupported",
+                    "feature base_top_face: profile controlled_model: dimension base_thickness names it too; the sheet "
+                    "draws a surface the model defines under its profile frame only",
                 ),
             ],
         ),
@@ -1205,8 +1211,30 @@ def test_a_title_value_that_differs_from_the_request_is_missing(sheet: Sheet) ->
             lambda t: t.update(views=[dict(t["views"][0], id=f"v{n}") for n in range(17)]),
             ("drawing.over_budget", "the drawing names 17 views; a sheet holds 16"),
         ),
+        (
+            lambda t: t.update(
+                features={
+                    **t.get("features", {}),
+                    **{name: {"profile": "controlled_model"} for name in ("skin_a", "skin_b")},
+                },
+                geometric_tolerances=[
+                    {
+                        "id": f"profile_{n}",
+                        "characteristic": "profile_surface",
+                        "features": ["skin_a", "skin_b"],
+                        "zone_mm": 0.4,
+                    }
+                    for n in range(501)
+                ],
+            ),
+            (
+                "drawing.over_budget",
+                "the drawing's tolerances paint 1002 frames, one on each surface a profile controls; "
+                "a sheet holds 1000",
+            ),
+        ),
     ],
-    ids=["coordinate-frame", "view-scale-on-auto", "scale-digits", "scale-small", "views"],
+    ids=["coordinate-frame", "view-scale-on-auto", "scale-digits", "scale-small", "views", "profile-frames"],
 )
 def test_the_stated_refusals_and_bounds_draw_no_sheet(
     brk_0001: Built, tmp_path: Path, change, expected: tuple[str, str]

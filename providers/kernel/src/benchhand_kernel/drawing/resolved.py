@@ -91,6 +91,25 @@ Feature = PlaneFeature | AxisFeature
 
 
 @dataclass(frozen=True)
+class SurfaceFeature:
+    """A surface whose profile the 3D model defines (``profile = "controlled_model"``): the faces of the part's STEP
+    its witnesses lie on, each on a B-spline, a surface of revolution, a cone or a plane, in the STEP's face order, with
+    their support types and each witness point, on its own face (``resolve.resolve_surfaces``). It has no size of its
+    own, and nothing measures it: a profile frame's leader ends with a dot on one of its witness points that a view
+    sees (``annotations.ProfileLeader``)."""
+
+    id: str
+    faces: tuple[int, ...]
+    supports: tuple[str, ...]
+    witnesses: tuple[Vector, ...]
+    centre: Vector
+
+
+DrawnFeature = Feature | SurfaceFeature
+"""Any feature the sheet resolves: a plane, an axis, or a surface a profile frame controls."""
+
+
+@dataclass(frozen=True)
 class Frame:
     """The drawing's coordinate frame: its origin and its unit axes, right-handed, in the STEP's coordinates.
     ``stated`` is False for the model's own frame, which a table without a ``coordinate_frame`` is drawn in."""
