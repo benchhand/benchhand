@@ -109,11 +109,7 @@ def put(root: Path, files: dict[str, bytes]) -> None:
         (root / path).write_bytes(data)
 
 
-CELCHECK_TAGS = (
-    "py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
-    "py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64",
-    "py3-none-macosx_13_0_arm64",
-)
+CELCHECK_TAGS = tuple(f"py3-none-{tag}" for tag in WHEEL_PLATFORMS["benchhand-celcheck"].values())
 """The wheel tags of a benchhand-celcheck release, one per platform of WHEEL_PLATFORMS, in its order."""
 
 

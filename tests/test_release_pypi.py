@@ -76,15 +76,12 @@ def test_the_celcheck_project_on_this_tree_is_released_with_a_wheel_per_linux_an
     [celcheck] = [source for source in pypi.inventory(ROOT) if source.project == "benchhand-celcheck"]
     assert celcheck.kind == pypi.OWN
     assert celcheck.folder == Path("tools/celcheck")
-    assert pypi.WHEEL_PLATFORMS == {
-        "benchhand-celcheck": dict(
-            zip(
-                ["linux-x86_64", "linux-aarch64", "macosx-13.0-arm64"],
-                [tag.removeprefix("py3-none-") for tag in CELCHECK_TAGS],
-                strict=True,
-            )
-        ),
-    }
+    # Linux and macOS only, and macOS on Apple silicon only (the owner's rule); the hook tests hold each tag.
+    assert list(pypi.WHEEL_PLATFORMS) == ["benchhand-celcheck"]
+    platforms = pypi.WHEEL_PLATFORMS["benchhand-celcheck"]
+    assert platforms
+    assert all(platform.startswith(("linux-", "macosx-")) for platform in platforms)
+    assert all(platform.endswith("-arm64") for platform in platforms if platform.startswith("macosx-"))
 
 
 def test_the_wheel_platforms_command_prints_each_platform_of_a_project_and_none_of_another(

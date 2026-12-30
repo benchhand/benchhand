@@ -39,9 +39,9 @@ if sys.argv[1:] == ["env", "GOVERSION"]:
 elif sys.argv[1] == "build":
     data = b"binary"
     if os.environ.get("GOOS") == "darwin":
-        major, minor = (int(part) for part in os.environ.get("STANDIN_MACOS", "13.0").split("."))
+        major, minor, patch = (int(part) for part in (os.environ.get("STANDIN_MACOS", "13.0") + ".0").split(".")[:3])
         uuid = struct.pack("<II", 0x1B, 24) + bytes(16)
-        build = struct.pack("<IIIIII", 0x32, 24, 1, major << 16 | minor << 8, 26 << 16, 0)
+        build = struct.pack("<IIIIII", 0x32, 24, 1, major << 16 | minor << 8 | patch, 26 << 16, 0)
         data = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 2, 48, 0, 0) + uuid + build
     if "STANDIN_BINARY" in os.environ:
         data = os.environ["STANDIN_BINARY"].encode()
@@ -255,9 +255,10 @@ def test_an_empty_wheel_platform_variable_is_refused_not_read_as_unset(
             {"STANDIN_MACOS": "14.0"},
             "needs macOS 14.0",
         ),  # a Go that needs a later macOS than the wheel's tag says
+        ({"STANDIN_MACOS": "13.0.1"}, "needs macOS 13.0.1"),  # a patch release past the tag's 13.0
         ({"STANDIN_BINARY": "binary"}, "not a 64-bit Mach-O"),
     ],
-    ids=["older-floor", "later-than-the-tag", "not-mach-o"],
+    ids=["older-floor", "later-than-the-tag", "later-patch", "not-mach-o"],
 )
 def test_a_macos_binary_whose_minimum_isnt_the_wheels_tag_ships_no_wheel(
     hook: types.ModuleType, go: Path, monkeypatch: pytest.MonkeyPatch, standin: dict[str, str], says: str
@@ -279,6 +280,6 @@ def test_the_hook_reads_the_minimum_macos_of_a_mach_o_after_its_other_load_comma
     uuid = struct.pack("<II", 0x1B, 24) + bytes(16)
     build_version = struct.pack("<IIIIII", 0x32, 24, 1, 13 << 16 | 4 << 8 | 1, 26 << 16, 0)
     header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 2, 48, 0, 0)
-    assert hook.macho_minimum(header + uuid + build_version) == (13, 4)
+    assert hook.macho_minimum(header + uuid + build_version) == (13, 4, 1)
     with pytest.raises(hook.TargetError, match="no LC_BUILD_VERSION"):
         hook.macho_minimum(struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0, 0) + uuid)

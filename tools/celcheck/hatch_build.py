@@ -144,8 +144,8 @@ def _darwin(raw: str, release: str, arch: str) -> Target:
     return Target(f"macosx_{version[0]}_{version[1]}_{arch}", "darwin", DARWIN_ARCHES[arch])
 
 
-def macho_minimum(binary: bytes) -> tuple[int, int]:
-    """The oldest macOS a 64-bit Mach-O executable runs on, as ``(major, minor)``: its ``LC_BUILD_VERSION`` load
+def macho_minimum(binary: bytes) -> tuple[int, int, int]:
+    """The oldest macOS a 64-bit Mach-O executable runs on, as ``(major, minor, patch)``: its ``LC_BUILD_VERSION`` load
     command's ``minos``, which packs X.Y.Z as ``xxxx.yy.zz``. Raises TargetError for any other file, or one without
     that command."""
     if len(binary) < MACHO_HEADER_SIZE or struct.unpack_from("<I", binary)[0] != MACHO_MAGIC_64:
@@ -157,7 +157,7 @@ def macho_minimum(binary: bytes) -> tuple[int, int]:
             break
         command, size, _platform, minos = struct.unpack_from("<IIII", binary, offset)
         if command == LC_BUILD_VERSION:
-            return minos >> 16, (minos >> 8) & 0xFF
+            return minos >> 16, (minos >> 8) & 0xFF, minos & 0xFF
         if size < 8:
             break
         offset += size
@@ -167,14 +167,15 @@ def macho_minimum(binary: bytes) -> tuple[int, int]:
 def check_macos_minimum(binary: bytes, tag: str) -> None:
     """Refuse a macOS binary whose minimum isn't DARWIN_MINIMUM, or is later than the one its wheel's ``tag``
     (``macosx_<major>_<minor>_<arch>``) promises: an installer on the tag's oldest macOS would take a wheel whose
-    executable doesn't start there."""
+    executable doesn't start there. The comparison keeps the patch number: a 13.0.1 minimum is later than 13.0."""
     found = macho_minimum(binary)
     _, major, minor, _ = tag.split("_", 3)
-    tagged = (int(major), int(minor))
-    if found != DARWIN_MINIMUM or found > tagged:
+    tagged = (int(major), int(minor), 0)
+    floor = (*DARWIN_MINIMUM, 0)
+    if found != floor or found > tagged:
         raise TargetError(
-            f"the benchhand-celcheck binary needs macOS {found[0]}.{found[1]}, but the hook's floor is "
-            f"{DARWIN_MINIMUM[0]}.{DARWIN_MINIMUM[1]} and the wheel's tag {tag}"
+            f"the benchhand-celcheck binary needs macOS {'.'.join(map(str, found))}, but the hook's floor is "
+            f"{'.'.join(map(str, floor))} and the wheel's tag {tag}"
         )
 
 
