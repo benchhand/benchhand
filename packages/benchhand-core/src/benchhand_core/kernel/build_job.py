@@ -238,6 +238,7 @@ from benchhand_core.checks.outputs import (
     measure,
     outputs_present,
 )
+from benchhand_core.checks.result_contract import breach_reason
 from benchhand_core.freecad.document_input import (
     DOCUMENT_REFUSED,
     document_input,
@@ -2523,8 +2524,7 @@ def _checks_bytes(
     found = violations(CHECKS_SCHEMA, wire)
     if found:
         first = found[0]
-        keyword = first.schema_path.rsplit("/", 1)[-1]
-        message = f"the build's checks break their contract at {first.pointer or '/'}: {keyword} isn't met"
+        message = f"the build's checks break their contract at {first.pointer or '/'}: {breach_reason(first)}"
         return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=first.pointer or None, subject=PROJECT)
     data = canonical_json(wire)
     return checks_too_large(CHECKS_FILE, data) or data
