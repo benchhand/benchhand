@@ -131,7 +131,11 @@ class PartFound:
     tool: str | None = None
     """The name of the tool whose result this is, as ``save`` was told, whatever the whole's stamp holds."""
     lossy: bool = False
-    """A part of the result that was retrieved held a stand-in (``mark_lossy``), so no caller was served it whole."""
+    """A part of the result that was retrieved held a stand-in, or a refit dropped findings (``mark_lossy``), so no
+    caller was served it whole."""
+    dropped: bool = False
+    """A refit dropped findings from the result and the fallback counted them (``mark_lossy``): ``lossy`` for that
+    cause."""
 
 
 @dataclass(frozen=True)
@@ -154,6 +158,7 @@ class _Result:
     size: int
     tool: str | None = None
     lossy: bool = False
+    dropped: bool = False
     handles: dict[tuple[int, Cursor], str] = field(default_factory=dict)
     """The handle of each part issued, by part number and the cursor the part starts at."""
 
@@ -290,13 +295,15 @@ class ResultStore:
             if data is None:
                 session.markers.update(key for key, held in session.results.items() if held is result)
 
-    def mark_lossy(self, context: CallContext, handle: RetrieveHandle) -> None:
-        """Note that a part retrieved of the result ``handle`` names held a stand-in: its ``PartFound`` says lossy
-        from now on. A handle the call doesn't own, or one of no saved result, is left as it is."""
+    def mark_lossy(self, context: CallContext, handle: RetrieveHandle, *, dropped: bool = False) -> None:
+        """Note that a part retrieved of the result ``handle`` names held a stand-in, or, with ``dropped``, that a
+        refit dropped findings from it: its ``PartFound`` says lossy from now on, and ``dropped`` in the second case.
+        A handle the call doesn't own, or one of no saved result, is left as it is."""
         with self._lock:
             entry = self._entries.get(handle)
             if entry is not None and _owns(entry, context):
                 entry.result.lossy = True
+                entry.result.dropped = entry.result.dropped or dropped
 
     def issue_part(
         self, context: CallContext, handle: RetrieveHandle, part: int, cursor: Cursor | None = None
@@ -442,6 +449,7 @@ class ResultStore:
             cursor=entry.cursor,
             tool=entry.result.tool,
             lossy=entry.result.lossy,
+            dropped=entry.result.dropped,
         )
 
 

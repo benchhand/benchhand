@@ -36,7 +36,7 @@ from benchhand_core.middleware.step import Surface
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.write_stop import SYNC_FAILED, WRITE_FAILED, WriteStopped
 from benchhand_core.record.finding import error
-from benchhand_core.release.approve import Approval, Approved, approve
+from benchhand_core.release.approve import Approval, Approved, Serving, approve
 from benchhand_core.release.compose import EXPORTS_UNUSABLE, SIGN_FAILED, Composed, compose
 from benchhand_core.release.view import RECORD_UNREADABLE, Prepared, prepare
 from benchhand_core.release.withdraw import Withdrawn, withdraw
@@ -137,16 +137,21 @@ def _approved(approved: Approved) -> dict[str, Any]:
     }
 
 
-def _served_whole(call: CallState) -> Callable[[str], bool] | None:
+def _served_whole(call: CallState) -> Callable[[str], Serving] | None:
     """On the MCP surface, whether the call's project and session were served the gate view of a digest whole, as
-    the chain noted it (``middleware.delivery``); None elsewhere, where the view is printed whole."""
+    the chain noted it (``middleware.delivery``), and if not, whether it noted that a refit dropped findings; None
+    elsewhere, where the view is printed whole."""
     if call.context.surface is not Surface.mcp:
         return None
     store = call.reply.store if call.reply is not None else None
     held = process_store() if store is None else store
 
-    def served(digest: str) -> bool:
-        return held.delivered.served(call.context, "release.prepare", digest)
+    def served(digest: str) -> Serving:
+        if held.delivered.served(call.context, "release.prepare", digest):
+            return Serving.WHOLE
+        if held.delivered.dropped(call.context, "release.prepare", digest):
+            return Serving.REFIT_DROPPED
+        return Serving.NOT_WHOLE
 
     return served
 

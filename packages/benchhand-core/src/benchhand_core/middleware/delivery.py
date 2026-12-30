@@ -8,12 +8,15 @@
 names, it marks the payload's digest served to the call's project and session (``Delivered``) when the envelope is
 ``ok`` and either the tool's whole result, with no ``truncated``, or the last part of its saved whole that
 ``result.retrieve`` returns, with no ``truncated``, and no part of that whole was lossy, by a stand-in or by a finding
-a refit left out. Each part's handle is issued only by the part before it, so a last part is served only after every earlier one. Anything else marks nothing: a
-cut part, a fallback, a refusal, an error, a part with a stand-in and a whole that outbound validation stripped of its
-payload. A job's final result is kept, not sent, so the chain doesn't call it there."""
+a refit left out. Each part's handle is issued only by the part before it, so a last part is served only after every
+earlier one. Anything else marks nothing: a cut part, a fallback, a refusal, an error, a part with a stand-in and a
+whole that outbound validation stripped of its payload. The last part of a saved whole that records a refit's dropped
+findings notes its digest as dropped (``Delivered.mark_dropped``), so the tool that takes it can say why it refuses it.
+A job's final result is kept, not sent, so the chain doesn't call it there."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -45,30 +48,45 @@ def deliver(call: CallState, store: ResultStore | None = None) -> None:
         return
     if served is None:
         return
-    tool, whole = served
-    field = BINDING_FIELDS.get(tool)
-    payload = whole.payload
-    if field is None or whole.status is not EnvelopeStatus.ok or not isinstance(payload, dict):
+    field = BINDING_FIELDS.get(served.tool)
+    payload = served.whole.payload
+    if field is None or served.whole.status is not EnvelopeStatus.ok or not isinstance(payload, dict):
         return
     digest = payload.get(field)
-    if isinstance(digest, str):
-        held.delivered.mark(call.context, tool, digest)
+    if not isinstance(digest, str):
+        return
+    if not served.lossy:
+        held.delivered.mark(call.context, served.tool, digest)
+    elif served.dropped:
+        held.delivered.mark_dropped(call.context, served.tool, digest)
 
 
-def _served(call: CallState, envelope: Envelope, store: ResultStore) -> tuple[str, Envelope] | None:
-    """The tool and the whole result ``envelope`` completes: itself, or the saved whole of a last retrieved part
-    that no part of was lossy; None when it completes none."""
+@dataclass(frozen=True)
+class _Completed:
+    """The whole result a final envelope completes, and whether it was lossy, and if a refit dropped findings."""
+
+    tool: str
+    whole: Envelope
+    lossy: bool = False
+    dropped: bool = False
+
+
+def _served(call: CallState, envelope: Envelope, store: ResultStore) -> _Completed | None:
+    """The whole result ``envelope`` completes: itself, or the saved whole of a last retrieved part, lossy or not;
+    None when it completes none."""
     from benchhand_core.envelope.bounded import RETRIEVE_TOOL  # noqa: PLC0415 - it imports this package
     from benchhand_core.envelope.store import PartFound  # noqa: PLC0415 - it imports this package
 
     tool = call.descriptor.name if call.descriptor is not None else None
     if tool != RETRIEVE_TOOL:
-        return None if tool is None else (tool, envelope)
+        return None if tool is None else _Completed(tool, envelope)
     request = call.input
     part = envelope.payload
-    if not isinstance(request, RetrieveRequest) or not isinstance(part, dict) or part.get("lossy"):
+    if not isinstance(request, RetrieveRequest) or not isinstance(part, dict):
         return None
     found = store.lookup(call.context, request.handle)
-    if not isinstance(found, PartFound) or found.lossy or found.tool is None:
+    if not isinstance(found, PartFound) or found.tool is None:
         return None
-    return found.tool, found.whole
+    return _Completed(
+        found.tool, found.whole, lossy=bool(part.get("lossy")) or found.lossy, dropped=found.dropped
+    )

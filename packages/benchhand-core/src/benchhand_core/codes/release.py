@@ -30,7 +30,7 @@ CODES: Mapping[str, str] = {
     "release.unsigned": "the release tag isn't signed, because git isn't installed or user.signingkey isn't set",
     "release.version_deleted": "a tombstone holds the version's tag, so it can't be released",
     "release.version_unknown": "the project saved no version of that name, so there is nothing to release",
-    "release.view_unserved": "on the MCP surface, the session wasn't served the gate view the approval names whole, every part retrieved and none lossy, so the approval is refused and nothing is written; once a saved result is lossy, because a refit dropped findings, retrieving again can't clear it: run release.prepare again",
+    "release.view_unserved": "on the MCP surface, the session wasn't served the gate view the approval names whole, every part retrieved and none lossy, so the approval is refused and nothing is written; when the saved result records that a refit dropped findings, retrieving again can't clear it: run release.prepare again",
     "release.zip_conflict": "the zip's name in exports/ holds other bytes than the zip composed now, so it is left as it is and nothing is tagged",
     "requirement.no_must": "the project has no must requirement, so requirements_met has nothing to judge and the release registry declares it not applicable",
     "requirement.not_evaluated": "a requirement has no requirements_met result, because the evaluator judges only must requirements, so serve shows it unknown and gives no credit",

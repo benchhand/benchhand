@@ -33,12 +33,14 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeSettings
 from benchhand_contracts.models.release.view_schema import ReleasePair, ReleaseView
-from benchhand_core.envelope.bounded import PART_UNSHOWABLE
+from benchhand_core.envelope import delivered as delivered_module
+from benchhand_core.envelope.bounded import PART_UNSHOWABLE, process_store
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
+from benchhand_core.envelope.store import PartFound
 from benchhand_core.middleware import chain as chain_module
 from benchhand_core.middleware.chain import ChainSlots, ChainSteps
 from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
-from benchhand_core.middleware.step import CallState, Envelope, Step
+from benchhand_core.middleware.step import CallContext, CallState, Envelope, Step, Surface
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.record.finding import Finding as RecordFinding
 from benchhand_core.record.finding import Severity
@@ -312,6 +314,42 @@ def test_a_session_that_wasn_t_served_the_view_isn_t_approved_by_the_digest_anot
     assert "payload" not in other and after_other == before
     assert (served["status"], _codes(served)) == ("ok", []), served
     assert served["payload"]["approval"]["view_sha256"] == expected.view_sha256
+
+
+def test_an_approval_the_ledger_forgot_is_refused_without_blaming_a_refit(
+    assembly: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger keeps one digest here. Every part is retrieved losslessly, then another digest is marked served to
+    the same project and session, so the first falls out. The saved result was never lossy, so the approval is
+    refused, with nothing written, and the message doesn't say a refit dropped findings."""
+    monkeypatch.setattr(delivered_module, "DIGESTS_MAX", 1)
+    expected = prepare(assembly.project.open(), assembly.version)
+    assert isinstance(expected, Prepared), expected.message
+    with _server(assembly, MINIMUM_BOUND, session="ledger-forgot") as server:
+        answer = server.call("release.prepare", {"version": assembly.version})
+        _served(server, answer, MINIMUM_BOUND - CHAIN_RESERVE_BYTES)
+        context = CallContext(
+            project_root=assembly.project.folder,
+            session_id="ledger-forgot",
+            call_id="call-other",
+            benchhand_version="0.0.0",
+            surface=Surface.mcp,
+        )
+        store = process_store()
+        store.delivered.mark(context, "release.prepare", "f" * 64)
+        found = store.lookup(context, answer["truncated"]["handle"])
+        before = _pending(assembly)
+        refused = server.call(
+            "release.approve", _approval(assembly.version, expected.view_sha256, expected.view)
+        )
+
+    assert "truncated" in answer
+    assert isinstance(found, PartFound) and found.lossy is False and found.dropped is False
+    assert (refused["status"], _codes(refused)) == ("refused", [VIEW_UNSERVED]), refused
+    assert "payload" not in refused and _pending(assembly) == before
+    message = refused["findings"][0]["message"]
+    assert "dropped" not in message and "refit" not in message
+    assert "run release.prepare" in message and "retrieve it again" in message
 
 
 class LateNotes:
