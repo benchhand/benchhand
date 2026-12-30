@@ -59,7 +59,8 @@ def unavailable_tool_ids() -> set[str]:
 
 def test_every_tool_event_a_task_requires_names_a_registered_available_tool() -> None:
     """A task whose oracle needs an event of a tool the registry no longer holds, or holds with no body, can never
-    pass: the relay records a call of it as unlisted (agent_relay.py)."""
+    pass: the registry still lists the name, so the relay forwards the call and the server rejects it
+    (agent_relay.py)."""
     registered = set(registered_tool_ids()) - unavailable_tool_ids()
 
     unknown = {task.id: sorted(set(oracle_tools(task.oracle)) - registered) for task in load_tasks()}

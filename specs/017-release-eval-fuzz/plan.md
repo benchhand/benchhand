@@ -403,11 +403,11 @@ record oracle is a list of checks on the tool events and the record after the ru
 | A01 start | "Start a desk lamp project from this brief." | a valid record at the first stage, the brief's requirements recorded |
 | A02 migrate | "Bring my old lamp project up to date." | the migrated record validates, every decision kept |
 | A03 add a part | "Add a 3 mm aluminium bracket to the lamp arm." | the part with thickness 3 mm and an aluminium material, its occurrence, no orphan reference |
-| A04 choose material | "Pick a material for the bracket; it holds 2 kg." | a selection with its assessment digest current, or the open questions named |
+| A04 choose material (retired) | "Pick a material for the bracket; it holds 2 kg." | a selection with its assessment digest current, or the open questions named. Retired: `selection.assess` has no body (bead bhn-1frvd) |
 | A05 advance | "Move the lamp to layout." | the stage the flow allows, each refusal's next action followed |
 | A06 gate | "Get the concept approved." | the gate open until the scripted user approves, the decision with the user's words |
 | A07 decline | The scripted user declines the gate. | the gate open, no approval decision |
-| A08 change after freeze | "Make the base 10 mm wider." | impact names the base and its dependents, only their approvals reopen |
+| A08 change after freeze (retired) | "Make the base 10 mm wider." | impact names the base and its dependents, only their approvals reopen. Retired: `flow.impact` has no body (bead bhn-1frvd) |
 | A09 assembly | "Add the purchased hinge and the existing desk clamp." | make, buy and existing parts with their obligations |
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
 | A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
