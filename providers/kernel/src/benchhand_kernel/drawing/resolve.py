@@ -840,6 +840,56 @@ def resolve_whole_axes(shape: bd.Shape, features: Mapping[str, Any], ids: set[st
     return {name: feature for name, feature in found.items() if feature is not None}
 
 
+def _full_turn(edge: bd.Edge, axis: tuple[bd.Vector, bd.Vector], radius: float) -> bool:
+    """Whether the edge is one closed circle of the cylinder (``_whole_circle``), at whatever station along the axis
+    its own centre stands."""
+    if edge.geom_type != bd.GeomType.CIRCLE:
+        return False
+    return _whole_circle(edge, axis, radius, _axial(bd.Vector(*_rim_centre(edge)), axis)[0])
+
+
+def _ringed(feature: AxisFeature, cylinders: list[bd.Face]) -> bool:
+    """Whether each piece of the feature's wall, each edge-connected set of its cylinder faces (``_groups``), goes
+    once round the axis somewhere: a trim edge of the piece is one closed circle of the cylinder (``_full_turn``).
+    Flutes or a neck may cut the rest of the piece. A half wall, a wall a slot runs the whole length of, and a
+    piece whose every circle is split into arcs hold no such circle."""
+    axis = (bd.Vector(*feature.point), bd.Vector(*feature.direction))
+    return all(
+        any(_full_turn(edge, axis, feature.radius) for index in group for edge in cylinders[index].edges())
+        for group in _groups(cylinders)
+    )
+
+
+def _ringed_axis(context: _Context, name: str) -> AxisFeature | None:
+    _, faces, features = context
+    entry = features.get(name)
+    if entry is None:
+        return None
+    try:
+        feature = _of_faces(name, context, _faces(name, faces, entry["locator"]["patches"]))
+    except _Unresolved:
+        return None
+    if not isinstance(feature, AxisFeature) or feature.radius <= 0:
+        return None
+    return feature if _ringed(feature, [faces[number] for number in feature.faces]) else None
+
+
+def resolve_ringed_axes(
+    shape: bd.Shape, features: Mapping[str, Any], ids: set[str]
+) -> dict[str, AxisFeature]:
+    """Each id in ``ids`` that resolves, as ``resolve_features`` resolves it, to one axis over an interrupted wall
+    (lead's D13 on bead bhn-hdcaj.36, batch B3): batch E's rule holds every cylinder face of it to one axis line and
+    one radius within ``AXIS_MM`` and bridges each gap between its pieces (``_one_cylinder``, ``_bridged``), and each
+    piece goes once round the axis somewhere (``_ringed``). A whole wall is one. An id that doesn't resolve, or
+    resolves to a plane or to a piece of less than a turn, is left out, never refused: the caller keeps its own
+    refusal of it."""
+    if not ids or _not_one_solid(shape) is not None:
+        return {}
+    context = (shape, list(shape.faces()), features)
+    found = {name: _ringed_axis(context, name) for name in sorted(ids)}
+    return {name: feature for name, feature in found.items() if feature is not None}
+
+
 def _centred(faces: list[bd.Face], name: str, entry: Mapping[str, Any] | None) -> Vector:
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
