@@ -525,6 +525,9 @@ def test_a_poll_looks_at_the_first_new_refs_only_and_the_rest_are_told_by_the_po
     project = world(tmp_path, lamp=True)
     commits = {version: _save_again(project, version) for version in ("0.1.0", "0.2.0", "0.3.0")}
     monkeypatch.setattr(events, "MOST_NEW_REFS", 1, raising=False)
+    monkeypatch.setattr(
+        events, "POLL_S", 3600.0
+    )  # only the four polls below run: a tick of the host's would take a ref first (bhn-r33is)
     told = []
     with _serving(project) as host:
         for version, commit in commits.items():
@@ -711,6 +714,9 @@ def test_tags_of_other_projects_never_cross_the_tag_limit_so_the_build_is_follow
     saved(project.save("the lamp", version="0.1.0"))
     monkeypatch.setattr(events, "MOST_TAGS_WALKED", 2, raising=False)
     _unrelated_tags(project, 5)
+    monkeypatch.setattr(
+        events, "POLL_S", 3600.0
+    )  # only this test's polls run, so the attachment and the end share one (bhn-r33is)
     writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
     try:
         with _serving(project) as host:
@@ -729,6 +735,7 @@ def test_tags_of_other_projects_never_cross_the_tag_limit_so_the_build_is_follow
             )
             host.events.poll()
             _, attached = listener.until("build.attached")
+            listener.until("build.finished")
             degraded = host.events.degraded
             listener.close()
     finally:
