@@ -1311,6 +1311,10 @@ export interface DimensionRequest {
    * @maxItems 2
    */
   centre?: [string, string];
+  /**
+   * length of one bore or shaft: what it measures. full_diameter: the axial interval over which the wall keeps its full diameter, from the first complete circumference past one end to the last before the other, for a wall whose ends a curved surface or a breakthrough trims. Without it, a length runs between the wall's two square ends
+   */
+  basis?: "full_diameter";
 }
 /**
  * A geometrical tolerance of ISO 1101 or ASME Y14.5 on resolved features; the zone is design intent, never a measured value

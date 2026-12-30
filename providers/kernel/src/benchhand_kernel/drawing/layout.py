@@ -769,13 +769,18 @@ def length_walls(
     view: View, feature: AxisFeature
 ) -> list[tuple[str, tuple[Point, Point], tuple[Point, Point]]]:
     """``length_ends``, with the two ends of the wall on each side before the outline that runs on from them: the
-    line an extension line lies on is the wall end's own, not the outline's, so its tolerance is spent once."""
+    line an extension line lies on is the wall end's own, not the outline's, so its tolerance is spent once. An end
+    lies at a corner of one of the side's own wall segments; for a length on a full-diameter basis
+    (``AxisFeature.full_diameter``, the lead's ruling D10) it lies instead on one of them, a straight segment along
+    the axis that holds the station resolve proved, both to 1e-6 mm in model space (``JOIN_GAP_MM`` times the view's
+    scale): that circumference is no edge of the part, so no corner need mark it."""
     sides = wall_sides(view, feature)
     if sides is None:
         return []
     axis = _sheet_axis(view, feature)
     across, radius = Point(-axis.y, axis.x), feature.radius * view.scale
     rims = feature.rims or feature.ends
+    exact = JOIN_GAP_MM * view.scale
     found = []
     for sign, side in zip((-1.0, 1.0), sides, strict=True):
         outward = across.scaled(sign)
@@ -785,9 +790,17 @@ def length_walls(
             view.to_sheet(rims[1]) + outward.scaled(radius),
         )
         corners = [p for s in side for p in (s.a, s.b)]
-        if name is not None and all(
-            any((p - end).length() <= ON_GEOMETRY_MM for p in corners) for end in ends
-        ):
+        on_wall = [
+            any(
+                distance_to_segment(end, s) <= exact
+                and all(distance_to_line(p, Segment(end, end + axis)) <= exact for p in (s.a, s.b))
+                for s in side
+            )
+            if feature.full_diameter
+            else any((p - end).length() <= ON_GEOMETRY_MM for p in corners)
+            for end in ends
+        ]
+        if name is not None and all(on_wall):
             reach = (outline_reach(view, ends[0], outward), outline_reach(view, ends[1], outward))
             found.append((name, ends, reach))
     return found

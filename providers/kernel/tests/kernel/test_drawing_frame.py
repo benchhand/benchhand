@@ -9,7 +9,9 @@ and LMP-0004's real STEPs. Both are CadQuery parts, and no environment holds bot
 composed in process and checked, as ``draw_sheet`` does.
 
 The reference's blocks are copied verbatim from ``reference/examples/lamp-arm/hw/parts/`` without their
-``manufacturing``, which ``[drawing]`` doesn't hold (the kernel suite reads no YAML). They still ask for what the layer doesn't draw
+``manufacturing``, which ``[drawing]`` doesn't hold (the kernel suite reads no YAML), but for one addition:
+LMP-0004's ``cable_entry_depth`` states ``basis = "full_diameter"``, the record intent the lead's ruling D10 gives it
+(bead bhn-hdcaj.36, batch D2), since a length between square ends has none to run between. They still ask for what the layer doesn't draw
 (``test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks``). The trimmed tables keep each
 block's frame and views, and only what the layer draws beside them."""
 
@@ -241,7 +243,12 @@ REFERENCE_BLOCKS: dict[str, dict[str, Any]] = {
                 "tolerance": {"deviation_mm": [0.0, 0.2]},
             },
             {"id": "cap_inner_depth", "operation": "length", "features": ["cap_inner_wall"]},
-            {"id": "cable_entry_depth", "operation": "length", "features": ["cable_entry"]},
+            {
+                "id": "cable_entry_depth",
+                "operation": "length",
+                "features": ["cable_entry"],
+                "basis": "full_diameter",  # the lead's ruling D10 (batch D2), stated here, not in reference/
+            },
             {
                 "id": "insert_floor_thickness",
                 "operation": "thickness",
@@ -1251,8 +1258,9 @@ def test_the_head_s_locations_cap_depth_and_floor_thickness_are_drawn_with_their
 
 
 def test_the_cable_entry_s_depth_between_ends_no_plane_squares_is_unsupported(shapes: dict[str, Any]) -> None:
-    """The cable entry's wall ends at the neck's curved surface below and runs into the cable run above, so no end
-    of it is a whole circle square to its axis: its length is no one value, and it stays ``drawing.unsupported``."""
+    """Without a stated basis, the cable entry's depth runs between square ends. Its wall ends at the neck's curved
+    surface below and runs into the cable run above, so no end of it is a whole circle square to its axis: its
+    length is no one value, and it stays ``drawing.unsupported``. The sheet never infers the full-diameter basis."""
     table = D_HEAD | {
         "dimensions": [{"id": "cable_entry_depth", "operation": "length", "features": ["cable_entry"]}]
     }
