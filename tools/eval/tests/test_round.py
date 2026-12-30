@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -164,20 +165,60 @@ def alive(pid: int) -> bool:
     return True
 
 
+class StartedFirstClock:
+    """The clock of ``release_eval.round`` and ``release_eval.runner``. It stands still until the child has written
+    ``gate``, so the deadline can't arrive before the child started however busy the host is. Each later sleep of
+    the runner then moves the clock on to the next of ``readings``, so the watcher gets a sample before the deadline
+    and crosses it on a later poll. After the last reading the clock runs on with the real one, so the reap still
+    gets real time. If the child never writes ``gate`` within ``patience`` real seconds, the clock is released
+    and the wait fails, so cleanup runs."""
+
+    def __init__(self, gate: Path, readings: Sequence[float], patience: float = 30.0) -> None:
+        self.gate, self.readings, self.patience = gate, list(readings), patience
+        self.start = time.monotonic()
+        self.step = 0
+        self.released_at: float | None = None
+
+    def monotonic(self) -> float:
+        if self.released_at is not None:
+            return self.start + self.readings[-1] + (time.monotonic() - self.released_at)
+        return self.start + (self.readings[self.step - 1] if self.step else 0.0)
+
+    def time(self) -> float:
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        if self.released_at is not None:
+            time.sleep(seconds)
+            return
+        waited = time.monotonic()
+        while not self.gate.exists() or not self.gate.read_text().endswith("\n"):  # written whole by one echo
+            if time.monotonic() - waited > self.patience:
+                self.released_at = time.monotonic()
+                pytest.fail(f"the child wrote no pid to {self.gate} within {self.patience} seconds")
+            time.sleep(0.005)
+        self.step += 1
+        if self.step >= len(self.readings):
+            self.released_at = time.monotonic()
+
+
 def test_a_step_past_the_deadline_is_killed_and_its_group_reaped_before_the_verdict_is_written(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / "scratch"
     folder.mkdir()
     pid_file = folder / "pid"
     hang = f"sleep 60 & echo $! > {pid_file}; wait"
     fixture = Round(tmp_path / "eval", steps={}, fuzz={}, agents={}).write()
+    clock = StartedFirstClock(pid_file, readings=[20.0, 30.0])
+    monkeypatch.setattr("release_eval.round.time", clock)
+    monkeypatch.setattr("release_eval.runner.time", clock)
 
     states = run_steps(
         [shell_step("fuzz", hang, folder), step("agents", "print('never')", folder)],
         fixture.folder,
         fixture.digest(),
-        deadline_seconds=0.3,
+        deadline_seconds=30.0,
     )
 
     assert states == {"fuzz": "deadline", "agents": "unstarted"}
@@ -185,6 +226,13 @@ def test_a_step_past_the_deadline_is_killed_and_its_group_reaped_before_the_verd
     report = build_report(fixture.folder)
     assert report.steps == {"fuzz": "deadline", "agents": "unstarted"}
     assert report.verdict.state == "incomplete"
+    # The watcher saw 20 s of the 30, then crossed the deadline on the next poll: an early kill would record 20.
+    (line,) = [
+        json.loads(text)
+        for text in (fixture.folder / "steps.jsonl").read_text().splitlines()
+        if '"step": "fuzz"' in text
+    ]
+    assert 30.0 <= line["elapsed_seconds"] < 30.0 + 10
 
 
 @pytest.mark.parametrize(("code", "state"), [(0, "complete"), (1, "complete"), (2, "failed"), (5, "failed")])
