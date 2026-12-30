@@ -42,13 +42,6 @@ modules = [
 ]
 
 [[deleted]]
-slice = "M5.7d"
-source = "record/migrate/ (section 13)"
-modules = [
-  "benchhand_core.record.migrate",
-]
-
-[[deleted]]
 slice = "M5.7e"
 source = "flow/ except the loader group that flow.toml keeps, gateflow/ (the YAML gate flow's bounds, locator, constants and project rule-list loader, which M2.13 moved out of flow/), record/evidence/, record/impact/ and record/selection/ (section 13; cel/ stays under O3 (c))"
 modules = [

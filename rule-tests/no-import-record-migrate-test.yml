@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-import-record-migrate
+valid:
+  - import benchhand_core.record
+  - import benchhand_core.record.validate as validate
+  - from benchhand_core.record import validate
+  - from benchhand_core.record.migration_notes import note
+  - from benchhand_core import record
+  # a function of the kept flow.migration module, not a module
+  - |
+    from benchhand_core.flow.migration import (
+        migrate,
+        other,
+    )
+  - from benchhand_core.flow.migration import migrate as run
+  # another package's own module
+  - import other_package.migrate
+  - from other_package import migrate
+  - from other_package.migrate import run
+  - from benchhand_core_extra.record.migrate import run
+  - migrate = 1
+  - '"benchhand_core.record.migrate"'
+invalid:
+  - import benchhand_core.record.migrate
+  - import benchhand_core.record.migrate.service
+  - import benchhand_core.record.migrate as m
+  - import benchhand_core.flow.migrate
+  - import benchhand_core.migrate
+  - from benchhand_core.record.migrate import run
+  - from benchhand_core.record.migrate.service import run
+  - from benchhand_core.flow.migrate import run
+  - from benchhand_core.migrate import run
+  - from benchhand_core.record import migrate
+  - from benchhand_core.record import migrate as m
+  - from benchhand_core.record import validate, migrate
+  - from benchhand_core import migrate
+  - |
+    def late():
+        from benchhand_core.record import migrate

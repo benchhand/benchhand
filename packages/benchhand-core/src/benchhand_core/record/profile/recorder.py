@@ -7,7 +7,7 @@ record transaction (spec 005, FR-002 to FR-007, FR-081, FR-082 and FR-087; resea
 
 `record_profile(root, recording)` takes, for each applicable field, an answer or an accepted default, and an
 optional decision id. It writes `flow.profile` and `storage.sealed_binaries` of `design/product.yaml` as text, through
-`migrate.yaml_edit`, so comments, key order and flow style stay and every string is quoted, and an accepted
+`record.yaml_edit`, so comments, key order and flow style stay and every string is quoted, and an accepted
 design decision, `design/decisions/DR-###-flow-profile.md`, that lists every answer and who gave it. The decision
 carries the subject `product.flow.profile` and the `subject_digest` of the profile as the new text reads back
 (record/decision 2.4.0), so it approves those answers only. When the replaced profile cites an accepted decision
@@ -65,13 +65,6 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import FRONT_MATTER, FormatError
-from benchhand_core.record.migrate.yaml_edit import (
-    BlockScalarError,
-    Document,
-    LayoutError,
-    comments,
-    merge_entry,
-)
 from benchhand_core.record.model import PROFILE_SUBJECT, Decision, as_json, binds_profile, profile_digest
 from benchhand_core.record.profile.questions import (
     PRODUCT_SCHEMA_ID,
@@ -89,6 +82,13 @@ from benchhand_core.record.store import (
     document_from_text,
     read_bytes,
     read_record,
+)
+from benchhand_core.record.yaml_edit import (
+    BlockScalarError,
+    Document,
+    LayoutError,
+    comments,
+    merge_entry,
 )
 
 OPTION_SKIPPED = "profile.option_skipped"
@@ -248,7 +248,7 @@ def _supersede(
 
 def _retired_text(file_name: str, text: str, current: Decision, decision: str) -> str:
     """The text `text` of the decision file `file_name`, which reads as `current`, with `status: superseded` spliced
-    over its status and `superseded_by` naming `decision` added after it, through `migrate.yaml_edit`, so every other
+    over its status and `superseded_by` naming `decision` added after it, through `record.yaml_edit`, so every other
     byte of the file, its comments, key order and body included, stays as written. The result must read back as
     `current` with those two fields changed and keep every comment; an edit the editor refuses, or one that doesn't
     read back so, refuses the recording (`profile.supersede_unsupported`) and nothing changes."""

@@ -118,7 +118,7 @@ cut = "bhn-bn3w.3"
 
 [[command]]
 id = "acceptance-rc1"
-title = "rc.1 acceptance: the installed wheels migrate and validate the reference record"
+title = "rc.1 acceptance: the installed wheels report their version and validate the reference record"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"]
 
 [[command]]

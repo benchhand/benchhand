@@ -9,12 +9,13 @@ The compile tool is the one ``BENCHHAND_CELCHECK`` selects; ``task cel-smoke -- 
 from __future__ import annotations
 
 import argparse
+import tempfile
 from pathlib import Path
 
+from .records import converted_example
 from .run import Report, run
 
 REAL_RECORD = Path("/Users/sjors/personal/dev/benchhand-test-project/hw")
-EXAMPLE_RECORD = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
 
 
 def render(report: Report) -> str:
@@ -33,9 +34,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("folder", type=Path, help="a fresh folder, such as one from mktemp -d")
     parser.add_argument("--record", type=Path, default=REAL_RECORD, help="the prototype record's hw/ to copy")
     parser.add_argument(
-        "--example", type=Path, default=EXAMPLE_RECORD, help="a record that migrates and reads"
+        "--example",
+        type=Path,
+        default=None,
+        help="a record at record_version 3 that reads; default: the reference lamp-arm record, converted",
     )
     arguments = parser.parse_args(argv)
-    report = run(arguments.folder.resolve(), arguments.record.resolve(), arguments.example.resolve())
+    with tempfile.TemporaryDirectory(prefix="cel-smoke-example-") as scratch:
+        example = arguments.example or converted_example(Path(scratch))
+        report = run(arguments.folder.resolve(), arguments.record.resolve(), example.resolve())
     print(render(report))
     return 0 if not report.problems else 1

@@ -337,12 +337,8 @@ packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_evid
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_carried_v2_packets_evidence_digest_is_the_one_of_its_bytes  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_consistent_packet_earns_its_obligation_status_in_both_forms  # 1.0 s slowest of 2 cases
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_replay_snapshot_reads_through_the_reader_and_its_bytes_are_untouched  # 1.0 s slowest of 2 cases
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_sealed_assembly_with_a_place_step_and_no_retained_by_reads  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_built_version_and_its_v3_twin_agree  # 4.2 s slowest of 1 case
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_built_version_with_a_packet_under_hw_forms_no_evidence_digest  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_packet_under_hw_is_refused_as_no_seal_carried_it  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_snapshot_upgrades_in_memory_and_staleness_is_computed  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_the_complete_sealed_snapshot_reads_as_sealed_not_as_the_live_record  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_existing_evidence.py::test_a_changed_cited_source_changes_only_the_source_digest  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_existing_evidence.py::test_a_changed_range_stales_an_interface_that_names_the_part_by_occurrence  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_existing_evidence.py::test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows  # 3.4 s slowest of 1 case
@@ -485,15 +481,6 @@ packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_refused_r
 packages/benchhand-core/tests/record/test_assembly_budget.py::test_validate_at_the_occurrence_bound_builds_the_inventory  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/test_assembly_budget.py::test_validate_one_past_the_occurrence_bound_gives_one_too_large_before_the_order_walk  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_cited_decision_whose_status_is_no_status_is_one_reference_finding  # 1.1 s slowest of 8 cases
-packages/benchhand-core/tests/record/test_migrate_copy_budget.py::test_the_budget_counts_the_rewritten_bytes_not_the_bytes_read  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_a_block_scalar_retained_by_gets_advice_that_keeps_its_id  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_a_block_scalar_that_keeps_its_line_break_is_named_no_step_id_and_not_trimmed  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_an_assembly_that_still_doesnt_read_once_edited_says_its_place_steps_went_unchecked  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_a_prototype_part_without_a_render_default_or_a_designation_needs_no_migrate_rule  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_a_reference_record_migrates_and_validates_with_no_findings  # 1.2 s slowest of 2 cases
-packages/benchhand-core/tests/record/test_migrate_service.py::test_the_validation_copy_reads_a_yaml_file_bounded_by_the_limit  # 3.6 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_the_yaml_limit_is_in_force_for_the_first_read_of_the_product_file  # 2.5 s slowest of 1 case
-packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_the_test_project_of_46_steps_converts_and_its_assembly_validates_clean  # 1.8 s slowest of 1 case
 packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_recovery_killed_at_each_step_is_finished_by_the_next_store_open  # 1.5 s slowest of 5 cases
 packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_save_killed_at_each_step_on_a_fresh_project_is_left_whole_or_absent_by_the_next_store_open  # 1.0 s slowest of 10 cases
 packages/benchhand-core/tests/record/test_record_store.py::test_the_lamp_arm_record_round_trips_through_save_and_load  # 1.1 s slowest of 1 case
@@ -650,13 +637,6 @@ tests/test_provider_conformance.py::test_the_echo_provider_serving_one_call_at_a
 tests/test_provider_conformance.py::test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pass  # 26.9 s slowest of 1 case
 tests/test_provider_conformance.py::test_the_recipe_runs_both_of_two_built_in_manifests_and_the_reference_provider  # 1.6 s slowest of 1 case
 tests/test_server_contracts.py::test_no_python_source_declares_either_contracts_shapes_by_hand  # 1.3 s slowest of 1 case
-tests/test_storage_run.py::test_a_clone_verification_whose_envelope_disagrees_with_the_storage_service_stops_the_run  # 1.1 s slowest of 2 cases
-tests/test_storage_run.py::test_a_cut_reply_is_judged_by_its_status_and_verdict_and_the_storage_service  # 2.2 s slowest of 1 case
-tests/test_storage_run.py::test_a_cut_reply_that_disagrees_with_the_storage_service_stops_the_run  # 1.5 s slowest of 2 cases
-tests/test_storage_run.py::test_a_prototype_record_with_the_convert_flag_runs_every_step  # 1.5 s slowest of 1 case
-tests/test_storage_run.py::test_a_record_with_its_own_main_line_runs_every_step_on_that_branch  # 1.2 s slowest of 1 case
-tests/test_storage_run.py::test_every_step_runs_in_order_and_gives_its_expected_outcome  # 1.5 s slowest of 1 case
-tests/test_storage_run.py::test_the_cli_exits_0_when_every_step_gives_its_expected_outcome  # 1.1 s slowest of 1 case
 tests/test_tsp_install_guard.py::test_no_tracked_file_can_run_tsp_install_or_tsp_init  # 6.9 s slowest of 1 case
 tools/eval/tests/test_agent_relay.py::test_a_relay_sent_sigterm_still_reads_the_server_s_stderr_to_its_end  # 1.3 s slowest of 1 case
 tools/eval/tests/test_agent_relay.py::test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end  # 1.0 s slowest of 1 case
@@ -836,8 +816,6 @@ packages/benchhand-core/tests/flow/test_gate_view.py::test_a_decision_through_ch
 packages/benchhand-core/tests/flow/test_gate_view.py::test_a_decision_through_channel_auto_on_a_version_that_does_not_hold_its_values_is_refused  # 1.1 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_a_diff_is_cut_at_a_constant_cap_and_says_so  # 1.1 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_a_gate_step_with_unconfirmed_entries_is_not_refused_for_them  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_gate_view.py::test_a_migrated_decision_confirmed_after_the_view_makes_the_request_stale  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_gate_view.py::test_a_migrated_decision_newly_listed_after_the_view_makes_the_request_stale  # 1.1 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_a_never_approved_item_that_does_not_read_is_in_incomplete_scope_and_refuses_the_approval  # 1.4 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_a_request_for_another_edge_through_the_same_gate_is_refused_as_stale  # 1.0 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_a_snapshot_whose_seal_does_not_check_shows_fingerprints_only_and_says_why  # 1.1 s slowest case
@@ -846,7 +824,6 @@ packages/benchhand-core/tests/flow/test_gate_view.py::test_an_approval_on_a_vers
 packages/benchhand-core/tests/flow/test_gate_view.py::test_an_edit_or_a_removal_after_the_view_is_refused_as_stale_with_the_fresh_view_and_a_replay  # 1.2 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_an_item_that_does_not_read_is_listed_unreadable_with_its_file_and_no_fingerprint  # 1.3 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_an_item_whose_approved_version_is_not_sealed_shows_its_fingerprints_only_and_says_why  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_gate_view.py::test_approving_the_gate_confirms_every_migrated_decision_it_listed  # 1.1 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_approving_the_gate_reapproves_the_changed_items_naming_their_baseline_and_confirms_each_removal  # 1.2 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_one_card_with_items_from_two_baseline_decisions_records_both  # 1.5 s slowest case
 packages/benchhand-core/tests/flow/test_gate_view.py::test_the_first_scoped_approval_lists_every_item_it_records_and_an_edit_of_uncited_text_makes_it_stale  # 1.2 s slowest case
@@ -892,16 +869,12 @@ packages/benchhand-core/tests/flow/test_migration.py::test_a_preview_judged_read
 packages/benchhand-core/tests/flow/test_migration.py::test_a_preview_of_an_identical_copy_doesnt_authorize_the_other  # 3.2 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_preview_whose_folder_is_replaced_during_its_read_is_refused  # 4.2 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_product_past_the_record_yaml_limit_is_refused_at_apply_s_read  # 1.2 s slowest case
-packages/benchhand-core/tests/flow/test_migration.py::test_a_prototype_gate_approval_that_also_records_a_recheck_gives_no_commitment_and_no_acceptance  # 1.4 s slowest case
-packages/benchhand-core/tests/flow/test_migration.py::test_a_prototype_gate_decision_gives_its_approach_unconfirmed_and_nothing_more  # 1.6 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_record_document_broken_after_the_preview_refuses_the_migration  # 1.5 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_record_under_another_profile_is_refused  # 1.4 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_record_with_no_eligible_approval_migrates_with_no_commitments_key  # 1.7 s slowest case
-packages/benchhand-core/tests/flow/test_migration.py::test_a_retitle_of_a_migrated_decision_keeps_its_trace_and_the_reader_still_finds_it  # 1.3 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_section_the_facts_cant_supply_is_not_available_and_migrate_refuses  # 1.7 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_state_that_calls_a_migrated_commitment_current_is_not_available  # 1.6 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_stored_commitment_counts_as_current_only_when_its_decision_approves  # 1.0 s slowest case
-packages/benchhand-core/tests/flow/test_migration.py::test_a_traced_approval_whose_version_the_facts_cant_supply_migrates_nothing  # 1.1 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_a_valid_folder_swapped_in_during_apply_s_record_check_never_passes_a_broken_record  # 1.3 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_an_accepted_trace_that_names_no_commitment_stays_as_it_is  # 1.0 s slowest case
 packages/benchhand-core/tests/flow/test_migration.py::test_migrate_refuses_a_preview_the_record_no_longer_gives  # 2.2 s slowest case
@@ -1078,12 +1051,6 @@ packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under
 packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under_the_legacy_key_gates_policy_intent_and_variant_still_need_the_user  # 5.3 s slowest case
 packages/benchhand-core/tests/flow/test_transition_policy_refresh.py::test_under_the_legacy_key_gates_policy_the_detail_gate_closes_on_its_passing_full_check_without_the_user  # 2.8 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_changed_item_is_listed_before_the_next_gate_and_nothing_is_listed_after_its_reapproval  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_confirms_on_a_design_decision_that_isnt_accepted_confirms_nothing  # 1.3 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_confirms_on_a_gate_decision_a_void_withdraws_confirms_nothing  # 1.3 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_confirms_on_a_provisional_or_auto_gate_decision_confirms_nothing  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_former_gate_approval_covers_no_items_and_never_the_whole_stage  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_migrated_decision_is_dropped_once_an_accepted_design_decision_confirms_it  # 1.1 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_migrated_decision_no_confirms_names_is_listed_and_dropped_once_a_gate_decision_confirms_it  # 1.5 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_removes_on_a_decision_a_void_withdraws_confirms_nothing  # 1.3 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_removes_on_a_provisional_decision_confirms_nothing  # 1.0 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_removes_on_an_auto_decision_confirms_nothing  # 1.9 s slowest case
@@ -1091,7 +1058,6 @@ packages/benchhand-core/tests/flow/test_unconfirmed.py::test_an_interface_edit_l
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_an_item_that_came_back_and_was_reapproved_needs_its_next_removal_confirmed_again  # 1.2 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_an_unconfirmed_removal_is_listed_and_dropped_once_a_gate_decision_removes_it  # 2.6 s slowest case
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_an_unreadable_item_is_listed_and_leaves_the_list_once_its_file_reads_again  # 1.5 s slowest case
-packages/benchhand-core/tests/flow/test_unconfirmed.py::test_migration_produces_no_removed_item  # 1.4 s slowest case
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_failed_addon_gives_unknown_hooks_for_that_provider_while_another_still_answers  # 1.3 s slowest case
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_failed_addon_is_environment_failed_and_leaves_no_marker_or_folder  # 1.3 s slowest case
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_failed_package_install_is_environment_failed_and_leaves_no_marker  # 1.0 s slowest case
@@ -1151,13 +1117,10 @@ packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_pr
 packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_source_added_after_the_freeze_needs_a_new_anchor  # 2.1 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_sources_folder_that_does_not_read_is_an_anchor_finding  # 1.3 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_an_unchanged_freeze_gives_no_anchor_finding  # 1.5 s slowest case
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_snapshot_document_past_the_record_yaml_limit_is_refused_naming_it  # 1.5 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_packet_that_cannot_be_upgraded_is_a_finding_and_counts_as_nothing  # 1.5 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_packet_upgrades_in_memory_and_counts  # 1.4 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_snapshot_that_cannot_be_upgraded_leaves_staleness_not_computed  # 1.4 s slowest case
 packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_snapshot_with_a_bare_carriage_return_after_record_version_leaves_staleness_not_computed  # 1.0 s slowest case
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v3_packet_is_unchanged  # 1.4 s slowest case
-packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v3_packet_that_breaks_its_contract_stays_packet_invalid  # 1.4 s slowest case
 packages/benchhand-core/tests/record/evidence/test_existing_evidence.py::test_an_entry_naming_an_unexpected_obligation_is_refused_and_unknown  # 1.3 s slowest case
 packages/benchhand-core/tests/record/evidence/test_existing_evidence.py::test_an_entry_without_an_obligation_is_not_refused_as_unexpected  # 1.2 s slowest case
 packages/benchhand-core/tests/record/evidence/test_existing_evidence.py::test_an_unexpected_obligation_entry_naming_a_requirement_adds_nothing_untargeted  # 1.0 s slowest case
@@ -1259,15 +1222,6 @@ packages/benchhand-core/tests/record/test_assembly_order.py::TestNeverInstalledP
 packages/benchhand-core/tests/record/test_assembly_steps_unit_base.py::test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_cited_version_that_is_no_string_is_one_reference_finding  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_relaxation_reads_no_version_from_the_cited_scope  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_a_dry_run_leaves_a_linked_assembly_and_its_target_as_they_were  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_a_plain_scalar_retained_by_keeps_the_bracket_advice  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_limits_mm_is_refused_by_a_finding_that_names_the_hand_edit  # 1.0 s slowest case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_a_current_record_with_a_decision_on_a_packaged_edge_validates_against_the_packaged_edges  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_an_unknown_profile_pin_declares_no_edge_and_keeps_the_legacy_stage_outputs  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_migrate_validates_its_copy_against_the_depth_limit_it_is_given  # 1.3 s slowest case
-packages/benchhand-core/tests/record/test_migrate_service.py::test_migrating_a_record_version_3_record_is_a_no_op_that_still_validates  # 1.7 s slowest case
-packages/benchhand-core/tests/record/test_migrate_unit_install.py::test_a_joining_install_through_a_joint_whose_child_is_the_base_migrates_clean  # 1.3 s slowest case
-packages/benchhand-core/tests/record/test_migrate_unit_install.py::test_the_interface_refusal_clears_when_the_interface_ends_are_corrected  # 1.0 s slowest case
 packages/benchhand-core/tests/record/test_no_hw_writes.py::test_every_record_service_writer_lands_under_design_and_none_under_hw  # 1.9 s slowest case
 packages/benchhand-core/tests/record/test_print_settings.py::test_an_infill_of_half_as_a_dimensionless_ratio_gives_none_and_one_of_two_gives_one  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_print_settings.py::test_two_contact_regions_on_one_face_with_a_trade_off_for_one_give_one_finding_naming_the_other  # 1.1 s slowest case

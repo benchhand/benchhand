@@ -19,11 +19,11 @@ import pytest
 from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE
 from cel_smoke.cli import main
 from cel_smoke.lists import CountingCompiler
+from cel_smoke.records import converted_example
 from cel_smoke.run import run
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_HW = REPO_ROOT / "reference" / "skills" / "cad-record" / "assets" / "project-template" / "hw"
-LAMP_ARM_HW = REPO_ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 
 pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mise install)")
 
@@ -55,6 +55,12 @@ def record(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def example(tmp_path: Path) -> Path:
+    """The reference lamp-arm record at record_version 3: the smoke's default example."""
+    return converted_example(tmp_path / "example")
+
+
+@pytest.fixture
 def folder(tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv(ENVIRONMENT_VARIABLE, str(celcheck))
     return tmp_path / "smoke"
@@ -63,10 +69,14 @@ def folder(tmp_path: Path, celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> P
 def test_the_smoke_passes_on_a_synthetic_record(
     folder: Path, record: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main([str(folder), "--record", str(record), "--example", str(LAMP_ARM_HW)]) == 0
+    assert main([str(folder), "--record", str(record)]) == 0
 
     out = capsys.readouterr().out
     assert "PROBLEM" not in out
+    # the prototype record isn't migrated (M5.7 slice (d)), so it doesn't read: a finding, and no list runs on it
+    assert "record: read refused" in out
+    assert "FINDING: record doesn't read, so no list is evaluated on it" in out
+    assert "example: read ok" in out
     assert "project load 1: compiles 1 (['missing'])" in out
     assert "project load 2: compiles 0, bundle bytes unchanged True" in out
     assert "compile record SHA-256 matches True, mac False" in out
@@ -75,19 +85,33 @@ def test_the_smoke_passes_on_a_synthetic_record(
     assert (folder / "project" / "rules" / "fidelity.celbundle.json").is_file()
 
 
-def test_the_lists_are_evaluated_on_the_example_record(folder: Path, record: Path) -> None:
-    report = run(folder, record, LAMP_ARM_HW)
+def test_the_lists_are_evaluated_on_the_example_record(folder: Path, record: Path, example: Path) -> None:
+    report = run(folder, record, example)
 
     start = next(index for index, line in enumerate(report.lines) if line.startswith("example:"))
-    example = report.lines[start:]
-    assert "read ok" in example[0]
+    shown = report.lines[start:]
+    assert "read ok" in shown[0]
     # the shipped fidelity list and the project's
-    assert sum("fidelity.cel.toml on 1" in line for line in example) == 2
+    assert sum("fidelity.cel.toml on 1" in line for line in shown) == 2
     assert report.problems == []
 
 
+def test_a_run_that_evaluates_no_list_exits_one(
+    folder: Path, record: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both inputs refuse to read (the raw v2 lamp-arm hw/ and the v2 prototype record), so no list is evaluated
+    and the compile and cache checks alone must not pass the run."""
+    raw_v2_example = REPO_ROOT / "reference" / "examples" / "lamp-arm" / "hw"
+
+    assert main([str(folder), "--record", str(record), "--example", str(raw_v2_example)]) == 1
+
+    out = capsys.readouterr().out
+    assert "example: read refused" in out
+    assert "PROBLEM: no list evaluation completed" in out
+
+
 def test_a_second_load_that_compiles_is_not_a_cache_hit(
-    folder: Path, record: Path, monkeypatch: pytest.MonkeyPatch
+    folder: Path, record: Path, example: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     loader = run_module.load_project_rule_lists
     calls = []
@@ -100,12 +124,12 @@ def test_a_second_load_that_compiles_is_not_a_cache_hit(
 
     monkeypatch.setattr(run_module, "load_project_rule_lists", stale_on_second)
 
-    report = run(folder, record, LAMP_ARM_HW)
+    report = run(folder, record, example)
 
     assert "the second project load wasn't a cache hit" in report.problems
 
 
-def test_a_write_into_design_is_a_problem(folder: Path, record: Path) -> None:
+def test_a_write_into_design_is_a_problem(folder: Path, record: Path, example: Path) -> None:
     class Writing(CountingCompiler):
         def __call__(self, source, text, reason, profile):  # type: ignore[no-untyped-def]
             (source.root / "design" / "written-by-compile.txt").write_text("x", encoding="utf-8")
@@ -113,14 +137,14 @@ def test_a_write_into_design_is_a_problem(folder: Path, record: Path) -> None:
 
     factory: Callable[[], CountingCompiler] = Writing
 
-    report = run(folder, record, LAMP_ARM_HW, compiler_factory=factory)
+    report = run(folder, record, example, compiler_factory=factory)
 
     assert "design/ changed during the run" in report.problems
 
 
-def test_a_folder_already_used_is_refused(folder: Path, record: Path) -> None:
+def test_a_folder_already_used_is_refused(folder: Path, record: Path, example: Path) -> None:
     (folder / "project").mkdir(parents=True)
 
-    report = run(folder, record, LAMP_ARM_HW)
+    report = run(folder, record, example)
 
     assert report.problems == [f"{folder / 'project'} exists: give a fresh folder"]

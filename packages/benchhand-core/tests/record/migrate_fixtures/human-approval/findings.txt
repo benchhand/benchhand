@@ -1,1 +1,0 @@
-info migrate.gates_now_ask hw/product.yaml /flow/profile/human_approval

@@ -4,8 +4,8 @@
 
 [[module]]
 path = "tests/test_acceptance_rc1.py"
-disposition = "retire"
-reason = "§13 and INV-16: runs record migrate, removed in M5.7d; the M5.6 installed-wheel journey replaces it"
+disposition = "keep"
+reason = "the release gate's acceptance-rc1: the installed wheels report their version and validate() reads a prototype hw/ record as shipped; its migrate cases left with M5.7 slice (d)"
 
 [[module]]
 path = "tests/test_acceptance_rc2.py"
@@ -162,7 +162,7 @@ reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the c
 path = "tests/test_cel_smoke.py"
 disposition = "port"
 bead = "bhn-yxm1r.8"
-reason = "the CEL rules smoke runs the flow activation, item state and obligation modules, which go; it ports to the flow.toml conditions (O3 (c))"
+reason = "the CEL rules smoke runs the flow activation, item state and obligation modules, which go; it ports to the flow.toml conditions (O3 (c)); M5.7 slice (d) dropped its migrate stage, so it reads each record as it is and evaluates the lists on the frozen lamp-arm conversion"
 
 [[module]]
 path = "tests/test_cel_spec.py"
@@ -749,21 +749,6 @@ reason = "staged-build.json; the job directory replaces it (M3.1)"
 path = "tests/test_stock_coating_contract.py"
 disposition = "retire"
 reason = "part setup.stock.coating has no v8 field (§2)"
-
-[[module]]
-path = "tests/test_storage_run.py"
-disposition = "retire"
-reason = "tools/storage_run seal quickstart; the seal is dropped"
-
-[[module]]
-path = "tests/test_storage_run_chain.py"
-disposition = "retire"
-reason = "tools/storage_run through the chain; the seal is dropped"
-
-[[module]]
-path = "tests/test_storage_run_collection.py"
-disposition = "retire"
-reason = "tools/storage_run --collect gate; object store dropped (M5.2 ports test_collect.py instead)"
 
 [[module]]
 path = "tests/test_hook_stages.py"

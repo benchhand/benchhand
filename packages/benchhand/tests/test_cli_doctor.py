@@ -12,6 +12,7 @@ the text, and ``:429``, the exit code and the JSON."""
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -39,7 +40,6 @@ from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.providers import builtin as builtin_providers
 from benchhand_core.providers import discovery as discovery_module
 from benchhand_core.providers.host import ProviderHost
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 from provider_world import manifest_text
 from repo_support import CHECKOUT
@@ -47,6 +47,7 @@ from repo_support import CHECKOUT
 MakeEdge = Callable[..., Edge]
 
 TEMPLATE_HW = CHECKOUT / "reference/skills/cad-record/assets/project-template/hw"
+CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
 
 UV_FIX = "Install uv with its official installer or your system's package manager, then run benchhand setup."
 UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'
@@ -293,16 +294,13 @@ def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
 
 
 def _converted_template(root: Path) -> Path:
-    """Write the project template's record, migrated to this release's record version, to ``root``/design."""
-    scratch = root.parent / "scratch"
-    shutil.copytree(TEMPLATE_HW, scratch / "hw")
-    result = migrate(scratch)
-    assert result.status in (MigrationStatus.ready, MigrationStatus.current), result.refusals
-    design = root / "design"
-    shutil.copytree(scratch / "hw", design)
-    for change in result.changes:
-        (design / Path(change.path).relative_to("hw")).write_bytes(change.after.encode("utf-8"))
-    return design
+    """Write the project template's record, converted to this release's record version, to ``root``/design: the core
+    tests' frozen conversion (``record_support.convert``), since record migrate went in M5.7 slice (d)."""
+    spec = importlib.util.spec_from_file_location("record_support", CORE_TESTS / "record_support.py")
+    assert spec is not None and spec.loader is not None
+    support = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(support)
+    return support.convert(TEMPLATE_HW, root)
 
 
 def _project(root: Path, profile: dict[str, Any] | None = None) -> Path:

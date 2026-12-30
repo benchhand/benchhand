@@ -13,7 +13,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | Phase | Capabilities | built | partial | planned | proposed | dropped | baseline | deferred |
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
-| P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
+| P1 | 7 | 4 | 2 | 0 | 0 | 1 | 6 | 1 |
 | P2 | 30 | 7 | 7 | 9 | 1 | 6 | 22 | 8 |
 | P3 | 11 | 1 | 2 | 7 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 4 | 2 | 18 | 8 | 0 | 24 | 8 |
@@ -21,7 +21,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | P6 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **100** | 18 | 16 | 47 | 12 | 7 | 74 | 26 |
+| **all** | **100** | 17 | 16 | 47 | 12 | 8 | 74 | 26 |
 
 MCP tools: 136 (75 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
@@ -42,7 +42,7 @@ MCP tools: 136 (75 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built
 | [contract-validation](#contract-validation) | Runtime contract validation | contracts | `containers.md:validator` | built | baseline | `packages/benchhand-contracts` | 0 | 0 |
 | [record-store](#record-store) | Record store, typed reads and writes | core | `containers.md:store` | built | baseline | `packages/benchhand-core` | 2 | 0 |
 | [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | partial | baseline | `packages/benchhand-core` | 1 | 0 |
-| [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | built | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
+| [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | dropped | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
 | [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | partial | baseline | `packages/benchhand-core` | 2 | 0 |
 | [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 0 |
 
@@ -187,7 +187,7 @@ flowchart LR
     contract_validation["Runtime contract validation<br/>P1, built"]:::built
     record_store["Record store, typed reads and writes<br/>P1, built"]:::built
     record_validate["Record validation<br/>P1, partial"]:::partial
-    record_migrate["Record migration<br/>P1, built"]:::built
+    record_migrate["Record migration<br/>P1, dropped"]:::dropped
     evidence_assessment["Evidence assessment<br/>P1, partial"]:::partial
     job_service["Job service<br/>P1, built"]:::built
   end
@@ -300,8 +300,8 @@ flowchart LR
   provider_protocol_contract --> contracts_pipeline
   record_store --> contract_validation
   record_validate --> record_store
-  record_migrate --> record_store
-  record_migrate --> record_validate
+  record_migrate -.-> record_store
+  record_migrate -.-> record_validate
   evidence_assessment --> record_store
   job_service --> contract_validation
   flow_engine -.-> record_store
@@ -1294,15 +1294,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Record migration.** Show what a prototype record (record_version 2) needs to reach record version 3, as a table of rules, one row per prototype change, in a dry run. Apply, resume and undo are deprecated and refuse with migrate.deprecated (spec 003, FR-002). Each later prototype change is ported as its own row with a fixture (ADR-0015).
 
 - Layer and container: core, `containers.md:migrate`
-- Phase and status: P1, built, deferred
+- Phase and status: P1, dropped, deferred
 - Owner: `packages/benchhand-core`, `packages/benchhand`
 - Contracts: `record/product.schema.json`, `record/decision.schema.json`
 - MCP tools: `record.migrate`
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py#migrate`
-- Note: The code is kept importable and unexposed (owner 2026-12-21, bhn-g4zs0): the CLI command and the record-migration flag are removed, and the evidence reader no longer upgrades sealed v2 snapshots in memory.
+- Note: v8 deleted the code in M5.7d (bead bhn-dvcjf.7). The CLI command and the record-migration flag went first (owner 2026-12-21, bhn-g4zs0). The YAML text editor its rules shared moved to record/yaml_edit.py for record/profile/.
+- Source: contract: `docs/contract/record-migration.md#record-migration-prototype-record-version-2-to-record-version-3`
 
 ### evidence-assessment
 

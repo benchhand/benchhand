@@ -428,12 +428,10 @@ def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed
         "benchhand_core.record.validate",
         "benchhand_core.record.evidence.reader",
         "benchhand_core.record.rules.evidence_anchor",
-        "benchhand_core.record.migrate",
     ],
 )
 def test_each_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
-    """validate imports the anchor rule, whose reader imports the migrate package, whose service imports validate:
-    each must import first without a cycle."""
+    """validate imports the anchor rule, which imports the evidence reader: each must import first without a cycle."""
     done = subprocess.run(
         [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, check=False
     )

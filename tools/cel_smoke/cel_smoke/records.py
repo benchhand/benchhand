@@ -2,32 +2,33 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The copies the smoke works on: the record under `project/design/`, and the record migrated and read.
+"""The copies the smoke works on: the record under `project/design/`, and each evaluated record, copied and read.
 
 The record's original is only read. Its copy leaves out the sealed history and the CAD cache (`EXCLUDED`). The
-migrated copy follows the future migrate apply's copy rule (`packages/benchhand-core/tests/record_support.py`):
-migrate's dry run of a throwaway `hw/` copy, its changes written over a copy of the files it left alone. A refused
-dry run still lists its changes, so the migrated copy is written whatever the status, and its refusals are
-reported as a finding."""
+smoke no longer migrates a record: record migrate went in M5.7 slice (d). An evaluated record is read as it is, so
+a prototype record at record_version 2 doesn't read, which is a finding. The default example is the reference
+lamp-arm record with its frozen conversion laid over it (`packages/benchhand-core/tests/record_support.py`)."""
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import shutil
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
-from benchhand_core.record.migrate import migrate
 from benchhand_core.record.model import Record
 
 EXCLUDED = ("versions", "checks", "releases", ".cad")
 """The top-level folders of a record that the copy leaves out: sealed history and the CAD cache."""
-MIGRATION_EXCLUDED = (*EXCLUDED, "motion")
-"""The migration's input also leaves out `motion/`, which on the real record is past the validation copy's
-512 MiB bound (`record/migrate/inventory.py`, `MAX_COPY_BYTES`)."""
+CHECKOUT = Path(__file__).resolve().parents[3]
+EXAMPLE_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
+CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
+"""The core tests, whose `record_support.convert` lays the frozen conversion (M5.7 slice (d)) and checks its digest."""
 
 
 def copy_record(source: Path, destination: Path, excluded: tuple[str, ...] = EXCLUDED) -> int:
@@ -54,36 +55,34 @@ def tree_digest(folder: Path) -> str:
     return digest.hexdigest()
 
 
-@dataclass(frozen=True)
-class MigratedRecord:
-    """The record migrated and read: the migration's status and its refusals by code, the reader's findings by
-    code, and the record when it read."""
+def converted_example(root: Path) -> Path:
+    """Write the reference lamp-arm record at record_version 3 to `root`/design and return that folder, through the
+    core tests' `record_support.convert`, the one place that lays the frozen conversion and checks its digest."""
+    sys.path.insert(0, str(CORE_TESTS))  # record_support imports repo_support, which sits beside it
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "cel_smoke_record_support", CORE_TESTS / "record_support.py"
+        )
+        assert spec is not None and spec.loader is not None
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+    finally:
+        sys.path.remove(str(CORE_TESTS))
+    return support.convert(EXAMPLE_HW, root)
 
-    status: str
-    changes: int
-    refusals: Counter[str]
+
+@dataclass(frozen=True)
+class ReadRecord:
+    """The record copied and read: the reader's findings by code, and the record when it read."""
+
     findings: Counter[str]
     record: Record | None
 
 
-def migrated_record(source_hw: Path, work: Path) -> MigratedRecord:
-    """Migrate the prototype record at `source_hw` under `work`, write the migrated copy to `work/migrated/design`
-    and read it with the validating reader."""
-    legacy = work / "legacy"
-    copy_record(source_hw, legacy / documents.LEGACY, MIGRATION_EXCLUDED)
-    migration = migrate(legacy)
-    root = work / "migrated"
-    design = root / documents.DESIGN
-    shutil.copytree(legacy / documents.LEGACY, design)
-    for change in migration.changes:
-        relative = Path(change.path).relative_to(documents.LEGACY)
-        (design / relative).write_bytes(change.after.encode("utf-8"))
-    shutil.rmtree(legacy)
+def read_record(source: Path, work: Path) -> ReadRecord:
+    """Copy the record at `source` to `work/project/design`, without `EXCLUDED`, and read it with the validating
+    reader."""
+    root = work / "project"
+    copy_record(source, root / documents.DESIGN)
     read = read_evaluation_record(root)
-    return MigratedRecord(
-        migration.status.value,
-        len(migration.changes),
-        Counter(finding.code for finding in migration.refusals),
-        Counter(finding.code for finding in read.findings),
-        read.record,
-    )
+    return ReadRecord(Counter(finding.code for finding in read.findings), read.record)

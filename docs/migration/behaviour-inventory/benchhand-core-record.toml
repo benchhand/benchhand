@@ -367,44 +367,9 @@ bead = "M2.7"
 reason = "INV-5: known or unknown product identity fields (title, maker, contact, licensor) of [project], never a placeholder"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_copy_budget.py"
+path = "packages/benchhand-core/tests/record/test_yaml_edit.py"
 disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_csv_edit.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_hand_edits.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_rules.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_service.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_sub_builds.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_unit_install.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_migrate_yaml_edit.py"
-disposition = "retire"
-reason = "record/migrate/ is dropped after M5; no importer (O, §13)"
+reason = "M5.7 slice (d): the YAML text editor moved out of record/migrate/ for profile recording, which writes the old design/ record and is retired; it goes with the YAML record"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_no_hw_writes.py"

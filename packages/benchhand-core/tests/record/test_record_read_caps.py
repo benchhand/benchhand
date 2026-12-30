@@ -18,8 +18,8 @@ from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.evidence import guideline_files
 from benchhand_core.record.evidence.guideline_files import Layer, discover
 from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
-from benchhand_core.record.migrate.yaml_edit import Document
 from benchhand_core.record.rules import run_limits
+from benchhand_core.record.yaml_edit import Document
 from store_support import patch_store
 
 PRODUCT = documents.PRODUCT

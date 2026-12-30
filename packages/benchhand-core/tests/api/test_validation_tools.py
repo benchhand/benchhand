@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -52,8 +53,10 @@ from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project r
 from middleware.test_audit_step import entries_in
 from recheck_support import FLAGS_FILE
 from record.evidence.conftest import build
+from repo_support import CHECKOUT
 
 PACKAGE_ROOT = Path(benchhand_core.__file__).resolve().parent.parent
+PROTOTYPE_LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 VALIDATE = "record.validate"
 ALL_TOOLS = (VALIDATE,)
 TOO_LARGE = "chain.validation.arguments_too_large"
@@ -395,6 +398,19 @@ def test_record_validate_leaves_the_record_folder_byte_identical(lamp_arm: Path)
     before = tree(lamp_arm)
     call(lamp_arm, VALIDATE)
     assert tree(lamp_arm) == before
+
+
+def test_record_validate_refuses_a_raw_v2_lamp_arm_under_hw_and_reads_none_of_it(tmp_path: Path) -> None:
+    """The prototype record is never read by a tool (the record-migration flag doesn't reach it): the reference
+    lamp-arm `hw/` as the prototype wrote it is a project with no record, not a clean pass, and it stays as it was."""
+    project = tmp_path / "lamp-arm"
+    shutil.copytree(PROTOTYPE_LAMP_ARM_HW, project / "hw")
+    before = tree(project)
+    result = call(project, VALIDATE)
+    assert result.verdict is Verdict.fail
+    assert set(codes(result)) == {"record.missing"}
+    assert tree(project) == before
+    assert not (project / "design").exists()
 
 
 def test_without_a_project_each_tool_is_an_error_and_reads_nothing(tmp_path: Path) -> None:

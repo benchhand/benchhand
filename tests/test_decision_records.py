@@ -7,8 +7,8 @@ store's reader (record/decision 2.0.0, spec 005 FR-046). The major announces a r
 step, so a record that validated before still validates.
 
 The set is discovered, so a new decision file or example is covered without editing this test. Prototype-format
-files are left out: the prototype oracle under reference/, the replayed prototype project, migrate's inputs, and
-the outputs of a migrate case that stops with findings, when a file's front matter holds no `id`. A file there
+files are left out: the prototype oracle under reference/ and the replayed prototype project, when a file's front
+matter holds no `id`. A file there
 whose front matter holds an `id` is a current-format record and must validate, and a file anywhere else must
 validate whatever it holds, so a current-format record can't hide among the prototype files. Deliberately invalid examples
 sit in the generated fixture index's `invalid` list, which this set doesn't read."""
@@ -27,11 +27,9 @@ from benchhand_core.record.store import decision_from_text
 
 ROOT = Path(__file__).resolve().parents[1]
 DECISION = "https://benchhand.dev/contracts/record/decision.schema.json"
-MIGRATE_CASES = "packages/benchhand-core/tests/record/migrate_fixtures/"
 PROTOTYPE_ROOTS = (
     "reference/",
     "tests/fixtures/replay/",
-    "packages/benchhand-core/tests/record/migrate_layout_fixtures/",
 )
 
 
@@ -57,13 +55,7 @@ def _is_prototype_file(path: str) -> bool:
 
 
 def _in_prototype_location(path: str) -> bool:
-    if path.startswith(PROTOTYPE_ROOTS):
-        return True
-    if not path.startswith(MIGRATE_CASES):
-        return False
-    case, side = path.removeprefix(MIGRATE_CASES).split("/")[:2]
-    stopped = (ROOT / MIGRATE_CASES / case / "findings.txt").is_file()
-    return side == "before" or (side == "after" and stopped)
+    return path.startswith(PROTOTYPE_ROOTS)
 
 
 def _valid_examples() -> list[dict[str, Any]]:

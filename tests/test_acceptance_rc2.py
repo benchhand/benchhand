@@ -6,7 +6,7 @@
 installed wheels outside this checkout. The release gate runs it as `pytest -m rc2`.
 
 The project is a copy of the reference lamp-arm record converted to `design/` (the record_support.convert of the
-core's own tests, which runs the installed wheels' `migrate`). On it the installed wheels validate with no finding
+core's own tests, which lays the frozen conversion over the reference record). On it the installed wheels validate with no finding
 and assess evidence, commit a record write through the record transaction and roll one back, and take the
 project lock and create the state database on first use.
 
@@ -26,8 +26,6 @@ import pytest
 from _rc_wheels import ROOT, UV, install_wheels, ok
 
 CORE_TESTS = ROOT / "packages" / "benchhand-core" / "tests"
-# record_support imports storage_run, a checkout tool the wheels don't hold: the script puts its folder on sys.path.
-STORAGE_RUN = ROOT / "tools" / "storage_run"
 LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 
 # One xdist group, so `-n 4 --dist loadgroup` builds the module's venv once, on one worker (`task test-wheel`).
@@ -38,14 +36,14 @@ pytestmark = [
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
 
-# Converts the prototype's lamp-arm hw/ to design/ with the installed wheels' migrate (sealed history stays out).
+# Converts the prototype's lamp-arm hw/ to design/ with the core tests' frozen conversion (record_support.convert).
 CONVERT = """
 import sys
 from pathlib import Path
 
 import benchhand_core
 
-sys.path[:0] = [sys.argv[1], sys.argv[5]]
+sys.path[:0] = [sys.argv[1]]
 from record_support import convert
 
 assert not benchhand_core.__file__.startswith(sys.argv[4]), benchhand_core.__file__
@@ -191,7 +189,7 @@ def venv(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def converted(venv: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The lamp-arm record as design/ of a project root, converted once by the installed wheels."""
     root = tmp_path_factory.mktemp("rc2-record")
-    ok(root, venv / "bin" / "python", "-c", CONVERT, CORE_TESTS, LAMP_ARM_HW, root, ROOT, STORAGE_RUN)
+    ok(root, venv / "bin" / "python", "-c", CONVERT, CORE_TESTS, LAMP_ARM_HW, root, ROOT)
     assert (root / "design" / "product.yaml").is_file()
     return root
 
