@@ -11,16 +11,20 @@ included, taken before and after: a refused open writes nothing."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import signal
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.project import open as opening
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.store import new_ulid
 from benchhand_core.storage.lock import hold_folder_lock, hold_store_lock
@@ -85,7 +89,7 @@ def test_a_first_init_writes_flow_toml_with_the_shipped_check_lists(tmp_path: Pa
     assert [each.code for each in opened.findings] == []
 
 
-def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_of_a_project_writes_none(tmp_path: Path) -> None:
+def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_without_init_writes_none(tmp_path: Path) -> None:
     new = tmp_path / "new"
     new.mkdir()
     lamp_folder = lamp(tmp_path / "lamp")
@@ -94,10 +98,79 @@ def test_init_keeps_the_flow_toml_a_folder_has_and_an_open_of_a_project_writes_n
     _opened(open_project(lamp_folder, init=True))
     _opened(open_project(new, init=True))
     (new / "flow.toml").unlink()
-    _opened(open_project(new, init=True))
+    _opened(open_project(new))
 
     assert (lamp_folder / "flow.toml").read_bytes() == own
     assert not (new / "flow.toml").exists()
+
+
+def test_a_retried_init_after_a_kill_between_the_two_writes_writes_the_missing_flow_toml(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-xyvgk: a kill after benchhand.toml lands and before flow.toml is installed leaves a project id and
+    no flow.toml; the retried init writes the shipped lists, and keeps the id the first attempt wrote."""
+    folder = tmp_path / "new"
+    folder.mkdir()
+    _killed_at_the_first_install(lambda: open_project(folder, init=True))
+    assert _settings(folder)["project"]["id"]  # type: ignore[index]
+    assert not (folder / "flow.toml").exists()
+    written_id = _settings(folder)["project"]["id"]  # type: ignore[index]
+
+    retried = _opened(open_project(folder, init=True))
+
+    assert (folder / "flow.toml").read_bytes() == shipped_lists()
+    assert retried.project_id == written_id
+
+
+def test_a_flow_toml_that_appears_meanwhile_is_read_no_further_than_the_shipped_lists_are_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-xyvgk: a file made between the existence check and the write's classification is read at most the
+    shipped payload's length plus one byte, then refused as another file's bytes, and left as it is."""
+    folder = tmp_path / "new"
+    folder.mkdir()
+    _opened(open_project(folder, init=True))
+    shipped = shipped_lists()
+    (folder / "flow.toml").write_bytes(b"#" * (len(shipped) + 50_000))
+    real_lexists = os.path.lexists
+    monkeypatch.setattr(
+        opening.os.path,
+        "lexists",
+        lambda path: False if Path(path) == folder / "flow.toml" else real_lexists(path),
+    )
+    taken: list[int] = []
+    real_read = os.read
+
+    def counting_read(fd: int, size: int) -> bytes:
+        chunk = real_read(fd, size)
+        taken.append(len(chunk))
+        return chunk
+
+    monkeypatch.setattr(os, "read", counting_read)
+
+    findings = opening._write_flow_lists(folder)  # pyright: ignore[reportPrivateUsage]
+
+    assert [each.severity.value for each in findings] == ["warning"]
+    assert (folder / "flow.toml").read_bytes() == b"#" * (len(shipped) + 50_000)
+    assert max(sum(taken), 0) <= 2 * (len(shipped) + 1)
+
+
+def _killed_at_the_first_install(work: Callable[[], object]) -> None:
+    """Run ``work`` in a forked child that stops itself with SIGKILL at the first one-path install it makes."""
+    pid = os.fork()
+    if pid == 0:
+
+        def kill(name: str) -> None:
+            if name == "installed":
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        try:
+            with fault_hook(kill):
+                work()
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
 
 
 def test_init_of_the_lamp_with_no_repository_adds_the_id_and_branch_and_keeps_every_other_byte(
