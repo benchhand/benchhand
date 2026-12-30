@@ -1,0 +1,19 @@
+{
+  "version": "0.6.0",
+  "build_commit": "6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c",
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "requirement": {
+        "text": "The latch holds the cover shut",
+        "priority": "must"
+      },
+      "pairs": [],
+      "outcome": {
+        "credit": "unknown",
+        "reason": "requirement.not_evaluated",
+        "message": "requirements_met has not evaluated REQ-001 for this build"
+      }
+    }
+  ]
+}

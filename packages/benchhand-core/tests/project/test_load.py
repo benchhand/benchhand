@@ -144,14 +144,14 @@ def test_a_file_of_only_a_comment_is_an_empty_document_that_lacks_what_its_contr
 
 def test_a_failure_inside_an_array_of_tables_names_the_table_s_line(project: Path) -> None:
     (project / "flow.toml").write_text(
-        '[[stages]]\nid = "intent"\ntitle = "Intent"\nguides = {}\noutputs = []\n\n[[stages]]\nid = "layout"\n',
+        '[[stages]]\nid = "intent"\ntitle = "Intent"\nphase = "brief"\nguides = {}\noutputs = []\n\n[[stages]]\nid = "layout"\n',
         encoding="utf-8",
     )
 
     loaded = load.load_flow(project)
 
     assert loaded.model is None
-    assert {(each.pointer, each.line, each.column) for each in loaded.findings} == {("/stages/1", 7, 1)}
+    assert {(each.pointer, each.line, each.column) for each in loaded.findings} == {("/stages/1", 8, 1)}
 
 
 def test_a_read_refusal_is_the_loader_s_finding_and_nothing_else(project: Path) -> None:

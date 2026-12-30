@@ -28,6 +28,7 @@ direction: right
     shape: sql_table
     "id": "FlowName" { constraint: "req" }
     "title": "string" { constraint: "req" }
+    "phase": "FlowStagePhase = brief|design|develop|issue|make" { constraint: "req" }
     "guides": "string by key" { constraint: "req" }
     "outputs": "string[]" { constraint: "req" }
   }

@@ -46,12 +46,13 @@ A milestone's checks. At most 256 entries: the expected set reads the list for e
 
 ### `FlowFileStage`
 
-One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
+One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5). phase is the stage's phase, which the companion's band shows it under (design-v8.8-m6 §M6.2)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `FlowName` | yes |  |
 | `title` | `string` | yes |  |
+| `phase` | `FlowStagePhase = brief\|design\|develop\|issue\|make` | yes | The phase the stage belongs to |
 | `guides` | `string by key` | yes | The guides flow.guide serves at this stage, by audience, each a path in the flow's guides |
 | `outputs` | `string[]` | yes | The files the stage produces |
 
@@ -82,3 +83,11 @@ A restricted cel-policy rule list in TOML, with its bundle beside it
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `path` | `string` | yes | The list's file, \<name>.cel.toml, relative to the project |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `FlowStagePhase` | `brief`, `design`, `develop`, `issue`, `make` | The phase a stage belongs to: one of the five the companion's band groups the stages under, in order (design-v8.8-m6 §M6.2, O31 (b)). brief is the brief, design choosing a design, develop developing and verifying it, issue issuing a revision and make making and testing it |

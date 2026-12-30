@@ -7,7 +7,7 @@
 // `not_applicable` or missing reads as what it is, in its own word and shape. A version's mark is a tally of its kept
 // build's checks, never a verdict: its label says how many checks passed and failed, and never a bare "Passed".
 
-import type { CheckResult, ServeCheckCounts } from "./adapter/contract";
+import type { CheckResult, ServeCheckCounts, ServeRequirement } from "./adapter/contract";
 
 /** A check's status, or `unavailable`: the version has no kept build, so it has no result at all. */
 export type CheckStatus = CheckResult["status"] | "unavailable";
@@ -31,3 +31,13 @@ export const STATUS_KIND = {
   not_applicable: "na",
   unavailable: "nodata",
 } as const satisfies Record<CheckStatus, string>;
+
+/** A requirement's credit (serve/requirements, requirements_met's outcome). Colour is credit: only `credited` takes the
+ * pass colour; `unknown` reads as not verified and `waived` in its own colour and word, so neither reads as met. */
+export type Credit = ServeRequirement["outcome"]["credit"];
+export const CREDIT_KIND = {
+  credited: "pass",
+  not_credited: "fail",
+  unknown: "warn",
+  waived: "waived",
+} as const satisfies Record<Credit, string>;

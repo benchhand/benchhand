@@ -163,6 +163,7 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
         findings=[*unmet, *facts.limitations],
         conditions=[each.model() for each in evaluated],
         fidelity=None if facts.fidelity is None else Fidelity(facts.fidelity),
+        phase=facts.phase,
     )
 
 

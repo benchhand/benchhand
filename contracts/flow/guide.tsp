@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        `flow/guide.schema.json` 0.6.0 gives `GuideProjectPayload` an optional `phase`, the `project/flow` `FlowStagePhase` of the stage the project is at, as the flow in force gives it (design-v8.8-m6 §M6.2, O31 (b); bead `bhn-bn3w.9.7`). It is filled for live guidance with the conditions, and absent for reference guidance and when the flow doesn't load. The field is optional, so the change is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `flow/guide.schema.json` 0.5.0 gives `GuideProjectPayload` three optional fields, filled for live guidance by the advisory flow engine (design-v8.7 §5 Flow graph; M3.8; bead `bhn-ni4ib.38`). `conditions` lists each condition of each transition out of the current stage as a `GuideCondition`: the stage it leads `to`, its `pointer` in the flow it came from, its `cel`, `message` and `next`, its `result`, `pass`, `fail` or `unknown`, and for `unknown` a `reason`. `fidelity` is the form-check fidelity the `fidelity` rule list gives the stage, `F0` to `F3`. `flow_stage` names the stage of a project's own flow.toml that the shipped flow doesn't hold, for live guidance, where `stage` names the shipped stage whose guidance stands in. `flow.advance` returns the same `GuideCondition` for the transition it took. Every condition only warns: a `fail` or `unknown` one comes with a `flow.condition_unmet` warning, never a refusal. The fields are optional, so the change is additive. Migration note: none.
@@ -73,7 +79,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("https://benchhand.dev/contracts/flow/guide.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)
@@ -117,6 +123,9 @@ model GuideProjectPayload {
 
   /** For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise */
   flow_stage?: global.Project.Flow.FlowName;
+
+  /** For live guidance, the phase of the stage the project is at (flow_stage when present, else stage), as the flow in force gives it. Absent for reference guidance and when the flow doesn't load */
+  phase?: global.Project.Flow.FlowStagePhase;
 
   /** The role asked for, or lead */
   @minLength(1)

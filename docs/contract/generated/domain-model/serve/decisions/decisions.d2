@@ -18,6 +18,8 @@ direction: right
     "path": "ProjectPath" { constraint: "req" }
     "decision": "decision" { constraint: "req" }
     "body": "string" { constraint: "req" }
+    "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+    "approval": "ServeApprovalState = valid|missing|stale|none" { constraint: "req" }
   }
 }
 "stub__project_decision": {

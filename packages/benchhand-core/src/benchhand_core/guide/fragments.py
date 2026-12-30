@@ -5,7 +5,7 @@
 """Guide fragments: a ``FlowGuideFragment`` resolved to a file and a heading, read by name from the shipped guide
 resources (spec 008, B5; FR-021, FR-050, FR-052; ADR-0026).
 
-A fragment such as ``guides/parts.md#part-unit`` is a path relative to the shipped ``flow.yaml`` and an optional
+A fragment such as ``guides/parts-units.md#part-unit`` is a path relative to the shipped ``flow.yaml`` and an optional
 heading anchor. ``resolve`` splits the two after checking the fragment against the contract's
 ``FlowGuideFragment`` pattern, so ``..``, an absolute path or a stray character is refused before any file is
 read. ``GuideReader`` then reads the file, or the tool notes ``tools.md``, by name from the package resources

@@ -149,10 +149,11 @@ def test_a_guide_fragment_without_its_file_or_heading_is_named(shipped: LoadedFl
     shutil.copytree(Path(flow_package.__file__).parent, root / "flow")
     guides_folder = root / "flow" / "data" / "guides"
     (guides_folder / "parts.md").unlink()
+    (guides_folder / "parts-units.md").unlink()
     (guides_folder / "concept.md").write_text("# Concept\n", encoding="utf-8")
     missing = _missing_fragments(_guides(shipped), GuidePackage(root=root))
     assert "parts.lead: guides/parts.md" in missing
-    assert "parts.cad-part-designer: guides/parts.md#part-unit" in missing
+    assert "parts.cad-part-designer: guides/parts-units.md#part-unit" in missing
     assert "concept.cad-concept-designer: guides/concept.md#variant-unit" in missing
     assert not any(line.startswith("ground.") for line in missing)
 

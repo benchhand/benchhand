@@ -61,7 +61,7 @@ def _flow(folder: Path, source: str, to: str, cel: str, extra: str = "") -> None
         return f'\n[[transitions.when]]\ncel = "{quoted}"\nmessage = "{message}"\nnext = "flow.guide"\n'
 
     text = "".join(
-        f'\n[[stages]]\nid = "{each}"\ntitle = "{each}"\nguides = {{}}\noutputs = []\n'
+        f'\n[[stages]]\nid = "{each}"\ntitle = "{each}"\nphase = "develop"\nguides = {{}}\noutputs = []\n'
         for each in (source, to)
     )
     text += f'\n[[transitions]]\nfrom = "{source}"\nto = "{to}"\n'

@@ -1,0 +1,17 @@
+{
+  "version": "0.6.0",
+  "decisions": [
+    {
+      "path": "decisions/DR-001-hook.md",
+      "decision": {
+        "id": "DR-001",
+        "title": "A sprung hook",
+        "status": "proposed",
+        "date": "2026-12-01"
+      },
+      "body": "## Options\n\n- A sprung hook\n- A magnet\n",
+      "status": "proposed",
+      "approval": "none"
+    }
+  ]
+}

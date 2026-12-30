@@ -10,12 +10,124 @@ import type { ServeCheckCounts } from "./adapter/contract";
 
 export const copy = {
   product: "benchhand",
+  /** The document title of the workbench, as index.html has it. */
+  docTitle: "benchhand · companion",
   skip: "Skip to the model",
   theme: { label: "Dark theme" },
 
   band: {
     stage: "Stage",
     stageTip: "Where the flow stands. It is advice: no stage blocks the next.",
+  },
+
+  phases: {
+    label: "Where the design stands",
+    titles: {
+      brief: "Brief",
+      design: "Design",
+      develop: "Develop and verify",
+      issue: "Issue a revision",
+      make: "Make and test",
+    },
+    current: "Current stage",
+    noStage: "No stage",
+    openTip: (title: string) => `Open the ${title.toLowerCase()} page`,
+    flow: "Flow",
+    flowTip: "Open the flow: its stages, its transitions and what is unmet",
+  },
+
+  unmet: {
+    /** The count of conditions out of the current stage that are unmet. Conditions are advice, so the words never
+     * say the next stage is closed. */
+    status: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"} unmet`,
+    title: (stage: string) => `Unmet on the way out of ${stage}`,
+    note: "Advice only: the flow can move on with these unmet.",
+    to: (stage: string) => `To ${stage}`,
+    next: "Next",
+    result: { fail: "Not met", unknown: "Not known" },
+    /** The band's words when the flow's read didn't evaluate every condition out of the current stage: what is unmet
+     * isn't known, so the band never shows a count, or none. */
+    notEvaluated: "Conditions not known",
+    notEvaluatedTip:
+      "The server's flow didn't evaluate every condition out of the current stage, so what is unmet isn't known.",
+  },
+
+  page: {
+    back: "Workbench",
+    backTip: "Back to the workbench (Escape)",
+    docTitle: (title: string) => `${title} · benchhand`,
+    of: (v: string) => `As saved in ${v}`,
+    noVersion: "The record holds no saved version yet.",
+  },
+
+  brief: {
+    spec: "spec.md",
+    noSpec: (v: string) => `${v} holds no spec.md`,
+    requirements: (n: number) => `Requirements · ${n}`,
+    none: (v: string) => `${v} holds no requirement`,
+    cols: { id: "Requirement", text: "Text", priority: "Priority", credit: "Credit" },
+    priority: { must: "Must", should: "Should", may: "May" },
+    credit: {
+      credited: "Credited",
+      not_credited: "Not credited",
+      unknown: "Not verified",
+      waived: "Waived",
+    },
+    noBuild: (v: string) => `${v} has no kept build, so no requirement is credited.`,
+    /** The versions list and the requirements disagree on whether the version has a kept build: neither is trusted. */
+    buildDisagree: (v: string) =>
+      `The versions list and the requirements disagree on whether ${v} has a kept build, so no credit is shown. It shows once the two agree.`,
+    unconfirmed: "Not confirmed",
+    /** The requirements' evidence is of another build than the version's kept build, as the record reads it. */
+    otherBuild: (v: string) =>
+      `The requirements' evidence is of another build than ${v}'s kept build, so no credit is shown. It shows once the two agree.`,
+    /** The live updates are unavailable: a credit may be of a build the server can't confirm. */
+    degraded: "Live updates are unavailable, so no credit is shown until the record is read again.",
+  },
+
+  design: {
+    decisions: (n: number) => `Decisions · ${n}`,
+    none: (v: string) => `${v} holds no decision`,
+    cols: { id: "Decision", title: "Title", status: "Status", approval: "Approval", date: "Date" },
+    status: { proposed: "Proposed", accepted: "Accepted", rejected: "Rejected" },
+    approved: (status: string, by: string, at: string) => `${status} by ${by} on ${at}`,
+    noApproval: "No approval",
+    /** An approval block the file carries that doesn't bind this file: it names nobody as having approved it, and the
+     * decision reads as proposed. */
+    stale: "Approval does not match this decision, so it reads as proposed",
+    missing: (status: string) => `The file says ${status.toLowerCase()}, with no approval, so it reads as proposed`,
+    approvalNote: "A decision reads as accepted or rejected only while the user's approval names its current file.",
+  },
+
+  develop: {
+    heading: (n: number) => `Versions · ${n}`,
+    caption: "Each saved version, newest first, with the tally of its kept build's checks",
+    version: "Version",
+    cols: {
+      pass: "Passed",
+      fail: "Failed",
+      warn: "Warning",
+      unknown: "Not verified",
+      not_applicable: "Not applicable",
+    },
+    noBuild: "No kept build",
+    unconfirmed: "Tally not confirmed: live updates are unavailable",
+    open: (v: string) => `Show ${v} in the workbench`,
+  },
+
+  flow: {
+    title: "Flow",
+    stages: (n: number) => `Stages · ${n}`,
+    transitions: (n: number) => `Transitions · ${n}`,
+    current: "Current",
+    edge: (from: string, to: string) => `${from} → ${to}`,
+    conditions: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"}`,
+    unmet: (n: number) => `Unmet · ${n}`,
+    unmetUnknown: "Unmet · not known",
+    noneUnmet: (stage: string) => `No condition out of ${stage} is unmet.`,
+    notEvaluated: (stage: string) =>
+      `The evaluation of the conditions out of ${stage} isn't available, so what is unmet isn't known.`,
+    met: "Met",
   },
 
   live: {
@@ -29,6 +141,7 @@ export const copy = {
       "Live updates are unavailable, so the record was read again. A build may not show here until they return.",
     stale: "Record out of date",
     staleTip: "The last read of the record failed, so what the page shows may be old. The next change reads it again.",
+    pageFailedTip: "The last read of this page failed, so it shows nothing current. Retry on the page.",
     closedTip: "The live stream isn't connected. Reload the page to reconnect.",
     connecting: "Connecting",
     follow: "Follow latest",
@@ -169,6 +282,7 @@ export const copy = {
     pass: "Passed",
     nodata: "No result",
     na: "Not applicable",
+    waived: "Waived",
   },
 
   parts: {

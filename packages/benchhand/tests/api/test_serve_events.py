@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.project.ulid import new_ulid
 from test_cli_serve import _environ, _serving, runs  # noqa: F401  (runs is a fixture)
 from test_server_build import (  # noqa: F401  (_locked, served and world are fixtures)
     Served,
@@ -122,3 +123,42 @@ def test_a_save_and_a_build_through_the_mcp_server_each_reach_a_serve_client_in_
     kinds = [data["type"] for data in listener.events]
     assert kinds.index("version.saved") < kinds.index("build.queued") < kinds.index("build.finished")
     assert (code, "Traceback" in err) == (0, False)
+
+
+def test_a_flow_advance_through_the_mcp_server_reaches_a_serve_client_as_the_stage_it_moved_to(
+    world: World,  # noqa: F811 - the imported fixture
+    served: list[Served],  # noqa: F811 - the imported fixture
+    runs: list[subprocess.Popen[str]],  # noqa: F811 - the imported fixture
+    tmp_path: Path,
+) -> None:
+    """lamp-fdm at ``specify`` with its requirements.toml emptied: ``serve``'s ``/api/flow`` gives each stage its
+    phase and lists each condition out of ``specify`` as unmet, with its message and next action, and ``flow.advance`` through ``benchhand mcp`` moves
+    the stage anyway and reaches the event stream as ``flow.stage_changed`` (bead bhn-bn3w.9.7; M6.1c). The page
+    reads the record again on that event, which the companion's browser tests cover."""
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    for stage in ("intent", "specify"):
+        _ok(server.call("flow.advance", {"op_id": new_ulid(), "to": stage}))
+    (world.lamp / "requirements.toml").write_bytes(b"")
+    serving = _serving(["--project", str(world.lamp)], _environ(tmp_path / "serve"), runs)
+    listener = Listener(serving.port)
+    code, raw = serving.get("/api/flow")
+    flow = json.loads(raw)
+
+    advanced = server.call("flow.advance", {"op_id": new_ulid(), "to": "concept"})
+    moved = listener.when("flow.stage_changed", to="concept")
+    stopped, _, err = serving.interrupt()
+
+    assert code == 200, raw  # noqa: PLR2004
+    assert flow["current"] == "specify"
+    phases = {each["id"]: each["phase"] for each in flow["stages"]}
+    assert (phases["specify"], phases["concept"], len(phases)) == ("brief", "design", 13)
+    assert [(each["message"], each["next"], each["result"]) for each in flow["conditions"]] == [
+        ("no requirement is written yet", "record.edit(requirements.toml)", "unknown"),
+        ("no interface is written yet", "record.edit(interfaces.toml)", "unknown"),
+    ]
+    assert advanced["status"] == "ok", advanced
+    assert [each["code"] for each in advanced["findings"]] == ["flow.condition_unmet"] * 2
+    assert (moved["from"], moved["to"]) == ("specify", "concept")
+    assert (stopped, "Traceback" in err) == (0, False)

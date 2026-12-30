@@ -4,7 +4,7 @@
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
   "x-status": "provisional",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -96,6 +96,10 @@
         "flow_stage": {
           "description": "For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise",
           "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        },
+        "phase": {
+          "description": "For live guidance, the phase of the stage the project is at (flow_stage when present, else stage), as the flow in force gives it. Absent for reference guidance and when the flow doesn't load",
+          "$ref": "../project/flow.schema.json#/$defs/FlowStagePhase"
         },
         "role": {
           "description": "The role asked for, or lead",

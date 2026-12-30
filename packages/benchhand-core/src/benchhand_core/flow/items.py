@@ -6,7 +6,7 @@
 
 A record item is one part, by its part number, or one concept variant, by its candidate id in the concept
 selection: the units the shipped guides give a subagent (`guides/concept.md#variant-unit`,
-`guides/parts.md#part-unit`, `guides/detail.md#detail-unit`). The flow's gates are the project's, one per gate id,
+`guides/parts-units.md#part-unit`, `guides/detail.md#detail-unit`). The flow's gates are the project's, one per gate id,
 so a gate concerns an item through its stage, the stage whose units build that item:
 
 - a gate at `concept` concerns each concept variant of the record;

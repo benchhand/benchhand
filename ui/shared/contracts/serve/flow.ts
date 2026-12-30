@@ -30,7 +30,7 @@ export interface ServeFlow {
   conditions: GuideCondition[];
 }
 /**
- * One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
+ * One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5). phase is the stage's phase, which the companion's band shows it under (design-v8.8-m6 §M6.2)
  */
 export interface FlowFileStage {
   /**
@@ -38,6 +38,10 @@ export interface FlowFileStage {
    */
   id: string;
   title: string;
+  /**
+   * The phase the stage belongs to
+   */
+  phase: "brief" | "design" | "develop" | "issue" | "make";
   /**
    * The guides flow.guide serves at this stage, by audience, each a path in the flow's guides
    */
