@@ -15,8 +15,10 @@ and its environment key, then builds the key's folder once:
    nothing and fails with the finding that names ``uv python install <spec>``. An install that fails, or is stopped,
    is a failed build whose message names the command, with the end of uv's output. A probe reads the interpreter's
    exact version and platform tag. A lock is used as
-   it is. Without one, ``uv pip compile --generate-hashes`` resolves the dependencies, and the index and find-links
-   it used are part of the set it writes, so the key covers them.
+   it is. Without one, ``uv pip compile --generate-hashes`` resolves the dependencies into a set that names no
+   index. Each ``uv pip`` call gets its package sources from ``sources.py``: the lock's own, or for a lock that
+   names none the one default index the key holds, with ``--no-config`` and no uv source variable in its
+   environment; a uv setting that names another source refuses the build before anything is looked up.
 2. ``fcntl.flock`` on ``<cache>/envs/<key>.lock`` gives one build per key across threads and servers. A caller that
    waits for it then finds the finished folder and builds nothing. The holder removes the partial folders of a
    killed build of the key, whose lock was free, before it builds.
@@ -64,7 +66,6 @@ import dataclasses
 import fcntl
 import logging
 import os
-import re
 import shlex
 import shutil
 import sysconfig
@@ -92,13 +93,20 @@ from benchhand_core.providers.environments.key import (
     ResolvedDistribution,
     environment_key,
 )
-from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+from benchhand_core.providers.environments.lock import ResolvedSetError, names_index, parse_resolved_set
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
     Bounds,
     ProgressCallback,
     ToolStopped,
     run_tool,
+)
+from benchhand_core.providers.environments.sources import (
+    LOCK_SOURCES,
+    SourceRefused,
+    UvCall,
+    UvSources,
+    uv_sources,
 )
 from benchhand_core.providers.environments.store import (
     FILES_FOLDER,
@@ -120,10 +128,6 @@ DOWNLOAD_MAX_BYTES = int(ENTRIES["providers.download_max_bytes"].default)
 TAIL_BYTES = int(ENTRIES["providers.stderr_tail_bytes"].default)
 FILES_ONLY_INTERPRETER = "freecad"
 """What the key of a files-only ``freecad`` environment holds where a ``uv`` one holds its interpreter's version."""
-DEFAULT_INDEX = "https://pypi.org/simple"
-"""The index uv uses when nothing configures one: the effective default of a lock that names none (FR-030)."""
-UV_INDEX_VARIABLES = ("UV_DEFAULT_INDEX", "UV_INDEX_URL")
-"""The environment variables that name uv's default index, in the order uv reads them."""
 MAX_TAIL_BYTES = sinks.LOG_BYTES
 """The most of a build's output a failure carries, whatever tail a caller asks for."""
 PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
@@ -275,6 +279,8 @@ class ResolvedBuild:
     """The interpreter's exact version and the platform tag the probe reported, which the key holds; for a
     ``freecad`` environment, FreeCAD's version with its Python's ABI tag, such as ``FreeCAD 1.1.4 (cp311)``, and
     the wheel platform its key holds; None for an environment with no interpreter."""
+    sources: UvCall = LOCK_SOURCES
+    """The package sources of the ``uv pip sync``, decided with the key (``UvSources.call``)."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -310,29 +316,15 @@ class _Call:
         return Bounds(self.due, self.cancel)
 
 
-_USER_INFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@")
-"""The scheme and the user name and password that precede the host of an index URL: it takes no URL parse, which
-refuses some strings uv would still be given."""
-
-
-def configured_index(environ: Mapping[str, str]) -> str:
-    """The default index uv uses under ``environ``: ``UV_DEFAULT_INDEX``, else ``UV_INDEX_URL``, else PyPI's, with
-    any user name or password cut from it. A lock that names no index is keyed by this one, so an install through a
-    mirror isn't keyed as PyPI's (spec 010, FR-030). uv's own settings files and its extra indexes aren't read
-    here."""
-    for name in UV_INDEX_VARIABLES:
-        if value := environ.get(name, "").strip():
-            return _USER_INFO.sub(r"\1", value)
-    return DEFAULT_INDEX
-
-
 @dataclass
 class EnvironmentBuilder:
     """Builds environments under ``cache``, with the ``uv`` found once at the server's start (T022)."""
 
     uv: str
     cache: Path
-    default_index: str = DEFAULT_INDEX
+    environ: Mapping[str, str] | None = None
+    """The environment whose uv settings name the sources of a build (``sources.uv_sources``), by default the
+    server's own. Each ``uv pip`` call runs in the server's environment without uv's source variables."""
     build_timeout_s: float = BUILD_TIMEOUT_SECONDS
     lock_wait_s: float = LOCK_WAIT_SECONDS
     download_timeout_s: float = DOWNLOAD_TIMEOUT_SECONDS
@@ -347,6 +339,26 @@ class EnvironmentBuilder:
         default_factory=dict, repr=False
     )
     _history_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def sources(self) -> UvSources:
+        """The one default index of a lock that names none, as uv's environment and settings name it. Raises
+        ``EnvironmentBuildFailure`` naming the setting when they name a source the key can't hold."""
+        try:
+            return uv_sources(
+                os.environ if self.environ is None else self.environ, cwd=environments_folder(self.cache)
+            )
+        except SourceRefused as refused:
+            raise EnvironmentBuildFailure(
+                f"{refused}, which the environment key can't say a distribution came from, so nothing is built "
+                "or reused",
+                state="finished",
+                fix=refused.fix,
+            ) from None
+
+    @property
+    def default_index(self) -> str:
+        """The default index the key of a lock that names none holds, without credentials (``sources``)."""
+        return self.sources().keyed
 
     def build(
         self,
@@ -516,29 +528,56 @@ class EnvironmentBuilder:
     ) -> ResolvedBuild:
         """The key, the resolved set and the interpreter of ``request``."""
         _refuse_aliases(request.files)
+        sources = self.sources()  # before any lookup: a found folder is never credited under another source
         interpreter = self._interpreter(request.requires_python, call, envs, install=install_python)
         version, platform = self._probe(interpreter, call, envs)
-        text = request.lock if request.lock is not None else self._compile(request, interpreter, call, envs)
+        text = (
+            request.lock
+            if request.lock is not None
+            else self._compile(request, interpreter, call, envs, sources)
+        )
         try:
-            resolved = parse_resolved_set(text, default_index=self.default_index)
+            resolved = parse_resolved_set(text, default_index=sources.keyed)
             key = environment_key(version, platform, resolved, request.file_refs())
         except (ResolvedSetError, ValueError) as error:
             raise EnvironmentBuildFailure(
                 f"the resolved set can't be keyed: {error}", state="finished"
             ) from None
         return ResolvedBuild(
-            request, key, text, interpreter, resolved, request.files, target=(version, platform)
+            request,
+            key,
+            text,
+            interpreter,
+            resolved,
+            request.files,
+            target=(version, platform),
+            sources=sources.call(names_index=names_index(text)),
         )
 
-    def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
-        """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""
-        code, output = self._execute(command, call, envs, show=show)
+    def _run(
+        self,
+        command: Sequence[str],
+        call: _Call,
+        envs: Path,
+        *,
+        show: bool = False,
+        pip: UvCall | None = None,
+    ) -> bytes:
+        """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build. A ``uv
+        pip`` call runs with the environment of its sources, ``pip``."""
+        code, output = self._execute(command, call, envs, show=show, pip=pip)
         if code != 0:
             raise self._failed(command, code, output, call)
         return output
 
     def _execute(
-        self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False
+        self,
+        command: Sequence[str],
+        call: _Call,
+        envs: Path,
+        *,
+        show: bool = False,
+        pip: UvCall | None = None,
     ) -> tuple[int, bytes]:
         """A build tool's exit status and output. A tool that can't start is a failed build."""
         try:
@@ -549,6 +588,8 @@ class EnvironmentBuilder:
                 tail_bytes=call.tail_bytes,
                 progress=call.progress if show else None,
                 held_fds=() if call.lock_fd is None else (call.lock_fd,),
+                env=None if pip is None else pip.environ(),
+                inherit=pip is None,
             )
         except OSError as error:
             if command[0] == self.uv and not os.access(self.uv, os.X_OK):
@@ -639,14 +680,19 @@ class EnvironmentBuilder:
             )
         return words[0], words[1]
 
-    def _compile(self, request: BuildRequest, interpreter: str, call: _Call, envs: Path) -> str:
-        """Resolve the declared dependencies, with the hashes of the wheels, the index and the find-links."""
+    def _compile(
+        self, request: BuildRequest, interpreter: str, call: _Call, envs: Path, sources: UvSources
+    ) -> str:
+        """Resolve the declared dependencies from the one default index of ``sources``, with the hashes of the
+        wheels, into a set that names no index: the key holds the index without its credentials, and the sync gets
+        it again."""
         with tempfile.TemporaryDirectory(prefix="benchhand-resolve-") as scratch:
             declared, resolved = Path(scratch, "requirements.in"), Path(scratch, "resolved.txt")
             declared.write_text("".join(f"{line}\n" for line in request.dependencies), encoding="utf-8")
             command = [self.uv, "pip", "compile", str(declared), "--generate-hashes", "--no-header"]
-            command += ["--emit-index-url", "--emit-find-links", "--python", interpreter, "-o", str(resolved)]
-            self._run(command, call, envs, show=True)
+            pip = sources.call(names_index=False)
+            command += [*pip.options, "--python", interpreter, "-o", str(resolved)]
+            self._run(command, call, envs, show=True, pip=pip)
             return resolved.read_text(encoding="utf-8")
 
     def _ensure(self, plan: ResolvedBuild, call: _Call, envs: Path) -> tuple[Path, bool]:
@@ -696,11 +742,18 @@ class EnvironmentBuilder:
         with tempfile.TemporaryDirectory(prefix="benchhand-sync-") as scratch:
             pinned = Path(scratch, "requirements.txt")
             pinned.write_text(plan.text, encoding="utf-8")
-            command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
+            command = [
+                self.uv,
+                "pip",
+                "sync",
+                *plan.sources.options,
+                "--python",
+                str(partial / "bin" / "python"),
+            ]
             if self.wheelhouse is not None:
                 command += ["--find-links", str(self.wheelhouse)]
             command += [flag for name in plan.request.only_binary for flag in ("--only-binary", name)]
-            self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
+            self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True, pip=plan.sources)
 
     def _download(self, plan: ResolvedBuild, partial: Path, call: _Call) -> None:
         """Each pinned file into the folder's ``files``, kept only on a sha256 match. Each download ends by the

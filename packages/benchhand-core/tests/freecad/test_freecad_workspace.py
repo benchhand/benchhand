@@ -22,7 +22,7 @@ from typing import Any
 
 import benchhand_core
 import pytest
-from api.wheel_support import dist_wheel
+from api.wheel_support import dist_wheel, served_folder
 from benchhand_core.freecad import workspace
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS, read_lock
 from benchhand_core.freecad.workspace import (
@@ -43,12 +43,12 @@ from benchhand_core.freecad.workspace import (
 )
 from benchhand_core.providers.discovery import DiscoveredProvider, Source
 from benchhand_core.providers.environments.builder import (
-    DEFAULT_INDEX,
     BuildRequest,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
 )
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from benchhand_core.providers.environments.sources import DEFAULT_INDEX
 from benchhand_core.providers.environments.store import MARKER_FILE
 from benchhand_core.providers.host import _installed_locked
 from benchhand_core.providers.manifests import load_manifest
@@ -606,19 +606,22 @@ def test_the_sync_never_builds_benchhands_own_pins_from_source(
     assert not list((tmp_path / "cache").glob(f"envs/*/{MARKER_FILE}"))
 
 
+@pytest.mark.enable_socket  # a loopback index
 def test_a_configured_index_that_lists_no_sha256_is_refused_not_trusted_unhashed(
     tmp_path: Path, configured_index: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A flat folder of wheels, as ``find-links`` names one, lists no sha256, so uv's answer pins the four with no
-    hash: the pins are refused before anything is built, never left for an unchecked install."""
+    """The configured index, over HTTP, lists the four wheels with no sha256, so uv's answer pins them with no hash:
+    the pins are refused before anything is built, never left for an unchecked install."""
     assert UV is not None
     index_of(configured_index)
-    monkeypatch.delenv("UV_INDEX_URL")
-    monkeypatch.setenv("UV_NO_INDEX", "1")
-    monkeypatch.setenv("UV_FIND_LINKS", str(configured_index / "files"))
+    for page in (configured_index / "simple").glob("*/index.html"):
+        wheel = next((configured_index / "files").glob(f"{page.parent.name.replace('-', '_')}-*.whl"))
+        (page.parent / wheel.name).write_bytes(wheel.read_bytes())
+        page.write_text(f'<html><body><a href="{wheel.name}">{wheel.name}</a></body></html>\n')
     lock = stamped_kernel_lock("kernel-cadquery")
     builder = EnvironmentBuilder(UV, tmp_path / "cache")
-    with pytest.raises(EnvironmentBuildFailure) as refused:
+    with served_folder(configured_index / "simple") as url, pytest.raises(EnvironmentBuildFailure) as refused:
+        monkeypatch.setenv("UV_INDEX_URL", url)
         uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
     assert refused.value.message == (
         f"the lock pins benchhand-contracts {RC}, benchhand-kernel {RC}, benchhand-provider {RC}, benchhand-sdk "

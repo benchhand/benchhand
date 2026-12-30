@@ -690,8 +690,8 @@ def _kernel_lock_problems(text: str, where: str, version: str) -> list[str]:
     ``KERNEL_PINS`` once, at `version` and the empty file's sha256 alone, and no other pin at that sha256 or of
     benchhand's; once those agree, each placeholder pin on a line of the one form the runtime replaces."""
     from benchhand_core.freecad.workspace import placeholder_form_problem
-    from benchhand_core.providers.environments.builder import DEFAULT_INDEX
     from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+    from benchhand_core.providers.environments.sources import DEFAULT_INDEX
 
     try:
         resolved = parse_resolved_set(text, default_index=DEFAULT_INDEX)

@@ -583,7 +583,11 @@ def _failed_doctor_fix(name: str, failure: ProviderFailure, *, gap: bool = False
     return f"Read the finding of the failed build of {name}, correct what it names, {rebuild}"
 
 
-def _failed_fix(name: str) -> str:
+def _failed_fix(name: str, failure: ProviderFailure | None = None) -> str:
+    """The setup step's fix of a failed build: the fix benchhand gave the failure when it has one, as the doctor's
+    fix gives it (``_failed_doctor_fix``), else the finding to read."""
+    if failure is not None and (own := failure.fix):
+        return f"{own.rstrip('.')}, then run benchhand setup again."
     return f"Read the finding of the failed build of {name}, correct what it names, then run benchhand setup again."
 
 
@@ -734,4 +738,4 @@ class ProviderEnvironmentSource:
             built = () if state.key is None else (environments_folder(self._cache) / state.key.digest,)
             return StepDone(tuple(context.display(path) for path in built))
         code = state.failure.code if state.failure is not None else _ENVIRONMENT_FAILED
-        return StepFailed(code, _failed_fix(name))
+        return StepFailed(code, _failed_fix(name, state.failure))

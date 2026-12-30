@@ -19,11 +19,12 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -708,6 +709,12 @@ def uv_provider(tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.Monke
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
     monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
     lock = support.lock_for(wheels, "1.0")
+    _list_beta(user_config_dir, lock, monkeypatch)
+    return lock
+
+
+def _list_beta(user_config_dir: Path, lock: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user lists one ``uv`` provider, ``beta``, with the lock ``lock``, and selects it alone."""
     folder = user_config_dir / "beta"
     (folder / "locks").mkdir(parents=True)
     (folder / PROVIDER_LOCK).write_text(lock)
@@ -726,7 +733,6 @@ def uv_provider(tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.Monke
         '[providers]\nmanifests = ["beta/benchhand-provider.toml"]\nselect = ["beta"]\n'
     )
     monkeypatch.setattr(env_tools, "installed_sources", tuple)  # the provider step alone
-    return lock
 
 
 def test_setup_plans_a_step_for_a_provider_environment_and_its_apply_builds_it_and_stamps_its_inputs(
@@ -847,3 +853,102 @@ def test_setup_with_real_uv_never_credits_a_build_whose_lock_changed_during_it_a
     assert [(step["id"], step["state"]) for step in again["payload"]["steps"]] == [
         ("provider.environment.beta", "planned")
     ]
+
+
+@dataclass(frozen=True)
+class Indexes:
+    """Two loopback simple indexes: ``full`` holds ``synthpkg`` 1.0, the only pin of beta's lock, ``empty`` holds
+    nothing; each by its URL, ending in ``/``."""
+
+    full: str
+    empty: str
+
+
+@pytest.fixture
+def indexes(
+    tmp_path: Path, uv_provider: str, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Indexes]:
+    """beta's lock names no index and pins ``synthpkg`` 1.0 by its sha256; the wheel is on the ``full`` index only.
+    uv may reach the loopback indexes, so it isn't offline."""
+    support = _wheel_support()
+    monkeypatch.delenv("UV_OFFLINE")
+    lock = f"synthpkg==1.0 --hash=sha256:{support.wheel_sha(tmp_path / 'wheels', '1.0')}\n"
+    shutil.rmtree(user_config_dir / "beta")
+    _list_beta(user_config_dir, lock, monkeypatch)
+    support.served_index(tmp_path / "wheels", tmp_path / "full")
+    support.served_index(tmp_path / "no-wheels", tmp_path / "empty")
+    with support.served_folder(tmp_path / "full") as full, support.served_folder(tmp_path / "empty") as empty:
+        yield Indexes(f"{full}/", f"{empty}/")
+
+
+def _setup_under(
+    make_edge: MakeEdge, environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """``benchhand setup --yes --json`` with ``environ`` as the host's environment and in the server's own, as a
+    user's shell gives both: its envelope."""
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    args = ["setup", "--yes", "--json"]
+    result = CliRunner().invoke(
+        cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=(), environ=environ)
+    )
+    return json.loads(result.stdout)
+
+
+def _steps(envelope: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(step["id"], step["state"]) for step in envelope["payload"]["steps"]]
+
+
+@pytest.mark.enable_socket  # two loopback indexes
+@pytest.mark.usefixtures("project")
+@pytest.mark.parametrize("switch", ["UV_INDEX", "UV_EXTRA_INDEX_URL", "uv.toml"])
+def test_setup_never_credits_an_index_less_environment_once_uv_is_given_another_source(
+    make_edge: MakeEdge, indexes: Indexes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: str
+) -> None:
+    """PR #1581 review, P0: the key of a lock with no index named the configured default, but uv also took the
+    sources of ``UV_INDEX``, ``UV_EXTRA_INDEX_URL`` and its settings files, so a cached environment was reused
+    under a source its key didn't name. Built from index A, the one source, then given index B as well: setup
+    fails with the setting's refusal, and nothing is built or reused."""
+    assert UV_PROGRAM is not None
+    environ = {"UV_DEFAULT_INDEX": indexes.full}
+    built = _setup_under(make_edge, environ, monkeypatch)
+    assert _steps(built) == [("provider.environment.beta", "done")]
+    markers = sorted((cache_root({}) / "envs").glob("*/benchhand-environment.json"))
+    assert len(markers) == 1
+    if switch == "uv.toml":
+        config = tmp_path / "xdg" / "uv" / "uv.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text(f'[[index]]\nurl = "{indexes.empty}"\n', encoding="utf-8")
+        environ["XDG_CONFIG_HOME"] = str(tmp_path / "xdg")
+        monkeypatch.delenv("UV_NO_CONFIG")  # uv reads the user's settings again
+        named = f"Remove index from {config}"
+    else:
+        environ[switch] = indexes.empty
+        named = f"Unset {switch}"
+    again = _setup_under(make_edge, environ, monkeypatch)
+    assert _steps(again) == [("provider.environment.beta", "failed")]
+    assert sorted((cache_root({}) / "envs").glob("*/benchhand-environment.json")) == markers
+    [step] = again["payload"]["steps"]
+    assert step["fix"].startswith(named), step["fix"]
+
+
+@pytest.mark.enable_socket  # two loopback indexes
+@pytest.mark.usefixtures("project")
+def test_setup_refuses_a_default_index_whose_backslash_names_another_host_and_reuses_no_environment(
+    make_edge: MakeEdge, indexes: Indexes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1581 review, P0: ``http://A\\x@B/`` addresses A to a URL parser that reads the backslash as a path
+    separator, and the user-name regex cut it to ``http://B/``, the key of an environment built from B. Setup now
+    refuses the ambiguous URL rather than reuse B's environment for it."""
+    assert UV_PROGRAM is not None
+    environ = {"UV_DEFAULT_INDEX": indexes.full}
+    assert _steps(_setup_under(make_edge, environ, monkeypatch)) == [("provider.environment.beta", "done")]
+    markers = sorted((cache_root({}) / "envs").glob("*/benchhand-environment.json"))
+    empty, full = (urlsplit(url).netloc for url in (indexes.empty, indexes.full))
+    environ["UV_DEFAULT_INDEX"] = f"http://{empty}\\x@{full}/"
+    again = _setup_under(make_edge, environ, monkeypatch)
+    assert _steps(again) == [("provider.environment.beta", "failed")]
+    assert sorted((cache_root({}) / "envs").glob("*/benchhand-environment.json")) == markers
+    [step] = again["payload"]["steps"]
+    assert step["fix"].startswith("Set UV_DEFAULT_INDEX to an http, https or file URL"), step["fix"]
+    assert empty not in json.dumps(again)  # no refusal quotes the URL

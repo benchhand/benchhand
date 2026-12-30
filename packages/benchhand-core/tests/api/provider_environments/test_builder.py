@@ -48,7 +48,7 @@ from benchhand_core.providers.environments.store import (
 )
 from job_support import wait_until
 
-from ..wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, wheel_sha
+from ..wheel_support import FIXTURES, FakeUv, lock_for, make_wheel, simple_index, wheel_sha
 from .support import (
     WAIT_SECONDS,
     alive,
@@ -92,6 +92,7 @@ def test_build_two_providers_with_conflicting_pins_answer_in_one_session_with_th
     tmp_path: Path, wheels: Path
 ) -> None:
     make_wheel(wheels, "synthpkg", "2.0")
+    simple_index(wheels, tmp_path / "index")  # the index lists it too
     builder = builder_in(tmp_path)
     first = builder.build(request("synthpkg==1.0"))
     second = builder.build(request("synthpkg==2.0"))
@@ -300,6 +301,7 @@ def test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds
     first = builder.build(unlocked)
     assert answer(first, tmp_path, "before")["version"] == "1.0"
     make_wheel(wheels, "synthpkg", "2.0")
+    simple_index(wheels, tmp_path / "index")  # the index lists it too
     with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
         second = builder.build(unlocked)
     assert second.key != first.key
@@ -573,6 +575,7 @@ def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknow
     tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
     make_wheel(wheels, "synthpkg", "2.0")
+    simple_index(wheels, tmp_path / "index")  # the index lists it too
     builder = builder_in(tmp_path, fake_uv.path)
     root = tmp_path / "project"
     root.mkdir()
@@ -974,6 +977,7 @@ def test_build_changed_from_names_only_the_providers_own_earlier_key(tmp_path: P
     builder = builder_in(tmp_path)
     first = builder.build(request("synthpkg", provider="one"))
     make_wheel(wheels, "synthpkg", "2.0")
+    simple_index(wheels, tmp_path / "index")  # the index lists it too
     other = builder.build(request("synthpkg", provider="two"))
     assert other.key != first.key
     assert other.changed_from is None  # provider two never had the first key
@@ -987,6 +991,7 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
     builder = builder_in(tmp_path, fake_uv.path)
     first = builder.build(request("synthpkg"))
     make_wheel(wheels, "synthpkg", "2.0")
+    simple_index(wheels, tmp_path / "index")  # the index lists it too
     fake_uv.set(FAKE_UV_FAIL="pip sync")
     with pytest.raises(EnvironmentBuildFailure):
         builder.build(request("synthpkg"))
@@ -994,3 +999,35 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
     third = builder.build(request("synthpkg"))
     assert third.key != first.key
     assert third.changed_from == first.key
+
+
+def test_build_gives_each_uv_pip_call_its_one_index_and_no_other_source_of_the_servers_environment(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1581 review, P0: uv took sources from its environment that the key didn't name. The builder's own
+    environment names one index; the server's names others, as a stale shell might, and they reach no uv call.
+    The compile and the sync of a lock with no index get that index as ``UV_DEFAULT_INDEX``, never on the command
+    line, and the sync of a lock that names its own gets none, so uv keeps the lock's; each gets ``--no-config``."""
+    index = os.environ["UV_DEFAULT_INDEX"]
+    monkeypatch.setenv("UV_NO_INDEX", "1")  # would leave uv no index at all
+    monkeypatch.setenv("UV_FIND_LINKS", str(tmp_path / "nothing"))
+    monkeypatch.setenv("UV_DEFAULT_INDEX", (tmp_path / "nothing").as_uri())
+    builder = builder_in(tmp_path, fake_uv.path, environ={"UV_DEFAULT_INDEX": index, "UV_NO_CONFIG": "1"})
+    unlocked = builder.build(request("synthpkg"))
+    locked = builder.build(request("synthpkg", provider="locked", lock=lock_for(wheels, "1.0")))
+    assert unlocked.key != locked.key
+    pip = [each for each in fake_uv.arguments() if each["arguments"][0] == "pip"]
+    sources = [
+        (
+            each["arguments"][1],
+            "--no-config" in each["arguments"],
+            any(index in argument for argument in each["arguments"]),
+            {name: value for name, value in each["uv"].items() if "INDEX" in name or "LINKS" in name},
+        )
+        for each in pip
+    ]
+    assert sources == [
+        ("compile", True, False, {"UV_DEFAULT_INDEX": index}),
+        ("sync", True, False, {"UV_DEFAULT_INDEX": index}),
+        ("sync", True, False, {}),
+    ]

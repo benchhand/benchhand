@@ -83,6 +83,7 @@ from benchhand_core.providers.environments.builder import EnvironmentBuilder, En
 from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import Bounds, ToolStopped, run_tool
+from benchhand_core.providers.environments.sources import UvCall
 
 CORE_PACKAGE = Path("packages/benchhand-core/src/benchhand_core")
 """Where ``benchhand_core`` lives in the source checkout, relative to its root."""
@@ -425,6 +426,8 @@ def _index_hashes(
             state="finished",
             fix=WHEELHOUSE_FIX,
         )
+    sources = builder.sources()  # the one index the build's key and sync name, or a refusal
+    pip = sources.call(names_index=False)
     builder.cache.mkdir(parents=True, exist_ok=True)
     bounds = Bounds(time.monotonic() + builder.build_timeout_s, cancel)
     binary = [flag for name in sorted(wanted) for flag in ("--only-binary", name)]
@@ -435,6 +438,7 @@ def _index_hashes(
             builder.uv,
             "pip",
             "compile",
+            *pip.options,
             str(declared),
             "--no-deps",
             *binary,
@@ -443,24 +447,35 @@ def _index_hashes(
         ]
         listed = _compiled(
             builder,
+            pip,
             [*compiled, "--generate-hashes", "--no-header", "--no-annotate"],
             Path(scratch, "resolved.txt"),
             wanted,
             bounds,
         )
         files = _compiled(
-            builder, [*compiled, "--format", "pylock.toml"], Path(scratch, "pylock.toml"), wanted, bounds
+            builder, pip, [*compiled, "--format", "pylock.toml"], Path(scratch, "pylock.toml"), wanted, bounds
         )
-    return _indexed(listed, _wheel_hashes(files, wanted), wanted, builder.default_index)
+    return _indexed(listed, _wheel_hashes(files, wanted), wanted, sources.keyed)
 
 
-def _compiled(
-    builder: EnvironmentBuilder, command: list[str], out: Path, wanted: Mapping[str, str], bounds: Bounds
+def _compiled(  # noqa: PLR0913 - one lookup's inputs
+    builder: EnvironmentBuilder,
+    pip: UvCall,
+    command: list[str],
+    out: Path,
+    wanted: Mapping[str, str],
+    bounds: Bounds,
 ) -> str:
     """The text ``command``, a ``uv pip compile`` of ``wanted``, writes to ``out``, read up to ``INDEX_ANSWER_CAP``."""
     try:
         code, output = run_tool(
-            [*command, "-o", str(out)], cwd=builder.cache, bounds=bounds, tail_bytes=builder.tail_bytes
+            [*command, "-o", str(out)],
+            cwd=builder.cache,
+            bounds=bounds,
+            tail_bytes=builder.tail_bytes,
+            env=pip.environ(),
+            inherit=False,
         )
     except ToolStopped as stopped:
         raise EnvironmentBuildFailure(stopped.reason, state="stopped", output=stopped.output) from None

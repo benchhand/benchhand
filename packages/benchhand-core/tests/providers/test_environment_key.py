@@ -12,7 +12,6 @@ import hashlib
 from dataclasses import replace
 
 import pytest
-from benchhand_core.providers.environments.builder import configured_index
 from benchhand_core.providers.environments.key import (
     DirectSource,
     EnvironmentKey,
@@ -438,54 +437,3 @@ def test_a_direct_url_marker_starts_at_the_first_semicolon_after_whitespace() ->
     url = "https://files.test/dl;v=1/pkg-1-py3-none-any.whl"
     [only] = parse(f'pkg @ {url} ; python_version >= "3.12" --hash=sha256:{B}\n')
     assert (only.source, only.marker) == (DirectSource(url), 'python_version >= "3.12"')
-
-
-@pytest.mark.parametrize(
-    ("environ", "expected"),
-    [
-        ({}, "https://pypi.org/simple"),
-        ({"UV_INDEX_URL": "https://mirror.test/simple"}, "https://mirror.test/simple"),
-        (
-            {"UV_INDEX_URL": "https://old.test/simple", "UV_DEFAULT_INDEX": "https://new.test/simple"},
-            "https://new.test/simple",
-        ),
-        ({"UV_DEFAULT_INDEX": "  "}, "https://pypi.org/simple"),
-        ({"UV_INDEX_URL": "https://user:s3cret@mirror.test:8443/simple"}, "https://mirror.test:8443/simple"),
-        ({"UV_INDEX_URL": "https://token@mirror.test/simple"}, "https://mirror.test/simple"),
-        ({"UV_INDEX_URL": "https://a:p@w@mirror.test/simple"}, "https://mirror.test/simple"),
-        ({"UV_INDEX_URL": "https://mirror.test/simple?next=a@b"}, "https://mirror.test/simple?next=a@b"),
-        ({"UV_INDEX_URL": "http://u:p@[::1/simple"}, "http://[::1/simple"),
-        ({"UV_INDEX_URL": "/srv/index"}, "/srv/index"),
-    ],
-    ids=[
-        "none",
-        "index-url",
-        "default-index-wins",
-        "blank",
-        "password-cut",
-        "token-cut",
-        "at-in-password",
-        "at-in-query",
-        "unparsable-host",
-        "path",
-    ],
-)
-def test_the_configured_index_is_the_one_uvs_environment_names_without_its_credentials(
-    environ: dict[str, str], expected: str
-) -> None:
-    assert configured_index(environ) == expected
-
-
-def test_a_lock_with_no_index_is_keyed_by_the_index_uv_is_configured_with() -> None:
-    """A mirror holds other bytes than PyPI's only by mistake, but the key says where each distribution came from
-    (FR-030): the same lock text under two configured indexes gives two keys, and a credential changes neither."""
-    lock = f"numpy==2.1.0 --hash=sha256:{A}\n"
-
-    def keyed(environ: dict[str, str]) -> str:
-        resolved = parse_resolved_set(lock, default_index=configured_index(environ))
-        return environment_key("3.12.3", "linux-x86_64", resolved, ()).digest
-
-    pypi = keyed({})
-    mirror = keyed({"UV_INDEX_URL": "https://mirror.test/simple"})
-    assert pypi != mirror
-    assert keyed({"UV_INDEX_URL": "https://user:s3cret@mirror.test/simple"}) == mirror

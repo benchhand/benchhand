@@ -115,7 +115,8 @@ def make_edge(
     package, as ``Host.current()`` gives it; the built-in providers and the packaged CEL profiles follow it, as there.
     ``provider_dirs`` are the site-packages folders discovery searches for an installed provider's package. By default
     (``None``) they are this environment's, as ``Host.current()`` finds them (benchhand-kernel's two kernels); a tuple,
-    even an empty one, replaces them. ``uv`` is the host's ``uv``, by default none, so no environment is built."""
+    even an empty one, replaces them. ``uv`` is the host's ``uv``, by default none, so no environment is built.
+    ``environ``, when given, is the host's environment in place of ``edge_environ``."""
 
     def make(  # noqa: PLR0913 - the argv, then each part of the host a test may replace
         argv: Sequence[str] = (),
@@ -127,6 +128,7 @@ def make_edge(
         package_dir: Path | None = None,
         provider_dirs: tuple[Path, ...] | None = None,
         uv: str | None = None,
+        environ: Mapping[str, str] | None = None,
     ) -> Edge:
         host = Host(
             cwd=Path.cwd(),
@@ -135,7 +137,7 @@ def make_edge(
             package_dir=Path(benchhand_core.__file__).parent if package_dir is None else package_dir,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
-            environ=edge_environ,
+            environ=edge_environ if environ is None else environ,
             provider_dirs=provider_roots() if provider_dirs is None else provider_dirs,
             uv=uv,
         )

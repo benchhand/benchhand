@@ -27,12 +27,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from api.wheel_support import served_folder, served_index
 from benchhand_core.freecad import python_tags
 from benchhand_core.freecad.lock import AddonArchive, FreecadLock, read_lock
 from benchhand_core.freecad.python_tags import InstallerTarget, PythonTags, read_python_tags
 from benchhand_core.freecad.site_packages import LockAbiMismatch, install_packages, installer_command
 from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
 from benchhand_core.providers.environments.runner import Bounds
+from benchhand_core.providers.environments.sources import uv_sources
 
 COMMIT = "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
 ARCHIVE_SHA = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
@@ -175,8 +177,7 @@ def test_the_addon_entries_are_returned_and_absent_from_the_installers_requireme
     )
     assert lock.addons == (AddonArchive(SHEETMETAL, COMMIT, ARCHIVE_SHA),)
     assert lock.addon(SHEETMETAL, COMMIT).sha256 == ARCHIVE_SHA
-    assert lock.installer_requirements() == (
-        "--index-url https://pypi.org/simple\n"
+    assert lock.installer_requirements() == (  # no index: the lock names none, the installer's option does
         f"networkx==3.4.2 --hash=sha256:{'a' * 64} --hash=sha256:{'b' * 64}\n"
     )
 
@@ -387,6 +388,32 @@ def test_mixed_lock_with_universal_wheel_builds(tmp_path: Path, wheels: Path) ->
     )
     assert installed_tag(site, "fastcore") == "cp311-cp311-manylinux_2_17_x86_64"
     assert installed_tag(site, "purepkg") == "py3-none-any"
+
+
+@pytest.mark.enable_socket  # a loopback index
+def test_a_lock_with_no_index_installs_for_freecad_from_an_index_whose_url_holds_its_credentials(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1581 review, P2: the installer's requirements named the configured index without its user name and
+    password, the form the key holds, so an index that needs them refused the install. The installer now gets the
+    index as given, by option, and the lock names none; the key still holds no credential."""
+    universal = make_wheel(wheels, "purepkg", "2.0", "py3-none-any")
+    served_index(wheels, tmp_path / "index")
+    monkeypatch.delenv("UV_OFFLINE")
+    data = f"purepkg==2.0 --hash=sha256:{universal}\n".encode()
+    site = tmp_path / "site"
+    tags = freecad_tags(tmp_path, LINUX)
+    with served_folder(tmp_path / "index", credentials="someone:s3cret-token") as url:
+        host = url.removeprefix("http://")
+        sources = uv_sources(
+            {"UV_DEFAULT_INDEX": f"http://someone:s3cret-token@{host}/", "UV_NO_CONFIG": "1"}, cwd=tmp_path
+        )
+        lock = read_lock(data, expected_sha256=sha(data), default_index=sources.keyed)
+        assert "s3cret-token" not in lock.installer_requirements()
+        installer = sources.call(names_index=lock.names_index)
+        install_packages(lock, tags, site, uv=uv(), bounds=bounds(), cwd=tmp_path, sources=installer)
+    assert installed_tag(site, "purepkg") == "py3-none-any"
+    assert sources.keyed == f"http://{host}/"
 
 
 def test_cp312_only_lock_refused(tmp_path: Path, wheels: Path) -> None:

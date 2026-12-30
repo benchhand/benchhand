@@ -107,7 +107,7 @@ from benchhand_core.providers import (
     discovery,
     failure_finding,
 )
-from benchhand_core.providers.environments.builder import EnvironmentBuilder, configured_index
+from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
 from benchhand_core.providers.inputs import open_inputs, read_file, settings_file
 from benchhand_core.record.finding import error as finding_error
@@ -1237,7 +1237,7 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     return EnvironmentBuilder(
         host.uv,
         cache,
-        default_index=configured_index(host.environ),
+        environ=host.environ,
         wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
         build_timeout_s=value("providers.build_timeout_s"),
         lock_wait_s=value("providers.build_lock_wait_s"),
