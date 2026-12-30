@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +31,8 @@ GATED = (
     "hygiene",
     "package-contents",
     "tests",
-    "shards",
     "wheels",
     "celcheck-wheel",
-    "verapdf",
-    "kernel-lock",
     "provider-conformance",
     "provider-dynamics-mujoco-host",
     "provider-unit-tests",
@@ -42,10 +40,7 @@ GATED = (
     "test-ui",
 )
 # Planned only outside pull requests, or on a pull request that changes the files it depends on.
-FULL_ONLY = {"shards", "wheels"}
-# Planned only on a pull request that changes their inputs (bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw);
-# the diff-less runs here change none.
-PR_INPUTS_ONLY = {"verapdf", "kernel-lock"}
+FULL_ONLY = {"wheels"}
 # Planned on a pull request that changes the companion page's inputs (ui/, its toolchain and this workflow), and on every
 # other event: the merge queue, the nightly run and a release candidate run the browser tests whatever changed.
 UI_INPUTS_ON_PR = {"test-ui"}
@@ -185,8 +180,6 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
     for job in GATED:
         if job in HEAVY_ONLY:
             expected = heavy
-        elif job in PR_INPUTS_ONLY:
-            expected = event == "merge_group"
         elif job in PROVIDER_UNIT_TESTS:
             expected = event == "merge_group" and not heavy
         elif job in UI_INPUTS_ON_PR:
@@ -255,8 +248,12 @@ def test_a_pull_request_plans_wheels_only_when_it_changes_what_the_wheels_build_
     plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
 
     assert plan["wheels"] is wheels
-    # `shards` stays out of a pull request whatever it changes.
-    assert plan["shards"] is False
+
+
+def pr_checks(outputs: dict[str, str]) -> tuple[bool, bool]:
+    """Whether the plan step selects the veraPDF and kernel-lock steps of `lint (contracts)`."""
+    values = {"true": True, "false": False}
+    return values[outputs["verapdf"]], values[outputs["kernel-lock"]]
 
 
 VERAPDF_ONLY = (True, False)
@@ -311,9 +308,7 @@ NEITHER = (False, False)
 def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends_on(
     tmp_path: Path, changed: tuple[str, ...], planned: tuple[bool, bool]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
-
-    assert (plan["verapdf"], plan["kernel-lock"]) == planned
+    assert pr_checks(run_plan(tmp_path, "pull_request", changed=changed)) == planned
 
 
 @pytest.mark.parametrize(
@@ -328,17 +323,13 @@ def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends
 def test_a_pull_request_that_renames_an_input_away_plans_the_job_that_depends_on_it(
     tmp_path: Path, renamed: tuple[str, str], planned: tuple[bool, bool]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", renamed=(renamed,))["plan"])
-
-    assert (plan["verapdf"], plan["kernel-lock"]) == planned
+    assert pr_checks(run_plan(tmp_path, "pull_request", renamed=(renamed,))) == planned
 
 
 def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_that_changes_neither_input(
     tmp_path: Path,
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "merge_group", changed=("docs/a.md",))["plan"])
-
-    assert (plan["verapdf"], plan["kernel-lock"]) == BOTH
+    assert pr_checks(run_plan(tmp_path, "merge_group", changed=("docs/a.md",))) == BOTH
 
 
 @pytest.mark.parametrize(
@@ -560,10 +551,7 @@ def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job
 def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
     tmp_path: Path, event: str
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, event, changed=("tools/ci/verapdf-pins.toml",))["plan"])
-
-    assert plan["verapdf"] is False
-    assert plan["kernel-lock"] is False
+    assert pr_checks(run_plan(tmp_path, event, changed=("tools/ci/verapdf-pins.toml",))) == NEITHER
 
 
 @pytest.mark.parametrize(
@@ -605,7 +593,6 @@ def test_a_merge_group_plans_wheels_whatever_it_changes(tmp_path: Path, changed:
 
     assert plan["wheels"] is True
     # The rest of the queue's checks stay planned whatever the group changes.
-    assert plan["shards"] is True
     assert plan["tests"] is True
 
 
@@ -851,6 +838,44 @@ def test_the_shards_check_fails_on_a_missing_test_or_any_failed_collection_thoug
     assert message in done.stdout + done.stderr
 
 
+def test_the_shards_check_fails_on_a_test_only_the_shard_runs_deselect(tmp_path: Path) -> None:
+    # The check must run each shard's own collection: splitting the full run's list again would hide such a test.
+    (script,) = taskfile_support.commands("test-shards-complete")
+    project = tmp_path / "project"
+    (project / "tests").mkdir(parents=True)
+    (project / "pyproject.toml").write_text('[tool.pytest.ini_options]\naddopts = "-q"\n', encoding="utf-8")
+    (project / "tests" / "test_scratch.py").write_text(
+        "".join(f"def test_{name}():\n    pass\n\n\n" for name in "abcd"), encoding="utf-8"
+    )
+    (project / "conftest.py").write_text(
+        "def pytest_collection_modifyitems(config, items):\n"
+        '    if config.getoption("--group") is not None:\n'
+        '        items[:] = [item for item in items if item.name != "test_c"]\n',
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # `uv run pytest ...` is the pytest of this interpreter.
+    (bin_dir / "uv").write_text(
+        f'#!/bin/sh\nshift 2\nexec "{sys.executable}" -m pytest "$@"\n', encoding="utf-8"
+    )
+    (bin_dir / "uv").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": str(tmp_path)}
+
+    done = subprocess.run(
+        ["bash", "-c", script.replace("{{.CLI_ARGS}}", "2")],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "< tests/test_scratch.py::test_c" in done.stderr
+
+
 def test_the_uv_cache_keys_on_the_root_lock_and_one_job_saves_it_on_main_only() -> None:
     action = yaml.safe_load(
         (ROOT / ".github" / "actions" / "setup-ci" / "action.yml").read_text(encoding="utf-8")
@@ -859,11 +884,10 @@ def test_the_uv_cache_keys_on_the_root_lock_and_one_job_saves_it_on_main_only() 
         step for step in action["runs"]["steps"] if step.get("uses", "").startswith("astral-sh/setup-uv@")
     ]
     savers = [
-        name
+        (name, step["with"]["save-uv-cache"])
         for name, job in JOBS.items()
         for step in job.get("steps", [])
-        if step.get("uses") == "./.github/actions/setup-ci"
-        and step.get("with", {}).get("save-uv-cache") == "true"
+        if step.get("uses") == "./.github/actions/setup-ci" and "save-uv-cache" in step.get("with", {})
     ]
 
     # A glob that hashes every pyproject.toml changes the key with most merges, so `main`'s entry never matched.
@@ -874,13 +898,13 @@ def test_the_uv_cache_keys_on_the_root_lock_and_one_job_saves_it_on_main_only() 
     )
     assert action["inputs"]["save-uv-cache"]["default"] == "false"
     # The saver syncs every workspace package and runs on the nightly run, which tests `main`.
-    assert savers == ["shards"]
-    assert "uv sync --all-packages --locked" in run_scripts(JOBS["shards"])
+    assert savers == [("lint", "${{ matrix.part == 'contracts' }}")]
+    assert "uv sync --all-packages --locked" in run_scripts(JOBS["lint"])
 
 
 def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
     # The planner test above checks what the plan emits; this checks what the jobs consume of it. A matrix that is not
-    # the plan's runs fewer shards than `shards` and `check` expect, and the gate cannot tell which entries ran.
+    # the plan's runs fewer shards than `lint` and `check` expect, and the gate cannot tell which entries ran.
     plan = "${{ steps.plan.outputs.%s }}"
     assert JOBS["changes"]["outputs"]["matrix"] == plan % "matrix"
     assert JOBS["changes"]["outputs"]["splits"] == plan % "splits"
@@ -888,7 +912,7 @@ def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
     assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
     # The jobs that count the shards read the count from the plan, and pass it on as a variable, not a literal.
     for job, marker in (
-        ("shards", "test-shards-complete"),
+        ("lint", "test-shards-complete"),
         ("check", "coverage combine"),
         ("test-retry-plan", "SPLITS"),
     ):
@@ -902,6 +926,107 @@ def test_the_gate_judges_every_job() -> None:
     assert set(JOBS) - {"since", "check"} <= set(JOBS["check"]["needs"])
     # Each gated job but the shards (the plan's `tests`, judged with their retry) is a job of the same name.
     assert set(GATED) - {"tests"} <= set(JOBS)
+
+
+def lint_step(marker: str) -> dict[str, Any]:
+    (step,) = [step for step in JOBS["lint"]["steps"] if marker in step.get("run", "")]
+    return step
+
+
+def test_every_step_outcome_a_lint_step_reads_is_of_an_earlier_step() -> None:
+    # An outcome of a step that isn't there is empty, which would skip the check and leave the job green.
+    steps = JOBS["lint"]["steps"]
+    ids = [step.get("id") for step in steps]
+    reads = [
+        (index, needed)
+        for index, step in enumerate(steps)
+        for needed in re.findall(r"steps\.([\w-]+)\.outcome", step.get("if", ""))
+    ]
+
+    assert reads
+    for index, needed in reads:
+        assert needed in ids[:index], (steps[index]["name"], needed)
+
+
+def queue_checkout(tmp_path: Path) -> tuple[Path, str, str]:
+    """A merge group's checkout: `main` at its fork point, then the queue entry ahead, then this entry. `main` has
+    moved on since. Returns the checkout, the fork point and the entry ahead (`merge_group.base_sha`)."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(origin)]
+
+    def commit(name: str) -> str:
+        (origin / name).write_text(name, encoding="utf-8")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", name], check=True)
+        return subprocess.run(
+            [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    fork = commit("base")
+    subprocess.run([*git, "checkout", "-q", "-b", "queue"], check=True)
+    ahead = commit("ahead")
+    commit("entry")
+    subprocess.run([*git, "checkout", "-q", "main"], check=True)
+    commit("landed-since")
+    checkout = tmp_path / "checkout"
+    subprocess.run(["git", "clone", "-q", "--branch", "queue", str(origin), str(checkout)], check=True)
+    return checkout, fork, ahead
+
+
+def run_secrets_step(
+    tmp_path: Path, checkout: Path, **values: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run `lint`'s secret scan step in `checkout` with a stub `task`, and return the calls it made."""
+    step = lint_step("task secrets-range")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "task.log"
+    log.write_text("", encoding="utf-8")
+    task = bin_dir / "task"
+    task.write_text('#!/bin/sh\necho "$*" >> "$TASK_LOG"\n', encoding="utf-8")
+    task.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TASK_LOG": str(log), **values}
+    completed = subprocess.run(
+        ["bash", "-e", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True, check=False
+    )
+    return completed, log.read_text(encoding="utf-8").splitlines()
+
+
+def test_a_merge_group_scans_for_secrets_from_the_merge_base_not_from_the_entry_ahead(tmp_path: Path) -> None:
+    checkout, fork, ahead = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="merge_group", BASE_SHA="", MERGE_GROUP_BASE_REF="refs/heads/main"
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert calls == [f"secrets-range -- {fork}"]
+    assert fork != ahead
+
+
+@pytest.mark.parametrize("base_ref", ["refs/heads/gone", ""])
+def test_a_merge_group_whose_merge_base_cannot_be_resolved_fails(tmp_path: Path, base_ref: str) -> None:
+    checkout, _, _ = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="merge_group", BASE_SHA="", MERGE_GROUP_BASE_REF=base_ref
+    )
+
+    assert completed.returncode != 0
+    assert calls == []
+
+
+def test_a_pull_request_scans_for_secrets_from_its_base(tmp_path: Path) -> None:
+    checkout, _, ahead = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="pull_request", BASE_SHA=ahead, MERGE_GROUP_BASE_REF=""
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert calls == [f"secrets-range -- {ahead}"]
 
 
 def run_coverage_step(tmp_path: Path, count: str, present: list[int]) -> subprocess.CompletedProcess[str]:

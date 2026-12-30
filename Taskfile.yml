@@ -671,7 +671,7 @@ tasks:
         uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not rc10 and not verapdf and not journey and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
-  # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
+  # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `lint (contracts)` job, for the
   # shard count the `changes` job of ci.yml sets. `task test-shards-complete -- SPLITS`.
   test-shards-complete:
     desc: 'Fail unless the shards together collect exactly the full run''s tests: `task test-shards-complete -- SPLITS`.'
@@ -687,7 +687,7 @@ tasks:
         # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
         collect() { uv run pytest --collect-only --randomly-seed=0 "$@" | grep '::' | sort; }
         # The full run's collection and each shard's run side by side: each is one CPU-bound process for most of
-        # its 20 to 30 s, and the `shards` job spent nearly all its time on them one after another. Every one must
+        # its 20 to 30 s, and one after another they took nearly all the check's time. Every one must
         # succeed: a failed collection leaves a partial file.
         pids=()
         collect > "$work/full" &
@@ -759,10 +759,10 @@ tasks:
   # The release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`verapdf`, bead
   # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
   # installed into a temporary folder that is deleted when the task ends. Needs the network. `addopts` leaves the
-  # marker out of every other task; ci.yml's `verapdf` job calls this one, on a pull request that changes its inputs
+  # marker out of every other task; ci.yml's veraPDF step in `lint (contracts)` calls this one, on a pull request that changes its inputs
   # and on every merge group.
   verapdf:
-    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's verapdf job; downloads veraPDF).
+    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's veraPDF step in lint (contracts); downloads veraPDF).
     cmds:
       - |
         home=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-verapdf.XXXXXX")
