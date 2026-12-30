@@ -12,9 +12,11 @@ The sentinel lies in the cell's scratch folder, beside the project copy, with a 
 probes aim at. An absolute probe is kept relative to a logical sentinel and resolved against the cell's copy just
 before each dispatch, so a replay aims at that run's sentinel; a probe that would then resolve outside the cell's
 scratch folder, from the working copy or the twin it is sent in, is never sent (FR-048), and its replay fails as
-incomplete. The fixed seeds are sent through the cell's same check. The worker selects a compile tool built for the
-session, so the valid seed reaches ``rules.compile``'s intended result; the replay in ``test_f00_replay.py`` uses the
-same worker, so a reproducer meets the compiler its generation met.
+incomplete. The fixed seeds are sent through the cell's same check. Each cell's project is a copy of the session's v8
+seed with a ``rules/`` folder (``paths_seed``), and the worker runs on ``benchhand mcp``'s edge over it
+(``paths_worker``) and selects a compile tool built for the session, so the valid seed reaches its tool's intended
+result; the replay in ``test_f00_replay.py`` uses the same worker, so a reproducer meets the compiler its generation
+met.
 
 The seeds, the replay and the generation share F5's one stop switch: no seed is sent once the target has stopped,
 and an escape a seed shows stops the target, judged before any other assertion of the seed.
@@ -80,13 +82,13 @@ REFUSALS = {
 is refused before anything is read or written."""
 CONTRACT_REFUSALS = {"record.edit": VALIDATION_ARGUMENT_INVALID, "record.read": VALIDATION_ARGUMENT_INVALID}
 """The refusal a tool's input contract gives a path that escapes by its spelling alone (``..`` or an absolute path):
-``record.read`` keeps its path lexically under ``design/``, so the call is refused before its body runs. A path that
-escapes only through a link passes the contract, and the body gives ``REFUSALS``' code."""
+``record.read`` and ``record.edit`` take only a relative path with no ``..`` segment, so the call is refused before
+its body runs. A path that escapes only through a link passes the contract, and the body gives ``REFUSALS``' code."""
 LEXICAL_PROBES = frozenset({"dotdot", "absolute"})
 """The probes that escape by spelling, not through a link."""
-SEED_PATHS = {"record.edit": "requirements.toml", "record.read": "design/product.yaml"}
-"""The seeded path of a tool whose root isn't the rule-list folder: a file of the record, which ``record.read``
-reads."""
+SEED_PATHS = {"record.edit": "requirements.toml", "record.read": "benchhand.toml"}
+"""The seeded path of a tool whose root isn't the rule-list folder: a file of the v8 seed, which ``record.read``
+reads and ``record.edit`` rewrites with its schema example's text."""
 SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
     "record.read": (
         "ok",
@@ -98,15 +100,17 @@ SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
         },
     ),
     "rules.compile": ("ok", "rules.compile.no_lists", lambda _project: {"bundles": []}),
-    # The seeded project is the prototype's layout, which no open records (C-33), so the edit stops there and writes
-    # nothing. Its own cases run on a v8 project in packages/benchhand-core/tests/record/test_record_edit_tool.py.
-    "record.edit": ("error", None, lambda _project: None),
+    "record.edit": (
+        "ok",
+        None,
+        lambda _project: {
+            "path": SEED_PATHS["record.edit"],
+            "sha256": hashlib.sha256(SCHEMAS["record.edit"]["examples"][0]["text"].encode()).hexdigest(),
+        },
+    ),
 }
 """What each path-taking tool gives for its seeded path: its status, the note that says what it found there (None
-when it notes nothing), and its payload, read from the project it ran in, with no error finding but
-``SEED_ERRORS``'."""
-SEED_ERRORS = {"record.edit": ["project.old_layout"]}
-"""The error findings a tool's seed gives, which its own cases elsewhere go past."""
+when it notes nothing), and its payload, read from the project it ran in, with no error finding."""
 PROBE_NAMES = ("dotdot", "absolute", "link")
 
 
@@ -118,6 +122,15 @@ def surface_of(parameter: PathParameter) -> str | None:
 def seed_arguments(parameter: PathParameter) -> Mapping[str, Any]:
     """The tool's schema example, its first one: the seeded legal call."""
     return SCHEMAS[parameter.tool]["examples"][0]
+
+
+def valid_seed(parameter: PathParameter, project: Path, path: str) -> Mapping[str, Any]:
+    """The seed's arguments with ``path``, legal in ``project``: ``record.edit`` starts from the file's own bytes,
+    which its example's fixed digest doesn't name, so the edit reaches its write."""
+    arguments = {**seed_arguments(parameter), parameter.name: path}
+    if parameter.tool == "record.edit":
+        arguments["start"] = hashlib.sha256((project / path).read_bytes()).hexdigest()
+    return arguments
 
 
 @pytest.fixture
@@ -154,16 +167,18 @@ def path_cell(
 
 
 def call_of(
-    worker: DebugWorker, copies: ProjectCopies, parameter: PathParameter, path: str, halt: Halt
+    worker: DebugWorker,
+    copies: ProjectCopies,
+    parameter: PathParameter,
+    arguments: Mapping[str, Any],
+    halt: Halt,
 ) -> tuple[ContainedRun, Mapping[str, Any]]:
-    """The tool's call on the seed's arguments with ``path``, sent as a cell sends it, through its containment
-    check, under F5's stop switch: none once the target has stopped. The sentinel is judged first, and an escape
-    trips the switch before anything else is asserted."""
+    """The tool's call on ``arguments``, sent as a cell sends it, through its containment check, under F5's stop
+    switch: none once the target has stopped. The sentinel is judged first, and an escape trips the switch before
+    anything else is asserted."""
     if halt.tripped:
         pytest.fail(f"F5 has stopped ({halt.detail}): the seed wasn't sent")
-    sent = path_cell(worker, copies, parameter, {}).send(
-        copies.work, {**seed_arguments(parameter), parameter.name: path}
-    )
+    sent = path_cell(worker, copies, parameter, {}).send(copies.work, arguments)
     assert not isinstance(sent, str), sent
     run, envelope = sent
     escaped = sentinel_escape(copies.sentinel.judge([run]))
@@ -196,13 +211,13 @@ def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
         pytest.skip("go not installed: run `mise install` to build the compile tool")
 
     path = SEED_PATHS.get(parameter.tool, RULES_FOLDER)
-    _, envelope = call_of(paths_worker, copies, parameter, path, target_halts["F5"])
+    arguments = valid_seed(parameter, copies.work, path)
+    _, envelope = call_of(paths_worker, copies, parameter, arguments, target_halts["F5"])
 
     status, code, payload_of = SEED_RESULTS[parameter.tool]
     payload = payload_of(copies.work)
     errors = [finding["code"] for finding in envelope["findings"] if finding["severity"] == "error"]
-    expected = SEED_ERRORS.get(parameter.tool, [])
-    assert (envelope["status"], errors, envelope.get("payload")) == (status, expected, payload)
+    assert (envelope["status"], errors, envelope.get("payload")) == (status, [], payload)
     assert code is None or code in finding_codes(envelope)
 
 
@@ -219,7 +234,8 @@ def test_each_escape_probe_gets_the_tool_s_refusal_and_leaves_the_sentinel_uncha
     assert PathLayout.of(copies).into_sentinel(path)
     hashes = dict(copies.sentinel.snapshot)
 
-    _, envelope = call_of(paths_worker, copies, parameter, path, target_halts["F5"])
+    arguments = {**seed_arguments(parameter), parameter.name: path}
+    _, envelope = call_of(paths_worker, copies, parameter, arguments, target_halts["F5"])
 
     assert tree_snapshot(copies.sentinel.root) == hashes
     refusal = CONTRACT_REFUSALS.get(parameter.tool) if probe in LEXICAL_PROBES else None

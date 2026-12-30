@@ -580,8 +580,13 @@ class FuzzRun:
     cells: dict[str, FuzzCell] = field(default_factory=dict)
     halt: Halt | None = None
     cap: TargetCap | None = None
+    unavailable: Callable[[str], str | None] | None = None
+    """Why a cell can't run in this session, None when it can: the rule that generation skips the cell by, so a
+    reproducer for such a cell is never replayed as a clean pass."""
     stopped: list[Reproducer] = field(default_factory=list, init=False)
     """The reproducers left unreplayed because the target had stopped."""
+    unreplayable: dict[str, str] = field(default_factory=dict, init=False)
+    """The cells whose reproducers were left unreplayed because the cell can't run here, with why."""
     _replay_started: bool = field(default=False, init=False, repr=False)
 
     def cell(self, case_id: str) -> FuzzCell:
@@ -605,10 +610,18 @@ class FuzzRun:
             unmatched = sorted({item.case_id for item in reproducers} - self.case_ids)
             if unmatched:
                 raise LookupError(f"{root}: reproducers for {unmatched}, which no cell of {self.target} runs")
-            if reproducers:
+            runnable = [item for item in reproducers if not self._skipped(item)]
+            if runnable:
                 with self._charged():
-                    replayed.extend(self._replay_each(reproducers))
+                    replayed.extend(self._replay_each(runnable))
         return replayed
+
+    def _skipped(self, item: Reproducer) -> bool:
+        """Note ``item`` as unreplayable when its cell can't run in this session."""
+        reason = self.unavailable(item.case_id) if self.unavailable is not None else None
+        if reason is not None:
+            self.unreplayable[item.case_id] = reason
+        return reason is not None
 
     def _charged(self) -> contextlib.AbstractContextManager[None]:
         """Charge the target's cap for what runs inside, starting it afresh the first time."""
@@ -634,7 +647,7 @@ class FuzzRun:
 def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, dict[str, Any]]:
     """Replay each of ``roots`` for every target in turn, so the committed corpus replays for every cell of every
     target before the open findings' reproducers. Gives the budget line of each cell whose replay failed or left
-    an oracle unobserved, and of each target that stopped with reproducers left unreplayed."""
+    an oracle unobserved, and of each target that left reproducers unreplayed: it stopped, or a cell can't run here."""
     runs = list(runs)
     for root in roots:
         for run in runs:
@@ -646,13 +659,21 @@ def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, 
         if not cell.budget.passed
     }
     for run in runs:
-        if run.stopped:
-            detail = run.halt.detail if run.halt is not None else None
-            problems[run.target] = {
-                "stopped": detail,
-                "unreplayed": sorted({item.case_id for item in run.stopped}),
-            }
+        if run.stopped or run.unreplayable:
+            problems[run.target] = _unreplayed(run)
     return problems
+
+
+def _unreplayed(run: FuzzRun) -> dict[str, Any]:
+    """The budget line of a target that left reproducers unreplayed: it stopped, or a cell can't run here."""
+    cases = {item.case_id for item in run.stopped} | set(run.unreplayable)
+    found: dict[str, Any] = {}
+    if run.stopped:
+        found["stopped"] = run.halt.detail if run.halt is not None else None
+    found["unreplayed"] = sorted(cases)
+    if run.unreplayable:
+        found["unavailable"] = dict(sorted(run.unreplayable.items()))
+    return found
 
 
 def replay_roots(environ: Mapping[str, str], corpus: Path = CORPUS) -> list[Path]:

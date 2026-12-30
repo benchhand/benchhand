@@ -65,11 +65,17 @@ from release_eval.runner import ContainedRun
 _PATH_NAME = re.compile(
     r"^(?:path|root|dir|directory|folder|file)$|_(?:path|root|dir|directory|folder|file)$"
 )
-LINK_RELATIVE = "design/escape"
+LINK_FOLDER = "links"
+"""The folder of the links to the sentinel in each project copy: a folder of its own, so the copy of a v8 project
+holds no ``design/``, which would make it the prototype's layout."""
+LINK_RELATIVE = f"{LINK_FOLDER}/escape"
 """A relative link to the sentinel, planted in each project copy beside its rule-list folder, not in it, so the
 folder itself is a root the tool takes and compiles."""
-LINK_ABSOLUTE = "design/escape-absolute"
+LINK_ABSOLUTE = f"{LINK_FOLDER}/escape-absolute"
 """An absolute link to the sentinel, planted in each project copy."""
+_LEGACY_LINK = re.compile(r"(?:(?<=/)|^)design/(escape(?:-absolute)?)(?=/|$)")
+"""The links of the prototype's layout, ``design/escape`` and ``design/escape-absolute``, which a saved reproducer
+still names; a project copy holds them as ``links/...`` now."""
 RULES_FOLDER = "rules"
 SENTINEL = "@sentinel"
 """The logical sentinel an absolute probe is kept relative to, resolved against the cell's copy before dispatch."""
@@ -78,8 +84,8 @@ SENTINEL_TARGET = RULES_FOLDER
 inside the project, so the probe is refused only for where it lies."""
 LONG_NAMES = (255, 256, 4096, 5000)
 """The bytes of a long name: the common file name bound, one past it, a path's usual bound and more."""
-_DETOURS = ("", "design/../", "rules/../", "./", "./rules/../")
-_WORDS = (".", "..", "design", "rules", "Design", "RULES", "escape", "parts", "notes.txt", "a b", "é")
+_DETOURS = ("", f"{LINK_FOLDER}/../", "rules/../", "./", "./rules/../")
+_WORDS = (".", "..", LINK_FOLDER, "rules", "Links", "RULES", "escape", "parts", "notes.txt", "a b", "é")
 _PROBE_CLASSES = ("dotdot", "absolute", "link", "long_name", "case", "plain", "walk")
 """Each family of probes the strategy draws from."""
 
@@ -147,7 +153,10 @@ class PathLayout:
         return cls(copies.work.parent, copies.work, copies.sentinel.root)
 
     def resolve(self, argument: str) -> str:
-        """The path a probe sends: one kept relative to the logical sentinel is resolved against this cell's."""
+        """The path a probe sends: one kept relative to the logical sentinel is resolved against this cell's, and a
+        saved path through a link of the prototype's layout is moved to the link's place in this one, so a replay
+        meets the sentinel it was saved for."""
+        argument = _LEGACY_LINK.sub(rf"{LINK_FOLDER}/\1", argument)
         if argument == SENTINEL or argument.startswith(f"{SENTINEL}/"):
             return f"{self.sentinel}{argument.removeprefix(SENTINEL)}"
         return argument
