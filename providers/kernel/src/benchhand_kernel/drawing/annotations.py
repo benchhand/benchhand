@@ -214,6 +214,10 @@ class Annotations:
     """The ``size = "general"`` features the 3D model defines (``general.model_defined``), which the sheet's one
     general note covers. Not part of the contract's annotation model: the note is in the painted list, and the
     reconciliation holds a sheet to painting it exactly once when this is not empty."""
+    added: tuple[str, ...] = ()
+    """The ids of the diameters the sheet adds (``general.with_general_sizes``), not the table's. An axis datum on
+    one that no view can draw is ``drawing.unsupported``, not unplaced (``section_layout``). Not part of the
+    contract's annotation model."""
 
     def contract(self) -> dict:
         """The annotation model as ``drawing/annotations`` ``DrawingAnnotations``."""

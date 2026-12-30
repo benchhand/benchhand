@@ -53,6 +53,7 @@ from benchhand_kernel.drawing.findings import (
     SHEET_TOO_SMALL,
     UNSUPPORTED,
     DrawingRefused,
+    Finding,
     refused,
 )
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE, Fit, axis_features
@@ -650,6 +651,7 @@ def _auto(part: _Part, sizes: list[str]) -> Sheet:
         sheet = _auto_on(part, size, layouts, unplaced)
         if sheet is not None:
             return sheet
+    _refuse_unstood(part.annotations, layouts, unplaced)
     message = (
         f"no sheet of {', '.join(sizes)} holds the views and annotations at any scale from "
         f"{AUTO_SCALES[0]} to {AUTO_SCALES[-1]}"
@@ -657,6 +659,23 @@ def _auto(part: _Part, sizes: list[str]) -> Sheet:
     if unplaced:
         message += f"; at {unplaced[0][0]}, {unplaced[0][1]}"
     raise refused(SHEET_TOO_SMALL, message)
+
+
+def _refuse_unstood(
+    annotations: Annotations, layouts: Mapping[str, object], unplaced: Sequence[tuple[str, str]]
+) -> None:
+    """``drawing.unsupported`` when no scale tried laid the sheet out and at each the placer left unplaced an axis
+    datum's added diameter (``section_layout.unstood_carrier``): no eligible scale can draw it, so its datum is
+    refused as one with no diameter is, never as a sheet too small (lead's D13 revised)."""
+    if not layouts or any(layout is not None for layout in layouts.values()):
+        return
+    found = [
+        each
+        for _, message in unplaced
+        if (each := section_layout.unstood_carrier(annotations, [Finding(LAYOUT_UNPLACED, message)]))
+    ]
+    if found and len(found) == len(unplaced):
+        raise DrawingRefused([found[0]])
 
 
 def _auto_on(
@@ -706,6 +725,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     before its checks run. ``DrawingRefused`` from the stage that refused it."""
     drawing, defaults, fits = asked.drawing, asked.defaults, asked.fits
     _budget(drawing)
+    tabled = {dimension.id for dimension in drawing.dimensions or ()}
     drawing = with_general_sizes(
         shape, features_entry, drawing, {fit.feature for fit in fits}, asked.fit_diameters
     )
@@ -724,7 +744,9 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     centres = resolve_centres(shape, features_entry, centred)
     frame = resolve_frame(drawing, features, centres)
     annotations = replace(
-        annotations_from_record(drawing, features, fits), model_defined=tuple(sorted(model))
+        annotations_from_record(drawing, features, fits),
+        model_defined=tuple(sorted(model)),
+        added=tuple(d.id for d in drawing.dimensions or () if d.id not in tabled),
     )
     prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.frames)
     refuse_floor_gaps(shape, annotations.dimensions, features)
@@ -737,7 +759,13 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     section_layout.refuse_unshown_depths(annotations, _directions(part), features)
     if scale_text == AUTO:
         return _auto(part, sizes)
-    layout = _layout(part, scale_text)
+    try:
+        layout = _layout(part, scale_text)
+    except DrawingRefused as refusal:
+        unstood = section_layout.unstood_carrier(annotations, refusal.findings)
+        if unstood is None:
+            raise
+        raise DrawingRefused([unstood]) from refusal
     for size in sizes:
         sheet = _on_sheet(part, layout, size)
         if sheet is not None:

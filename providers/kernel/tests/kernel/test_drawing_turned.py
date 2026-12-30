@@ -536,6 +536,24 @@ def test_a_piece_whose_slanted_end_drifts_off_the_axis_between_its_vertices_hold
         _composed(_along_x(_necked(_slanted_piece(0.0))), ALONG_X, ALONG_X_TABLE, monkeypatch)
 
 
+UNSIZED_TABLE = {key: value for key, value in ALONG_X_TABLE.items() if key != "dimensions"}
+"""Datum A on the shaft, with no dimension: the sheet adds the shaft's general diameter for it, or none."""
+
+
+def test_the_sheet_adds_a_datum_s_diameter_only_where_its_interrupted_wall_holds_one_exact_axis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The table sizes nothing, so the sheet adds the shaft's general diameter for datum A only where batch B3's proof
+    holds one exact axis over its interrupted wall (lead's D13(b), batch B4). Straight, the two pieces hold it, and the
+    sheet reaches the layout. The slanted piece's far end drifts 1.07e-6 mm off the axis between its vertices, so the
+    sheet adds no diameter and the datum keeps its refusal: it has none to stand on."""
+    with pytest.raises(_Reached):
+        _composed(_along_x(_necked(_slanted_piece(0.0))), ALONG_X, UNSIZED_TABLE, monkeypatch)
+    assert _composed(_along_x(_necked(_slanted_piece(8e-10))), ALONG_X, UNSIZED_TABLE, monkeypatch) == [
+        ("drawing.unsupported", "datum A: role axis: shaft has no diameter for its indicator to stand on")
+    ]
+
+
 def test_a_piece_that_drifts_off_the_true_axis_but_not_off_its_rounded_line_holds_no_datum(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

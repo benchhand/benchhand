@@ -6,7 +6,11 @@
 bead bhn-hdcaj.36, M4.15b). The sheet paints a size only as a dimension, so the layer gives the feature one where its
 geometry fixes which: a whole bore or shaft, one axis each of whose cylinder faces goes once round it
 (``resolve_whole_axes``), gets its diameter, with the id ``<feature>_diameter``. It is then drawn, placed and
-reconciled as the table's own diameters are, so one the views can't place refuses the sheet as theirs do.
+reconciled as the table's own diameters are, so one the views can't place refuses the sheet as theirs do. So does a
+``size = "general"`` feature that an axis datum names and whose wall flutes or a neck interrupt, when every piece of
+it holds one exact axis (``resolve_ringed_axes``, batch B3's proof; lead's D13(b), batch B4): the datum's indicator
+stands on that diameter. A datum whose added diameter no view can draw is refused ``drawing.unsupported``, never
+unplaced (``section_layout``).
 
 Two sizes get one. A ``size = "general"`` feature, which the title block's general tolerance covers, and a fitted
 feature: one of ``size = "general"`` or ``size = "interface"`` that a fit of the request names (lead's D2 on bead
@@ -42,7 +46,7 @@ from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import axis_features
 from benchhand_kernel.drawing.intent import sized_features
-from benchhand_kernel.drawing.resolve import _not_one_solid, resolve_whole_axes
+from benchhand_kernel.drawing.resolve import _not_one_solid, resolve_ringed_axes, resolve_whole_axes
 
 MODEL_NOTE = "Undimensioned features: per the 3D model, general tolerance applies"
 """The one general note a sheet draws for every feature the model defines (:func:`model_defined`)."""
@@ -98,6 +102,13 @@ def _addable(size: str | None, fitted: bool, fit_diameters: bool) -> bool:
     return size == "general"
 
 
+def _axis_datum_features(drawing: ProjectPartDrawing) -> set[str]:
+    """The features the table's axis datums name."""
+    return {
+        datum.feature for datum in (drawing.datum_features or {}).values() if _value(datum.role) == "axis"
+    }
+
+
 def with_general_sizes(
     shape: bd.Shape,
     features_entry: Mapping[str, Any],
@@ -107,10 +118,15 @@ def with_general_sizes(
 ) -> ProjectPartDrawing:
     """``drawing`` with a diameter after its own dimensions for each feature that none sizes, of ``size = "general"``
     with no fit of ``fitted`` (the features the request's fits name), or, with ``fit_diameters``, of ``size =
-    "general"`` or ``size = "interface"`` with one, that resolves on ``shape`` to a whole bore or shaft, in feature id
-    order; ``drawing`` itself when there is none."""
+    "general"`` or ``size = "interface"`` with one, that resolves on ``shape`` to a whole bore or shaft, or that an
+    axis datum names and that holds one exact axis over its interrupted wall (``resolve_ringed_axes``; lead's D13(b) on
+    bead bhn-hdcaj.36, batch B4), in feature id order; ``drawing`` itself when there is none. The datum's indicator
+    stands on that diameter, in a section across the outline when no view sees the feature's own rim
+    (``section_layout``)."""
     unsized = _unsized(drawing, fitted, fit_diameters, axis_features(features_entry))
-    axes = resolve_whole_axes(shape, features_entry, unsized)
+    axes = set(resolve_whole_axes(shape, features_entry, unsized))
+    datums = (unsized & _axis_datum_features(drawing)) - axes
+    axes |= set(resolve_ringed_axes(shape, features_entry, datums))
     if not axes:
         return drawing
     added = [

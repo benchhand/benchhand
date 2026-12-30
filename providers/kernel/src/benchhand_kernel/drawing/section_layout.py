@@ -21,8 +21,15 @@ A section takes three kinds of annotation that no orthographic view holds (``spl
   told apart by its signed offset from the axis, and a sheet radius under ``layout.ACROSS_MIN_RADIUS_MM`` gives
   none. A section draws the feature's centre line only where it proves that wall (``layout.keeps_axis``). A diameter
   goes across when no orthographic view sees its own rim, or when
-  none holds its leader at the scale tried (``go_across``), and only when it carries nothing on its leader: no frame
-  on its axis and no axis datum. Otherwise it keeps its leader, and its refusal.
+  none holds its leader at the scale tried (``go_across``), and only when it carries no frame on its leader, on its
+  axis. Otherwise it keeps its leader, and its refusal. An axis datum on its feature goes across with it only when no
+  orthographic view sees the rim (bead bhn-hdcaj.36, batch B4): its triangle stands in line with the dimension line,
+  its base on one extension line where the dimension line meets it, beyond the arrow, and its stem runs on along the
+  dimension line (ISO 5459, ISO 129-1; ``layout.across_dimension``), only where its arrows stand between its
+  extension lines. A diameter with an axis datum whose leader only
+  fails to fit at one scale keeps its leader there, and an axis datum on a diameter the sheet added for it
+  (``general.with_general_sizes``) that neither a leader nor a section can draw, or that no place takes at any
+  scale tried (``unstood_carrier``), is ``drawing.unsupported``, never unplaced.
 
 They are placed once the sections are arranged, by the same placer and the same drawing as on the other views,
 against everything already painted and every view's edges, and are laid out again with the same choices once the
@@ -39,7 +46,7 @@ from dataclasses import dataclass, replace
 
 from benchhand_kernel.drawing import lint
 from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension
-from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
 from benchhand_kernel.drawing.layout import (
     LEADER_OPERATIONS,
     Layout,
@@ -118,13 +125,17 @@ def _section_datums(
     )
 
 
-def _bare(dimension: Dimension, annotations: Annotations) -> bool:
-    """Whether a diameter carries nothing on its leader: no frame on its feature's axis and no axis datum. A
-    diameter across the outline carries neither yet."""
+def _frameless(dimension: Dimension, annotations: Annotations) -> bool:
+    """Whether a diameter carries no frame on its leader: none on its feature's axis. A diameter across the outline
+    carries none yet; its feature's axis datum goes with it, in line with its dimension line
+    (``layout.across_dimension``)."""
     name = dimension.features[0]
-    return not any(
-        f.feature == name and f.characteristic not in RUNOUT for f in annotations.frames
-    ) and not any(d.feature == name and d.role == "axis" for d in annotations.datums)
+    return not any(f.feature == name and f.characteristic not in RUNOUT for f in annotations.frames)
+
+
+def _axis_datum(dimension: Dimension, annotations: Annotations) -> bool:
+    """Whether an axis datum stands on the diameter's feature."""
+    return any(d.feature == dimension.features[0] and d.role == "axis" for d in annotations.datums)
 
 
 def can_go_across(
@@ -133,8 +144,8 @@ def can_go_across(
     sections: Sequence[SectionView],
     features: dict[str, Feature],
 ) -> bool:
-    """Whether a diameter may be drawn across the outline in a section: an ordinary view's diameter that carries
-    nothing on its leader, whose feature's own wall some section proves on both sides of its axis
+    """Whether a diameter may be drawn across the outline in a section: an ordinary view's diameter that carries no
+    frame on its leader, whose feature's own wall some section proves on both sides of its axis
     (``layout.wall_sides``)."""
     feature = features[dimension.features[0]]
     return (
@@ -142,7 +153,7 @@ def can_go_across(
         and dimension.detail is None
         and not dimension.across
         and isinstance(feature, AxisFeature)
-        and _bare(dimension, annotations)
+        and _frameless(dimension, annotations)
         and any(wall_sides(s.view, feature) is not None for s in sections)
     )
 
@@ -150,6 +161,60 @@ def can_go_across(
 def _rimless(dimension: Dimension, local: dict[str, View], features: dict[str, Feature]) -> bool:
     feature = features[dimension.features[0]]
     return isinstance(feature, AxisFeature) and not any(sees_rim(v, feature) for v in local.values())
+
+
+def _axis_sizes(annotations: Annotations) -> Iterable[tuple[Datum, Dimension]]:
+    """Each axis datum with the diameter of its feature its indicator stands on, which the annotation model
+    requires (``annotations._axis_datums_sized``)."""
+    for datum in annotations.datums:
+        if datum.role != "axis":
+            continue
+        yield (
+            datum,
+            next(
+                d
+                for d in annotations.dimensions
+                if d.operation == "diameter" and d.detail is None and d.features == (datum.feature,)
+            ),
+        )
+
+
+def _across_datums(annotations: Annotations, across: set[str]) -> tuple[Datum, ...]:
+    """The axis datums whose feature's diameter goes across the outline in a section, which they go with."""
+    return tuple(datum for datum, size in _axis_sizes(annotations) if size.id in across)
+
+
+def _unstood(datum: Datum) -> str:
+    return (
+        f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on: no "
+        "view draws its own rim, and no section draws its own wall on both sides of its axis for a diameter "
+        "across the outline"
+    )
+
+
+def _refuse_unstood(
+    annotations: Annotations, local: dict[str, View], across: set[str], features: dict[str, Feature]
+) -> None:
+    """``drawing.unsupported`` for the first axis datum whose diameter the sheet added (``Annotations.added``) and
+    no view can draw: no orthographic view sees its feature's own rim for a leader, and it can't go across the outline
+    in a section (``can_go_across``). The sheet added that diameter only for the datum's indicator to stand on, so its
+    datum is refused as one with no diameter is, never as an unplaced dimension of the table's (lead's D13 revised)."""
+    for datum, size in _axis_sizes(annotations):
+        if size.id in annotations.added and size.id not in across and _rimless(size, local, features):
+            raise refused(UNSUPPORTED, _unstood(datum))
+
+
+def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> Finding | None:
+    """The ``drawing.unsupported`` finding for the axis datum whose added diameter (``Annotations.added``) the
+    placer's ``drawing.layout_unplaced`` ``findings`` name: a view may draw it, but no place takes it, such as where the
+    arrows of a diameter across the outline don't stand between its extension lines. Its datum is refused as one with
+    no diameter is, never as an unplaced dimension (lead's D13 revised). None for any other refusal."""
+    if len(findings) != 1 or findings[0].code != LAYOUT_UNPLACED:
+        return None
+    for datum, size in _axis_sizes(annotations):
+        if size.id in annotations.added and findings[0].message.startswith(f"dimension {size.id}:"):
+            return Finding(UNSUPPORTED, _unstood(datum))
+    return None
 
 
 def split(
@@ -179,7 +244,8 @@ def split(
         for d in annotations.dimensions
         if can_go_across(d, annotations, sections, features) and _rimless(d, local, features)
     }
-    datums = _section_datums(annotations, local, sections, features)
+    _refuse_unstood(annotations, local, across, features)
+    datums = _section_datums(annotations, local, sections, features) + _across_datums(annotations, across)
     ids = {d.id for d in moved}
     kept = tuple(
         replace(d, across=True) if d.id in across else d for d in annotations.dimensions if d.id not in ids
@@ -207,7 +273,11 @@ def go_across(
     """The split with the diameter the placer names in ``key`` drawn across the outline in a section instead, when
     no orthographic view holds its leader at this scale; None when it can't go across (``can_go_across``)."""
     found = next((d for d in ordinary.dimensions if f"dimension {d.id}" == key), None)
-    if found is None or not can_go_across(found, ordinary, sections, features):
+    if (
+        found is None
+        or _axis_datum(found, ordinary)
+        or not can_go_across(found, ordinary, sections, features)
+    ):
         return None
     dimensions = tuple(replace(d, across=True) if d is found else d for d in ordinary.dimensions)
     ordinary = replace(ordinary, dimensions=dimensions)

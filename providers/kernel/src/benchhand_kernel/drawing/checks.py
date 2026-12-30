@@ -27,8 +27,10 @@ features are, and the painted list decides whether it is there and attached.
   its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
   stroke, on its feature (a runout frame's own leader ending, under its arrow, on the feature's own rim); each datum
-  indicator on its plane (in a section, on a segment of the plane's own trace), or for an axis datum hanging from its feature's
-  diameter's shoulder, with its stem to its frame; the centre lines of each
+  indicator on its plane (in a section, on a segment of the plane's own trace), or for an axis datum on exactly one
+  painted diameter, its own feature's: hanging from its shoulder, or, across the outline in a section, its base on
+  one extension line where the dimension line meets it and its apex beyond that end, in line with the dimension line
+  (ISO 5459), with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
   block's values as the request and the record give them. One left out, dropped or moved is
   ``drawing.characteristic_missing``. The marks whose strokes the sheet derives (a frame's compartments, a centre
@@ -766,22 +768,80 @@ def _on_plane(sheet: Sheet, owner: str, feature: Feature) -> list[Polygon]:
     ]
 
 
+def _hangs_from(sheet: Sheet, triangle: Polygon, size: str) -> bool:
+    """Whether the triangle hangs below the shoulder of the diameter ``size``, both corners of its base on that
+    painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
+    shoulders = [s for s in leaders(sheet.annotations, size) if abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM]
+    return any(
+        all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in triangle.points[:2])
+        and triangle.points[2].y > s.a.y + ON_GEOMETRY_MM
+        for s in shoulders
+    )
+
+
+def _arrow_inside(sheet: Sheet, size: Dimension, end: Point, other: Point) -> bool:
+    """Whether the diameter's one painted arrow at ``end`` of its dimension line lies inside the dimension span, its
+    two back corners toward ``other``, so a datum beyond that end stands clear of it (ISO 129-1)."""
+    run = end - other
+    at_end = [
+        arrow
+        for arrow in _owned(sheet.annotations, size.id, Polygon, "arrow")
+        if len(arrow.points) == 3 and (arrow.points[0] - end).length() <= ON_GEOMETRY_MM
+    ]
+    return len(at_end) == 1 and all(
+        (corner - end).x * run.x + (corner - end).y * run.y < -ON_GEOMETRY_MM * run.length()
+        for corner in at_end[0].points[1:]
+    )
+
+
+def _in_line(sheet: Sheet, triangle: Polygon, size: Dimension) -> bool:
+    """Whether the triangle stands in line with the dimension line of the diameter ``size`` painted across the
+    outline (``_painted_across``; ISO 5459, ISO 129-1): both corners of its base on one of its two painted extension
+    lines, the base's middle at an end of its one painted dimension line, and its apex on that line's run beyond that
+    end, away from the other end, with the arrow at that end inside the span (``_arrow_inside``), so it stands beyond
+    the arrow and on no other dimension's line."""
+    if not _painted_across(sheet, size.id, size):
+        return False
+    lines = [line.segment for line in _owned(sheet.annotations, size.id, Line, "dimension")]
+    extensions = [line.segment for line in _owned(sheet.annotations, size.id, Line, "extension")]
+    if len(lines) != 1 or len(extensions) != 2:
+        return False
+    dim_line, (a, b, apex) = lines[0], triangle.points
+    middle = (a + b).scaled(0.5)
+    on_extension = any(
+        all(distance_to_segment(corner, e) <= ON_GEOMETRY_MM for corner in (a, b)) for e in extensions
+    )
+    for end, other in ((dim_line.a, dim_line.b), (dim_line.b, dim_line.a)):
+        run = end - other
+        beyond = (apex - end).x * run.x + (apex - end).y * run.y
+        if (
+            on_extension
+            and (middle - end).length() <= ON_GEOMETRY_MM
+            and distance_to_line(apex, dim_line) <= ON_GEOMETRY_MM
+            and beyond > ON_GEOMETRY_MM * run.length()
+            and _arrow_inside(sheet, size, end, other)
+        ):
+            return True
+    return False
+
+
 def _on_size(sheet: Sheet, owner: str, feature: str) -> list[Polygon]:
-    """The owner's filled triangles that hang below the shoulder of the feature's diameter, both corners of the base
-    on that painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
-    sizes = [d.id for d in sheet.model.dimensions if d.operation == "diameter" and d.features == (feature,)]
-    shoulders = [
-        s for size in sizes for s in leaders(sheet.annotations, size) if abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM
+    """The owner's one filled triangle that stands on exactly one painted diameter, and that diameter its feature's:
+    hanging below the diameter's shoulder (``_hangs_from``), or in line with its dimension line across the outline in
+    a section (``_in_line``). Empty when it stands on none, on another feature's, or on two, or when the owner paints
+    more than one: each datum drawn is on one feature and one dimension line."""
+    triangles = _triangles(sheet, owner)
+    if len(triangles) != 1:
+        return []
+    sizes = [d for d in sheet.model.dimensions if d.operation == "diameter" and d.detail is None]
+    found = [
+        size
+        for size in sizes
+        if _hangs_from(sheet, triangles[0], size.id) or _in_line(sheet, triangles[0], size)
     ]
-    return [
-        t
-        for t in _triangles(sheet, owner)
-        if any(
-            all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in t.points[:2])
-            and t.points[2].y > s.a.y + ON_GEOMETRY_MM
-            for s in shoulders
-        )
-    ]
+    if len(found) != 1 or found[0].features != (feature,):
+        return []
+    return triangles
 
 
 def _on_outline(point: Point, box: Box) -> bool:
