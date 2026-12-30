@@ -517,7 +517,7 @@ export type KernelSupportFeature1 = {
 export type KernelSupportUnclassifiedReason = "curved" | "boundary" | "shadowed" | "ambiguous";
 export type CadAppUnfoldDfmCode = string;
 /**
- * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+ * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim, except that a root project, whose path is `.` and has no basename, is named from its project id. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
  */
 export type CadAppProjectName = string;
 /**
@@ -5588,7 +5588,7 @@ export interface CadAppDocumentObject {
  */
 export interface CadAppDocumentExportOutput {
   /**
-   * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+   * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim, except that a root project, whose path is `.` and has no basename, is named from its project id. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
    */
   label: string;
   meta?: CadAppDocumentMeta1;

@@ -122,6 +122,39 @@ def test_a_retried_init_after_a_kill_between_the_two_writes_writes_the_missing_f
     assert retried.project_id == written_id
 
 
+def test_a_flow_toml_that_appears_meanwhile_is_read_no_further_than_the_shipped_lists_are_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-xyvgk: a file made between the existence check and the write's classification is read at most the
+    shipped payload's length plus one byte, then refused as another file's bytes, and left as it is."""
+    folder = tmp_path / "new"
+    folder.mkdir()
+    _opened(open_project(folder, init=True))
+    shipped = shipped_lists()
+    (folder / "flow.toml").write_bytes(b"#" * (len(shipped) + 50_000))
+    real_lexists = os.path.lexists
+    monkeypatch.setattr(
+        opening.os.path,
+        "lexists",
+        lambda path: False if Path(path) == folder / "flow.toml" else real_lexists(path),
+    )
+    taken: list[int] = []
+    real_read = os.read
+
+    def counting_read(fd: int, size: int) -> bytes:
+        chunk = real_read(fd, size)
+        taken.append(len(chunk))
+        return chunk
+
+    monkeypatch.setattr(os, "read", counting_read)
+
+    findings = opening._write_flow_lists(folder)  # pyright: ignore[reportPrivateUsage]
+
+    assert [each.severity.value for each in findings] == ["warning"]
+    assert (folder / "flow.toml").read_bytes() == b"#" * (len(shipped) + 50_000)
+    assert max(sum(taken), 0) <= 2 * (len(shipped) + 1)
+
+
 def _killed_at_the_first_install(work: Callable[[], object]) -> None:
     """Run ``work`` in a forked child that stops itself with SIGKILL at the first one-path install it makes."""
     pid = os.fork()

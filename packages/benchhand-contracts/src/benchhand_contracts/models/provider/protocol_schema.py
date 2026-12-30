@@ -2677,7 +2677,7 @@ class CadAppDocumentExportInput(ContractModel):
     )
     project: Annotated[str, Field(max_length=128, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
     """
-    The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+    The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim, except that a root project, whose path is `.` and has no basename, is named from its project id. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
     """
     version: CadAppDocumentVersion
     parts: Annotated[list[CadAppDocumentPart], Field(max_length=5000, min_length=1)]

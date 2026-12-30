@@ -1131,7 +1131,8 @@ def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
     stays, and the warning names the lists to add."""
     if os.path.lexists(folder / FLOW_FILE):
         return ()
-    written = write_one_path(folder, OnePathWrite(FLOW_FILE, None, shipped_lists()))
+    lists = shipped_lists()
+    written = write_one_path(folder, OnePathWrite(FLOW_FILE, None, lists, limit=len(lists)))
     if written.written:
         return written.findings
     return tuple(
