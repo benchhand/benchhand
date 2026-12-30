@@ -50,8 +50,8 @@ permissions:
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check, in three parallel parts) runs beside them. A pull request gets an answer fast and
 # leaves the slower jobs to the queue (bead bhn-3ea2p): six shards without the `heavy` tests, the fuzz corpus replay only, and
-# no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards`, and `wheels` when the
-# group changes what the wheels build or their tests read, before anything lands. In the queue, a shard stopped
+# no `shards`, and `wheels` only when the pull request changes what the wheels build or their tests read. The queue adds
+# `shards` and `wheels` before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and `check` judges the
 # shards, with the retry, for the gate.
 #
@@ -120,8 +120,7 @@ jobs:
       providers: ${{ steps.plan.outputs.providers }}
     steps:
       # A pull request's checkout is the merge of its head into the base, so the diff between the merge commit and its
-      # first parent lists the files the pull request changes. Two commits are enough. A merge group's plan step fetches
-      # the commit the group is built on, to list what the group changes; no other event reads them. The
+      # first parent lists the files the pull request changes. Two commits are enough; no other event reads them. The
       # plan action reads the checkout, and takes the base of a merge group into a directory of its own.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -138,19 +137,15 @@ jobs:
       - id: plan
         env:
           SPLITS: "6"
-          # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
-          # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
-          PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
-          # Everything `wheels` builds, installs or reads, which a merge group's diff decides it on: the root manifest and
-          # lock with the uv Python pin and the licence the packages ship; every file under packages/ and providers/ (their
+          # Everything `wheels` builds, installs or reads, which a pull request's diff decides it on: the root manifest and
+          # lock with the uv Python pin, the root .gitignore (hatchling applies it to the wheel's contents), mise.toml (the
+          # uv the wheel tests run) and the licence the packages ship; every file under packages/ and providers/ (their
           # sources and package data are the wheels' contents, and their wheel tests live beside them); tools/ (the
           # release tools, and the modules the wheel tests import through pytest's pythonpath); the prototype's examples
           # and the provider guide the acceptance tests read; the wheel tests of tests/ with the helpers and fixtures they
           # use; and the files that define how the job runs. tests/test_ci_runner_routing.py fails when a file carrying
           # the `wheel` marker, or a tests/ module one imports, falls outside it.
-          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
-          # The commit a merge group is built on: its diff with the group's head lists what the group changes.
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
           # The files that define how `verapdf` and `kernel-lock` run, so a change to either job plans both (bead
           # bhn-6e8x6): this workflow, the Taskfile, the setup action, and the root manifest and lock.
           PR_CHECKS: ^(\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+|pyproject\.toml|uv\.lock)$
@@ -174,8 +169,7 @@ jobs:
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
         run: |
           set -euo pipefail
-          # `wheels` runs on a pull request that changes the packaging files (#674), on a merge group that changes one of
-          # its inputs (WHEEL_INPUTS), and on every other event.
+          # `wheels` runs on a pull request that changes one of its inputs (WHEEL_INPUTS, #674), and on every other event.
           # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
           # (tests/heavy-tests.txt): that is about 5,100 of the 9,300 recorded test-seconds (tests/.test_durations), in
           # the same six shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
@@ -201,7 +195,7 @@ jobs:
             # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
             # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-            if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
+            if grep -zEq "$WHEEL_INPUTS" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             if grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; then verapdf=true; kernel_lock=true; fi
             if grep -zEq "$VERAPDF" "$RUNNER_TEMP/changed.txt"; then verapdf=true; fi
@@ -217,15 +211,6 @@ jobs:
               verapdf=true
               kernel_lock=true
               echo "verapdf on this merge group: $verapdf; kernel-lock: $kernel_lock"
-              # The checkout holds the group's head alone, so fetch the commit it is built on. A diff that can't be
-              # listed plans `wheels`.
-              if [ -n "$BASE_SHA" ] && { git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$BASE_SHA"; } \
-                && git diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"; then
-                if ! grep -zEq "$WHEEL_INPUTS" "$RUNNER_TEMP/changed.txt"; then wheels=false; fi
-                echo "wheels on this merge group: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
-              else
-                echo "::notice::the merge group's diff against ${BASE_SHA:-its base} can't be listed; wheels runs"
-              fi
             fi
           fi
           # `provider-unit-tests` runs the unit tests of each provider with its own project: on a pull request, the providers

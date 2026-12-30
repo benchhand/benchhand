@@ -41,10 +41,8 @@ GATED = (
     "fuzz",
     "test-ui",
 )
-# Planned only outside pull requests, or on a pull request that changes the files it depends on. `wheels` also skips a
-# merge group that changes none of its inputs (WHEEL_INPUTS); the merge group here changes a doc alone.
+# Planned only outside pull requests, or on a pull request that changes the files it depends on.
 FULL_ONLY = {"shards", "wheels"}
-WHEELS_FOLLOW_THE_GROUPS_DIFF = {"wheels"}
 # Planned only on a pull request that changes their inputs (bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw);
 # the diff-less runs here change none.
 PR_INPUTS_ONLY = {"verapdf", "kernel-lock"}
@@ -110,7 +108,6 @@ def plan_env(tmp_path: Path, event: str, heavy: str) -> tuple[dict[str, str], Pa
     env = {
         **os.environ,
         "SPLITS": step["env"]["SPLITS"],
-        "PACKAGING": step["env"]["PACKAGING"],
         "WHEEL_INPUTS": step["env"]["WHEEL_INPUTS"],
         "PR_CHECKS": step["env"]["PR_CHECKS"],
         "VERAPDF": step["env"]["VERAPDF"],
@@ -147,15 +144,10 @@ def run_plan_step(
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output.
     A pull request's checkout is the merge commit of `changed` and `renamed` into the base. A merge group's is the
-    same commit, with its first parent as the group's base, so its diff can be listed; no other event has a
-    checkout, so it runs in an empty directory."""
+    same commit; no other event has a checkout, so it runs in an empty directory."""
     env, output = plan_env(tmp_path, event, heavy)
     if event in ("pull_request", "merge_group"):
         cwd = merge_commit(tmp_path, changed, renamed)
-        if event == "merge_group":
-            env["BASE_SHA"] = subprocess.run(
-                ["git", "-C", str(cwd), "rev-parse", "HEAD^1"], capture_output=True, text=True, check=True
-            ).stdout.strip()
     else:
         cwd = tmp_path / f"empty-{event}"
         cwd.mkdir(exist_ok=True)
@@ -199,8 +191,6 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
             expected = event == "merge_group" and not heavy
         elif job in UI_INPUTS_ON_PR:
             expected = event != "pull_request"
-        elif job in WHEELS_FOLLOW_THE_GROUPS_DIFF:
-            expected = event not in ("pull_request", "merge_group")
         else:
             expected = (event != "pull_request" or job not in FULL_ONLY) and (
                 event != "schedule" or job not in NOT_NIGHTLY
@@ -212,19 +202,54 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
 @pytest.mark.parametrize(
     ("changed", "wheels"),
     [
-        (("pyproject.toml",), True),
-        (("packages/benchhand-core/pyproject.toml", "docs/a.md"), True),
-        (("providers/freecad/pyproject.toml",), True),
+        # What the wheels hold: package sources and package data, provider projects, the root manifest and lock.
+        (("packages/benchhand-core/src/benchhand_core/record/save.py",), True),
+        (("packages/benchhand-core/src/benchhand_core/drawing/sheet.typ",), True),
+        (("packages/benchhand-core/src/benchhand_core/viewer/viewer.js", "docs/a.md"), True),
         (("packages/benchhand-sdk/hatch_build.py",), True),
-        (("docs/a.md",), False),
-        (("packages/benchhand-core/src/benchhand_core/pyproject.toml",), False),
-        (("packages/benchhand-core/src/benchhand_core/hatch_build.py",), False),
+        (("packages/benchhand-core/src/benchhand_core/pyproject.toml",), True),
         (("packages/café/pyproject.toml",), True),
-        (("uv.lock",), False),
+        (("providers/flatmat/src/benchhand_flatmat/__init__.py",), True),
+        (("providers/kernel/manifests/kernel-cadquery.toml",), True),
+        (("pyproject.toml",), True),
+        (("uv.lock",), True),
+        ((".python-version",), True),
+        (("LICENSE",), True),
+        # What the build reads beyond its sources: the ignore file hatchling applies to a wheel's contents, and the
+        # tool pins the wheel tests run uv under. Either alone can drop a shipped file or change the build.
+        ((".gitignore",), True),
+        (("mise.toml",), True),
+        # The wheel tests, and what they import and read.
+        (("packages/benchhand-contracts/tests/test_wheel.py",), True),
+        (("tests/test_acceptance_rc5.py",), True),
+        (("tests/test_release_dist.py",), True),
+        (("tests/_rc_wheels.py",), True),
+        (("tests/taskfile_support.py",), True),
+        (("tests/fixtures/lamp-fdm/project.toml",), True),
+        (("tools/release/release_gate/gate.py",), True),
+        (("tools/ci/freecad_real.py",), True),
+        (("reference/examples/lamp-arm/hw/a.step",), True),
+        (("site/src/content/docs/guides/writing-a-provider.md",), True),
+        # How the job runs.
+        ((".github/workflows/ci.yml",), True),
+        (("Taskfile.yml",), True),
+        ((".github/actions/setup-ci/action.yml",), True),
+        # Nothing a wheel holds or a wheel test reads.
+        (("docs/a.md",), False),
+        (("specs/017-eval/spec.md", "docs/adr/0001-a.md"), False),
+        (("tests/test_contracts.py",), False),
+        (("tests/.test_durations",), False),
+        (("tests/fuzz/test_f02_record.py",), False),
+        (("ui/companion/src/main.ts",), False),
+        (("site/src/content/docs/guides/other.md",), False),
+        ((".github/workflows/macos.yml",), False),
+        (("tests/pyproject.toml",), False),
         (("tests/pyproject.toml.md",), False),
+        (("docs/.gitignore",), False),
+        (("docs/mise.toml",), False),
     ],
 )
-def test_a_pull_request_plans_wheels_only_when_it_changes_a_packaging_file(
+def test_a_pull_request_plans_wheels_only_when_it_changes_what_the_wheels_build_or_their_tests_read(
     tmp_path: Path, changed: tuple[str, ...], wheels: bool
 ) -> None:
     plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
@@ -558,80 +583,36 @@ def test_a_pull_request_that_renames_a_packaging_file_plans_wheels(
     assert plan["wheels"] is wheels
 
 
-@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
 def test_every_other_event_plans_wheels_whatever_the_diff(tmp_path: Path, event: str) -> None:
     assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["wheels"] is True
 
 
 @pytest.mark.parametrize(
-    ("changed", "wheels"),
+    "changed",
     [
-        # What the wheels hold: package sources and package data, provider projects, the root manifest and lock.
-        (("packages/benchhand-core/src/benchhand_core/record/save.py",), True),
-        (("packages/benchhand-core/src/benchhand_core/drawing/sheet.typ",), True),
-        (("packages/benchhand-core/src/benchhand_core/viewer/viewer.js", "docs/a.md"), True),
-        (("packages/benchhand-sdk/hatch_build.py",), True),
-        (("providers/flatmat/src/benchhand_flatmat/__init__.py",), True),
-        (("providers/kernel/manifests/kernel-cadquery.toml",), True),
-        (("pyproject.toml",), True),
-        (("uv.lock",), True),
-        ((".python-version",), True),
-        (("LICENSE",), True),
-        # The wheel tests, and what they import and read.
-        (("packages/benchhand-contracts/tests/test_wheel.py",), True),
-        (("tests/test_acceptance_rc5.py",), True),
-        (("tests/test_release_dist.py",), True),
-        (("tests/_rc_wheels.py",), True),
-        (("tests/taskfile_support.py",), True),
-        (("tests/fixtures/lamp-fdm/project.toml",), True),
-        (("tools/release/release_gate/gate.py",), True),
-        (("tools/ci/freecad_real.py",), True),
-        (("reference/examples/lamp-arm/hw/a.step",), True),
-        (("site/src/content/docs/guides/writing-a-provider.md",), True),
-        # How the job runs.
-        ((".github/workflows/ci.yml",), True),
-        (("Taskfile.yml",), True),
-        ((".github/actions/setup-ci/action.yml",), True),
-        # Nothing a wheel holds or a wheel test reads.
-        (("docs/a.md",), False),
-        (("specs/017-eval/spec.md", "docs/adr/0001-a.md"), False),
-        (("tests/test_contracts.py",), False),
-        (("tests/.test_durations",), False),
-        (("tests/fuzz/test_f02_record.py",), False),
-        (("ui/companion/src/main.ts",), False),
-        (("site/src/content/docs/guides/other.md",), False),
-        ((".github/workflows/macos.yml",), False),
-        (("tests/pyproject.toml",), False),
+        # A docs-only group, and the single files a wheel build or a wheel test depends on: the queue builds the wheels
+        # of every group, so no diff leaves `wheels` out.
+        ("docs/a.md",),
+        (".gitignore",),
+        ("uv.lock",),
+        ("mise.toml",),
+        ("packages/benchhand-core/src/benchhand_core/record/save.py",),
     ],
 )
-def test_a_merge_group_plans_wheels_only_when_it_changes_what_the_wheels_build_or_their_tests_read(
-    tmp_path: Path, changed: tuple[str, ...], wheels: bool
-) -> None:
+def test_a_merge_group_plans_wheels_whatever_it_changes(tmp_path: Path, changed: tuple[str, ...]) -> None:
     plan = json.loads(run_plan(tmp_path, "merge_group", changed=changed)["plan"])
 
-    assert plan["wheels"] is wheels
+    assert plan["wheels"] is True
     # The rest of the queue's checks stay planned whatever the group changes.
     assert plan["shards"] is True
     assert plan["tests"] is True
 
 
-def test_a_merge_group_that_renames_a_wheel_input_away_plans_wheels(tmp_path: Path) -> None:
+def test_a_pull_request_that_renames_a_wheel_input_away_plans_wheels(tmp_path: Path) -> None:
     renamed = (("packages/benchhand-core/src/benchhand_core/data/units.toml", "docs/units.toml.old"),)
 
-    assert json.loads(run_plan(tmp_path, "merge_group", renamed=renamed)["plan"])["wheels"] is True
-
-
-@pytest.mark.parametrize("base_sha", ["", "0" * 40])
-def test_a_merge_group_whose_diff_cant_be_listed_plans_wheels(tmp_path: Path, base_sha: str) -> None:
-    # An empty base, or one the checkout lacks and no remote serves (the test checkout has no `origin`).
-    env, output = plan_env(tmp_path, "merge_group", "false")
-    env["BASE_SHA"] = base_sha
-    completed = run_step(env, merge_commit(tmp_path, ("docs/a.md",)))
-
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
-    assert json.loads(outputs["plan"])["wheels"] is True
-    assert "wheels runs" in completed.stdout
+    assert json.loads(run_plan(tmp_path, "pull_request", renamed=renamed)["plan"])["wheels"] is True
 
 
 WHEEL_MARKER = re.compile(r"\bpytest\.mark\.(wheel|hold_cost)\b")
@@ -665,7 +646,7 @@ def sibling_imports(path: Path) -> list[Path]:
     return [path.parent / f"{name}.py" for name in sorted(names) if (path.parent / f"{name}.py").is_file()]
 
 
-def test_every_wheel_test_and_the_test_modules_it_imports_are_inputs_a_merge_group_plans_wheels_for() -> None:
+def test_every_wheel_test_and_the_test_modules_it_imports_are_inputs_a_pull_request_plans_wheels_for() -> None:
     inputs = re.compile(plan_step()["env"]["WHEEL_INPUTS"])
     tests = wheel_test_files()
     imported = {module for test in tests for module in sibling_imports(test)}
@@ -677,7 +658,7 @@ def test_every_wheel_test_and_the_test_modules_it_imports_are_inputs_a_merge_gro
         for path in {*tests, *imported}
         if not inputs.search(str(path.relative_to(ROOT)))
     )
-    assert outside == [], "a merge group that changes only these files would skip `wheels`"
+    assert outside == [], "a pull request that changes only these files would skip `wheels`"
 
 
 @pytest.mark.parametrize(
