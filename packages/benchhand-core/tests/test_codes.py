@@ -422,7 +422,7 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     assert report["codes"] == codes.CODES
 
 
-def test_decision_approval_missing_describes_a_stated_status_and_a_requested_one_without_the_approval() -> None:
+def test_decision_approval_missing_covers_a_stated_and_a_requested_status() -> None:
     """bhn-ygz0f: the old gate flow, which also raised it for a gate decision, is gone. bhn-1frvd: a write that
     requests accepted or rejected is refused with it too, before any file is read."""
     assert codes.CODES["decision.approval_missing"] == (

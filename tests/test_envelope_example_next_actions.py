@@ -56,8 +56,12 @@ def test_the_job_next_actions_carry_job_id_the_field_the_job_tools_take() -> Non
     }
 
 
-@pytest.mark.parametrize("action", _arguments_of_tools_with_an_input_schema(), ids=lambda action: action["tool"])
-def test_an_example_next_action_names_only_fields_the_tool_s_input_schema_holds(action: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    "action", _arguments_of_tools_with_an_input_schema(), ids=lambda action: action["tool"]
+)
+def test_an_example_next_action_names_only_fields_the_tool_s_input_schema_holds(
+    action: dict[str, Any],
+) -> None:
     """``arguments`` holds what the server already knows, so it may leave a required field out; it never names a
     field the tool doesn't take."""
     fields = set(_input_schema(action["tool"])["properties"])
