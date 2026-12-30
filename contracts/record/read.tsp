@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.1",
+      note: """
+        `record/read.schema.json` 0.5.1 is a description change (bead `bhn-gwdn1`): the tool's description names `record.list`, which lists the files of the record with their sha256, as the first call of a host that has no tool of its own to list the project folder. No instance changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `record/read.schema.json` 0.5.0 adds the optional `decision_sha256` to the payload, given for a file under `decisions/` that reads as a decision: the digest of its content that `record.approve_decision` binds (design-v8.7 §5 Decisions; bead `bhn-gp6tx.13`). The new property is optional, so every 0.4.0 payload stays valid, and at 0.x the minor version goes up. Migration note: a reader that compared the whole payload sees the new field.
@@ -49,7 +55,7 @@ namespace Records.Read;
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.read",
   title: "Read a record file",
-  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -67,7 +73,7 @@ scalar record_path extends string;
 /** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
 @id("https://benchhand.dev/contracts/record/read.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.5.1")
 @extension("x-status", "provisional")
 @extension("x-tool", recordReadTool)
 @extension("x-tool-payload", RecordReadPayload)

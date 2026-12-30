@@ -106,6 +106,7 @@ __all__ = [
     "diff_tags",
     "diff_versions",
     "read_working",
+    "save_history",
     "saved_snapshot",
 ]
 
@@ -129,8 +130,14 @@ class Working:
 
 def read_working(site: PlanSite, library: Library) -> Working:
     """Capture the live project of ``site`` as a side, over ``library``, with the path set a named save's capture
-    has: the trees a save reads the source rules and paths of, ``<W>/head``'s and the commit ``HEAD`` names, the
-    save's H0. The caller holds the project's store lock, so no write plan runs during the read."""
+    has (:func:`save_history`). The caller holds the project's store lock, so no write plan runs during the read."""
+    repo = site.store.repo
+    return Working(project_files(repo, site.folder, site.project_path, save_history(site)), library)
+
+
+def save_history(site: PlanSite) -> tuple[pygit2.Tree, ...]:
+    """The trees a named save of ``site`` reads the source rules and paths of: ``<W>/head``'s and the one of the
+    commit ``HEAD`` names, the save's H0."""
     repo = site.store.repo
     trees: list[pygit2.Tree] = []
     head = repo.references.get(site.state.ref("head"))
@@ -138,7 +145,7 @@ def read_working(site: PlanSite, library: Library) -> Working:
         trees.append(repo[head.target].peel(pygit2.Tree))
     if not repo.head_is_unborn:
         trees.append(repo.head.peel(pygit2.Tree))
-    return Working(project_files(repo, site.folder, site.project_path, tuple(trees)), library)
+    return tuple(trees)
 
 
 @dataclass(frozen=True)

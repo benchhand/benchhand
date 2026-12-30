@@ -1,0 +1,256 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``record.list`` tool body (bead bhn-gwdn1, from bhn-ph5oq F7): the files of the open project's record, each
+with the sha256 of its bytes, so a host that has only MCP tools learns what ``record.read`` can read.
+
+The record is what a ``version.save`` of the project would capture now, and the list takes it from the save's own
+walk (:func:`~benchhand_core.project.capture.source_inventory`), never a walk of its own: the source rules of the
+live ``benchhand.toml``, of ``<W>/head``'s and of the commit ``HEAD`` names
+(:func:`~benchhand_core.project.version_diff.save_history`), the repository's ignore rules over the glob matches, a
+named path kept whatever they say, each sketch a round names, the ``.gitignore`` a named save writes, and no
+``.git/``, ``.benchhand/``, ``exports/``, nested repository or junk. The walk and every read go through one
+descriptor of the project folder with no link followed, as the save's do. Nothing is written, no blob is staged and
+no lock is taken.
+
+A file is listed with the sha256 of its bytes, so no text decoding of ``record.read`` applies: the digest is what
+``record.edit`` takes as ``start`` for a file it edits, and what changes when any file does. A binary asset is listed
+but not read. A source file the list can't digest (a link, which a save keeps as its target, a file that isn't a
+regular file or a folder where the record keeps a file, both of which a save refuses, one past the save's limit for
+it, one the system won't read, one below a link) and a folder the
+walk can't list are left out, each named by a warning. The call lists at most :data:`MOST_FILES` files, the first in
+path order, looks at no more than :data:`MOST_ENTRIES` folder entries and reads no more than :data:`MOST_BYTES`
+bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
+folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or after it
+(``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs, can hold
+a source file aside. The list reads those records only, and settles none. Each listed file is
+reported through the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Final
+
+import pydantic
+from benchhand_contracts import Finding
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.list_schema import RecordListedFile, RecordListInput, RecordListPayload
+
+from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.flow.findings import NO_PROJECT
+from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, stampable
+from benchhand_core.project.capture import (
+    InventoryBounds,
+    LeftOut,
+    SourceInventory,
+    Widened,
+    source_inventory,
+)
+from benchhand_core.project.onepath import pending_paths
+from benchhand_core.project.open import Opened, handle_site, inspect_project
+from benchhand_core.project.pending_save import read_pending
+from benchhand_core.project.plan import interrupted
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.read import too_large_finding
+from benchhand_core.project.version_diff import save_history
+from benchhand_core.project.version_tree import GITIGNORE
+from benchhand_core.record.finding import Severity, error, warning
+
+__all__ = ["LIST_CAPPED", "MOST_BYTES", "MOST_ENTRIES", "MOST_FILES", "TOOL", "record_list_body"]
+
+TOOL = "record.list"
+LIST_CAPPED = "record.list_capped"
+MOST_FILES: Final = 2000
+"""The most files the call lists, which its contract's ``files`` holds: the first in path order."""
+MOST_BYTES: Final = 1024 * 1024 * 1024
+"""The most bytes the call reads to digest the files, all of them together."""
+MOST_ENTRIES: Final = 100_000
+"""The most folder entries the walk looks at, so a folder of a million files is never walked to its end."""
+_NOT_LISTED = "record.path_refused"
+_UNREADABLE = "record.unreadable"
+_NO_PROJECT = "the call names no project, so there is no record to list"
+_PENDING = "record.write_pending"
+_PENDING_SAVE = (
+    "a named save of this worktree hasn't finished: a kill left its record, <W>/pending-save, or it still runs, and "
+    "it may hold a source file such as .gitignore aside or have written only some of its files, so the files listed "
+    "may not be the record's; the next open or mutator of the project finishes it"
+)
+_EDITS_UNREAD = (
+    "the one-path writes a kill may have left in .benchhand/tmp/ can't be read, so the files listed may not be the "
+    "record's"
+)
+
+
+def _site(root: Path) -> PlanSite | Finding:
+    """The site of the project open in ``root``, as its repository names it now."""
+    opened = inspect_project(root)
+    return handle_site(opened) if isinstance(opened, Opened) else opened.finding
+
+
+def _left_out(path: str, reason: str) -> Finding:
+    return warning(_NOT_LISTED, path, f"{path} {reason}, so it isn't listed")
+
+
+def _unreadable(path: str, what: str, reason: str) -> Finding:
+    return warning(_UNREADABLE, path, f"{path} can't be read: {reason or 'refused'}, so {what} isn't listed")
+
+
+def _named(left: LeftOut) -> Finding:
+    """The warning that names the source path or folder ``left``, which the list leaves out."""
+    if left.why == "too_large":
+        return too_large_finding(left.path, left.cap).model_copy(update={"severity": Severity.warning})
+    if left.why == "unreadable":
+        return _unreadable(left.path, "it", left.detail)
+    if left.why == "unreadable_folder":
+        return _unreadable(left.path, "none of its files", left.detail)
+    if left.why == "linked_folder":
+        return _left_out(left.path, f"lies below {left.detail}, which is a link")
+    if left.why == "link":
+        return _left_out(left.path, "is a link, which a save keeps as its target")
+    if left.detail:
+        return _left_out(left.path, f"is {left.detail}, where the record keeps a file")
+    return _left_out(left.path, "isn't a regular file")
+
+
+def _listed(path: str, digest: str) -> RecordListedFile | Finding:
+    """The entry of ``path``, or the warning when the contract or the provenance stamp can't name the path."""
+    try:
+        entry = RecordListedFile(path=path, sha256=digest)
+    except pydantic.ValidationError:
+        return _left_out(path, "has a name the record's paths can't hold")
+    if not stampable(None, path):
+        return _left_out(path, "has a name the provenance stamp can't hold")
+    return entry
+
+
+def _reported(call: CallState, entry: RecordListedFile) -> Finding | None:
+    """Report the read of ``entry`` to the call's stamp; the warning that leaves it out when it can't be."""
+    try:
+        call.report.pre_read_input(None, entry.path, sha256=entry.sha256)
+    except FileNotFoundError:
+        return _left_out(entry.path, "was removed after it was read")
+    except InputOutsideRoots:
+        return _left_out(entry.path, "lies outside the project folder")
+    return None
+
+
+def _entries(call: CallState, digests: Mapping[str, str]) -> tuple[list[RecordListedFile], list[Finding]]:
+    """The entries of ``digests``, each reported to the call's stamp, and the warnings of those left out."""
+    files: list[RecordListedFile] = []
+    findings: list[Finding] = []
+    for path, digest in digests.items():
+        entry = _listed(path, digest)
+        left = entry if isinstance(entry, Finding) else _reported(call, entry)
+        if left is not None:
+            findings.append(left)
+        elif isinstance(entry, RecordListedFile):
+            files.append(entry)
+    return files, findings
+
+
+def _capped(message: str) -> Finding:
+    return warning(LIST_CAPPED, ".", message)
+
+
+def _bounds(found: SourceInventory) -> list[Finding]:
+    """The ``record.list_capped`` warnings for each bound the call reached."""
+    findings: list[Finding] = []
+    if found.over:
+        findings.append(
+            _capped(f"the record holds more than {MOST_FILES:,} files; {found.over:,} more were left out")
+        )
+    if found.entries_stopped:
+        findings.append(
+            _capped(f"the walk stopped after {MOST_ENTRIES:,} folder entries, so more files may be left out")
+        )
+    if found.bytes_stopped:
+        findings.append(
+            _capped(f"the files read passed {MOST_BYTES:,} bytes together, so later files are left out")
+        )
+    return findings
+
+
+def _error(finding: Finding) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def _unfinished(site: PlanSite) -> list[Finding]:
+    """A warning for each kind of write that hasn't finished in the site's worktree, each read by the module that
+    writes its record and none settled: a write plan's ``<W>/intent`` (``write.interrupted``), a named save's
+    ``<W>/pending-save``, and the ``plan.json`` of a one-path write, such as a ``record.edit`` or a decision write,
+    in ``.benchhand/tmp/write-*/``. Each may hold a source file aside, or have written some of its files, whether a
+    kill left it or it still runs, so the walk may not see the record. A record that can't be read counts too."""
+    findings: list[Finding] = []
+    planned = interrupted(site)
+    if planned is not None:
+        findings.append(planned)
+    saving = read_pending(site)
+    if isinstance(saving, Finding):
+        findings.append(saving)
+    elif saving is not None:
+        findings.append(warning(_PENDING, ".", _PENDING_SAVE))
+    try:
+        edits = len(pending_paths(site.folder))
+    except OSError as failed:
+        findings.append(warning(_PENDING, ".", f"{_EDITS_UNREAD}: {failed.strerror or 'refused'}"))
+    else:
+        if edits:
+            findings.append(warning(_PENDING, ".", _pending_edits(edits)))
+    return [finding.model_copy(update={"severity": Severity.warning}) for finding in findings]
+
+
+def _pending_edits(count: int) -> str:
+    writes = (
+        "a one-path write of this folder, such as a record.edit, hasn't"
+        if count == 1
+        else f"{count} one-path writes of this folder, such as a record.edit, haven't"
+    )
+    return (
+        f"{writes} finished: a kill left the plan in .benchhand/tmp/, or the write still runs, and a file may be in "
+        "a recovery slot, so the files listed may not be the record's; the next open of the project finishes each "
+        "or puts the file back"
+    )
+
+
+def _distinct(findings: list[Finding]) -> list[Finding]:
+    """``findings`` without a repeat of an earlier one's code and message, in order."""
+    seen: set[tuple[str, str]] = set()
+    kept: list[Finding] = []
+    for finding in findings:
+        if (finding.code, finding.message) not in seen:
+            seen.add((finding.code, finding.message))
+            kept.append(finding)
+    return kept
+
+
+def _list(call: CallState, site: PlanSite) -> Envelope:
+    unsettled = _unfinished(site)
+    bounds = InventoryBounds(files=MOST_FILES, bytes=MOST_BYTES, entries=MOST_ENTRIES)
+    widened = Widened((GITIGNORE,), save_history(site))
+    found = source_inventory(site.store.repo, site.folder, site.project_path, widened, bounds)
+    if isinstance(found, Finding):
+        return _error(found)
+    files, unstamped = _entries(call, found.files)
+    unsettled = _distinct([*unsettled, *_unfinished(site)])  # and a write that began during the walk
+    findings = [*(_named(left) for left in found.left_out), *unstamped, *_bounds(found), *unsettled]
+    payload = RecordListPayload(files=files, complete=found.complete and not unstamped and not unsettled)
+    return build(
+        ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json"), findings=findings)
+    )
+
+
+def record_list_body() -> ToolBody:
+    """The body of ``record.list``."""
+
+    def body(call: CallState) -> Envelope:
+        if not isinstance(call.input, RecordListInput):
+            raise TypeError("record.list runs only on its validated arguments")
+        root = call.context.project_root
+        if root is None:
+            return _error(error(NO_PROJECT, ".", _NO_PROJECT))
+        site = _site(root)
+        return _error(site) if isinstance(site, Finding) else _list(call, site)
+
+    return body

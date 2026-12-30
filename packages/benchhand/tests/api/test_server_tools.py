@@ -314,6 +314,10 @@ CASES: dict[str, Case] = {
         Call(_edit, "ok", present=("path",)),
         Call(lambda s: _edit(s, start="0" * 64), "refused", ("write.conflict",)),
     ),
+    "record.list": Case(
+        Call(_fixed({}), "ok", present=("files", "complete")),
+        _invalid({"path": PART_FILE}),
+    ),
     "record.read": Case(
         Call(_fixed({"path": PART_FILE}), "ok", payload={"path": PART_FILE}, present=("text", "sha256")),
         Call(_fixed({"path": "parts/LMP-0001/nosuch.toml"}), "error", ("record.missing",)),
