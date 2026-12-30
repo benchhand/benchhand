@@ -140,7 +140,8 @@ _LOCK_REASON = (
     "build of the environment is refused."
 )
 _LOCK_FIX = (
-    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
+    "Restore the original lock the provider's manifest names. If the change is intended, update the lock's sha256 "
+    "in the provider's manifest to the new lock's digest, restart benchhand to pick up the manifest, then run "
     "benchhand doctor again."
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
