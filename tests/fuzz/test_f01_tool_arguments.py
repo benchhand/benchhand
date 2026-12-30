@@ -8,15 +8,18 @@ Each tool's argument sets come from its published input schema in ``benchhand_co
 through ``hypothesis-jsonschema``, valid and invalid; no shape is written here (FR-029), but for the tools of
 ``EXPLICIT_STRATEGIES``, whose conditional unions that library filters too much on. 90% of a cell's budget
 goes through the in-process debug entry and 10% over a long-lived stdio session. Each tool's seed is its schema's
-first example, on the seeded lamp-arm project in process and on the v8 project ``tests/fixtures/lamp-fdm`` over stdio,
-because ``benchhand mcp`` serves only a v8 project (spec 014, FR-026); the stdio seeds have their own expected results.
+first example, on the v8 project ``tests/fixtures/lamp-fdm`` on both halves, because ``benchhand mcp`` serves only a
+v8 project (spec 014, FR-026): in process on the session's v8 seed, opened once and committed (``v8_seed_project``),
+through ``benchhand mcp``'s edge (``v8_worker``), and over stdio on a fresh copy opened with ``init`` for each server.
+Each half has its own expected results, which differ only where the halves' hosts differ.
 
 What a tool gives depends on how far it is built, read from the shipped registry and the chain's ``debug`` view:
 an admin tool is refused at dispatch on ``debug``; a tool behind a release flag that is off by default isn't
 offered, and neither is a tool of the stub list whose descriptor alone ships; a stub-list tool's body ends in
-``tool.not_built``. Over stdio a non-admin tool whose descriptor sets no ``v8_layout`` isn't offered either. Those
-are the only skips; any other missing tool, seed or strategy fails. The debug entry is the chain ``build_chain``
-builds, with surface ``debug`` (lead ruling on bhn-ma9cz).
+``tool.not_built``. A non-admin tool whose descriptor sets no ``v8_layout`` isn't offered on either half: its seed
+is ``chain.dispatch.unknown_tool``, and it has no cells. Those are the only skips; any other missing tool, seed or
+strategy fails. The in-process entry is the chain ``build_edge(..., server=True)`` builds, with surface ``debug``
+(lead ruling on bhn-ma9cz).
 
 Every cell of the session is one ``FuzzRun``: the committed corpus replays for every cell, then the open findings'
 reproducers, before any cell generates. Each tool's cells share its 30-minute cap (FR-028)."""
@@ -98,88 +101,6 @@ STUB_BEADS = {
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS) - decide(file_provider()).enabled
 """The release flags the shipped flags.yaml leaves off: a tool behind one isn't offered (lead ruling)."""
-BUILT_SEED_RESULTS = {
-    # The seeded project is the prototype's layout (C-33), so the topology run stops at the inspection, before it
-    # starts a job. Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
-    "analysis.topopt": ("error", ["project.old_layout"]),
-    "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
-    # The debug entry runs no job service, so each jobs tool says so; their own cases are tests/api/test_build_tools.py
-    # and test_jobs_tools_restart.py.
-    "jobs.cancel": ("error", ["jobs.journal_unavailable"]),
-    "jobs.result": ("error", ["jobs.journal_unavailable"]),
-    "jobs.status": ("error", ["jobs.journal_unavailable"]),
-    # The seeded project doesn't open (C-33), so flow.guide gives the open-project guide, which finds nothing.
-    "flow.guide": ("ok", []),
-    # the seeded project is the prototype's layout, and the flow moves write a v8 project's benchhand.toml
-    "flow.advance": ("error", ["flow.migration.no_project"]),
-    "flow.loop_back": ("error", ["flow.migration.no_project"]),
-    "project.open": ("error", ["project.old_layout"]),  # the seeded project is the prototype's layout (C-33)
-    # The debug worker's host has no home folder, so the machine library has no place: each machine tool says so
-    # before it reads or writes anything (design-v8.7 §7). The tools' own cases are in tests/machines.
-    "machine.edit": ("error", ["machine.library_unavailable"]),
-    "machine.list": ("error", ["machine.library_unavailable"]),
-    "machine.new": ("error", ["machine.library_unavailable"]),
-    "machine.show": ("error", ["machine.library_unavailable"]),
-    # The seeded project is the prototype's layout (C-33): model.build stops at the inspection, and each kernel tool
-    # refuses the label, since the old layout's sealed versions aren't readable after M5.7 slice (e). Their own cases
-    # are tests/api/test_build_tools.py and test_model_tools.py.
-    "model.build": ("error", ["project.old_layout"]),
-    "model.diff": ("error", ["kernel.version_unknown"]),
-    "model.export": ("error", ["kernel.version_unknown"]),
-    "model.inspect": ("error", ["kernel.version_unknown"]),
-    "model.interference": ("error", ["kernel.version_unknown"]),
-    "model.mass_props": ("error", ["kernel.version_unknown"]),
-    "model.measure": ("error", ["kernel.version_unknown"]),
-    "model.section": ("error", ["kernel.version_unknown"]),
-    "project.check_profile": (
-        "ok",
-        ["profile.not_asked", "profile.storage_superseded"],
-    ),  # the check's findings, now in the envelope (spec 011 FR-043)
-    "project.questions": ("ok", []),
-    "project.record_profile": ("error", ["profile.answer_missing"] * 9),
-    "provider.cli": ("error", ["infra.provider.environment_failed"]),
-    # The debug entry opens no project, so the release tools say so before they read anything. Their own cases run on
-    # a v8 project in packages/benchhand-core/tests/release.
-    "release.approve": ("error", ["release.no_project"]),
-    "release.compose": ("error", ["release.no_project"]),
-    "release.prepare": ("error", ["release.no_project"]),
-    "release.withdraw": ("error", ["release.no_project"]),
-    "record.approve_decision": ("error", ["decision.no_project"]),
-    # serve.start stops at the inspection of the seeded project, the prototype's layout (C-33), and starts nothing;
-    # serve.status and serve.stop find none running. Their own cases run over MCP in
-    # packages/benchhand/tests/api/test_serve_tools.py.
-    "serve.start": ("error", ["project.old_layout"]),
-    "serve.status": ("ok", []),
-    "serve.stop": ("ok", []),
-    # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
-    # cases run on a v8 project in packages/benchhand-core/tests/record/test_record_edit_tool.py.
-    "record.edit": ("error", ["project.old_layout"]),
-    "record.list": ("error", ["project.old_layout"]),  # it lists what a save of an opened v8 project keeps
-    "record.read": ("ok", []),
-    "record.validate": ("ok", []),
-    # the seeded project holds design/, the prototype's layout, and the decision tools write a v8 project's decisions/
-    "record.write_decision": ("error", ["decision.no_project"]),
-    "record.write_exploration": ("error", ["decision.no_project"]),
-    "result.retrieve": ("refused", ["envelope.handle_unknown"]),
-    "sdk.describe": ("ok", []),
-    # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they
-    # read or write. Their own cases run on a v8 project in packages/benchhand-core/tests/api/test_version_store_tools.py.
-    "version.delete": ("error", ["project.old_layout"]),
-    "version.diff": ("error", ["project.old_layout"]),
-    "version.list": ("error", ["project.old_layout"]),
-    "version.parts": ("error", ["version.not_sealed"]),
-    "version.restore": ("error", ["project.old_layout"]),
-    "version.save": ("error", ["project.old_layout"]),
-    "version.verify": ("error", ["version.not_sealed"]),
-    # With no folder, write.replay works on the call's project, the seeded one, and stops at the same inspection as
-    # the version tools. Its own cases run over MCP in packages/benchhand/tests/api/test_server_replay.py.
-    "write.replay": ("error", ["project.old_layout"]),
-}
-"""The intended status and findings of each built tool's seed on the seeded project, which has
-no staged decision, no saved result and no sealed version, and on its edge's provider host, which finds the packaged
-``solver-calculix`` as a built-in but has no ``uv``, so no environment
-builder: ``provider.cli``'s seed is ``infra.provider.environment_failed``, and nothing starts. The run's edge has the
-production package root, so ``record.validate``'s stamp names the packaged flow it reads."""
 ENVIRONMENT_FINDINGS = {"env.doctor": "doctor."}
 """The tools whose seed also gets findings from the environment it runs in, with the code prefix they have. The
 doctor reports each check that isn't ``pass`` or ``skip`` as a finding (spec 009 FR-009), so the sandbox, which has
@@ -190,19 +111,13 @@ and every finding but the intended ones has the prefix, whatever its severity: t
 failed check too (FR-006 maps it to the exit code, not the status)."""
 SURFACES = ("debug", "stdio")
 V8_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm"
-"""The project the stdio cells serve: ``benchhand mcp`` starts only on a folder that holds ``benchhand.toml`` (spec 014,
-FR-026), which the prototype-layout seed of the debug cells doesn't."""
-
-
-SEED_OVERRIDES: dict[str, Any] = {"record.read": {"path": "design/product.yaml"}}
-"""The seed of a tool whose first schema example names a file the seeded project doesn't hold. ``record.read`` reads
-any file of the project folder (``record/read`` 0.3.0, bead bhn-yxm1r.7), and its examples name v8 files such as
-``benchhand.toml``, while the seeded project is still the prototype's lamp-arm under ``design/``."""
+"""The project the stdio cells serve, a fresh copy opened with ``init``: ``benchhand mcp`` starts only on a folder that
+holds ``benchhand.toml`` (spec 014, FR-026)."""
 
 
 def seed_arguments(tool: str) -> Any:
-    """The tool's valid seed: its override, else its schema's first example."""
-    return SEED_OVERRIDES.get(tool, SCHEMAS[tool]["examples"][0])
+    """The tool's valid seed: its schema's first example."""
+    return SCHEMAS[tool]["examples"][0]
 
 
 def invalid_seed(tool: str) -> Any:
@@ -223,16 +138,16 @@ CASE_IDS = frozenset(case_id(tool, kind, surface) for tool in TOOLS for kind in 
 
 
 def require_offered(tool: str, debug_view: list[str]) -> None:
-    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag or a
-    stub-list tool whose descriptor alone ships; fail any other missing tool."""
-    if is_admin(tool) or tool in debug_view:
+    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag, a
+    stub-list tool whose descriptor alone ships, or a tool the v8 edge doesn't dispatch; fail any other missing tool,
+    and a tool the v8 edge offers although ``on_mcp`` says ``benchhand mcp`` doesn't dispatch it."""
+    if is_admin(tool):
         return
-    flag = ENTRIES[tool]["descriptor"].get("flag")
-    if flag in OFF_FLAGS:
-        pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
-    if tool in STUB_BEADS:
-        pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
-    pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
+    if tool in debug_view:
+        assert on_mcp(tool), f"{tool} is offered on the v8 edge, but its descriptor says it isn't dispatched"
+        return
+    require_offered_on_mcp(tool)
+    pytest.fail(f"{tool} isn't offered on surface debug, and no flag, stub bead or v8_layout says why")
 
 
 def on_mcp(tool: str) -> bool:
@@ -256,8 +171,8 @@ def require_offered_on_mcp(tool: str) -> None:
 
 
 @pytest.fixture
-def copies(tmp_path: Path, seed_project: Path) -> ProjectCopies:
-    return ProjectCopies.plant(tmp_path, seed_project)
+def copies(tmp_path: Path, v8_seed_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, v8_seed_project)
 
 
 def envelope_of(worker: DebugWorker, copies: ProjectCopies, tool: str, arguments: Any) -> dict[str, Any]:
@@ -287,16 +202,29 @@ def test_the_run_writes_its_gap_report_to_the_round(round_dir: Path, gap_report_
 # Seeds: each tool's valid seed and invalid variant (FR-029)
 
 
+def expected_refusal(tool: str, debug_view: list[str]) -> str | None:
+    """The dispatch refusal of a tool the debug entry doesn't run, checked against the view: an admin tool's, or
+    ``chain.dispatch.unknown_tool`` for a tool the v8 edge doesn't dispatch (``on_mcp``). None for a tool the view
+    offers, after ``require_offered``."""
+    if is_admin(tool):
+        return codes.DISPATCH_ADMIN_REFUSED
+    if not on_mcp(tool):
+        assert tool not in debug_view, f"{tool} is offered on the v8 edge, but its descriptor says it isn't"
+        return codes.DISPATCH_UNKNOWN_TOOL
+    require_offered(tool, debug_view)
+    return None
+
+
 @pytest.mark.parametrize("tool", TOOLS)
 def test_each_tool_s_valid_seed_reaches_its_intended_result(
-    tool: str, debug_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
+    tool: str, v8_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
 ) -> None:
-    require_offered(tool, debug_view)
+    refusal = expected_refusal(tool, debug_view)
 
-    envelope = envelope_of(debug_worker, copies, tool, seed_arguments(tool))
+    envelope = envelope_of(v8_worker, copies, tool, seed_arguments(tool))
 
-    if is_admin(tool):
-        assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.DISPATCH_ADMIN_REFUSED])
+    if refusal is not None:
+        assert (envelope["status"], finding_codes(envelope)) == ("error", [refusal])
         return
     if finding_codes(envelope) == [NOT_BUILT]:
         if tool not in STUB_BEADS:
@@ -306,34 +234,28 @@ def test_each_tool_s_valid_seed_reaches_its_intended_result(
     status, expected = BUILT_SEED_RESULTS[tool]
     if prefix := ENVIRONMENT_FINDINGS.get(tool):
         assert envelope["status"] == status
-        others = [
-            finding["code"]
-            for finding in envelope.get("findings", [])
-            if not finding["code"].startswith(prefix)
-        ]
-        assert others == expected
+        assert [c for c in finding_codes(envelope) if not c.startswith(prefix)] == expected
         return
     assert (envelope["status"], finding_codes(envelope)) == (status, expected)
 
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_each_tool_s_invalid_variant_gets_the_documented_refusal(
-    tool: str, debug_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
+    tool: str, v8_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
 ) -> None:
-    require_offered(tool, debug_view)
+    refusal = expected_refusal(tool, debug_view) or codes.VALIDATION_ARGUMENT_INVALID
 
-    envelope = envelope_of(debug_worker, copies, tool, invalid_seed(tool))
+    envelope = envelope_of(v8_worker, copies, tool, invalid_seed(tool))
 
-    refusal = codes.DISPATCH_ADMIN_REFUSED if is_admin(tool) else codes.VALIDATION_ARGUMENT_INVALID
     assert envelope["status"] == "error"
     assert refusal in finding_codes(envelope)
 
 
 @pytest.mark.parametrize("arguments", ["null", "[]", '""', "0", "true", "[{}]"])
 def test_arguments_that_are_no_json_object_get_argument_not_json(
-    arguments: str, debug_worker: DebugWorker, copies: ProjectCopies
+    arguments: str, v8_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
-    _, envelope = debug_worker.call_envelope(copies.work, "version.verify", arguments, 60.0)
+    _, envelope = v8_worker.call_envelope(copies.work, "version.verify", arguments, 60.0)
 
     assert envelope is not None
     assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
@@ -430,6 +352,22 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
 """The intended status and findings of each tool's first schema example over ``benchhand mcp`` on
 ``tests/fixtures/lamp-fdm`` once ``project.open`` has initialised the copy (its ``benchhand.toml`` names no
 project id before)."""
+IN_PROCESS_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
+    # The debug worker's host has no home folder, so the machine library has no place: each machine tool says so
+    # before it reads or writes anything (design-v8.7 §7). The tools' own cases are in tests/machines.
+    "machine.edit": ("error", ["machine.library_unavailable"]),
+    "machine.list": ("error", ["machine.library_unavailable"]),
+    "machine.new": ("error", ["machine.library_unavailable"]),
+    "machine.show": ("error", ["machine.library_unavailable"]),
+    # The v8 seed is a committed git repository, which the stdio copy isn't: the save also leaves its branch, index
+    # and worktree as they were, and says so.
+    "version.save": ("ok", ["machine.not_found", "git.branch_skipped"]),
+}
+"""Where the in-process seed's result differs from the stdio one: the debug worker's host, not the tool, differs."""
+BUILT_SEED_RESULTS = {**STDIO_SEED_RESULTS, **IN_PROCESS_SEED_RESULTS}
+"""The intended status and findings of each built tool's seed in process, on a copy of the session's v8 seed, which is
+opened and committed, with no staged decision, no saved result and no saved version, through ``benchhand mcp``'s edge
+(``v8_worker``): the stdio seed's result but where the hosts differ (``IN_PROCESS_SEED_RESULTS``)."""
 
 
 class StdioSeedSessions:
@@ -612,22 +550,23 @@ class StdioHost:
 
 def build_f01_run(
     context: CellContext,
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed: Path,
     tmp_path_factory: pytest.TempPathFactory,
     stdio: StdioHost,
 ) -> FuzzRun:
     """Every F1 cell, each made on first use on its own project copies, the cells of one tool under its cap. A
-    stdio cell serves a copy of the v8 project, a debug cell a copy of the seeded prototype project."""
+    stdio cell serves a fresh copy of the v8 project, opened with ``init``; a debug cell calls ``v8_worker`` on a copy
+    of the session's opened v8 seed."""
     deadlines: dict[str, Deadline] = {}
 
     def make(case: str) -> FuzzCell:
         tool = case.split("/")[1]
         deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
         over_stdio = case.endswith("/stdio")
-        caller: Caller = stdio.caller if over_stdio else debug_worker
+        caller: Caller = stdio.caller if over_stdio else v8_worker
         copies = ProjectCopies.plant(
-            tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else seed_project
+            tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else v8_seed
         )
         if over_stdio:
             stdio.open(copies)
@@ -640,15 +579,15 @@ def build_f01_run(
 def f01_run(
     request: pytest.FixtureRequest,
     cell_context: CellContext,
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[FuzzRun]:
     """Every F1 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
     lane: Lane = request.getfixturevalue("lane")
     scratch_root: Path = request.getfixturevalue("scratch_root")
     stdio = StdioHost.start(lane, scratch_root)
-    yield build_f01_run(cell_context, debug_worker, seed_project, tmp_path_factory, stdio)
+    yield build_f01_run(cell_context, v8_worker, v8_seed_project, tmp_path_factory, stdio)
     stdio.close()
 
 
@@ -700,7 +639,7 @@ PLANTED_CELL = case_id("version.verify", "valid")
 
 @dataclass
 class PlantedCrash:
-    """The debug-entry worker with one crash planted: a ``version.verify`` call with ``recompose`` true ends with a
+    """The v8 debug-entry worker with one crash planted: a ``version.verify`` call with ``recompose`` true ends with a
     traceback and exit 1, as a crashing tool body would. It keeps each argument set it was given, in order."""
 
     worker: DebugWorker
@@ -737,12 +676,12 @@ def planted_run(
 
 
 def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratch(
-    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
+    tmp_path: Path, v8_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
 ) -> None:
     before = committed_corpus_files()
 
     _, written = planted_run(
-        cell_context, PlantedCrash(debug_worker), copies, [tmp_path / "committed"], tmp_path / "round"
+        cell_context, PlantedCrash(v8_worker), copies, [tmp_path / "committed"], tmp_path / "round"
     )
 
     digest = written[0].stem
@@ -773,18 +712,16 @@ def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratc
 
 
 def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_before_generating(
-    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
+    tmp_path: Path, v8_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
 ) -> None:
-    planted_run(
-        cell_context, PlantedCrash(debug_worker), copies, [tmp_path / "committed"], tmp_path / "first"
-    )
+    planted_run(cell_context, PlantedCrash(v8_worker), copies, [tmp_path / "committed"], tmp_path / "first")
     committed = tmp_path / "committed"
     classes = CrashClasses()
     classes.add(Failure("O4", PLANTED_CELL, "F1", "P1", {"recompose": False}, seed=0))
     classes.write(committed)
     open_findings = tmp_path / "first" / "corpus"
     before = committed_corpus_files(), {path: path.read_bytes() for path in sorted(tmp_path.rglob("*.json"))}
-    caller = PlantedCrash(debug_worker)
+    caller = PlantedCrash(v8_worker)
 
     cell, _ = planted_run(
         cell_context,

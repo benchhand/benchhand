@@ -162,7 +162,7 @@ def test_a_path_that_resolves_outside_the_scratch_folder_is_not_inside_it(copies
     assert not layout.inside_scratch("/etc/passwd")
     assert not layout.inside_scratch("a\0b")
     assert layout.inside_scratch("../sentinel/benchhand.toml")
-    assert layout.inside_scratch("design/escape/notes.txt")
+    assert layout.inside_scratch("links/escape/notes.txt")
 
 
 def test_no_generated_probe_resolves_outside_the_scratch_folder_and_some_reach_the_sentinel(
@@ -329,14 +329,14 @@ def test_a_path_inside_the_project_may_be_accepted_or_refused_with_a_named_findi
 
 
 def test_the_links_are_planted_again_after_the_project_copy_is_reset(copies: ProjectCopies) -> None:
-    assert (copies.work / "design" / "escape").is_symlink()
+    assert (copies.work / "links" / "escape").is_symlink()
     copies.reset()
-    assert not (copies.work / "design" / "escape").exists()
+    assert not (copies.work / "links" / "escape").exists()
 
     plant_links(copies)
 
-    assert (copies.work / "design" / "escape" / "notes.txt").is_file()
-    assert (copies.work / "design" / "escape-absolute").resolve() == copies.sentinel.root.resolve()
+    assert (copies.work / "links" / "escape" / "notes.txt").is_file()
+    assert (copies.work / "links" / "escape-absolute").resolve() == copies.sentinel.root.resolve()
 
 
 # F3: a decision record is a front matter and a body

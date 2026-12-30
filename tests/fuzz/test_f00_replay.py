@@ -68,7 +68,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
     f06 = TreeContext(F06_ARGUMENTS, volatile, counter, seed, v8_worker)
     f07 = TreeContext(F07_ARGUMENTS, volatile, counter, seed, v8_worker)
     runs = [
-        build_f01_run(context, debug_worker, seed_project, tmp_path_factory, stdio),
+        build_f01_run(context, v8_worker, v8_seed, tmp_path_factory, stdio),
         build_f02_run(
             debug_worker,
             seed_project,
@@ -82,7 +82,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
             RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
             halts["F3"],
         ),
-        build_f04_run(debug_worker, seed_project, tmp_path_factory, CelContext(counter, seed, halts["F4"])),
+        build_f04_run(v8_worker, v8_seed, tmp_path_factory, CelContext(counter, seed, halts["F4"])),
         f05_replay(request, tmp_path_factory, PathContext(volatile, counter, seed, halts["F5"])).run,
         build_f08_run(v8_worker, v8_seed, tmp_path_factory, counter, seed),
         build_f09_run(request.getfixturevalue("job_place"), seed_project, tmp_path_factory, counter, seed),
