@@ -685,10 +685,24 @@ tasks:
         trap 'rm -rf "$work"' EXIT
         # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
         collect() { uv run pytest --collect-only --randomly-seed=0 "$@" | grep '::' | sort; }
-        collect > "$work/full"
+        # The full run's collection and each shard's run side by side: each is one CPU-bound process for most of
+        # its 20 to 30 s, and the `shards` job spent nearly all its time on them one after another. Every one must
+        # succeed: a failed collection leaves a partial file.
+        pids=()
+        collect > "$work/full" &
+        pids+=("$!")
+        for group in $(seq 1 "$splits"); do
+            collect --splits "$splits" --group "$group" --splitting-algorithm least_duration --durations-path tests/.test_durations > "$work/shard-$group" &
+            pids+=("$!")
+        done
+        failed=0
+        for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+        if [ "$failed" -ne 0 ]; then
+            echo "shards: a collection failed, so the shards can't be checked" >&2
+            exit 1
+        fi
         : > "$work/union"
         for group in $(seq 1 "$splits"); do
-            collect --splits "$splits" --group "$group" --splitting-algorithm least_duration --durations-path tests/.test_durations > "$work/shard-$group"
             cat "$work/shard-$group" >> "$work/union"
         done
         sort -o "$work/union" "$work/union"
