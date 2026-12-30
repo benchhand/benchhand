@@ -136,6 +136,10 @@ _GAP_FIX = (
     "The environment of {name} is built when the provider starts, under the FreeCAD found then, so "
     "benchhand doctor --warm builds nothing for it: use {name} in a call, then run benchhand doctor again."
 )
+_GAP_REASON = (
+    "The environment of this provider is built when it starts, under the FreeCAD found then, and the warm-up builds "
+    "nothing for it, so the host can't tell whether it is built yet."
+)
 _LOCK_REASON = (
     "The lock of the provider's environment is gone or changed since the host resolved its environment key, so a "
     "build of the environment is refused."
@@ -517,14 +521,18 @@ class ProviderEnvironmentCheck(_Provider):
         if state.warm_up == "missing":
             return self._check(
                 CheckStatus.unknown,
-                reason="No warm-up has run in this session, so the host can't tell whether the environment is built.",
+                reason=_GAP_REASON
+                if entry.warm_gap is not None
+                else "No warm-up has run in this session, so the host can't tell whether the environment is built.",
                 fix=_build_fix(self._name, gap=entry.warm_gap is not None),
                 facts=facts,
                 warm=warm,
             )
         return self._check(
             CheckStatus.fail,
-            reason="The warm-up ended and left no finished environment.",
+            reason=_GAP_REASON
+            if entry.warm_gap is not None
+            else "The warm-up ended and left no finished environment.",
             fix=_build_fix(self._name, gap=entry.warm_gap is not None),
             facts=facts,
             warm=warm,

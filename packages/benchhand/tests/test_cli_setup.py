@@ -781,3 +781,68 @@ def test_setup_with_a_cache_folder_that_names_no_cache_fails_with_the_caches_fin
         assert envelope["status"] == "refused"
         assert [finding["code"] for finding in envelope["findings"]] == ["cache.dir_not_absolute"]
         assert not Path("relative").exists()
+
+
+@pytest.mark.parametrize(
+    ("edge_environ", "expected"),
+    [
+        ({}, "https://pypi.org/simple"),
+        ({"UV_INDEX_URL": "https://user:s3cret@mirror.test/simple"}, "https://mirror.test/simple"),
+    ],
+    ids=["pypi", "mirror"],
+)
+def test_the_edges_environment_builder_keys_an_index_less_lock_by_the_index_uv_is_configured_with(
+    project: Path, make_edge: MakeEdge, uv_provider: str, expected: str
+) -> None:
+    """PR #1572 review, P1: the builder keyed a lock with no index as PyPI's whatever mirror uv was set to."""
+    assert UV_PROGRAM is not None
+    edge = make_edge(["setup"], uv=UV_PROGRAM, provider_dirs=())
+    assert edge.providers is not None
+    builder = edge.providers._builder  # noqa: SLF001 - the one object the edge wires from the host's environment
+    assert builder is not None
+    assert builder.default_index == expected
+
+
+@pytest.mark.usefixtures("project")
+@pytest.mark.parametrize("edit", ["edited", "removed"])
+def test_setup_with_real_uv_never_credits_a_build_whose_lock_changed_during_it_and_plans_it_again(
+    make_edge: MakeEdge,
+    uv_provider: str,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    edit: str,
+) -> None:
+    """PR #1572 delta review, P2: the lock-race regression ran on a fake uv with a lock the warmer was handed. Here
+    the production path, ``env.setup`` over the run's provider host, builds with the real uv from the bytes it
+    opened, then the user changes the lock: the step fails, and the next preview plans the build again."""
+    assert UV_PROGRAM is not None
+    lock = user_config_dir / "beta" / PROVIDER_LOCK
+    warm_provider = env_tools.warm_provider
+
+    def warm_then_change(*args: Any, **kwargs: Any) -> Callable[[str, float], bool]:
+        warm = warm_provider(*args, **kwargs)
+
+        def changed(name: str, wait_s: float) -> bool:
+            ended = warm(name, wait_s)
+            lock.write_text(uv_provider + "# edited\n") if edit == "edited" else lock.unlink()
+            return ended
+
+        return changed
+
+    def setup(args: list[str]) -> Result:
+        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    monkeypatch.setattr(env_tools, "warm_provider", warm_then_change)
+    applied = setup(["setup", "--yes", "--json"])
+    monkeypatch.setattr(env_tools, "warm_provider", warm_provider)
+
+    envelope = json.loads(applied.stdout)
+    assert applied.exit_code != 0, applied.output
+    assert [(step["id"], step["state"]) for step in envelope["payload"]["steps"]] == [
+        ("provider.environment.beta", "failed")
+    ]
+    assert len(list((cache_root({}) / "envs").glob("*/benchhand-environment.json"))) == 1  # the opened bytes built
+    again = json.loads(setup(["setup", "--json"]).stdout)
+    assert [(step["id"], step["state"]) for step in again["payload"]["steps"]] == [
+        ("provider.environment.beta", "planned")
+    ]

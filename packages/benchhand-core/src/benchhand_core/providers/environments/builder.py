@@ -64,13 +64,14 @@ import dataclasses
 import fcntl
 import logging
 import os
+import re
 import shlex
 import shutil
 import sysconfig
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,6 +122,8 @@ FILES_ONLY_INTERPRETER = "freecad"
 """What the key of a files-only ``freecad`` environment holds where a ``uv`` one holds its interpreter's version."""
 DEFAULT_INDEX = "https://pypi.org/simple"
 """The index uv uses when nothing configures one: the effective default of a lock that names none (FR-030)."""
+UV_INDEX_VARIABLES = ("UV_DEFAULT_INDEX", "UV_INDEX_URL")
+"""The environment variables that name uv's default index, in the order uv reads them."""
 MAX_TAIL_BYTES = sinks.LOG_BYTES
 """The most of a build's output a failure carries, whatever tail a caller asks for."""
 PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
@@ -305,6 +308,22 @@ class _Call:
 
     def bounds(self) -> Bounds:
         return Bounds(self.due, self.cancel)
+
+
+_USER_INFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@")
+"""The scheme and the user name and password that precede the host of an index URL: it takes no URL parse, which
+refuses some strings uv would still be given."""
+
+
+def configured_index(environ: Mapping[str, str]) -> str:
+    """The default index uv uses under ``environ``: ``UV_DEFAULT_INDEX``, else ``UV_INDEX_URL``, else PyPI's, with
+    any user name or password cut from it. A lock that names no index is keyed by this one, so an install through a
+    mirror isn't keyed as PyPI's (spec 010, FR-030). uv's own settings files and its extra indexes aren't read
+    here."""
+    for name in UV_INDEX_VARIABLES:
+        if value := environ.get(name, "").strip():
+            return _USER_INFO.sub(r"\1", value)
+    return DEFAULT_INDEX
 
 
 @dataclass
