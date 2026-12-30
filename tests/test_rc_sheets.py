@@ -235,13 +235,14 @@ def test_a_finding_names_its_item_and_the_plan_s_refusal_names_its_interface() -
             "findings": [
                 {"message": "datum C: role clocking_feature: the sheet draws plane and axis datums only"},
                 {"message": "note 3: reference: the sheet paints a note's text only"},
+                {"message": "interface IF-006 knuckle_seating_face: its clearance note 4: reference: unseen"},
                 {"message": "sheet: something the acceptance can't match"},
             ]
         }
     }
     plan = {"report": {"interface": "IF-006", "feature": "knuckle_seating_face"}}
 
-    assert refused_items(kernel) == ["datum C", "note 3", None]
+    assert refused_items(kernel) == ["datum C", "note 3", "interface IF-006 knuckle_seating_face", None]
     assert refused_items(plan) == ["interface IF-006 knuckle_seating_face"]
     assert refused_items({"report": {"file": "interfaces.toml"}}) == [None]
     assert refused_items({"report": {"findings": []}}) == [None]
@@ -336,8 +337,13 @@ def _unsupported(*messages: str) -> dict[str, Any]:
 def test_a_verbatim_refusal_with_no_finding_is_no_evidence_and_fails(tmp_path: Path) -> None:
     """`unknown` with `drawing.unsupported` and `report.findings = []` names nothing the list holds, so it can't
     read as "nothing unlisted" (review r1 of #1605)."""
-    plan = {"report": {"interface": "IF-006", "feature": "knuckle_seating_face"}}
-    build = _Built(tmp_path, {"LMP-0001": _unsupported(), "LMP-0004": {**_unsupported(), **plan}})
+    build = _Built(
+        tmp_path,
+        {
+            "LMP-0001": _unsupported(),
+            "LMP-0004": _unsupported("feature neck_transition: a profile isn't drawn yet"),
+        },
+    )
 
     problems = check_verbatim(build, {pn: block(pn) for pn in SHEETS})
 

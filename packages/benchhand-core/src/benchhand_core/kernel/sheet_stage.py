@@ -16,6 +16,12 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   isn't an empty one: a part with a size dimension that an entry of the file names plans no sheet either, and its
   ``drawing.sheet`` is ``unknown`` with ``record.schema`` and the file's findings, since whether a fit covers its
   sizes isn't known. Every other such part plans ``drawings/<PN>.pdf``.
+- **A fit that states only its clearance** (bead bhn-hdcaj.36.3, ruling D14) is sent as a note after the table's
+  own, ``IF-006: 0.2 mm clearance to LMP-0003 head_clevis``, whose ``reference`` is the part's end feature, so the
+  kernel paints its flag by that feature; no limit pair is drawn. One whose mating end names no part, or whose
+  clearance isn't a positive size, plans no sheet: ``drawing.unsupported`` names the fit and the feature. A kernel
+  finding on that note (its feature unknown or seen by no view) names the fit too. A reply is ``kernel.reply_invalid``
+  unless its notes list paints the note once at its number and its flag paints that number in one frame.
 - **The draw** (:func:`draw_sheets`), once every stage ran: one ``kernel/inspect`` ``draw_sheet`` request per
   planned part that is built or reused, on kernel-build123d, the only provider that serves it. It names the
   part's STEP as the build published it, and a copy of its verified ``features.json`` in the request's new folder
@@ -60,6 +66,7 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -204,6 +211,9 @@ class SheetRun:
     painted: dict[str, dict[tuple[str, str], str]] = field(default_factory=dict)
     """The value each fit is painted in on a sheet whose reply was checked, by part number, fit interface and feature: what
     a ``drawing.limit_source`` result is credited from."""
+    clearances: dict[str, list[tuple[int, fits.ClearanceNote]]] = field(default_factory=dict)
+    """The note each clearance-only fit is drawn as, by part number, with its 1-based position in the request's
+    notes, after the table's own (ruling D14)."""
 
     @property
     def ran(self) -> bool:
@@ -241,16 +251,30 @@ def plan_sheets(
             run.results[pn] = why or _no_defaults(pn)
             continue
         stated = _fits(pn, part, record)
+        drawing = _drawing_with_notes(run, pn, part, record)
         run.planned[pn] = {
             "operation": _OPERATION,
             "pn": pn,
-            "drawing": part.drawing.model_dump(mode="json", by_alias=True, exclude_none=True),
+            "drawing": drawing,
             "defaults": dumped,
             "title_block": _title(part, materials, version),
             **({"fits": [each.request() for each in stated]} if stated else {}),
         }
         run.limits[pn] = list(fits.drawn_limits(stated, fits.fitted_sizes(part, stated)))
     return run
+
+
+def _drawing_with_notes(run: SheetRun, pn: str, part: PartFile, record: Record) -> dict[str, Any]:
+    """The request's ``drawing``: the part's table with the note of each clearance-only fit on it after the table's own
+    notes (ruling D14), whose positions ``run.clearances`` records."""
+    assert part.drawing is not None  # only a part with a [drawing] table is planned
+    drawing = part.drawing.model_dump(mode="json", by_alias=True, exclude_none=True)
+    noted = _clearance_notes(pn, record)
+    if noted:
+        own = list(drawing.get("notes") or ())
+        run.clearances[pn] = list(enumerate(noted, start=len(own) + 1))
+        drawing["notes"] = [*own, *(each.note() for each in noted)]
+    return drawing
 
 
 def _title(part: PartFile, materials: Mapping[str, Any], version: tuple[str, str]) -> dict[str, Any]:
@@ -348,7 +372,26 @@ def _unsupported(pn: str, part: PartFile, record: Record) -> CheckResult | None:
     named: dict[str, str] = {}
     for each in stated:
         named.setdefault(each.feature, each.interface)
-    return _fit_on_unsized(pn, part, named, {feature: interface for feature, (interface, _) in held.items()})
+    unheld = _fit_on_unsized(
+        pn, part, named, {feature: interface for feature, (interface, _) in held.items()}
+    )
+    return unheld or _clearance_unnoted(pn, record)
+
+
+def _clearance_notes(pn: str, record: Record) -> list[fits.ClearanceNote]:
+    notes, _ = fits.clearance_notes(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
+    return notes
+
+
+def _clearance_unnoted(pn: str, record: Record) -> CheckResult | None:
+    """``drawing.unsupported`` for the first feature of ``pn`` that a fit stating only its clearance names and that
+    can't be drawn as its note (:func:`fits.clearance_notes`), else None."""
+    _, held = fits.clearance_notes(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
+    for feature, (interface, why) in sorted(held.items(), key=lambda each: each[1][0]):
+        message = f"{pn}: the sheet isn't drawn: the fit interface {interface} names {feature}, and {why}"
+        report = {"interface": interface, "feature": feature}
+        return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
+    return None
 
 
 def _fit_on_unsized(
@@ -471,6 +514,7 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
     out_dir, asked = request
     reply = sheets.kernel.draw_sheet(out_dir, asked)
     run.served.add(reply.provider)
+    reply = replace(reply, findings=_named(run.clearances.get(pn, ()), reply.findings))
     sheet = reply.sheet
     if sheet is None and _unsupported_only(reply):
         _unsupported_by_kernel(run, pn, reply.findings)
@@ -479,7 +523,9 @@ def _draw_one(sheets: Sheets, run: SheetRun, job: Job, part: tuple[str, SheetPar
         _refused(run, pn, reply.findings or (_invalid(reply.provider, pn, "no sheet"),))
         return
     axes = fits.axis_features(source.features or b"", pn)
-    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features, axes=axes)
+    mismatch = _mismatch(sheet, asked, reply.annotations, reply.features, axes=axes) or _clearance_unpainted(
+        sheet, run.clearances.get(pn, ())
+    )
     if mismatch is not None:
         _refused(run, pn, (_invalid(reply.provider, pn, mismatch),))
         return
@@ -695,6 +741,65 @@ def _dimension_unpainted(dimension: Any, named: Sequence[Any], painted: Sequence
         if not fits.paints(fit, operation, painted[0]):
             return f"a sheet that paints no fit {fit.interface} after its size {dimension.id}: {painted[0]!r}"
     return None
+
+
+def _clearance_unpainted(
+    sheet: Mapping[str, Any], clearances: Sequence[tuple[int, fits.ClearanceNote]]
+) -> str | None:
+    """Why the sheet doesn't paint each clearance-only fit's note as the request sent it, or None (ruling D14): the
+    notes list paints its text once, at its number, the request's position plus one, as "Dimensions in mm." is note
+    1; and its flag, ``note_flag_<position>``, paints one frame and that number alone. So a sheet that drops the note
+    or its flag, or names another clearance or mate, is never credited with the fit. Where the flag stands is the
+    drawing provider's own check: the painted list holds no geometry of the feature."""
+    items = [each for each in sheet.get("items") or [] if isinstance(each, Mapping)]
+    for position, note in clearances:
+        number = str(position + 1)
+        listed = [
+            each
+            for each in items
+            if (each.get("kind"), each.get("role"), each.get("owner")) == ("text", "note", "notes")
+            and each.get("text") == f"{number}. {note.text}"
+        ]
+        flag = f"note_flag_{position}"
+        numbers = [
+            each.get("text")
+            for each in items
+            if each.get("owner") == flag and (each.get("kind"), each.get("role")) == ("text", "note")
+        ]
+        frames = [
+            each
+            for each in items
+            if each.get("owner") == flag and (each.get("kind"), each.get("role")) == ("rect", "frame")
+        ]
+        if len(listed) != 1:
+            return f"a sheet whose notes list paints {len(listed)} notes {number}. {note.text!r}, not one"
+        if numbers != [number] or len(frames) != 1:
+            return (
+                f"a sheet whose flag {flag} of the {note.interface} clearance note paints {numbers} in "
+                f"{len(frames)} frames, not {number} in one"
+            )
+    return None
+
+
+_NOTE_FINDING = re.compile(r"note (\d+)\b")
+
+
+def _named(
+    clearances: Sequence[tuple[int, fits.ClearanceNote]], findings: Sequence[Finding]
+) -> tuple[Finding, ...]:
+    """``findings``, each that names the note a clearance-only fit is drawn as, ``note <position>``, named by its
+    interface and feature instead, so the refusal names the fit, not a note the table doesn't hold."""
+    by_position = {position: note for position, note in clearances}
+    named: list[Finding] = []
+    for each in findings:
+        found = _NOTE_FINDING.match(each.message)
+        note = by_position.get(int(found.group(1))) if found is not None else None
+        if found is None or note is None:
+            named.append(each)
+            continue
+        message = f"interface {note.interface} {note.feature}: its clearance {each.message}"
+        named.append(each.model_copy(update={"message": message[:_MESSAGE_MAX]}))
+    return tuple(named)
 
 
 def _painted_values(sheet: Mapping[str, Any]) -> dict[str, list[str]]:
