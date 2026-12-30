@@ -16,7 +16,7 @@ bead bhn-gp6tx.4).
   ``model.py`` or STEP, the rule lists and the ``[build.inputs]`` files, and each sketch a captured round names that
   the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``explorations/**`` (its other files) and the
   ``[source] extra`` globs. A link at ``explorations`` or a folder of it is a named path too, whatever the globs
-  and ignore rules say, so the save checks see it and never credit what it holds. ``.benchhand/`` at any depth, ``exports/``,
+  and ignore rules say, so the save checks see it and never credit what it holds. ``.benchhand/``, ``exports/``,
   a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never source.
 - **Ignore rules [INV-10].** A named path is captured whatever the repository's ignore rules say, and each one a
   rule hides is a ``save.source_ignored`` warning. A glob match that a rule hides is left out, one H holds
@@ -165,8 +165,7 @@ _TEXT_GLOBS = (
     "rules/*.cel.toml",
 )
 _SOURCE_GLOBS = ("lib/**", "assets/**", "explorations/**")
-_NOT_SOURCE = frozenset({"exports"})  # a first segment: the release zips (§1)
-_STATE = ".benchhand"  # at any depth: local state, as a skill install nested in the project keeps its own
+_NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
 _GIT = ".git"
 _SEARCH = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -923,7 +922,7 @@ def _nested_repository(parent: int, name: str) -> bool:
 
 def _excluded(path: str) -> bool:
     parts = path.split("/")
-    return parts[0] in _NOT_SOURCE or _STATE in parts or _GIT in parts or is_junk(PurePosixPath(path))
+    return parts[0] in _NOT_SOURCE or _GIT in parts or is_junk(PurePosixPath(path))
 
 
 def glob_matches(pattern: str, path: str) -> bool:

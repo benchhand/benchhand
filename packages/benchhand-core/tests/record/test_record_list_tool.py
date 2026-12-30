@@ -40,6 +40,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import new_ulid
@@ -550,6 +551,38 @@ def test_a_recovery_folder_of_as_many_entries_as_the_bound_is_read_to_its_end(
     assert (result.findings, shown(result)["payload"]["complete"]) == ([], True)
 
 
+def test_a_recovery_folder_scan_at_the_bound_asks_for_one_entry_past_it_and_no_more(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tmp = root / ".benchhand" / "tmp"
+    for _ in range(10):
+        (tmp / f"job-{new_ulid()}").mkdir(parents=True)
+    pulled: list[str] = []
+    real = os.scandir
+
+    class Counting:
+        def __init__(self, scan: Any) -> None:
+            self.scan = scan
+
+        def __enter__(self) -> Counting:
+            return self
+
+        def __exit__(self, kind: object, value: object, trace: object) -> None:
+            self.scan.close()
+
+        def __iter__(self) -> Any:
+            for entry in self.scan:
+                pulled.append(entry.name)
+                yield entry
+
+    monkeypatch.setattr(onepath.os, "scandir", lambda fd: Counting(real(fd)))
+
+    with pytest.raises(onepath.TooManyEntries):
+        onepath.pending_paths(root, most=3)
+
+    assert len(pulled) == 4
+
+
 @pytest.mark.parametrize("kind", ["file", "fifo"])
 def test_a_file_name_with_a_backslash_is_named_by_its_subject_and_the_list_is_incomplete(
     root: Path, kind: str
@@ -581,22 +614,28 @@ def test_a_file_name_with_a_backslash_is_named_by_its_subject_and_the_list_is_in
     ]
 
 
-def test_the_state_of_a_skill_install_nested_in_the_project_is_not_source(lamp: Path) -> None:
-    """A skill install in a folder below ``lib/`` keeps its own ``.benchhand/tmp/`` and ``.benchhand/recovered/``;
-    neither is the project's record, as a save agrees."""
-    install = lamp / "lib" / "skills" / "benchhand"
-    plan = install / ".benchhand" / "tmp" / f"write-{new_ulid()}"
-    plan.mkdir(parents=True)
-    (plan / "plan.json").write_bytes(b"{}")
-    (install / ".benchhand" / "recovered").mkdir()
-    (install / ".benchhand" / "recovered" / "SKILL.md").write_bytes(b"old\n")
-    (install / "SKILL.md").write_bytes(b"# skill\n")
+def test_a_nested_benchhand_folder_of_source_is_listed_and_saved_with_its_current_bytes(lamp: Path) -> None:
+    """Only the project's own ``.benchhand/`` is state: ``lib/vendor/.benchhand/model.py`` is source, so the list
+    names its digest and the save holds those bytes in its manifest and its tagged tree."""
+    path = "lib/vendor/.benchhand/model.py"
+    data = b"def model():\n    return 1\n"
+    (lamp / path).parent.mkdir(parents=True)
+    (lamp / path).write_bytes(data)
 
     listed_files, complete = listed_source(lamp)
+    saved = shown(call(lamp, {"message": "a save", "op_id": new_ulid()}, "version.save"))
 
-    assert [path for path in listed_files if path.startswith("lib/")] == ["lib/skills/benchhand/SKILL.md"]
-    assert listed_files == saved_source(lamp)
+    assert saved["status"] == "ok", saved
+    assert listed_files[path] == sha(data)
     assert complete is True
+    tree = (
+        pygit2.Repository(str(lamp))
+        .revparse_single(f"{saved['payload']['tag']}^{{commit}}")
+        .peel(pygit2.Tree)
+    )
+    assert tree[path].peel(pygit2.Blob).data == data
+    manifest = json.loads(tree[".benchhand/version/manifest.json"].peel(pygit2.Blob).data)
+    assert manifest["source"][path] == sha(data)
 
 
 def test_a_config_that_is_a_link_inside_the_project_is_named_and_the_list_is_incomplete(root: Path) -> None:

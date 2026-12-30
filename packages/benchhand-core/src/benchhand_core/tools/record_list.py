@@ -22,7 +22,8 @@ it, one the system won't read, one below a link) and a folder the
 walk can't list are left out, each named by a warning, which names a file name the contract's paths can't hold (a
 backslash) by its ``subject``. The call lists at most :data:`MOST_FILES` files, the first in
 path order, looks at no more than :data:`MOST_ENTRIES` folder entries and :data:`MOST_PLANS` entries of
-``.benchhand/tmp/`` and reads no more than :data:`MOST_BYTES`
+``.benchhand/tmp/`` (it asks for one entry past the bound and no more, both times it checks for a write a kill left,
+before the walk and after it) and reads no more than :data:`MOST_BYTES`
 bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
 folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or after it
 (``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs, can hold
