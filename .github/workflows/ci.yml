@@ -693,6 +693,8 @@ jobs:
       - name: Sample memory, disk and processes every 30 s in the background (diagnostic, heavy runs only)
         if: needs.changes.outputs.heavy == 'true'
         run: |
+          # A diagnostic never stops the fuzz step: a sampler that can't start only warns.
+          set +e
           cat > "$RUNNER_TEMP/fuzz-sampler.sh" <<'EOF'
           for _ in $(seq 70); do
             # The leading blank line keeps `::group::` at the start of a line after unfinished test output.
@@ -702,17 +704,20 @@ jobs:
               free -m
               df -h / "$RUNNER_TEMP" /tmp
               echo "processes: $(($(ps -e --no-headers | wc -l)))"
-              ps -ww -eo pid,rss,etime,args --sort=-rss | head -11 |
-                awk '{args = $0; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +/, "", args); print $1, $2, $3, substr(args, 1, 160)}'
+              # Executable names, not command lines: an argument can carry a value the log must not show.
+              ps -eo pid,rss,etime,comm --sort=-rss | head -11
               echo "::endgroup::"
             )
             printf '\n%s\n' "$sample" >> "$RUNNER_TEMP/fuzz-resources.log"
             sleep 30
           done
           EOF
-          touch "$RUNNER_TEMP/fuzz-resources.log"
-          nohup bash "$RUNNER_TEMP/fuzz-sampler.sh" > /dev/null 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/fuzz-sampler.pid"
+          if touch "$RUNNER_TEMP/fuzz-resources.log"; then
+            nohup bash "$RUNNER_TEMP/fuzz-sampler.sh" > /dev/null 2>&1 &
+          else
+            echo "::warning::the fuzz resource sampler didn't start; the fuzz step runs without samples"
+          fi
+          exit 0
       - name: The fuzz targets, serially; every example on a heavy-tier run, the corpus replay alone on a pull request, the fixed cases otherwise
         env:
           HEAVY: ${{ needs.changes.outputs.heavy }}
