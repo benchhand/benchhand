@@ -37,13 +37,20 @@ No contract or protocol change. The annotation model the provider returns is unc
   that diameter only for the datum. So when no view sees the feature's rim and no section can draw it across, the
   datum is `drawing.unsupported` (`... no view draws its own rim, and no section draws its own wall on both sides of
   its axis for a diameter across the outline`), never `drawing.layout_unplaced`. A diameter the table states keeps
-  its own refusal, `layout_unplaced`.
-- **The reconciliation** (`checks._on_size`, `_in_line`, `_hangs_from`). Each axis datum must be painted as one
-  triangle on exactly one painted diameter, and that diameter must be its own feature's. The triangle either hangs
+  its own refusal, `layout_unplaced`. So too when a section proves the wall but no place takes the diameter, such as
+  where its arrows can't stand between its extension lines (`section_layout.unstood_carrier`). At a stated scale
+  that is `unsupported` at once. Auto still tries every eligible scale, and refuses `unsupported` only when the
+  placer left an added datum diameter unplaced at every scale it tried, never `drawing.sheet_too_small` (PR #1614
+  review r1, P1).
+- **The reconciliation** (`checks._on_size`, `_in_line`, `_arrow_inside`, `_hangs_from`). Each axis datum must be
+  painted as exactly one triangle, on exactly one painted diameter, and that diameter must be its own feature's.
+  The triangle either hangs
   from the diameter's shoulder or stands in line with the dimension line of the diameter across the section. In
   line means both base corners are on one extension line, the middle of the base is at an end of the one dimension
-  line, and the apex is on that line beyond that end. A triangle slid off the dimension line, pointing in over the
-  arrow, doubled, or hung on another feature's diameter is `drawing.characteristic_missing`.
+  line, the apex is on that line beyond that end, and the one arrow at that end points out from inside the span, so
+  the triangle stands clear of it. A triangle slid off the dimension line, pointing in over the arrow, doubled
+  (even with the second off every diameter), hung on another feature's diameter, or with its arrow turned out over
+  it is `drawing.characteristic_missing` (PR #1614 review r1, both P0s).
 
 ### Decisions
 
@@ -75,6 +82,10 @@ No contract or protocol change. The annotation model the provider returns is unc
 | The indicator pointing in over the arrow | `test_drawing_frame.py::test_datum_c_turned_to_stand_inside_the_dimension_line_over_its_arrow_is_characteristic_missing` | the same |
 | A second triangle at the other end | `test_drawing_frame.py::test_a_second_datum_c_triangle_is_characteristic_missing` | the same |
 | Datum C hung from the seat's shoulder | `test_drawing_frame.py::test_datum_c_moved_onto_the_seat_s_shoulder_is_characteristic_missing` | the same |
+| A second triangle off every diameter (r1 P0) | `test_drawing_frame.py::test_a_second_datum_c_triangle_off_every_diameter_is_characteristic_missing` | on 5986b7e4: passes the reconciliation (`[]`) |
+| The cap's arrow turned out over datum C (r1 P0) | `test_drawing_frame.py::test_the_cap_s_arrow_turned_out_over_datum_c_is_characteristic_missing` | on 5986b7e4: passes the reconciliation (`[]`) |
+| At 1:5 the arrows stand outside: the added diameter is `unsupported` (r1 P1) | `test_drawing_frame.py::test_datum_c_whose_arrows_stand_outside_the_cap_s_extension_lines_is_unsupported_not_unplaced` | on 5986b7e4: `layout_unplaced` |
+| Auto refuses `unsupported` only when no scale tried draws the added diameter (r1 P1) | `test_drawing_frame.py::test_auto_refuses_datum_c_as_unsupported_only_when_no_scale_tried_can_draw_its_diameter` | on 5986b7e4: no such rule |
 | No section: the added diameter is `unsupported`; a table diameter stays `layout_unplaced` | `test_drawing_frame.py::test_datum_c_on_an_added_diameter_no_view_draws_is_unsupported_not_unplaced` | fails on the first message; the table case passes (a guard) |
 | The sheet adds a datum's diameter only where B3's proof holds over the interrupted wall | `test_drawing_turned.py::test_the_sheet_adds_a_datum_s_diameter_only_where_its_interrupted_wall_holds_one_exact_axis` | the straight case fails: no diameter; the drifting case passes (a guard) |
 | The triangle stands in line beyond an arrow, and gets no place where the arrows stand outside | `test_drawing_section_marks.py::test_an_axis_datum_across_stands_in_line_with_the_dimension_line_and_needs_its_arrows_between` | fails: `_across_places` takes no datum |
@@ -99,5 +110,5 @@ Its evidence is `probe-evidence-B4.jsonl` beside the plan, and main's is `probe-
 ## Known gaps
 
 - **A triangle replacing an arrowhead** isn't drawn. A diameter across the outline too short for its arrows between
-  gets no place for its datum.
+  gets no place for its datum, and an added one is `drawing.unsupported`.
 - **A frame on an across diameter's axis** still keeps the diameter on its leader, as before.

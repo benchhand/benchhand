@@ -25,10 +25,11 @@ A section takes three kinds of annotation that no orthographic view holds (``spl
   axis. Otherwise it keeps its leader, and its refusal. An axis datum on its feature goes across with it only when no
   orthographic view sees the rim (bead bhn-hdcaj.36, batch B4): its triangle stands in line with the dimension line,
   its base on one extension line where the dimension line meets it, beyond the arrow, and its stem runs on along the
-  dimension line (ISO 5459, ISO 129-1; ``layout.across_dimension``). A diameter with an axis datum whose leader only
+  dimension line (ISO 5459, ISO 129-1; ``layout.across_dimension``), only where its arrows stand between its
+  extension lines. A diameter with an axis datum whose leader only
   fails to fit at one scale keeps its leader there, and an axis datum on a diameter the sheet added for it
-  (``general.with_general_sizes``) that neither a leader nor a section can draw is ``drawing.unsupported``, never
-  unplaced.
+  (``general.with_general_sizes``) that neither a leader nor a section can draw, or that no place takes at any
+  scale tried (``unstood_carrier``), is ``drawing.unsupported``, never unplaced.
 
 They are placed once the sections are arranged, by the same placer and the same drawing as on the other views,
 against everything already painted and every view's edges, and are laid out again with the same choices once the
@@ -45,7 +46,7 @@ from dataclasses import dataclass, replace
 
 from benchhand_kernel.drawing import lint
 from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension
-from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, Finding, refused
 from benchhand_kernel.drawing.layout import (
     LEADER_OPERATIONS,
     Layout,
@@ -183,6 +184,14 @@ def _across_datums(annotations: Annotations, across: set[str]) -> tuple[Datum, .
     return tuple(datum for datum, size in _axis_sizes(annotations) if size.id in across)
 
 
+def _unstood(datum: Datum) -> str:
+    return (
+        f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on: no "
+        "view draws its own rim, and no section draws its own wall on both sides of its axis for a diameter "
+        "across the outline"
+    )
+
+
 def _refuse_unstood(
     annotations: Annotations, local: dict[str, View], across: set[str], features: dict[str, Feature]
 ) -> None:
@@ -192,12 +201,20 @@ def _refuse_unstood(
     datum is refused as one with no diameter is, never as an unplaced dimension of the table's (lead's D13 revised)."""
     for datum, size in _axis_sizes(annotations):
         if size.id in annotations.added and size.id not in across and _rimless(size, local, features):
-            message = (
-                f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on: no "
-                "view draws its own rim, and no section draws its own wall on both sides of its axis for a diameter "
-                "across the outline"
-            )
-            raise refused(UNSUPPORTED, message)
+            raise refused(UNSUPPORTED, _unstood(datum))
+
+
+def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> Finding | None:
+    """The ``drawing.unsupported`` finding for the axis datum whose added diameter (``Annotations.added``) the
+    placer's ``drawing.layout_unplaced`` ``findings`` name: a view may draw it, but no place takes it, such as where the
+    arrows of a diameter across the outline don't stand between its extension lines. Its datum is refused as one with
+    no diameter is, never as an unplaced dimension (lead's D13 revised). None for any other refusal."""
+    if len(findings) != 1 or findings[0].code != LAYOUT_UNPLACED:
+        return None
+    for datum, size in _axis_sizes(annotations):
+        if size.id in annotations.added and findings[0].message.startswith(f"dimension {size.id}:"):
+            return Finding(UNSUPPORTED, _unstood(datum))
+    return None
 
 
 def split(

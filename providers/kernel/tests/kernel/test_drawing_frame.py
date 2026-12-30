@@ -38,6 +38,7 @@ import build123d as bd  # noqa: E402
 from benchhand_contracts.models.drawing.sheet_schema import DrawingSheet  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing import checks  # noqa: E402
+from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.annotations import annotations_from_record, named_features  # noqa: E402
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
@@ -1468,6 +1469,44 @@ def test_a_second_datum_c_triangle_is_characteristic_missing(capped: Sheet) -> N
     assert [(f.code, f.message) for f in checks.reconcile(twice)] == MISSING_C
 
 
+def test_a_second_datum_c_triangle_off_every_diameter_is_characteristic_missing(capped: Sheet) -> None:
+    """A copy of datum C's triangle moved off both diameters, beside the true one: it stands on no dimension line, so
+    only one triangle matches one diameter, but the datum paints two triangles, and two are none."""
+    a, b, apex = _datum_c(capped).points
+    by = Point(40.0, 40.0)
+    copy_ = Polygon((a + by, b + by, apex + by), True, 0.25, "datum", "datum_C")
+    sizes = [d.id for d in capped.model.dimensions if d.operation == "diameter"]
+    assert not any(
+        distance_to_segment(q, s) <= 1e-6
+        for size in sizes
+        for s in [*_line_of(capped, size, "extension"), *_line_of(capped, size, "leader")]
+        for q in copy_.points[:2]
+    )
+    twice = dataclasses.replace(capped, annotations=[*capped.annotations, copy_])
+    assert [(f.code, f.message) for f in checks.reconcile(twice)] == MISSING_C
+
+
+def test_the_cap_s_arrow_turned_out_over_datum_c_is_characteristic_missing(capped: Sheet) -> None:
+    """The cap's arrow at datum C's end kept with its tip at C's base but its back corners reflected through the tip:
+    it points in from outside the span and lies over C's triangle. Its tip still meets the dimension and extension
+    lines and C's apex still runs beyond the line's end, but C no longer stands beyond the arrow (ISO 129-1)."""
+    a, b, _ = _datum_c(capped).points
+    middle = (a + b).scaled(0.5)
+    (arrow,) = [
+        p
+        for p in capped.annotations
+        if isinstance(p, Polygon)
+        and p.owner == "cap_diameter"
+        and p.role == "arrow"
+        and (p.points[0] - middle).length() <= 1e-9
+    ]
+    tip = arrow.points[0]
+    turned = dataclasses.replace(arrow, points=(tip, *(tip + (tip - q) for q in arrow.points[1:])))
+    kept = [turned if p is arrow else p for p in capped.annotations]
+    found = checks.reconcile(dataclasses.replace(capped, annotations=kept))
+    assert [(f.code, f.message) for f in found] == MISSING_C
+
+
 def test_datum_c_moved_onto_the_seat_s_shoulder_is_characteristic_missing(capped: Sheet) -> None:
     """Datum C's indicator hung from the seat's diameter's shoulder stands on a diameter, but on the seat's, not on
     the cap's: a datum drawn is on its own feature only."""
@@ -1515,3 +1554,44 @@ def test_datum_c_on_an_added_diameter_no_view_draws_is_unsupported_not_unplaced(
             "dimension cap_diameter: no view draws cap's own rim, so no leader can end on it",
         )
     ]
+
+
+UNSTOOD_C = [
+    (
+        "drawing.unsupported",
+        "datum C: role axis: cap has no diameter for its indicator to stand on: no view draws its own rim, and no "
+        "section draws its own wall on both sides of its axis for a diameter across the outline",
+    )
+]
+
+
+def test_datum_c_whose_arrows_stand_outside_the_cap_s_extension_lines_is_unsupported_not_unplaced(
+    shapes: dict[str, Any],
+) -> None:
+    """At 1:5 the cap's ⌀34 spans 6.8 mm across the section, too little for its two arrows between its extension
+    lines, so no place stands datum C's triangle beyond an arrow. The section proves the cap's wall, but the diameter
+    the sheet added for the datum can be drawn nowhere: the datum is refused as one with no diameter to stand on,
+    never as an unplaced dimension (lead's D13 revised)."""
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", C_HEAD | {"sheet": {"sizes": ["A2"], "scale": "1:5"}})
+    assert [(f.code, f.message) for f in refusal.value.findings] == UNSTOOD_C
+
+
+def test_auto_refuses_datum_c_as_unsupported_only_when_no_scale_tried_can_draw_its_diameter(
+    capped: Sheet,
+) -> None:
+    """Auto tries each eligible scale. When at each the placer left the cap's added diameter unplaced, no scale draws
+    datum C's diameter, and the datum is refused as unsupported, never as a sheet too small. When another
+    annotation was unplaced at one of them, or a scale laid the sheet out but no sheet held it, the sheet stays too
+    small."""
+    annotations = capped.model
+    cap = "dimension cap_diameter: no placement on its views passes the overlap lint"
+    other = "dimension knuckle_width: no placement on its views passes the overlap lint"
+    with pytest.raises(DrawingRefused) as refusal:
+        compose_module._refuse_unstood(
+            annotations, {"1:5": None, "1:10": None}, [("1:5", cap), ("1:10", cap)]
+        )
+    assert [(f.code, f.message) for f in refusal.value.findings] == UNSTOOD_C
+    compose_module._refuse_unstood(annotations, {"1:5": None, "1:10": None}, [("1:5", cap), ("1:10", other)])
+    compose_module._refuse_unstood(annotations, {"1:2": object(), "1:5": None}, [("1:5", cap)])
+    compose_module._refuse_unstood(annotations, {}, [])

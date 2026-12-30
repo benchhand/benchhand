@@ -779,11 +779,27 @@ def _hangs_from(sheet: Sheet, triangle: Polygon, size: str) -> bool:
     )
 
 
+def _arrow_inside(sheet: Sheet, size: Dimension, end: Point, other: Point) -> bool:
+    """Whether the diameter's one painted arrow at ``end`` of its dimension line lies inside the dimension span, its
+    two back corners toward ``other``, so a datum beyond that end stands clear of it (ISO 129-1)."""
+    run = end - other
+    at_end = [
+        arrow
+        for arrow in _owned(sheet.annotations, size.id, Polygon, "arrow")
+        if len(arrow.points) == 3 and (arrow.points[0] - end).length() <= ON_GEOMETRY_MM
+    ]
+    return len(at_end) == 1 and all(
+        (corner - end).x * run.x + (corner - end).y * run.y < -ON_GEOMETRY_MM * run.length()
+        for corner in at_end[0].points[1:]
+    )
+
+
 def _in_line(sheet: Sheet, triangle: Polygon, size: Dimension) -> bool:
     """Whether the triangle stands in line with the dimension line of the diameter ``size`` painted across the
     outline (``_painted_across``; ISO 5459, ISO 129-1): both corners of its base on one of its two painted extension
     lines, the base's middle at an end of its one painted dimension line, and its apex on that line's run beyond that
-    end, away from the other end, so it stands beyond the arrow and on no other dimension's line."""
+    end, away from the other end, with the arrow at that end inside the span (``_arrow_inside``), so it stands beyond
+    the arrow and on no other dimension's line."""
     if not _painted_across(sheet, size.id, size):
         return False
     lines = [line.segment for line in _owned(sheet.annotations, size.id, Line, "dimension")]
@@ -803,6 +819,7 @@ def _in_line(sheet: Sheet, triangle: Polygon, size: Dimension) -> bool:
             and (middle - end).length() <= ON_GEOMETRY_MM
             and distance_to_line(apex, dim_line) <= ON_GEOMETRY_MM
             and beyond > ON_GEOMETRY_MM * run.length()
+            and _arrow_inside(sheet, size, end, other)
         ):
             return True
     return False
@@ -813,16 +830,18 @@ def _on_size(sheet: Sheet, owner: str, feature: str) -> list[Polygon]:
     hanging below the diameter's shoulder (``_hangs_from``), or in line with its dimension line across the outline in
     a section (``_in_line``). Empty when it stands on none, on another feature's, or on two, or when the owner paints
     more than one: each datum drawn is on one feature and one dimension line."""
+    triangles = _triangles(sheet, owner)
+    if len(triangles) != 1:
+        return []
     sizes = [d for d in sheet.model.dimensions if d.operation == "diameter" and d.detail is None]
     found = [
-        (t, size)
-        for t in _triangles(sheet, owner)
+        size
         for size in sizes
-        if _hangs_from(sheet, t, size.id) or _in_line(sheet, t, size)
+        if _hangs_from(sheet, triangles[0], size.id) or _in_line(sheet, triangles[0], size)
     ]
-    if len(found) != 1 or found[0][1].features != (feature,):
+    if len(found) != 1 or found[0].features != (feature,):
         return []
-    return [found[0][0]]
+    return triangles
 
 
 def _on_outline(point: Point, box: Box) -> bool:
