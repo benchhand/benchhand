@@ -52,11 +52,18 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
     "acceptance-rc9": ("uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"),
+    "acceptance-rc10": ("uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"),
     # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
     # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
     # with a skip in it, as `task eval-smoke` does.
     "acceptance-eval-smoke": ("uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"),
 }  # fmt: skip
+# A command here runs only in a gate whose tag covers the candidate it names: rc.10's acceptance fails on purpose
+# until bead bhn-hdcaj.36 empties its list of what the lamp's sheets can't draw, so a run without a tag (a pull
+# request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
+# stable tag, runs it.
+CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10}
+
 # The sandboxed doctor check (`pytest -m doctor_sandbox`, tests/test_release_doctor_sandbox.py) is not an item: a
 # hosted runner has no unprivileged user namespaces or strace, and the gate has no waiver. It runs by hand on a
 # provisioned host (bead bhn-goo6z).
@@ -404,13 +411,29 @@ def check_command(runner: Runner, entry: dict, logs: Path) -> Result:
     return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}; {kept}")
 
 
-def _command_results(config: dict, runner: Runner, logs: Path) -> list[Result]:
-    """Run the commands that are configured as trusted; check_commands_configured reports the rest."""
+def _covered_numbers(config: dict, tag_name: str | None) -> set[int]:
+    """The numbers of the candidates a gate for `tag_name` covers: none without a tag, or for a tag that fails
+    check_candidate's reading, which reports why."""
+    if tag_name is None:
+        return set()
+    try:
+        covered, _, refusal = _covered(config, parse_tag(tag_name))
+    except (TypeError, ValueError):
+        return set()
+    return set() if refusal is not None else {candidate.n for candidate in covered}
+
+
+def _command_results(config: dict, runner: Runner, logs: Path, tag_name: str | None = None) -> list[Result]:
+    """Run the commands that are configured as trusted, but a CANDIDATE_COMMANDS entry whose candidate the tag
+    doesn't cover; check_commands_configured reports the rest."""
     entries, _ = _commands(config)
+    covered = _covered_numbers(config, tag_name)
     return [
         check_command(runner, entry, logs)
         for command_id, entry in entries.items()
-        if command_id in TRUSTED_COMMANDS and _pin_problem(command_id, entry.get("run")) is None
+        if command_id in TRUSTED_COMMANDS
+        and _pin_problem(command_id, entry.get("run")) is None
+        and CANDIDATE_COMMANDS.get(command_id, 0) in covered | {0}
     ]
 
 
@@ -646,7 +669,8 @@ def run_gate(
 ) -> list[Result]:
     """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag,
     reads the tag rulesets of the repository release.toml names, and runs the owner scenario of each candidate
-    the tag covers. Each command's full output goes to a log in a new run folder under TMPDIR, which its row names."""
+    the tag covers. A CANDIDATE_COMMANDS command runs only when the tag covers its candidate. Each command's full
+    output goes to a log in a new run folder under TMPDIR, which its row names."""
     results = [check_commands_configured(config), check_candidate(config, tag)]
     run_folder = new_run_folder()
     if not commands_only:
@@ -662,7 +686,7 @@ def run_gate(
         results += _guard(
             "scenarios", "Owner scenarios", lambda: _scenario_results(config, runner, release, run_folder)
         )
-    return results + _command_results(config, runner, run_folder)
+    return results + _command_results(config, runner, run_folder, tag)
 
 
 def exit_code(results: Sequence[Result]) -> int:

@@ -170,11 +170,13 @@ class Attached:
 
 @dataclass(frozen=True)
 class AttachedBuild:
-    """A whole attached build: its commit, its receipt and the sha256 of each output by role."""
+    """A whole attached build: its commit, its receipt, the sha256 of each output by role, and its ``checks.json``,
+    the ``store/checks`` document of the version commit whose bytes the receipt names."""
 
     commit: pygit2.Oid
     receipt: Mapping[str, Any]
     outputs: Mapping[str, str]
+    checks: Mapping[str, Any]
 
 
 class _Changed(Exception):
@@ -617,7 +619,7 @@ def attached_build(
 def _attached(
     store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
 ) -> AttachedBuild:
-    commit, receipt = _attached_receipt(store, project_id, version_commit, planned)
+    commit, receipt, checks = _attached_receipt(store, project_id, version_commit, planned)
     repo = store.repo
     large = _open_large(store, project_id)
     try:
@@ -627,7 +629,7 @@ def _attached(
     finally:
         if large is not None:
             os.close(large)
-    return AttachedBuild(commit.id, receipt, outputs)
+    return AttachedBuild(commit.id, receipt, outputs, checks)
 
 
 def attached_receipt(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild | Finding:
@@ -636,16 +638,16 @@ def attached_receipt(store: Store, project_id: str, version_commit: pygit2.Oid) 
     inventory. A reader that names a missing output itself, such as ``release.compose``, reads each one with
     :func:`attached_output`, which holds it to its receipt row (bead bhn-hdcaj.6, M4.6). Nothing is written."""
     try:
-        commit, receipt = _attached_receipt(store, project_id, version_commit, ())
+        commit, receipt, checks = _attached_receipt(store, project_id, version_commit, ())
     except _Invalid as invalid:
         message = f"the build of {version_commit} isn't whole: {invalid}"
         return error(WRONG_VERSION, RECEIPT_FILE, message, subject=str(version_commit))
-    return AttachedBuild(commit.id, receipt, {})
+    return AttachedBuild(commit.id, receipt, {}, checks)
 
 
 def _attached_receipt(
     store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
-) -> tuple[pygit2.Commit, Mapping[str, Any]]:
+) -> tuple[pygit2.Commit, Mapping[str, Any], Mapping[str, Any]]:
     repo = store.repo
     reference = repo.references.get(build_ref(project_id, version_commit))
     if reference is None:
@@ -658,15 +660,15 @@ def _attached_receipt(
         raise _Invalid(f"its ref names {target}, no commit")
     if commit.parent_ids != [version_commit]:
         raise _Invalid("its parent isn't the version commit")
-    receipt = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
+    receipt, checks = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
     _check_sizes(receipt["outputs"])
     _check_inventory(repo, commit.tree, receipt["outputs"])
-    return commit, receipt
+    return commit, receipt, checks
 
 
 def _committed_receipt(
     repo: pygit2.Repository, tree: pygit2.Tree, of: tuple[str, pygit2.Oid], planned: Collection[str]
-) -> Mapping[str, Any]:
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
     project_id, version_commit = of
     data = _blob(repo, tree, RECEIPT_FILE, RECEIPT_MAX_BYTES).data
     try:
@@ -678,8 +680,9 @@ def _committed_receipt(
     checks = _blob(repo, tree, CHECKS_FILE, RECEIPT_MAX_BYTES).data
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Invalid("its checks.json isn't the bytes its receipt names")
-    _check_present(_checks_of(checks, version_commit), receipt["outputs"], planned)
-    return receipt
+    document = _checks_of(checks, version_commit)
+    _check_present(document, receipt["outputs"], planned)
+    return receipt, document
 
 
 def _checks_of(data: bytes, version_commit: pygit2.Oid) -> Mapping[str, Any]:

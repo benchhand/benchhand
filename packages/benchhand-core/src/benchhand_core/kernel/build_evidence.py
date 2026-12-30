@@ -20,7 +20,9 @@ project folder, with no link followed and every read bounded:
   ``source`` (design-v8.7 §9 Part cache, Binding; M3.9). A reused row names its own entry, ``part-cache/<key>``, and
   every file that entry gave is an output the receipt lists with the entry as its producer
   (:func:`~benchhand_core.kernel.reuse.reused_paths`), its build record hashing to the row's
-  ``measurements_sha256``; no output of another part, and no output of a built part, names an entry. A reused part
+  ``measurements_sha256``; no output of another part, and no output of a built part, names an entry. A reused part's
+  sheet ``drawings/<pn>.pdf`` is never its entry's (a sheet is never cached): it names no entry, whatever its row
+  claims, and is the bytes the build's own ``drawing.sheet`` result says it published. A reused part
   the version commit's ``part.toml`` makes has its published STEP ``step/<pn>.step`` listed too, with its entry as
   its producer and the sha256 and size of the kernel STEP that entry gave;
 - each part row, keyed or not, bound to the version, through a ``source`` folder that is no link and the
@@ -103,6 +105,7 @@ from benchhand_core.kernel.build_stage import STEP_ROLE
 from benchhand_core.kernel.part_key import staged_paths_or_none
 from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
+from benchhand_core.kernel.sheet_stage import TEXTURE_OPEN, sheet_role
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.project.committed import CommittedVersion, committed_version
 from benchhand_core.project.job import SOURCE_DIR
@@ -580,7 +583,7 @@ def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping
         receipt, checks, digest = _check_folder(folder, (job_id, project_id, commit), assembled=assembled)
         if payload is not None:
             _check_states(receipt["parts"], payload)
-        _check_rows(receipt)
+        _check_rows(receipt, _drawn_sheets(checks))
         if receipt["parts"]:
             _source_folder(folder)
             source = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}" / SOURCE_DIR
@@ -714,14 +717,38 @@ def _check_folder(
     return receipt, document, hashlib.sha256(data).hexdigest()
 
 
-def _check_rows(receipt: Mapping[str, Any]) -> None:
-    """The receipt's part rows against its outputs (the module's rules)."""
+def _drawn_sheets(checks: Mapping[str, Any]) -> dict[str, str]:
+    """The sheets a build's ``checks.json`` says it drew and published itself: the sha256 of each ``drawings/<PN>.pdf``
+    by its role, from each ``drawing.sheet`` result that reads ``pass``, or ``unknown`` with
+    ``drawing.texture_open``, and whose report names that part's sheet role and its bytes (``sheet_stage``)."""
+    drawn: dict[str, str] = {}
+    for result in checks.get("checks") or ():
+        if not isinstance(result, Mapping) or result.get("check") != "drawing.sheet":
+            continue
+        if (result.get("status"), result.get("reason")) not in (("pass", None), ("unknown", TEXTURE_OPEN)):
+            continue
+        report = result.get("report")
+        subject = result.get("subject")
+        if (
+            isinstance(report, Mapping)
+            and isinstance(subject, str)
+            and report.get("role") == sheet_role(subject)
+        ):
+            sha256 = report.get("sha256")
+            if isinstance(sha256, str):
+                drawn[sheet_role(subject)] = sha256
+    return drawn
+
+
+def _check_rows(receipt: Mapping[str, Any], drawn: Mapping[str, str]) -> None:
+    """The receipt's part rows against its outputs (the module's rules). ``drawn`` names the sheets the build drew
+    itself (:func:`_drawn_sheets`), which a reused part's outputs may hold beside its entry's."""
     rows: Sequence[Mapping[str, Any]] = receipt["parts"]
     pns = [row["pn"] for row in rows]
     if len(set(pns)) != len(pns):
         raise _Missing("its receipt lists a part twice")
     entries = _entries(rows)
-    _check_producers(receipt["outputs"], entries)
+    _check_producers(receipt["outputs"], entries, drawn)
     for row in entries.values():
         _check_reused(row, receipt["outputs"])
 
@@ -753,15 +780,27 @@ def _entries(rows: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return entries
 
 
-def _check_producers(outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]]) -> None:
-    """No output names an entry but its own reused part's, and every output of a reused part names its entry."""
+def _check_producers(
+    outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]], drawn: Mapping[str, str]
+) -> None:
+    """No output names an entry but its own reused part's, and every output of a reused part names its entry, but
+    the part's sheet: a sheet is never cached (M4.12), so a reused part's sheet is drawn again, and its
+    ``drawings/<PN>.pdf`` names no entry, whatever producer its row claims. It is held to the bytes this build's
+    ``drawing.sheet`` says it published (``drawn``), so a sheet left over or planted beside a reused part gets no
+    credit, its row naming the build or the part's own entry."""
     by_part = {row["pn"]: entry for entry, row in entries.items()}
     for output in outputs:
-        producer, subject = output["producer"], output["subject"]
+        producer, subject, role = output["producer"], output["subject"], output["role"]
         owner = entries.get(producer)
         foreign = producer.startswith(_ENTRY) and (owner is None or owner["pn"] != subject)
-        if foreign or (subject in by_part and producer != by_part[subject]):
-            raise _Missing(f"its output {output['role']} names a producer its part row doesn't give it")
+        if subject not in by_part:
+            bound = not foreign
+        elif role == sheet_role(subject):
+            bound = not producer.startswith(_ENTRY) and drawn.get(role) == output["sha256"]
+        else:
+            bound = producer == by_part[subject]
+        if not bound:
+            raise _Missing(f"its output {role} names a producer its part row doesn't give it")
 
 
 def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) -> None:
@@ -783,23 +822,27 @@ def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) 
         raise _Missing(f"its {paths['part-build']} isn't the build record {row['pn']}'s row names")
 
 
-def unbound_rows(receipt: Mapping[str, Any]) -> str | None:
+def unbound_rows(receipt: Mapping[str, Any], checks: Mapping[str, Any]) -> str | None:
     """Why the part rows of ``receipt`` don't bind to its outputs, or None: no part twice, each key with its key
     document, each reused row naming its key's entry, and each output named by a part-cache entry owned by its part's
-    reused row (the module's rules). A receipt whose rows were dropped, its outputs left naming entries, is so."""
+    reused row, but a reused part's sheet, which ``checks``, the build's validated ``checks.json``, says it drew
+    (the module's rules, the job reader's). A receipt whose rows were dropped, its outputs left naming entries, is
+    so."""
     try:
-        _check_rows(receipt)
+        _check_rows(receipt, _drawn_sheets(checks))
     except _Missing as missing:
         return missing.why
     return None
 
 
-def unbound_part(root: Path, source: Path, receipt: Mapping[str, Any]) -> str | None:
+def unbound_part(
+    root: Path, source: Path, receipt: Mapping[str, Any], checks: Mapping[str, Any]
+) -> str | None:
     """Why a part row of ``receipt``, keyed or not, isn't bound to its version commit through ``source``, a folder
     holding the version's source as a job stages it, or None when every one is (the module's rules). A release
     reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone. The
-    rows are held to the receipt's outputs first (:func:`unbound_rows`)."""
-    rows = unbound_rows(receipt)
+    rows are held to the receipt's outputs first, with the build's validated ``checks`` (:func:`unbound_rows`)."""
+    rows = unbound_rows(receipt, checks)
     if rows is not None:
         return rows
     if not receipt["parts"]:

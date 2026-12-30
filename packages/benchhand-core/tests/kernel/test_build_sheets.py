@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import copy
 import datetime
+import hashlib
 import json
 import re
 import shutil
 import socket
+import tomllib
 import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -32,12 +34,14 @@ import benchhand_contracts
 import pygit2
 import pytest
 import typst
+from benchhand_contracts import Finding
 from benchhand_contracts.models.provider.protocol_schema import KernelDrawSheetInput
 from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_core.drawing import paint_in_process, paint_sheet, sheet_text
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import HostKernel
 from benchhand_core.kernel.attach import ATTACHED, FAILED_LOG, Attached, attach, build_ref, failed_refs
+from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.kernel.sheet_stage import KernelSheet, Sheets, sheet_of
@@ -46,12 +50,14 @@ from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import error
+from benchhand_core.release.verify import Verified, verify_version
 from benchhand_core.release.view import Prepared, prepare
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
 from kernel.test_build_imported import STEP as IMPORTED_STEP
 from kernel.test_build_imported import _imported_part_toml, _step_bytes
+from kernel.test_build_job import artifact
 from kernel.test_build_lock import Launching
 from kernel.test_build_reuse import Accessor
 
@@ -424,7 +430,7 @@ def test_a_kernel_refusal_of_a_table_that_names_two_views_by_one_id_fails_the_sh
         found = (error("drawing.table_invalid", "draw_sheet", message, subject="draw_sheet"),)
         return KernelSheet("kernel-build123d", findings=found, refused=True)
 
-    done, _ = _build(project, version, Drawing(answer=answer))
+    done, _ = _build(project, version, _LampDrawing(answer=answer))
 
     assert _sheets(done) == {"BRK-0001": ("fail", "drawing.table_invalid"), "BRK-0002": ("pass", None)}
     present = _check(done, "outputs_present")
@@ -1002,3 +1008,347 @@ def _examples(schema_id: str) -> list[dict[str, Any]]:
     path = Path(benchhand_contracts.__file__).parent / "examples" / "provider" / "protocol.examples.json"
     cases = json.loads(path.read_text())["cases"]
     return [each for case in cases if case["schema_id"] == schema_id for each in case["valid"]]
+
+
+# lamp-fdm-sheets: the lamp with both reference drawing blocks and the heat-set limits (bead bhn-hdcaj.36, batch K)
+
+LAMP_SHEETS = FIXTURES / "lamp-fdm-sheets"
+_LAMP_FITS = {
+    "LMP-0001": [("seat", "IF-001", 7.77, 0.04, False)],
+    "LMP-0004": [("seat", "IF-003", 7.77, 0.04, False), ("insert_hole", "IF-005", 11.95, 0.05, True)],
+}
+"""Each made part's fits as ``interfaces.toml`` states them: the feature, the interface, the size and the equal
+deviation either side, and whether the source is unknown (IF-005's, as the reference's note says)."""
+_LAMP_PAINTED = {
+    ("seat", False): "\u23007.77 \u00b10.04",
+    ("insert_hole", False): "\u230011.95 \u00b10.05",
+    ("insert_hole", True): "\u230011.95 \u00b10.05 unconfirmed",
+}
+"""What the provider paints for each fitted feature's added diameter, by whether its limits are unconfirmed."""
+
+
+_LAMP_CQ = json.loads(
+    (CHECKOUT / "providers" / "kernel" / "tests" / "fixtures" / "lamp-fdm-cq" / "features.json").read_bytes()
+)
+"""The features documents kernel-cadquery wrote for ``lamp-fdm``'s LMP-0001 and LMP-0004, which the kernel suite's
+sheets are drawn from: the build reads which features are axes from them (``fits.axis_features``)."""
+
+
+def _lamp_features(pn: str) -> bytes:
+    """``pn``'s features document as kernel-cadquery wrote it, or the stand-in's text for a part without a sheet."""
+    if pn not in _LAMP_CQ["parts"]:
+        return f"features of {pn}".encode()
+    return json.dumps({"format": _LAMP_CQ["format"], "parts": {pn: _LAMP_CQ["parts"][pn]}}).encode()
+
+
+@dataclass
+class _LampDrawing(Drawing):
+    """:class:`Drawing` whose built LMP-0001 and LMP-0004 hold the features documents kernel-cadquery wrote for
+    them (:data:`_LAMP_CQ`), so the build reads their bores and shafts as a real build does."""
+
+    def _files(self, kernel: Any, out_dir: Path, part: Any) -> list[Any]:
+        files = super()._files(kernel, out_dir, part)
+        if part.pn not in _LAMP_CQ["parts"]:
+            return files
+        path = part.outputs.model_dump(by_alias=True, exclude_none=True)["features"]
+        features = artifact(out_dir, path, "features", _lamp_features(part.pn))
+        return [features if each.role == "features" else each for each in files]
+
+
+def _lamp_fitted(request: KernelDrawSheetInput) -> KernelSheet:
+    """The fixture's painted list as ``request``'s sheet, with the diameter the kernel adds for each fitted feature
+    (``<feature>_diameter``) painted with its fit, and an annotation model that binds each to its feature."""
+    sheet = drawn(request)
+    (template,) = [
+        each
+        for each in sheet["items"]
+        if each["kind"] == "text" and each["owner"] == "hole_diameter" and each["role"] == "value"
+    ]
+    dimensions = []
+    for fit in request.fits or ():
+        text = _LAMP_PAINTED[fit.feature, bool(fit.unconfirmed)]
+        item = copy.deepcopy(template) | {"owner": f"{fit.feature}_diameter", "text": text}
+        top = 40.0 + 6.0 * len(dimensions)  # a clear band of the fixture's sheet, one line per added diameter
+        width = round(len(text) * ADVANCE_EM * item["size_mm"], 4)
+        item["box"] = {"x0": 40.0, "x1": 40.0 + width, "y0": top, "y1": top + item["size_mm"]}
+        sheet["items"].append(item)
+        entry = {"id": f"{fit.feature}_diameter", "operation": "diameter", "features": [fit.feature]}
+        dimensions.append(entry | {"value_mm": fit.size_mm, "basic": False, "text": text})
+    return KernelSheet("kernel-build123d", sheet=sheet, annotations={"dimensions": dimensions})
+
+
+_KNUCKLE_SIZE = 'knuckle_seating_face = { size = "general" }\n'
+"""LMP-0004's size intent on datum A's plane, which IF-006, a fit that states only its clearance, names."""
+
+
+def _edit_file(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path, old)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def _without_knuckle_size(folder: Path) -> None:
+    """LMP-0004's table without the size intent of ``knuckle_seating_face``, which the plan refuses on main: IF-006
+    names it and states nothing for the head's side (the K list's ``interface IF-006``, tests/_rc_sheets.py)."""
+    _edit_file(folder / "parts" / "LMP-0004" / "part.toml", _KNUCKLE_SIZE, "")
+
+
+def _lamp(
+    tmp_path: Path,
+    *edits: Callable[[Path], None],
+    answer: Callable[[KernelDrawSheetInput], KernelSheet] = _lamp_fitted,
+) -> tuple[BuildDone, Drawing]:
+    """A saved copy of ``lamp-fdm-sheets``, changed by ``edits`` first, built with a kernel that answers ``answer``."""
+    folder = tmp_path / "source"
+    shutil.copytree(LAMP_SHEETS, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    for edit in edits:
+        edit(folder)
+    project = world(tmp_path, source=folder)
+    done, kernel = _build(project, _version(project, "the lamp's sheets")[0], _LampDrawing(answer=answer))
+    return done, kernel
+
+
+def _lamp_checks(done: BuildDone, check: str) -> dict[str, dict[str, Any]]:
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    return {each["subject"]: each for each in checks if each["check"] == check}
+
+
+def _sent_fits(kernel: Drawing) -> dict[str, list[dict[str, Any]]]:
+    return {
+        request.pn: [
+            each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in request.fits or ()
+        ]
+        for _, request in kernel.drawings
+    }
+
+
+def test_the_lamp_s_open_texture_publishes_both_sheets_and_reads_unknown_naming_the_reference_s_reason(
+    tmp_path: Path,
+) -> None:
+    """M4.15's open texture on the lamp: both reference blocks state ``surface_texture.open`` with the reference's
+    reason, so each painted sheet is published and its ``drawing.sheet`` is ``unknown`` with
+    ``drawing.texture_open``, naming that reason, never a pass."""
+    done, kernel = _lamp(tmp_path, _without_knuckle_size)
+
+    reason = tomllib.loads((LAMP_SHEETS / "parts" / "LMP-0001" / "part.toml").read_text(encoding="utf-8"))[
+        "drawing"
+    ]["surface_texture"]["open"]
+    assert sorted(kernel.drawn_parts) == ["LMP-0001", "LMP-0004"]
+    for _, request in kernel.drawings:
+        assert request.drawing.model_dump(mode="json", exclude_none=True)["surface_texture"] == {
+            "open": reason
+        }
+    sheets = _lamp_checks(done, "drawing.sheet")
+    assert {pn: (each["status"], each["reason"]) for pn, each in sheets.items()} == {
+        pn: ("unknown", "drawing.texture_open") for pn in ("LMP-0001", "LMP-0004")
+    }
+    for pn, each in sheets.items():
+        assert each["report"]["texture_open"] == reason
+        assert (done.job.folder / "drawings" / f"{pn}.pdf").read_bytes().startswith(b"%PDF-")
+
+
+def test_the_lamp_s_heat_set_limits_are_sent_and_if_005_s_unknown_source_reads_unconfirmed(
+    tmp_path: Path,
+) -> None:
+    """M4.15's limit sources on the lamp: IF-001 and IF-003 state SPIROL's flyer, so their limits pass with it;
+    IF-005's source is unknown, so its limits are sent unconfirmed and read ``unknown`` with
+    ``drawing.limit_unconfirmed`` and the reference's reason."""
+    done, kernel = _lamp(tmp_path, _without_knuckle_size)
+
+    assert _sent_fits(kernel) == {
+        pn: [
+            {"feature": feature, "interface": interface, "size_mm": size, "lower_mm": -dev, "upper_mm": dev}
+            | ({"unconfirmed": True} if unconfirmed else {})
+            for feature, interface, size, dev, unconfirmed in sent
+        ]
+        for pn, sent in _LAMP_FITS.items()
+    }
+    limits = _lamp_checks(done, "drawing.limit_source")
+    assert {subject: (each["status"], each.get("reason")) for subject, each in limits.items()} == {
+        "LMP-0001/IF-001": ("pass", None),
+        "LMP-0004/IF-003": ("pass", None),
+        "LMP-0004/IF-005": ("unknown", "drawing.limit_unconfirmed"),
+    }
+    assert limits["LMP-0004/IF-003"]["report"]["source"].startswith("SPIROL CMPL CL8000/CL8100")
+    assert "no maker searched lists" in limits["LMP-0004/IF-005"]["report"]["reason"]
+    assert limits["LMP-0004/IF-005"]["report"]["painted"] == "\u230011.95 \u00b10.05 unconfirmed"
+
+
+def _swap_if_005(folder: Path) -> None:
+    """IF-005 with its ends swapped: the insert's knurl is ``a``, the head's hole ``b``, and its limits ``b``'s."""
+    ends = (
+        'a = { occ = "head", feature = "insert_hole" }\nb = { occ = "head-insert", feature = "knurl" }',
+        'a = { occ = "head-insert", feature = "knurl" }\nb = { occ = "head", feature = "insert_hole" }',
+    )
+    hole = (
+        'fit = { hole = "a", limits = { a = { size_mm = 11.95',
+        'fit = { hole = "b", limits = { b = { size_mm = 11.95',
+    )
+    for old, new in (ends, hole):
+        _edit_file(folder / "interfaces.toml", old, new)
+
+
+def test_swapping_if_005_s_ends_keeps_its_unconfirmed_limits_on_the_head_s_insert_hole(
+    tmp_path: Path,
+) -> None:
+    """M4.15's swapped ends on the lamp: the hole is ``b`` and its limits are ``b``'s, so they stay on LMP-0004's
+    insert hole, unconfirmed as before, and the insert's knurl gets none."""
+    done, kernel = _lamp(tmp_path, _without_knuckle_size, _swap_if_005)
+
+    sent = _sent_fits(kernel)["LMP-0004"]
+    assert [each for each in sent if each["interface"] == "IF-005"] == [
+        {
+            "feature": "insert_hole",
+            "interface": "IF-005",
+            "size_mm": 11.95,
+            "lower_mm": -0.05,
+            "upper_mm": 0.05,
+        }
+        | {"unconfirmed": True}
+    ]
+    result = _lamp_checks(done, "drawing.limit_source")["LMP-0004/IF-005"]
+    assert (result["status"], result["reason"]) == ("unknown", "drawing.limit_unconfirmed")
+
+
+def _a4_only(folder: Path) -> None:
+    _edit_file(folder / "parts" / "LMP-0004" / "part.toml", 'sizes = ["A3", "A2"]', 'sizes = ["A4"]')
+
+
+def test_the_lamp_head_s_sheet_on_a4_alone_asks_for_auto_and_a_too_small_refusal_fails_it(
+    tmp_path: Path,
+) -> None:
+    """M4.15's A4-only auto on the lamp: LMP-0004's table limited to A4 asks for ``auto`` on A4 alone. The kernel
+    refuses the sheet with ``drawing.sheet_too_small`` once no scale fits, as the real provider does
+    (``providers/kernel/tests/kernel/test_drawing.py``): a failure, not a waivable unsupported item, and no PDF."""
+
+    def too_small(request: KernelDrawSheetInput) -> KernelSheet:
+        if request.pn != "LMP-0004":
+            return _lamp_fitted(request)
+        message = "sheet: no scale auto tries places every view and annotation on A4"
+        finding = error("drawing.sheet_too_small", "parts/LMP-0004/part.toml", message, subject="LMP-0004")
+        return KernelSheet("kernel-build123d", findings=(finding,), refused=True)
+
+    done, kernel = _lamp(tmp_path, _without_knuckle_size, _a4_only, answer=too_small)
+
+    (request,) = [each for _, each in kernel.drawings if each.pn == "LMP-0004"]
+    assert request.drawing.model_dump(mode="json", exclude_none=True)["sheet"] == {
+        "sizes": ["A4"],
+        "scale": "auto",
+    }
+    sheet = _lamp_checks(done, "drawing.sheet")["LMP-0004"]
+    assert (sheet["status"], sheet["reason"]) == ("fail", "drawing.sheet_too_small")
+    assert not (done.job.folder / "drawings" / "LMP-0004.pdf").exists()
+    assert _lamp_checks(done, "drawing.sheet")["LMP-0001"]["reason"] == "drawing.texture_open"
+
+
+def test_the_lamp_head_s_reference_block_plans_no_sheet_while_if_006_states_only_its_clearance(
+    tmp_path: Path,
+) -> None:
+    """The K list's ``interface IF-006`` entry in process: LMP-0004's block gives datum A's plane a general size, and
+    IF-006 names that plane with only ``clearance_mm``, so the plan holds the sheet back as ``drawing.unsupported``
+    before the kernel is asked, and the base plate's sheet is drawn."""
+    done, kernel = _lamp(tmp_path)
+
+    assert kernel.drawn_parts == ["LMP-0001"]
+    sheet = _lamp_checks(done, "drawing.sheet")["LMP-0004"]
+    assert (sheet["status"], sheet["reason"], sheet["report"]) == (
+        "unknown",
+        "drawing.unsupported",
+        {"interface": "IF-006", "feature": "knuckle_seating_face"},
+    )
+
+
+def _reused_with_sheets(tmp_path: Path) -> tuple[World, BuildDone]:
+    """A second build of the bracket whose parts both come from the part cache, after a sheet note's change, which
+    draws both sheets again: a sheet is never cached."""
+    project = _project(tmp_path)
+    _build(project, _version(project)[0])
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    note = "Remove burrs; edges per ISO 13715."
+    part.write_text(part.read_text().replace(note, "Remove all burrs; edges per ISO 13715."))
+    done, _ = _build(project, saved(project.save("a sheet note reworded")).version)
+    assert {row["pn"]: row["state"] for row in done.payload()["parts"]} == {
+        "BRK-0001": "reused",
+        "BRK-0002": "reused",
+    }
+    assert _sheets(done) == {"BRK-0001": ("pass", None), "BRK-0002": ("pass", None)}
+    return project, done
+
+
+def _credit(project: World, done: BuildDone) -> object:
+    return build_evidence(project.folder, done.job_id, {"payload": done.payload()})
+
+
+def test_a_reused_part_s_sheet_the_build_drew_again_is_credited_with_its_build(tmp_path: Path) -> None:
+    """A fresh install's second build of a version whose sheets draw, from parts the cache gives, is credited: the
+    sheet's PDF names the build, not the part's entry, and it is the bytes ``drawing.sheet`` says the build published
+    (found by the rc.10 acceptance, bead bhn-hdcaj.36 batch K)."""
+    project, done = _reused_with_sheets(tmp_path)
+
+    assert _credit(project, done) is None
+
+
+def test_a_sheet_beside_a_reused_part_that_the_build_didn_t_draw_gets_no_credit(tmp_path: Path) -> None:
+    """A PDF at a reused part's sheet role whose bytes aren't the ones the build's ``drawing.sheet`` published, its
+    receipt row made to match, is no output of that build: ``build.evidence_missing``."""
+    project, done = _reused_with_sheets(tmp_path)
+    _plant_sheet(done, "BRK-0001")
+
+    found = _credit(project, done)
+
+    assert isinstance(found, Finding) and found.code == "build.evidence_missing", found
+    assert "drawings/BRK-0001.pdf names a producer its part row doesn't give it" in found.message
+
+
+def _plant_sheet(done: BuildDone, pn: str, producer: str | None = None) -> None:
+    """Bytes at ``pn``'s sheet role this build never drew, its receipt row made to match, and naming ``producer``
+    when given."""
+    planted = b"%PDF-1.7 a sheet this build never drew\n"
+    role = f"drawings/{pn}.pdf"
+    (done.job.folder / role).write_bytes(planted)
+    receipt_path = done.job.folder / "receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    (row,) = [each for each in receipt["outputs"] if each["role"] == role]
+    row |= {"sha256": hashlib.sha256(planted).hexdigest(), "size": len(planted)}
+    if producer is not None:
+        row["producer"] = producer
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+
+def test_a_reused_part_s_sheet_whose_row_names_its_own_entry_still_needs_the_bytes_the_build_drew(
+    tmp_path: Path,
+) -> None:
+    """A changed PDF at BRK-0001's sheet role whose receipt row names BRK-0001's own part-cache entry, BRK-0002's
+    fresh sheet untouched: a sheet is never cached, so no entry vouches for it, and it gets no credit
+    (``build.evidence_missing``), whatever producer its row claims (bead bhn-hdcaj.36 batch K, review r1)."""
+    project, done = _reused_with_sheets(tmp_path)
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    (entry,) = [row["entry"] for row in receipt["parts"] if row["pn"] == "BRK-0001"]
+    _plant_sheet(done, "BRK-0001", producer=entry)
+
+    found = _credit(project, done)
+
+    assert isinstance(found, Finding) and found.code == "build.evidence_missing", found
+    assert "drawings/BRK-0001.pdf names a producer its part row doesn't give it" in found.message
+
+
+def test_a_kept_build_whose_reused_parts_sheets_it_drew_again_passes_release_prepare_and_version_verify(
+    tmp_path: Path,
+) -> None:
+    """The second bracket build, both parts from the cache and both sheets drawn again, attached: release
+    preparation and version verification hold its reuse evidence to the job reader's rule, with the kept build's
+    validated ``checks.json``, so neither reads it as ``output.reuse_unbound`` or ``build.reuse_unbound``."""
+    project, done = _reused_with_sheets(tmp_path)
+    assert _credit(project, done) is None
+    assert _attach(project, done).outcome == ATTACHED
+    version = done.job.version
+
+    prepared = prepare(project.open(), version)
+    verified = verify_version(project.open(), version)
+
+    assert isinstance(prepared, Prepared), prepared
+    present = next(each for each in prepared.view.checks if each.check.value == "outputs_present")
+    assert present.reason != "output.reuse_unbound", present.message
+    assert isinstance(verified, Verified), verified
+    assert {each.check: each.verdict for each in verified.checks}["reuse"] == "pass", verified.findings
+    assert "build.reuse_unbound" not in {each.code for each in verified.findings}

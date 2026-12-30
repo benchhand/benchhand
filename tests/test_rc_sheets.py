@@ -1,0 +1,364 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The rc.10 acceptance's judgement of the lamp's sheets (tests/_rc_sheets.py; bead bhn-hdcaj.36, batch K), on the
+committed blocks of `lamp-fdm-sheets` and on painted lists built here: so that the acceptance, which only the release
+gate runs, can't credit an item it never saw drawn."""
+
+from __future__ import annotations
+
+import copy
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from _rc_sheets import (
+    DIAMETERS,
+    MODEL_NOTE_PREFIX,
+    SHEETS,
+    Known,
+    StripError,
+    check_round,
+    check_verbatim,
+    hidden,
+    item_of,
+    known,
+    refused_items,
+    stale,
+    strip,
+    unlisted,
+    unpainted,
+    versions,
+)
+
+LAMP_SHEETS = Path(__file__).resolve().parent / "fixtures" / "lamp-fdm-sheets"
+
+
+def block(pn: str) -> dict[str, Any]:
+    return tomllib.loads((LAMP_SHEETS / "parts" / pn / "part.toml").read_text(encoding="utf-8"))["drawing"]
+
+
+def _items(table: dict[str, Any]) -> set[str]:
+    """Every item of a block that a finding or `unpainted` can name."""
+    found = {f"view {each['id']}" for each in table.get("views", [])}
+    found |= {f"dimension {each['id']}" for each in table.get("dimensions", [])}
+    found |= {f"tolerance {each['id']}" for each in table.get("geometric_tolerances", [])}
+    found |= {f"datum {label}" for label in table.get("datum_features", {})}
+    found |= {f"note {n}" for n, _ in enumerate(table.get("notes", []), start=1)}
+    return found | {f"feature {name}" for name in table.get("features", {})}
+
+
+def painting(table: dict[str, Any], pn: str = "LMP-0001") -> dict[str, Any]:
+    """A painted list that paints every item of ``pn``'s ``table`` as `unpainted` looks for it: the general sizes
+    the model defines by the model note, an interface size and each of `DIAMETERS` by the diameter the layer adds."""
+    items: list[dict[str, Any]] = [
+        *({"owner": each["id"], "role": "value"} for each in table.get("dimensions", [])),
+        *({"owner": each["id"], "role": "frame"} for each in table.get("geometric_tolerances", [])),
+        *({"owner": f"datum_{label}", "role": "datum"} for label in table.get("datum_features", {})),
+        *(
+            {"kind": "text", "role": "note", "owner": "notes", "text": f"{n + 2}. {note['text']}"}
+            for n, note in enumerate(table.get("notes", []))
+        ),
+        {
+            "kind": "text",
+            "role": "note",
+            "owner": "model",
+            "text": f"9. {MODEL_NOTE_PREFIX}: per the 3D model",
+        },
+        *(
+            {"owner": f"{name}_diameter", "role": "value"}
+            for name, intent in table.get("features", {}).items()
+            if intent.get("size") == "interface" or name in DIAMETERS[pn]
+        ),
+        {"owner": "edges", "role": "note"},
+        {"owner": "texture", "role": "note"},
+    ]
+    return {"views": [{"id": each["id"]} for each in table.get("views", [])], "items": items}
+
+
+@pytest.mark.parametrize("pn", SHEETS)
+def test_each_known_item_is_an_item_of_its_sheet_s_committed_block(pn: str) -> None:
+    items = _items(block(pn))
+    for entry in known(pn):
+        kind, _, rest = entry.item.partition(" ")
+        if kind == "interface":
+            assert f"feature {rest.split(' ')[-1]}" in items, entry
+        else:
+            assert entry.item in items, entry
+        assert set(entry.requires) <= {each.item for each in known(pn)}, entry
+        assert entry.owner.startswith("bhn-hdcaj.36"), entry
+    assert len({entry.item for entry in known(pn)}) == len(known(pn))
+
+
+@pytest.mark.parametrize("pn", SHEETS)
+def test_taking_out_every_known_item_leaves_the_rest_of_the_block_and_no_reference_to_them(pn: str) -> None:
+    table = block(pn)
+    stripped = strip(table, [entry.item for entry in known(pn)])
+
+    removed = {entry.item for entry in known(pn)} - {"note 3"}  # a note's reference goes, its text stays
+    assert _items(stripped) == _items(table) - removed - {
+        f"feature {e.item.split(' ')[-1]}" for e in known(pn) if e.item.startswith("interface")
+    }
+    assert all("reference" not in note for note in stripped.get("notes", []))
+    labels = set(stripped.get("datum_features", {}))
+    cited = [
+        label for each in stripped.get("geometric_tolerances", []) for label in each.get("datum_frame", [])
+    ]
+    assert set(cited) <= labels
+    assert table == block(pn), "strip changed its input"
+
+
+def test_taking_out_a_datum_puts_its_feature_in_the_frame_and_the_views() -> None:
+    table = block("LMP-0004")
+    stripped = strip(table, ["datum C", "tolerance insert_hole_coaxiality", "tolerance form_profile"])
+
+    assert stripped["coordinate_frame"]["z"] == {"parallel_to": "cap", "toward": "cap_top"}
+    assert {"id": "plan", "kind": "orthographic", "along_axis": "cap", "toward": "cap_top"} in stripped[
+        "views"
+    ]
+    assert [each["id"] for each in stripped["geometric_tolerances"]] == ["seat_perpendicularity"]
+
+
+@pytest.mark.parametrize(
+    ("pn", "items", "cascade"),
+    [
+        ("LMP-0004", ["datum C"], "insert_hole_coaxiality"),
+        ("LMP-0004", ["feature neck_transition"], "form_profile"),
+        ("LMP-0001", ["feature seat"], "seat_perpendicularity"),
+    ],
+)
+def test_taking_out_an_item_that_would_take_out_another_unlisted_one_is_refused(
+    pn: str, items: list[str], cascade: str
+) -> None:
+    """The acceptance never credits a sheet with an item it took out without listing it."""
+    with pytest.raises(StripError, match=cascade):
+        strip(block(pn), items)
+
+
+@pytest.mark.parametrize("pn", SHEETS)
+def test_a_painted_list_that_paints_every_item_of_the_stripped_block_leaves_nothing_unpainted(
+    pn: str,
+) -> None:
+    stripped = strip(block(pn), [entry.item for entry in known(pn)])
+
+    assert unpainted(pn, stripped, painting(stripped, pn)) == []
+
+
+def _lose(painted: dict[str, Any], owner: str) -> dict[str, Any]:
+    lost = copy.deepcopy(painted)
+    lost["items"] = [each for each in lost["items"] if each.get("owner") != owner]
+    return lost
+
+
+@pytest.mark.parametrize(
+    ("lost", "missing"),
+    [
+        ("plate_thickness", ["dimension plate_thickness"]),
+        ("datum_A", ["datum A"]),
+        ("notes", ["note 1", "note 2", "note 3", "note 4"]),
+        ("edges", ["edges"]),
+        ("texture", ["surface_texture"]),
+    ],
+)
+def test_an_item_missing_from_both_the_painted_list_and_the_known_list_is_unpainted(
+    lost: str, missing: list[str]
+) -> None:
+    """The case the acceptance exists for: an item the layer silently left off a drawn sheet is never credited."""
+    stripped = strip(block("LMP-0001"), [entry.item for entry in known("LMP-0001")])
+
+    assert unpainted("LMP-0001", stripped, _lose(painting(stripped), lost)) == missing
+
+
+def test_a_general_size_needs_its_diameter_or_the_model_note_and_a_missing_view_is_unpainted() -> None:
+    stripped = strip(block("LMP-0001"), [entry.item for entry in known("LMP-0001")])
+    painted = _lose(painting(stripped), "model")
+    painted["items"].append({"owner": "seat_diameter", "role": "value"})
+    painted["views"] = painted["views"][1:]
+
+    gone = unpainted("LMP-0001", stripped, painted)
+
+    assert gone[0] == f"view {stripped['views'][0]['id']}"
+    assert "feature seat" not in gone  # its added diameter paints it
+    drawn = {"seat", *DIAMETERS["LMP-0001"]}  # so do theirs
+    assert {each for each in gone if each.startswith("feature ")} == {
+        f"feature {name}" for name in stripped["features"] if name not in drawn
+    }
+
+
+def test_a_note_s_reference_and_a_profile_intent_are_never_counted_as_painted() -> None:
+    """No check finds either on a painted list yet, so the acceptance holds them unpainted until one does."""
+    table = block("LMP-0004")
+    referenced = {**table, "notes": [{**table["notes"][0], "reference": "cap"}]}
+
+    assert unpainted("LMP-0004", referenced, painting(referenced, "LMP-0004"))[:1] == ["note 1"]
+    painted = painting(table, "LMP-0004")
+    assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, painted))
+
+
+def test_a_finding_names_its_item_and_the_plan_s_refusal_names_its_interface() -> None:
+    kernel = {
+        "report": {
+            "findings": [
+                {"message": "datum C: role clocking_feature: the sheet draws plane and axis datums only"},
+                {"message": "note 3: reference: the sheet paints a note's text only"},
+                {"message": "sheet: something the acceptance can't match"},
+            ]
+        }
+    }
+    plan = {"report": {"interface": "IF-006", "feature": "knuckle_seating_face"}}
+
+    assert refused_items(kernel) == ["datum C", "note 3", None]
+    assert refused_items(plan) == ["interface IF-006 knuckle_seating_face"]
+    assert refused_items({"report": {"file": "interfaces.toml"}}) == [None]
+    assert refused_items({"report": {"findings": []}}) == [None]
+    assert item_of("tolerance seat_perpendicularity: the sheet draws no perpendicularity frame yet") == (
+        "tolerance seat_perpendicularity"
+    )
+
+
+def test_a_refusal_for_an_item_the_list_doesn_t_hold_or_for_none_is_unlisted() -> None:
+    listed = [entry.item for entry in known("LMP-0001")]
+
+    assert unlisted("LMP-0001", ["datum C", "note 3"], listed) == []
+    assert unlisted("LMP-0001", ["datum C", "view plan", None], listed) == [
+        "LMP-0001: view plan",
+        "LMP-0001: a refusal or finding that names no item",
+    ]
+
+
+_ENTRY = Known("LMP-0004", "tolerance insert_hole_coaxiality", "bhn-hdcaj.36 batch C", ("datum C",))
+
+
+@pytest.mark.parametrize(
+    ("named", "why"),
+    [
+        (["tolerance insert_hole_coaxiality"], None),
+        (["datum C"], None),
+        (["tolerance insert_hole_coaxiality", "datum C"], None),
+        ([], "draws: take it out"),
+        (["datum C", "dimension cap_inner_depth"], "not for it"),
+        ([None], "not for it"),
+    ],
+)
+def test_an_entry_is_stale_once_its_sheet_draws_with_it_or_is_refused_for_something_else(
+    named: list[str | None], why: str | None
+) -> None:
+    found = stale(_ENTRY, named)
+
+    assert found is None if why is None else why in (found or "")
+
+
+def test_an_entry_that_requires_nothing_is_stale_when_its_refusal_names_only_another_kept_item() -> None:
+    entry = Known("LMP-0004", "datum C", "bhn-hdcaj.36.2")
+
+    assert stale(entry, ["datum C"]) is None
+    assert "not for it" in (stale(entry, ["tolerance form_profile"]) or "")
+
+
+@pytest.mark.parametrize(("pn", "feature"), sorted((pn, name) for pn in SHEETS for name in DIAMETERS[pn]))
+def test_a_size_the_layer_draws_as_its_diameter_is_unpainted_without_it_whatever_the_model_note(
+    pn: str, feature: str
+) -> None:
+    """The model note stands in only for a general size the model defines: a whole bore or shaft the layer sizes
+    by the diameter it adds (`DIAMETERS`) is unpainted without that diameter, the note painted or not (review r1 of
+    #1605)."""
+    stripped = strip(block(pn), [entry.item for entry in known(pn)])
+    painted = _lose(painting(stripped, pn), f"{feature}_diameter")
+    assert any(MODEL_NOTE_PREFIX in each.get("text", "") for each in painted["items"])
+
+    assert unpainted(pn, stripped, painted) == [f"feature {feature}"]
+
+
+@pytest.mark.parametrize("pn", SHEETS)
+def test_each_size_drawn_as_its_diameter_is_a_general_size_of_its_committed_block(pn: str) -> None:
+    features = block(pn)["features"]
+
+    assert {features[name].get("size") for name in DIAMETERS[pn]} == {"general"}
+
+
+@dataclass
+class _Built:
+    """A build as the verdicts read it: its folder and its `drawing.sheet` results by subject."""
+
+    folder: Path
+    sheets: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def results(self, check: str) -> dict[str, dict[str, Any]]:
+        assert check == "drawing.sheet"
+        return self.sheets
+
+
+def _unsupported(*messages: str) -> dict[str, Any]:
+    return {
+        "check": "drawing.sheet",
+        "status": "unknown",
+        "reason": "drawing.unsupported",
+        "message": "the layer can't draw it yet",
+        "report": {"findings": [{"code": "drawing.unsupported", "message": each} for each in messages]},
+    }
+
+
+def test_a_verbatim_refusal_with_no_finding_is_no_evidence_and_fails(tmp_path: Path) -> None:
+    """`unknown` with `drawing.unsupported` and `report.findings = []` names nothing the list holds, so it can't
+    read as "nothing unlisted" (review r1 of #1605)."""
+    plan = {"report": {"interface": "IF-006", "feature": "knuckle_seating_face"}}
+    build = _Built(tmp_path, {"LMP-0001": _unsupported(), "LMP-0004": {**_unsupported(), **plan}})
+
+    problems = check_verbatim(build, {pn: block(pn) for pn in SHEETS})
+
+    assert problems == ["verbatim LMP-0001: a refusal or finding that names no item"]
+
+
+_FORM_PROFILE = next(n for n, entry in enumerate(known("LMP-0004")) if entry.item == "tolerance form_profile")
+
+
+@pytest.mark.parametrize(
+    ("named", "problems", "unassessed"),
+    [
+        (["tolerance form_profile: the sheet draws no profile_surface frame yet"], [], []),
+        (["feature neck_transition: a profile intent has no drawing yet"], [], ["unassessed"]),
+        ([], ["refused for [None], not for it"], []),
+    ],
+)
+def test_a_round_refused_only_for_what_its_entry_requires_is_unassessed_never_verified(
+    tmp_path: Path, named: list[str], problems: list[str], unassessed: list[str]
+) -> None:
+    """`form_profile`'s round: refused for itself, its entry holds; refused only for a profile it requires, it is
+    reported unassessed, not verified; refused with no finding, it is a problem (review r1 of #1605)."""
+    build = _Built(tmp_path, {"LMP-0004": _unsupported(*named)})
+
+    found, blocked = check_round(build, _FORM_PROFILE)
+
+    assert [problem in each for problem, each in zip(problems, found, strict=True)] == [True] * len(problems)
+    assert [word in each for word, each in zip(unassessed, blocked, strict=True)] == [True] * len(unassessed)
+
+
+def test_hidden_names_an_entry_refused_only_for_what_it_requires() -> None:
+    entry = known("LMP-0004")[_FORM_PROFILE]
+
+    assert hidden(entry, ["feature neck_transition", "datum C"]) is not None
+    assert hidden(entry, ["tolerance form_profile", "datum C"]) is None
+    assert hidden(entry, []) is None
+    assert hidden(entry, ["view plan"]) is None
+
+
+def test_form_profile_s_round_probes_it_with_datum_c_out_of_its_frame_and_keeps_its_profiles() -> None:
+    """The round keeps `form_profile` with datum C out of its frame and the block, so the refusal can name the
+    tolerance or its profiles, which no rule makes drawable; coaxiality to C alone keeps C."""
+    rounds = versions({pn: block(pn) for pn in SHEETS})
+    table = rounds[f"round-{_FORM_PROFILE}"]["LMP-0004"]
+    assert table is not None
+
+    (form,) = [each for each in table["geometric_tolerances"] if each["id"] == "form_profile"]
+    assert form["datum_frame"] == ["A", "B"]
+    assert "C" not in table["datum_features"]
+    profiles = ("neck_transition", "shade_profile")
+    assert {name: table["features"][name] for name in profiles} == {
+        name: block("LMP-0004")["features"][name] for name in profiles
+    }
+    coaxiality = next(n for n, entry in enumerate(known("LMP-0004")) if entry.item.endswith("coaxiality"))
+    kept = rounds[f"round-{coaxiality}"]["LMP-0004"]
+    assert kept is not None and "C" in kept["datum_features"]

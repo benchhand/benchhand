@@ -95,7 +95,9 @@ cut = "bhn-2hx1"
 [[candidate]]
 n = 10
 summary = ""
-acceptance = ""
+# M4's lamp reference sheets from installed wheels (bead bhn-hdcaj.36, batch K). It fails while KNOWN_UNSUPPORTED in
+# tests/_rc_sheets.py lists an item, so rc.10 can't be cut until both sheets draw with no drawing.unsupported.
+acceptance = "acceptance-rc10"
 cut = "bhn-bn3w.10"
 
 [[candidate]]
@@ -150,6 +152,11 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"]
 id = "acceptance-rc9"
 title = "rc.9 acceptance: the installed wheels save lamp-fdm-fea, build it as a job, reuse its parts and miss an edited one over benchhand mcp"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc10"
+title = "rc.10 acceptance: the installed wheels draw both lamp reference sheets, every item but the listed unsupported ones, and the list holds no stale entry"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"]
 
 [[command]]
 id = "acceptance-eval-smoke"
