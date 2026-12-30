@@ -48,7 +48,7 @@ the size. The lead's ruling D14 decides it:
 ## Acceptance
 
 The cases are in `packages/benchhand-core/tests/kernel/test_build_sheets.py`. Every one of them fails on the branch
-base, `675e5ec4c`, with the two source files reverted. The review r1 cases (P0s 1–4) each fail on `66c5b238f`, the
+base, `675e5ec4c`, with the two source files reverted. The review r1 cases (P0s 1 to 4) each fail on `66c5b238f`, the
 head that review read.
 
 | Item | Test |
@@ -58,7 +58,7 @@ head that review read.
 | A mate of no part, or a clearance of 0 or −0.5 mm, plans no sheet, naming IF-001 and the hole | `test_a_clearance_only_fit_no_note_can_state_plans_no_sheet_and_names_the_fit` |
 | A kernel refusal of `note 2` names `interface IF-001 hole`, and a finding on a table note keeps its name | `test_a_kernel_refusal_of_the_clearance_note_names_the_fit` |
 | The lamp head's verbatim block sends IF-006's note as note 4 and is painted | `test_the_lamp_head_s_reference_block_draws_if_006_as_its_clearance_note` |
-| A second row at the note's number, a number outside its frame or an oblong frame is `kernel.reply_invalid` (review r1, P0s 1–2) | `test_a_sheet_that_loses_or_misstates_the_clearance_note_or_its_flag_is_never_credited` |
+| A second row at the note's number, a number outside its frame or an oblong frame is `kernel.reply_invalid` (review r1, P0s 1 and 2) | `test_a_sheet_that_loses_or_misstates_the_clearance_note_or_its_flag_is_never_credited` |
 | IF-006 naming the head's `A` is `drawing.unsupported` naming IF-006 and `A`, unsent (P0 3) | `test_a_clearance_note_on_a_feature_the_part_s_features_document_doesn_t_hold_is_never_sent` |
 | IF-001's mate occurrence placing absent `BRK-0099`, BRK-0001 built alone, plans no sheet (P0 4) | `test_a_clearance_only_fit_whose_mate_occurrence_places_no_part_of_the_version_plans_no_sheet` |
 
