@@ -66,11 +66,9 @@ class Known:
 
 _C = "bhn-hdcaj.36 batch C (perpendicularity and coaxiality frames)"
 _G = "bhn-hdcaj.36 batch G (feature profiles and a profile_surface frame, D6)"
-_IF_006 = "bhn-hdcaj.36.3 (found by batch K): a fit that states only its clearance on a sized plane"
 
 KNOWN_UNSUPPORTED: tuple[Known, ...] = (
     Known("LMP-0001", "tolerance seat_perpendicularity", _C),
-    Known("LMP-0004", "interface IF-006 knuckle_seating_face", _IF_006),
     Known("LMP-0004", "feature neck_transition", _G),
     Known("LMP-0004", "feature shade_profile", _G),
     Known(
@@ -83,8 +81,9 @@ KNOWN_UNSUPPORTED: tuple[Known, ...] = (
     Known("LMP-0004", "tolerance insert_hole_coaxiality", _C),
 )
 """What each reference sheet can't draw on main, found by drawing its block and taking out the item the refusal named,
-until it drew (the strip ladder of the bhn-hdcaj.36 plan). The core's plan refuses `interface IF-006` before the kernel
-is asked; the kernel refuses every other one."""
+until it drew (the strip ladder of the bhn-hdcaj.36 plan). The kernel refuses each one. The core's plan refuses a fit
+interface it can't send, which a refusal names as `interface IF-nnn <feature>`; LMP-0004's IF-006, a fit that states
+only its clearance, is drawn as a note with its flag (bhn-hdcaj.36.3, ruling D14)."""
 
 
 def known(pn: str) -> list[Known]:
@@ -93,14 +92,19 @@ def known(pn: str) -> list[Known]:
 
 # --- the items a sheet's findings name ----------------------------------------------------------------------------
 
-_ITEM = re.compile(r"(feature|datum|note|tolerance|dimension|view) ([A-Za-z0-9_]+)\b")
+_ITEM = re.compile(
+    r"(feature|datum|note|tolerance|dimension|view) ([A-Za-z0-9_]+)\b|(interface) (IF-\d+ [A-Za-z0-9_]+)\b"
+)
 
 
 def item_of(message: str) -> str | None:
-    """The item a kernel finding's message names, as `<kind> <id>`, such as `datum C` or `note 3`; None when it
-    names none."""
+    """The item a kernel finding's message names, as `<kind> <id>`, such as `datum C`, `note 3` or, for the note the
+    core sends a clearance-only fit as, `interface IF-006 knuckle_seating_face`; None when it names none."""
     found = _ITEM.match(message)
-    return None if found is None else f"{found.group(1)} {found.group(2)}"
+    if found is None:
+        return None
+    kind, name = (found.group(1), found.group(2)) if found.group(1) else (found.group(3), found.group(4))
+    return f"{kind} {name}"
 
 
 def refused_items(result: Mapping[str, Any]) -> list[str | None]:
