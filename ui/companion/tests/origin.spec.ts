@@ -35,6 +35,22 @@ test("a model that redirects to another site is refused and the other site is ne
   expect(witness.hits).toEqual([]);
 });
 
+test("on a phone a refused model with the sheet expanded leaves no empty Timeline above the record", async ({ page }) => {
+  site.override("model/0.6.0", elsewhere("model"));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(site.url);
+  await expect(page.locator("#views")).toContainText("The 0.6.0 model didn't load");
+  await page.getByRole("button", { name: "Record at full height" }).click();
+  await expect(page.locator("#sheet-toggle")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("navigation", { name: "Versions" })).toHaveCount(0);
+  const [column, panel] = await Promise.all([
+    page.locator(".viewer-col").boundingBox(),
+    page.locator("#panel").boundingBox(),
+  ]);
+  expect(column).toBeNull();
+  expect(panel?.height).toBeGreaterThan(812 - 203);
+});
+
 test("a file that redirects to another site is refused in its row and the other site is never asked", async ({
   page,
 }) => {
