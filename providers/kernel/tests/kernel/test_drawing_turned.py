@@ -37,10 +37,11 @@ from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Segment  # noqa: E402
 from benchhand_kernel.drawing.layout import on_own_rim  # noqa: E402
 from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive  # noqa: E402
+from benchhand_kernel.drawing.resolve import AXIS_MM, axial_extent  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
-from benchhand_kernel.drawing.turning import _datum_message, _own_axis_message, turning_axis  # noqa: E402
+from benchhand_kernel.drawing.turning import _datum_message, _off, _own_axis_message, turning_axis  # noqa: E402
 
 PROJECT = CHECKOUT / "tests" / "fixtures" / "turned-spindle"
 PN = "SPN-0001"
@@ -304,6 +305,268 @@ def test_datum_a_on_a_parallel_offset_bore_that_no_runout_cites_reaches_layout(
         _composed(offset, entry, table, monkeypatch)
 
 
+def _cross_holed(spn_0001: Built) -> bd.Shape:
+    """The spindle with a ⌀2 cross hole along z at x = 10, through both sides of the small bore's wall: the bore's
+    face keeps its whole circles at both ends, round two windows, and the hole leaves the part no turning axis."""
+    return _spindle(spn_0001).cut(bd.Solid.make_cylinder(1.0, 40.0, bd.Plane((10.0, 0.0, -20.0))))
+
+
+NO_RUNOUT = {k: v for k, v in TABLE.items() if k != "geometric_tolerances"}
+"""The spindle's table without its runout frame, which needs the part's turning axis."""
+
+
+@pytest.fixture(scope="module")
+def cross_holed(spn_0001: Built) -> Sheet:
+    entry = json.loads(spn_0001.features.read_text(encoding="utf-8"))["parts"][PN]["features"]
+    record, defaults = (
+        ProjectPartDrawing.model_validate(NO_RUNOUT),
+        ProjectProductDrawing.model_validate(DEFAULTS),
+    )
+    title = Title(PN, "Spindle", "EN AW-6082", "As turned", "v0.1.0", "2026-12-28")
+    return compose(_cross_holed(spn_0001), entry, Asked(record, defaults), title)
+
+
+def test_datum_a_on_a_cross_holed_small_bore_stands_on_its_diameter(cross_holed: Sheet) -> None:
+    """The cross hole interrupts the small bore's wall, so it is no whole bore, but its one face goes once round its
+    axis at each end and turns about that line, so the line is datum A (lead's D13, batch B3). Its indicator hangs
+    from the bore's diameter, and the sheet passes every check. Without the indicator it fails them."""
+    assert checks.check_sheet(cross_holed) == []
+    assert [(d.label, d.feature, d.role) for d in cross_holed.model.datums] == [("A", "small_bore", "axis")]
+    kept = [p for p in cross_holed.annotations if p.owner != "datum_A"]
+    assert [
+        (f.code, f.message) for f in checks.reconcile(dataclasses.replace(cross_holed, annotations=kept))
+    ] == [("drawing.characteristic_missing", "datum A: the sheet paints no indicator A on small_bore")]
+
+
+def test_a_runout_about_a_cross_holed_small_bore_is_unsupported_before_layout(
+    spn_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table's runout frame cites A, and a runout still needs a whole datum feature on the part's turning axis,
+    which the cross hole leaves the part without."""
+    shape = _cross_holed(spn_0001)
+    assert len(shape.solids()) == 1 and shape.is_valid
+    assert _composed(shape, _entry(spn_0001), TABLE, monkeypatch) == [
+        (
+            "drawing.unsupported",
+            "datum A: role axis: small_bore isn't the whole wall of a bore or shaft by its face trims, so it holds no "
+            "axis",
+        )
+    ]
+
+
+def test_datum_a_on_a_small_bore_a_slot_runs_the_length_of_is_unsupported_before_layout(
+    spn_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slot 1 mm wide along the bottom of the small bore, past both of its ends, leaves its wall no whole circle
+    anywhere: the wall never goes once round its axis, so it holds no datum (D13)."""
+    slot = bd.Box(43.5, 1.0, 3.0).moved(bd.Location((9.25, 0.0, -3.5)))
+    shape = _spindle(spn_0001).cut(slot)
+    assert len(shape.solids()) == 1 and shape.is_valid
+    assert _composed(shape, _entry(spn_0001), NO_RUNOUT, monkeypatch) == [
+        (
+            "drawing.unsupported",
+            "datum A: role axis: small_bore isn't a whole bore or shaft by its face trims, nor one each piece of whose "
+            "wall goes once round its axis and each face of which turns about its line, so it holds no axis",
+        )
+    ]
+
+
+def _patched(
+    support: str, point: tuple[float, float, float], normal: tuple[float, float, float]
+) -> dict[str, Any]:
+    return {"support_type": support, "point_mm": list(point), "normal": list(normal)}
+
+
+SHAFT = {
+    "shaft": {
+        "kind": "shaft",
+        "locator": {
+            "patches": [
+                _patched("cylinder", (5.0, 0.0, -5.0), (0.0, 0.0, -1.0)),
+                _patched("cylinder", (-5.0, 0.0, -5.0), (0.0, 0.0, -1.0)),
+            ]
+        },
+    },
+    "top": {
+        "kind": "plane_face",
+        "locator": {"patches": [_patched("plane", (10.0, 2.0, 0.0), (1.0, 0.0, 0.0))]},
+    },
+}
+"""A \u230010 shaft along x by a witness on each of its two pieces, at x = 5 and x = -5, and its end at x = 10."""
+
+SHAFT_TABLE = {
+    "type": "detail",
+    "views": [{"id": "end", "kind": "orthographic", "along_axis": "A", "toward": "top"}],
+    "features": {"shaft": {"size": "general"}},
+    "dimensions": [{"id": "shaft_diameter", "operation": "diameter", "features": ["shaft"]}],
+    "datum_features": {"A": {"feature": "shaft", "role": "axis"}},
+}
+"""Datum A on the shaft, on its diameter."""
+
+
+def _grooved() -> bd.Shape:
+    """A ⌀10 x 20 mm shaft about z with a groove 1 mm wide and 1 mm deep round its middle: two pieces, z -10..-0.5
+    and 0.5..10."""
+    return bd.Cylinder(5, 20) - (bd.Cylinder(6, 1) - bd.Cylinder(4, 1))
+
+
+def _stacked(**upper: float) -> bd.Shape:
+    """``_grooved`` built from its pieces, the upper one moved ``dx`` across or widened by ``dr``."""
+    dx, dr = upper.get("dx", 0.0), upper.get("dr", 0.0)
+    lower, neck = bd.Pos(0, 0, -5.25) * bd.Cylinder(5, 9.5), bd.Cylinder(4, 1)
+    return lower + neck + bd.Pos(dx, 0, 5.25) * bd.Cylinder(5 + dr, 9.5)
+
+
+PIECES = {
+    "a cross hole": (lambda: _grooved() - bd.Pos(0, 0, 5) * bd.Rot(90, 0, 0) * bd.Cylinder(1, 12), None),
+    "a slot the upper piece's length": (
+        lambda: _grooved() - bd.Pos(0, 4.5, 5.5) * bd.Box(2, 2, 11),
+        "datum A: role axis: shaft isn't a whole bore or shaft by its face trims, nor one each piece of whose wall "
+        "goes once round its axis and each face of which turns about its line, so it holds no axis",
+    ),
+    "its upper piece 2e-6 mm across": (
+        lambda: _stacked(dx=2e-6),
+        "feature shaft: its 2 cylinder faces don't share one axis and radius",
+    ),
+    "its upper piece 2e-6 mm wider": (
+        lambda: _stacked(dr=2e-6),
+        "feature shaft: its 2 cylinder faces don't share one axis and radius",
+    ),
+}
+
+
+@pytest.mark.parametrize(("part", "refusal"), PIECES.values(), ids=PIECES.keys())
+def test_a_shaft_cut_beyond_its_groove_holds_datum_a_only_when_each_piece_goes_once_round_one_axis(
+    part: Any, refusal: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A grooved shaft whose upper piece is cut again, on a part that turns about no line (D13). A cross hole leaves
+    that piece its whole circles at both ends, so each piece goes once round the one axis and datum A is its line. A
+    slot the piece's whole length leaves it no whole circle, so it holds no datum. A piece 2e-6 mm off the axis or the
+    radius is no piece of one cylinder (batch E), whatever cuts it. Each is built about z and turned to lie along x."""
+    shape = bd.Rot(0, 90, 0) * part()
+    assert len(shape.solids()) == 1 and shape.is_valid
+    if refusal is None:
+        with pytest.raises(_Reached):
+            _composed(shape, SHAFT, SHAFT_TABLE, monkeypatch)
+    else:
+        assert _composed(shape, SHAFT, SHAFT_TABLE, monkeypatch) == [("drawing.unsupported", refusal)]
+
+
+ALONG_X = {
+    "shaft": {
+        "kind": "shaft",
+        "locator": {
+            "patches": [
+                _patched("cylinder", (-5.0, -5.0, 0.0), (0.0, -1.0, 0.0)),
+                _patched("cylinder", (10.0, -5.0, 0.0), (0.0, -1.0, 0.0)),
+            ]
+        },
+    },
+    "end": {
+        "kind": "plane_face",
+        "locator": {"patches": [_patched("plane", (-10.0, 2.0, 0.0), (-1.0, 0.0, 0.0))]},
+    },
+}
+"""A \u230010 shaft built about z and turned to lie along x, by a witness on each of its two pieces, at x = -5 and
+x = 10, and its end at x = -10."""
+
+ALONG_X_TABLE = {**SHAFT_TABLE, "views": [{**SHAFT_TABLE["views"][0], "toward": "end"}]}
+"""Datum A on the shaft, on its diameter."""
+
+
+def _along_x(shape: bd.Shape) -> bd.Shape:
+    return bd.Rot(0, 90, 0) * shape
+
+
+def _tilted(start: tuple[float, float, float], slope: float, height: float) -> bd.Solid:
+    """A \u230010 cylinder ``height`` long from ``start``, its axis tilted ``slope`` rad toward +x, its seam on +x."""
+    return bd.Solid.make_cylinder(
+        5.0, height, bd.Plane(start, x_dir=(1.0, 0.0, -slope), z_dir=(slope, 0.0, 1.0))
+    )
+
+
+def _necked(upper: bd.Shape, reference: float = 0.0) -> bd.Shape:
+    """``upper``, from z = 0, joined by a \u23008 neck to a straight piece z -10..-1 on the line through the origin
+    tilted ``reference`` rad toward +x."""
+    lower = _tilted((-10.0 * reference, 0.0, -10.0), reference, 9.0)
+    return lower + bd.Solid.make_cylinder(4.0, 2.0, bd.Plane((0.0, 0.0, -1.5))) + upper
+
+
+def _slanted_piece(slope: float) -> bd.Shape:
+    """A piece from z = 0, its axis 0.95e-6 mm across in +x there and tilted ``slope`` rad outward, cut by one plane
+    from its seam at z = 20 to z = 150 opposite: its trim there is one elliptical edge, with its only vertex at 20."""
+    cutter = bd.Plane((0.0, 0.0, 85.0), x_dir=(1.0, 0.0, -13.0), z_dir=(13.0, 0.0, 1.0)) * bd.Pos(0, 0, 500)
+    return _tilted((0.95e-6, 0.0, 0.0), slope, 160.0) - cutter * bd.Box(1000, 1000, 1000)
+
+
+def _pieces(shape: bd.Shape) -> list[bd.Face]:
+    return [face for face in shape.faces() if face.geom_type == bd.GeomType.CYLINDER and face.radius > 4.5]
+
+
+def _native(face: bd.Face) -> tuple[bd.Vector, bd.Vector]:
+    axis = face.axis_of_rotation
+    assert axis is not None
+    return axis.position, axis.direction
+
+
+def test_a_piece_whose_slanted_end_drifts_off_the_axis_between_its_vertices_holds_no_datum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The upper piece of a grooved shaft starts 0.95e-6 mm off the lower piece's axis and tilts outward 8e-10 rad;
+    one slanted trim ends it from its seam vertex at z = 20 to z = 150 (#1592 review r1, P0). At the vertex its axis
+    is 0.966e-6 mm off, within ``AXIS_MM``, but at the far end of the trim 1.07e-6 mm, so the piece holds no one exact
+    axis with the other. Untilted, it stays 0.95e-6 mm off everywhere, and datum A is its line."""
+    shape = _necked(_slanted_piece(8e-10))
+    assert len(shape.solids()) == 1 and shape.is_valid
+    reference, upper = _pieces(shape)
+    own = _native(upper)
+    assert max(v.Z for v in upper.vertices()) == pytest.approx(20.0, abs=1e-4)
+    assert axial_extent(upper, own)[1] == pytest.approx(150.0, abs=1e-3)
+    vertex, far = (own[0] + own[1] * t for t in (20.0, 150.0))
+    assert _off(vertex, _native(reference)) == pytest.approx(0.966e-6, abs=1e-9)
+    assert _off(far, _native(reference)) == pytest.approx(1.07e-6, abs=1e-9)
+    assert _composed(_along_x(shape), ALONG_X, ALONG_X_TABLE, monkeypatch) == [
+        (
+            "drawing.unsupported",
+            "datum A: role axis: shaft isn't a whole bore or shaft by its face trims, nor one each piece of whose wall "
+            "goes once round its axis and each face of which turns about its line, so it holds no axis",
+        )
+    ]
+    with pytest.raises(_Reached):
+        _composed(_along_x(_necked(_slanted_piece(0.0))), ALONG_X, ALONG_X_TABLE, monkeypatch)
+
+
+def test_a_piece_that_drifts_off_the_true_axis_but_not_off_its_rounded_line_holds_no_datum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lower piece's axis tilts -4e-10 rad, which nine decimals round to the vertical; the cross-holed upper piece
+    starts 0.95e-6 mm off it at z = 0 and tilts +4e-10 rad to z = 100 (#1592 review r1, P0). There it is 1.03e-6 mm
+    off the lower piece's own line but at most 0.99e-6 mm off the rounded one, so the proof must hold the faces to
+    the line the STEP gives. Tilted with the lower piece, it stays 0.95e-6 mm off, and datum A is its line."""
+
+    def part(slope: float) -> bd.Shape:
+        hole = bd.Pos(0, 0, 50) * bd.Rot(90, 0, 0) * bd.Cylinder(1, 12)
+        return _necked(_tilted((0.95e-6, 0.0, 0.0), slope, 100.0) - hole, reference=-4e-10)
+
+    shape = part(4e-10)
+    assert len(shape.solids()) == 1 and shape.is_valid
+    reference, upper = _pieces(shape)
+    far = _native(upper)[0] + _native(upper)[1] * 100.0
+    rounded = (bd.Vector(*(round(c, 9) for c in _native(reference)[0])), bd.Vector(0, 0, 1))
+    assert round(_native(reference)[1].X, 9) == 0.0
+    assert _off(far, _native(reference)) == pytest.approx(1.03e-6, abs=1e-9)
+    assert _off(far, rounded) <= 0.99e-6 < AXIS_MM
+    assert _composed(_along_x(shape), ALONG_X, ALONG_X_TABLE, monkeypatch) == [
+        (
+            "drawing.unsupported",
+            "datum A: role axis: shaft isn't a whole bore or shaft by its face trims, nor one each piece of whose wall "
+            "goes once round its axis and each face of which turns about its line, so it holds no axis",
+        )
+    ]
+    with pytest.raises(_Reached):
+        _composed(_along_x(part(-4e-10)), ALONG_X, ALONG_X_TABLE, monkeypatch)
+
+
 def test_a_runout_about_two_parallel_datum_axes_is_unsupported_before_layout(
     spn_0001: Built, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -489,7 +752,8 @@ def test_an_axis_datum_off_a_turned_part_holds_no_axis_when_a_face_drifts_off_it
     """Off a turned part, datum A is its feature's own axis line, held to each of its cylinder faces at both ends of
     the face's length. The second face's axis, from the same point tilted 5e-7 rad, is within ``AXIS_MM`` in
     direction and at its point but 0.0005 mm off at its far end (batch B2). The feature on its first face alone is
-    the control, and a feature whose wall isn't whole holds no axis however its faces lie."""
+    the control, and a feature whose wall isn't whole, nor goes once round in each piece, holds no axis however its
+    faces lie."""
     straight = bd.Solid.make_cylinder(5.0, 1000.0).faces().filter_by(bd.GeomType.CYLINDER)[0]
     tilted = bd.Solid.make_cylinder(5.0, 1000.0, bd.Plane((0, 0, 0), z_dir=(5e-7, 0, 1)))
     faces = [straight, tilted.faces().filter_by(bd.GeomType.CYLINDER)[0]]
@@ -501,5 +765,23 @@ def test_an_axis_datum_off_a_turned_part_holds_no_axis_when_a_face_drifts_off_it
     )
     assert _own_axis_message(datum, AxisFeature("bore", *line, faces=(0,)), True, faces) is None
     assert _own_axis_message(datum, AxisFeature("bore", *line, faces=(0,)), False, faces) == (
-        "datum A: role axis: bore isn't the whole wall of a bore or shaft by its face trims, so it holds no axis"
+        "datum A: role axis: bore isn't a whole bore or shaft by its face trims, nor one each piece of whose wall "
+        "goes once round its axis and each face of which turns about its line, so it holds no axis"
     )
+
+
+def test_an_axis_datum_off_a_turned_part_holds_no_axis_when_a_slanted_end_drifts_off_its_line() -> None:
+    """Batch B2's whole bore, its second face the slanted piece of the test above: from 0.95e-6 mm off the feature's
+    line, tilted 8e-10 rad outward, its axis is 0.966e-6 mm off at its last vertex but 1.07e-6 mm off where its
+    slanted end reaches z = 150, between vertices (#1592 review r1, P0). Untilted, the face turns about the line."""
+    straight = (
+        bd.Solid.make_cylinder(5.0, 9.0, bd.Plane((0, 0, -10))).faces().filter_by(bd.GeomType.CYLINDER)[0]
+    )
+    datum = Datum(label="A", feature="bore", role="axis")
+    feature = AxisFeature("bore", (0, 0, -10), (0, 0, 1), 5.0, ((0, 0, -10), (0, 0, 150)), faces=(0, 1))
+    faces = [straight, *_pieces(_slanted_piece(8e-10))]
+    assert _own_axis_message(datum, feature, True, faces) == (
+        "datum A: role axis: bore: 1 of its 2 cylinder faces don't turn about its axis line at both ends of their "
+        "extent, so it holds no one exact axis"
+    )
+    assert _own_axis_message(datum, feature, True, [straight, *_pieces(_slanted_piece(0.0))]) is None
