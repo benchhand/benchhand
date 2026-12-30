@@ -96,6 +96,20 @@ def test_the_lists_are_evaluated_on_the_example_record(folder: Path, record: Pat
     assert report.problems == []
 
 
+def test_a_run_that_evaluates_no_list_exits_one(
+    folder: Path, record: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both inputs refuse to read (the raw v2 lamp-arm hw/ and the v2 prototype record), so no list is evaluated
+    and the compile and cache checks alone must not pass the run."""
+    raw_v2_example = REPO_ROOT / "reference" / "examples" / "lamp-arm" / "hw"
+
+    assert main([str(folder), "--record", str(record), "--example", str(raw_v2_example)]) == 1
+
+    out = capsys.readouterr().out
+    assert "example: read refused" in out
+    assert "PROBLEM: no list evaluation completed" in out
+
+
 def test_a_second_load_that_compiles_is_not_a_cache_hit(
     folder: Path, record: Path, example: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

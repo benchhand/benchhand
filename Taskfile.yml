@@ -372,13 +372,16 @@ tasks:
   # The structural lint rules of rules/ (sgconfig.yml), run with ast-grep: the guard that a test reaches the checkout
   # through repo_support and not by counting `parents[N]` from its own file (bhn-qq06h), and the rules on the
   # workflows under .github/ (no runner selector, no literal shard count, no secret but GITHUB_TOKEN in a nightly
-  # or smoke job). `--no-ignore hidden` lets the scan into `.github/`; .gitignore still applies.
+  # or smoke job), and the guard that nothing imports the deleted record migrate code. `ast-grep test` runs the rule
+  # tests of rule-tests/ (a folder of its own: ruleDirs reads every yml below rules/ as a rule). `--no-ignore hidden`
+  # lets the scan into `.github/`; .gitignore still applies.
   lint-ast:
     desc: The ast-grep rules of rules/ (sgconfig.yml).
     cmds:
       - task: _need
         vars: {tool: ast-grep}
       - ast-grep scan --no-ignore hidden
+      - ast-grep test --skip-snapshot-tests
 
   # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
   # `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is

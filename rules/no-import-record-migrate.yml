@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Nothing imports the deleted record migration code (design-v8.7 §14, M5.7 slice (d), docs/contract/record-migration.md).
+# `benchhand_core.record.migrate/` is gone and no `benchhand_core.*.migrate` module may return as an import target. The
+# import-linter contract in pyproject.toml guards the importable graph of the four package roots, and only while the
+# target exists. This rule reads the source, so it also covers a dangling import, the kept tools (tools/cel_smoke) and
+# the provider packages, which the contract's root packages don't include.
+id: no-import-record-migrate
+language: python
+severity: error
+message: Don't import benchhand_core's migrate modules. The record migration code is deleted (M5.7 slice (d)).
+note: A record below record_version 3 is refused, not converted. See docs/contract/record-migration.md.
+files:
+  - packages/**/*.py
+  - providers/**/*.py
+  - tools/**/*.py
+rule:
+  any:
+    # import benchhand_core.record.migrate[.x] [as m]
+    - kind: dotted_name
+      regex: ^benchhand_core(\.\w+)*\.migrate(\.\w+)*$
+      inside:
+        any:
+          - kind: import_statement
+          - kind: aliased_import
+    # from benchhand_core.record.migrate[.x] import y
+    - kind: dotted_name
+      regex: ^benchhand_core(\.\w+)*\.migrate(\.\w+)*$
+      inside:
+        kind: import_from_statement
+        field: module_name
+    # from benchhand_core[.x] import migrate [as m]: a submodule of the core or of one of its packages. Deeper, the name
+    # is a function (flow.migration.migrate), which stays importable.
+    - kind: import_from_statement
+      all:
+        - has:
+            field: module_name
+            kind: dotted_name
+            regex: ^benchhand_core(\.\w+)?$
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - kind: dotted_name
+                regex: ^migrate$
+              - kind: aliased_import
+                has:
+                  field: name
+                  regex: ^migrate$

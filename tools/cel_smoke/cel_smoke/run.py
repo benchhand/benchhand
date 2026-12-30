@@ -81,6 +81,7 @@ class _Smoke:
         self.compiler = compiler
         self.host = CelHost(RULE_LIST_SCOPES)
         self.loaded: list[LoadedBundle] = []
+        self.evaluated = 0
 
     def say(self, line: str) -> None:
         self.report.lines.append(line)
@@ -202,6 +203,7 @@ class _Smoke:
             except EvalRefused as refused:
                 codes.update(finding.code for finding in refused.findings)
                 continue
+            self.evaluated += 1
             values[_shown(result.value)] += 1
             if result.unknown is not None:
                 codes[result.unknown.code] += 1
@@ -258,6 +260,8 @@ def run(
         smoke.project_again(published)
     smoke.evaluate("record", record, folder / "record-work")
     smoke.evaluate("example", example, folder / "example-work")
+    if smoke.evaluated == 0:
+        smoke.problem("no list evaluation completed: neither record read, so nothing was checked")
     after = tree_digest(smoke.design)
     smoke.say(f"design/ sha256 before: {before}")
     smoke.say(f"design/ sha256 after:  {after}")
