@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   static-checks:
-    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
     permissions:
       contents: read
       actions: read # the security part's Scorecard; the caller must grant what the called workflow declares
