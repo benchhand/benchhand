@@ -14,10 +14,14 @@ jobs only (RC-15); this file holds one disposable table, and nothing else reads 
   and refuses a folder that is a link or not a folder. The database and each of its sidecars must be absent or a
   regular file. The table is made when the file lacks it, and dropped and made again when its statements differ: the
   table is disposable. A file SQLite reports corrupt or not a database is removed, with its sidecars, and made again
-  once: it holds only this cache.
+  once: it holds only this cache. Two writers can find the same damaged file, so the reset runs under a lock file
+  beside the database, ``handles.sqlite.lock``, and opens the file again under it: a writer that finds a healthy
+  replacement keeps it, and removes nothing.
 - **A read** creates nothing: no folder, no file, no table. It opens an existing file read-only, and a missing folder,
   file or table is no connection, or a query that fails.
-- **Bounds.** Each connection waits at most ``BUSY_TIMEOUT_S`` for a lock. The caller closes it.
+- **Bounds.** Each connection waits at most ``BUSY_TIMEOUT_S`` for a lock, and a reset waits at most
+  ``storage.lock.LOCK_WAIT_SECONDS`` for the reset lock; a wait past it is a ``sqlite3.OperationalError``. The caller
+  closes the connection.
 
 Every failure is an ``OSError`` or a ``sqlite3.Error`` for the caller to turn into no row, or None."""
 
@@ -34,12 +38,14 @@ from pathlib import Path
 from urllib.parse import quote
 
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
+from benchhand_core.storage.lock import StorageBusyError, hold_file_lock
 
 __all__ = [
     "BUSY_TIMEOUT_S",
     "CACHE_FOLDER",
     "DATABASE",
     "DATABASE_NAME",
+    "RESET_LOCK_NAME",
     "CacheTable",
     "readable",
     "writable",
@@ -50,6 +56,9 @@ CACHE_FOLDER = (".benchhand", "cache")
 DATABASE_NAME = "handles.sqlite"
 DATABASE = "/".join((*CACHE_FOLDER, DATABASE_NAME))
 """The cache's file, relative to the project folder."""
+RESET_LOCK_NAME = DATABASE_NAME + ".lock"
+"""The file whose lock serialises the reset of a damaged cache, beside the database. It holds nothing and is never
+removed."""
 BUSY_TIMEOUT_S = 5.0
 """How long a connection waits for another's lock before its statement fails."""
 _SIDECARS = ("-journal", "-wal", "-shm")
@@ -174,12 +183,29 @@ def _remove_damaged(folder: Path) -> None:
             os.unlink(folder / name)
 
 
+def _reset(folder: Path, tables: Sequence[CacheTable]) -> sqlite3.Connection:
+    """Open the cache again under the reset lock after a first open found it damaged. Another writer may have made
+    it again since, so the file is opened once more under the lock and removed only when it is still damaged."""
+    try:
+        with hold_file_lock(folder / RESET_LOCK_NAME):
+            try:
+                return _opened(folder, tables)
+            except sqlite3.DatabaseError as damaged:
+                if damaged.sqlite_errorcode not in _CORRUPT:
+                    raise
+            _remove_damaged(folder)
+            return _opened(folder, tables)
+    except StorageBusyError as busy:
+        raise sqlite3.OperationalError(f"the cache's reset lock stayed held: {busy}") from None
+
+
 @contextlib.contextmanager
 def writable(root: Path, tables: Sequence[CacheTable]) -> Iterator[sqlite3.Connection | None]:
     """The cache of the project folder ``root`` with ``tables`` settled, open for the block, or None when a folder
     of ``.benchhand/cache/`` is a link or not a folder, or the file or a sidecar is not a regular file. A file SQLite
-    reports corrupt or not a database is removed, with its sidecars, and made again once. Raises ``OSError`` or
-    ``sqlite3.Error`` for any other failure."""
+    reports corrupt or not a database is removed, with its sidecars, and made again once, under the reset lock and
+    only if it is still damaged then. Raises ``OSError`` or ``sqlite3.Error`` for any other failure, a reset lock held
+    past its bound included."""
     folder = _cache_folder(root, create=True)
     if folder is None or not _plain_files(folder):
         yield None
@@ -189,8 +215,7 @@ def writable(root: Path, tables: Sequence[CacheTable]) -> Iterator[sqlite3.Conne
     except sqlite3.DatabaseError as damaged:
         if damaged.sqlite_errorcode not in _CORRUPT:
             raise
-        _remove_damaged(folder)
-        connection = _opened(folder, tables)
+        connection = _reset(folder, tables)
     try:
         yield connection
     finally:

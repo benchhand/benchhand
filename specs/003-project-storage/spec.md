@@ -220,7 +220,7 @@ it, or move it off a sync folder, and lose no sealed version, decision or log.
 only if no table holds the only copy of a sealed version, a record file, a decision or a log.
 
 **Independent Test**: Seal versions, delete the database file, and run validate, verify and a build. Then
-corrupt the file and start again. Then set `BENCHHAND_STATE_DIR` for two projects.
+corrupt the file and start again. Then set `BENCHHAND_STATE_DIR` and run a call with no project.
 
 **Acceptance Scenarios**:
 
@@ -232,9 +232,9 @@ corrupt the file and start again. Then set `BENCHHAND_STATE_DIR` for two project
    `-wal` and `-shm`, starts a fresh database and reports `state.reset`, naming the kept copy, with no crash.
    **Given** a disposable table whose version differs, **When** benchhand opens the file, **Then** it drops and
    recreates only that table.
-3. **Given** `BENCHHAND_STATE_DIR` set for two projects, **When** both run, **Then** the directory holds one
-   subfolder for each project, each recording its project's path. Neither project writes a database inside
-   its own folder, and neither reads the other's state.
+3. **Given** `BENCHHAND_STATE_DIR` set, **When** a call with no project runs, **Then** its chain log and audit go
+   under that folder's `logs/`. A project's state database and its result-handle cache,
+   `.benchhand/cache/handles.sqlite`, stay in the project: 0.3.0 passes the variable to no project's registry.
 
 ---
 
@@ -605,15 +605,15 @@ seal the same label, merge them, and validate.
   locked, read-only, an open failure or a `quick_check`
   timeout MUST leave the file in place, and the work runs without it. There is no crash and no exit 2.
   (Source: ADR-0023 Consequences, as ADR-0026 amends it; RULE-08.)
-- **FR-042**: `BENCHHAND_STATE_DIR` MUST move the database out of the project. Unset, the user state folder is
-  the platform default, `platformdirs.user_state_path("benchhand")`, and one helper names it together with the
-  user cache folder. The state folder MUST hold one subfolder per project, named by 32 hex digits of the
-  sha256 of the project's absolute path, with a file in it that records that path. It also holds spec 011's
-  `logs/audit/` for calls with no project, which a hex name can't clash with. With the variable set, benchhand
-  MUST write no database inside the project. It MUST NOT read a subfolder whose recorded path differs from the
-  project's path, so two projects that share the directory never read each other's state. (Source: owner
-  decision, clarify 2026-11-28; ADR-0023 Decision 5 and Consequences; ledger 003-M11 and 010-M5; spec 011,
-  FR-045.)
+- **FR-042**: `BENCHHAND_STATE_DIR` MUST name the folder that holds spec 011's `logs/` for calls with no project.
+  Unset, it is the user state folder, `platformdirs.user_state_path("benchhand")`, and one helper names it together
+  with the user cache folder. In 0.3.0 the variable moves nothing of a project's: the state database and the
+  result-handle cache, `.benchhand/cache/handles.sqlite`, stay in the project (amended after M5.7 slice (f1)). The
+  registry's `open` still takes a state directory, and a database opened with one lives in a per-project subfolder
+  named by 32 hex digits of the sha256 of the project's absolute path, with a file recording that path. It MUST NOT
+  read a subfolder whose recorded path differs. No caller passes one, so this is an unused API, kept for a later
+  relocation. (Source: owner decision, clarify 2026-11-28; ADR-0023 Decision 5 and Consequences; ledger 003-M11 and
+  010-M5; spec 011, FR-045.)
 - **FR-043**: Phase 2 MUST build the database with the `jobs`, `objects_index`, `object_uses` and
   `staged_results` tables. The list has no `leases` table. A table's owner MUST register its table through
   one registry, as disposable or kept (FR-040), and MUST learn from it
