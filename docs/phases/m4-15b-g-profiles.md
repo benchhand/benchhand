@@ -89,7 +89,10 @@ origin/main every case fails: `profile` and `profile_surface` are refused at int
   datum B has no diameter to stand on, so `form_profile`, which cites B, goes with it, and then its profiles.
   Nothing that drew stopped drawing. The cut before batch C landed ran the same way against `7f5c182a`
   (`probe-evidence-G-precut.jsonl` and `probe-evidence-G-precut-main-7f5c182a.jsonl`).
-- **`pytest -m rc10`**, from installed wheels: RC10_RESULT.
+- **`pytest -m rc10`**, from installed wheels, passes: both sheets draw verbatim and paint every item of their
+  blocks. With the list empty, the stripped blocks equal the verbatim ones, and a second save of them is refused as
+  `save.no_change`. So `versions` now leaves the stripped version out while nothing is listed, and the acceptance
+  counts its rounds by name. Before that change the run failed there.
 - **The rc.10 judgement** (`tests/_rc_sheets.py`). `KNOWN_UNSUPPORTED` drops LMP-0004's `feature neck_transition`,
   `feature shade_profile` and `tolerance form_profile`. A profile counts as painted only by the frame on its
   surface and the profile note once, and a profile tolerance only by a frame on each of its surfaces
