@@ -3,35 +3,10 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
-path = "packages/benchhand-core/tests/record/profile/test_check.py"
-disposition = "retire"
-reason = "profile check, conflicts and recording write the old design/ record; only the questions survive (§13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/profile/test_conflicts.py"
-disposition = "retire"
-reason = "profile check, conflicts and recording write the old design/ record; only the questions survive (§13)"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/profile/test_questions.py"
 disposition = "port"
 bead = "M1.6"
 reason = "O3 (c) keeps the start questions that flow.guide serves (§13); M1.6's check names flow.guide only"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/profile/test_record.py"
-disposition = "retire"
-reason = "profile check, conflicts and recording write the old design/ record; only the questions survive (§13)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_annotation_edits.py"
-disposition = "retire"
-reason = "annotations.yaml has no v8 entity (§2)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_annotations.py"
-disposition = "retire"
-reason = "annotation rules have no v8 entity (§2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_assembly_budget.py"
@@ -112,11 +87,6 @@ bead = "M1.4"
 reason = "nesting and cycle checks survive: an assembly cycle gives save.invalid (M1.4); subassembly rules go to M2.7"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_bom_quantity_real_record.py"
-disposition = "retire"
-reason = "BOM is derived, with no authored qty (§2), so bom.quantity cannot be violated"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_byte_limit.py"
 disposition = "port"
 bead = "M1.4"
@@ -134,25 +104,10 @@ disposition = "retire"
 reason = "reads capabilities YAML through the record store; machines are TOML (M2.5) and the lamp fixture holds only the H2D (§7)"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_decision_citations.py"
-disposition = "retire"
-reason = "validate on the citations of a gate decision retires with gate decisions: no gate decision exists in v8, and a decision's approval is checked by record.approve_decision (M2.12) and release.approve (O3, O18)"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_existing_parts.py"
 disposition = "port"
 bead = "M2.7"
 reason = "INV-4: an existing part needs an interface to a part that is not existing (existing.interface_missing, under references); the supply value existing is kept"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_fact_checks.py"
-disposition = "retire"
-reason = "intent.* facts have no field in a v8 part (§2)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_fidelity.py"
-disposition = "retire"
-reason = "fidelity basis of a bought part has no v8 field (§2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_finding_helpers.py"
@@ -166,32 +121,9 @@ bead = "M2.7"
 reason = "INV-5: known or unknown product identity fields (title, maker, contact, licensor) of [project], never a placeholder"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_yaml_edit.py"
-disposition = "retire"
-reason = "M5.7 slice (d): the YAML text editor moved out of record/migrate/ for profile recording, which writes the old design/ record and is retired; it goes with the YAML record"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_no_hw_writes.py"
 disposition = "retire"
 reason = "guards the old hw/ tree; no importer, no hw/ in v8"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_parameters.py"
-disposition = "port"
-bead = "M2.7"
-reason = "INV-2: the range check of {value, min, max} (parameters.out_of_range, parameters.bad_range) under schema"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_print_settings.py"
-disposition = "port"
-bead = "M3.6"
-reason = "INV-7: only the infill_pct 0 to 100 range ports to hints.fdm validation; modifier, cosmetic-face and trade-off cases retire with their fields"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_print_settings_rules.py"
-disposition = "port"
-bead = "M3.6"
-reason = "INV-7: duplicate modifier and trade-off rules retire with the fields; kept as a port row only for the hints.fdm validation the bead owns"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_read_error_location.py"
@@ -200,31 +132,16 @@ bead = "M1.4"
 reason = "a parse error keeps file and line: M1.3 'named parse finding', M1.4 save.invalid names both places"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_recheck_exclusive.py"
-disposition = "retire"
-reason = "recheck/ is dropped after M5 (§13)"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_record_bom_commodity.py"
 disposition = "port"
 bead = "M2.7"
 reason = "INV-3: a bought part needs manufacturer and mpn or an eligible designation (part.sourcing_missing, part.designation_ineligible) under references"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_record_commitments.py"
-disposition = "retire"
-reason = "freeze commitments have no v8 entity"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_record_journal_durability.py"
 disposition = "port"
 bead = "M2.2a"
 reason = "record journal crash outcomes are 'old, new, absent and conflict cases' that §13 moves to write plans"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_record_margins.py"
-disposition = "retire"
-reason = "interface margin_mm rule; v8 interfaces have clearance_mm only (§2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_record_migrated_gate.py"
@@ -261,48 +178,16 @@ bead = "M2.11"
 reason = "new v8 test module: record.edit over the one-path write on an opened lamp-fdm, through the shipped chain (M2.11a, bhn-gp6tx.17)"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_record_retention.py"
-disposition = "retire"
-reason = "axial retainer rule; no retainer field in a v8 interface (§2)"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_record_store.py"
 disposition = "port"
 bead = "M1.4"
 reason = "typed read and validate of a document survives in the TOML loaders; store.py is dropped after M5 (§13)"
 
 [[module]]
-path = "packages/benchhand-core/tests/record/test_record_torque.py"
-disposition = "retire"
-reason = "torque paths; no torque field in a v8 joint (§2)"
-
-[[module]]
 path = "packages/benchhand-core/tests/record/test_record_transaction.py"
 disposition = "port"
 bead = "M5.4"
 reason = "M5.4 names three cases to pass as write plans; §13 says the old, new, absent and conflict cases port to write plans before store.py goes"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_record_trials.py"
-disposition = "retire"
-reason = "trials bound to seals; seals are gone"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_record_unit_findings.py"
-disposition = "port"
-bead = "M2.7"
-reason = "a unit outside its dimension survives as requirement.unit_mismatch; M2.7 tests only the requirement case"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_record_validate.py"
-disposition = "port"
-bead = "M2.7"
-reason = "§13 keeps validate.py's logic over new models; re-select the cases that apply to save checks, retire the stage, evidence and freeze cases"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_record_visibility.py"
-disposition = "retire"
-reason = "requirement visibility bindings; no such field on a v8 requirement (§2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_record_yaml_limit.py"
@@ -332,23 +217,3 @@ path = "packages/benchhand-core/tests/record/test_units.py"
 disposition = "port"
 bead = "M2.7"
 reason = "unit conversion survives (§2 requirements credit, K/record/units.py); M2.7 requirement.unit_mismatch and M4.5 limits use it"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_validate_label_collision.py"
-disposition = "retire"
-reason = "version labels are gone; name checks are save.version_taken and tag-prefix checks (M2.8)"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_validate_legacy.py"
-disposition = "retire"
-reason = "reads a prototype hw/ record; no importer"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_validate_review_gate.py"
-disposition = "retire"
-reason = "spec 006's review-gate run on old record copies; replaced by M1.5 fixtures"
-
-[[module]]
-path = "packages/benchhand-core/tests/record/test_work_limits.py"
-disposition = "retire"
-reason = "work limits of the profile check and annotation rules, both dropped"

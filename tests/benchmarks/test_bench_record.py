@@ -9,13 +9,11 @@ CPU work only."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
-from bench_support import edit_yaml, grow_parts
 from benchhand_core.record import documents
-from benchhand_core.record.rules import bom, completeness, decisions, drawing, print_settings
+from benchhand_core.record.rules import bom
 from benchhand_core.record.rules.assembly import Inventory, inventory
 from benchhand_core.record.store import RecordRead, check_document, read_record
 from pytest_codspeed import BenchmarkFixture
@@ -84,59 +82,8 @@ PRINT_SETTINGS = {
 }
 
 
-@pytest.fixture
-def printed_parts(lamp_arm: Path) -> RecordRead:
-    """The 50-part record whose 40 parts (LMP-0001 and its copies) print with settings and two modifiers, and
-    whose last part asks for an infill of 120 percent, so the rule has one finding to give."""
-    folder = lamp_arm / "design" / "parts"
-    edit_yaml(
-        folder / "LMP-0001" / "part.yaml",
-        lambda data: data["intent"]["route"][0].update(print_settings=PRINT_SETTINGS),
-    )
-    grow_parts(lamp_arm, 50)
-
-    def too_dense(data: dict[str, Any]) -> None:
-        data["intent"]["route"][0]["print_settings"]["infill"]["percentage"]["value"] = 120
-
-    edit_yaml(folder / "LMP-0050" / "part.yaml", too_dense)
-    found = read_record(lamp_arm)
-    assert not found.errors, found.errors
-    assert len(found.parts) == 50
-    return found
-
-
-def test_check_the_print_settings_of_50_parts(
-    printed_parts: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
-) -> None:
-    findings = benchmark(print_settings.check, printed_parts.parts)
-    assert [(item.code, item.subject) for item in findings] == [
-        ("part.print_setting_out_of_range", "LMP-0050")
-    ]
-
-
-def test_check_the_drawing_rules_of_50_parts(
-    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
-) -> None:
-    assert read.product is not None
-    assert benchmark(drawing.check, read.product, read.parts) == []
-
-
-def test_check_the_decision_references(
-    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
-) -> None:
-    findings = benchmark(decisions.check, read)
-    assert isinstance(findings, list)
-
-
 def test_check_the_bom_of_50_parts(
     read: RecordRead, placed: Inventory, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
     assert read.bom is not None
     assert benchmark(bom.check, read.bom, read.parts, placed) == []
-
-
-def test_check_the_completeness_of_the_50_part_record(
-    read: RecordRead, placed: Inventory, bench_arch: str, benchmark: BenchmarkFixture
-) -> None:
-    findings = benchmark(completeness.check, read, placed)
-    assert isinstance(findings, list)

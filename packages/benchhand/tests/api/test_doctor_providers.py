@@ -61,7 +61,8 @@ def report(
 ) -> dict[str, Any]:
     """The payload of ``benchhand doctor --json`` in a project, with nothing allowed to start."""
     work = tmp_path / "work"
-    (work / "design").mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     monkeypatch.chdir(work)
     with pytest.raises(SystemExit):
         main(["doctor", "--json"])

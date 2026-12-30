@@ -5,7 +5,8 @@
 """The corpus replay of every fuzz target (spec 017 FR-030, SEC-008): one test item, which runs before any
 generation because the fuzz targets run serially and this file is collected first (lead ruling on bhn-ma9cz).
 The committed corpus replays for every cell of every target, then the open findings' reproducers. Any failed or
-incomplete replay fails this item; the generation items don't look at replays. F3 to F5 share their target's one stop
+incomplete replay fails this item; the generation items don't look at replays. F2 and F3 are retired
+(``coverage.RETIRED_TARGETS``), so they have no run here. F4 and F5 share their target's one stop
 switch with their generation, so a replay that escapes stops that target's generation too, and a stopped target
 ends its own replay without keeping the others from theirs. Each of their caps starts with its target's first
 reproducer and is charged only while that target's reproducers replay, so another target's replay takes no time
@@ -21,8 +22,6 @@ import pytest
 from release_eval.budget import BudgetCounter
 from release_eval.fuzz import DebugWorker, Halt, replay_roots, replay_targets
 from test_f01_tool_arguments import CellContext, StdioHost, build_f01_run
-from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
-from test_f03_decision_policy import build_f03_run
 from test_f04_cel import CelContext, build_f04_run
 from test_f05_paths import F05, PathContext, build_f05_run
 from test_f06_tree_damage import ARGUMENTS as F06_ARGUMENTS
@@ -71,19 +70,6 @@ def test_every_target_s_corpus_replays_before_any_generation(
     f07 = TreeContext(F07_ARGUMENTS, volatile, counter, seed, v8_worker)
     runs = [
         build_f01_run(context, v8_worker, v8_seed, tmp_path_factory, stdio),
-        build_f02_run(
-            debug_worker,
-            seed_project,
-            tmp_path_factory,
-            RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
-        ),
-        build_f03_run(
-            debug_worker,
-            seed_project,
-            tmp_path_factory,
-            RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
-            halts["F3"],
-        ),
         build_f04_run(v8_worker, v8_seed, tmp_path_factory, CelContext(counter, seed, halts["F4"])),
         f05_replay(request, tmp_path_factory, PathContext(volatile, counter, seed, halts["F5"])).run,
         build_f08_run(v8_worker, v8_seed, tmp_path_factory, counter, seed),

@@ -56,7 +56,6 @@ from benchhand_core.middleware.build import RunInputs
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.inputs import InputFile
 from benchhand_core.providers.inspection import Inspection
-from benchhand_core.record.rules import run_limits
 
 from .checks import CheckSource, ConfigCheck, phase3_sources
 from .doctor import DoctorService
@@ -226,13 +225,11 @@ def env_doctor_body(
             hosts=HostsCheck(
                 HostPlaces(inputs.home, inputs.environ, call.context.project_root), on_read=reads.__setitem__
             ),
-            on_read=reads.__setitem__,
         )
         service = DoctorService(
             sources, benchhand_version=call.context.benchhand_version, provider_names=names
         )
-        with run_limits.in_force(yaml_bytes=inputs.yaml_max_bytes):  # the FEA check reads product.yaml
-            report = service.run()
+        report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
         _report_manifests(call, host, watched, in_force.reads(inputs.config_files))

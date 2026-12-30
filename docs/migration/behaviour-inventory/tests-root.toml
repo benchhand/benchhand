@@ -5,24 +5,13 @@
 [[module]]
 path = "tests/test_acceptance_rc1.py"
 disposition = "keep"
-reason = "the release gate's acceptance-rc1: the installed wheels report their version and validate() reads a prototype hw/ record as shipped; its migrate cases left with M5.7 slice (d)"
-
-[[module]]
-path = "tests/test_acceptance_rc2.py"
-disposition = "retire"
-reason = "§13 and INV-16: converts the lamp with migrate, validates the old record and uses the record transaction and the state database; the M5.6 journey replaces it"
+reason = "the release gate's acceptance-rc1: the installed wheels report their version and refuse the prototype's layout with project.old_layout; its migrate cases left with M5.7 slice (d) and its validate() case with slice (f2)"
 
 [[module]]
 path = "tests/test_acceptance_rc3.py"
 disposition = "port"
 bead = "M3.7"
 reason = "§13 and INV-16: the killed job service and the kept short result move to jobs.sqlite and the real jobs.* tools; the chain and envelope case stays"
-
-[[module]]
-path = "tests/test_acceptance_rc4.py"
-disposition = "port"
-bead = "M5.6"
-reason = "§13: replaced by the M5.6 installed-wheel journey; today it runs migrate and the seal service"
 
 [[module]]
 path = "tests/test_acceptance_rc5.py"
@@ -169,12 +158,6 @@ reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the c
 path = "tests/test_cel_crosscheck.py"
 disposition = "keep"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
-
-[[module]]
-path = "tests/test_cel_smoke.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "the CEL rules smoke runs the flow activation, item state and obligation modules, which go; it ports to the flow.toml conditions (O3 (c)); M5.7 slice (d) dropped its migrate stage, so it reads each record as it is and evaluates the lists on the frozen lamp-arm conversion"
 
 [[module]]
 path = "tests/test_cel_spec.py"

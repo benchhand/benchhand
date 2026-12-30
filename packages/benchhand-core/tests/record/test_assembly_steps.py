@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_contracts import violations
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
@@ -19,7 +18,6 @@ from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import read_record
-from benchhand_core.record.validate import validate
 
 from .assembly_steps_support import (
     ASSEMBLY_OPERATION,
@@ -30,12 +28,10 @@ from .assembly_steps_support import (
     LID,
     PLACE,
     TAB,
-    benched_steps,
     bond,
     codes,
     order,
     placed_and_facts,
-    put,
     sourced,
     two_unit_record,
     unit_record,
@@ -345,40 +341,3 @@ def test_the_main_build_keeps_the_pins_base_with_two_units() -> None:
     assert (state.builds["hanger"].base, state.builds["tab"].base) == (HANGER, TAB)
     assert state.floating == frozenset()
     assert ops.check_order(ops.normalize({"operations": steps}), placed, facts).findings == ()
-
-
-def arm_places() -> list[dict[str, Any]]:
-    """The arm unit's places of its upper link onto the lower link and of its head onto the upper link: the lamp-arm
-    record has no step that installs them."""
-    return [
-        {**put("place_upper_link", "LMP-0003", into="LMP-0002"), "sub_build": "arm_sub"},
-        {**put("place_head", "LMP-0004", into="LMP-0003"), "sub_build": "arm_sub"},
-    ]
-
-
-def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
-    """The benched lamp-arm steps, padded with inspections of the base to 100 steps. The unit places its upper link
-    and head first, so no member of it floats beside its base (FR-023)."""
-    bench, *rest = benched_steps(assembly)
-    steps = [bench, *arm_places(), *rest]
-    looks = [
-        {
-            "id": f"look_{n}",
-            "kind": "inspect",
-            "part": "LMP-0001",
-            "acceptance": {"kind": "inspected", "features": ["base"]},
-        }
-        for n in range(100 - len(steps))
-    ]
-    return [*steps, *looks]
-
-
-def test_validate_on_a_hundred_step_record_finds_nothing_in_its_operations(lamp_arm: Path) -> None:
-    """A synthetic 100-step assembly (plan.md, Performance Goals) validates with no finding on its operations."""
-    path = lamp_arm / documents.ASSEMBLY.path
-    assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assembly["operations"] = hundred_steps(assembly)
-    assert len(assembly["operations"]) == 100
-    path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
-    found = validate(lamp_arm)
-    assert not [item for item in found if (item.pointer or "").startswith("/operations")]

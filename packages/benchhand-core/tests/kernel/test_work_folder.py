@@ -28,7 +28,6 @@ from benchhand_contracts.models.model.inspect_schema import (
     MeasureInput,
     SectionInput,
 )
-from benchhand_core.kernel.common import resolved
 from benchhand_core.kernel.diffing import diff_body
 from benchhand_core.kernel.exporting import export_body
 from benchhand_core.kernel.inspecting import INSPECT_TOOLS, inspect_body
@@ -50,12 +49,17 @@ class Link:
         return KernelReply(HookOutcome("pass", None, {}), "kernel-build123d")
 
 
+def _unread(call: CallState, selector: object, preflight: object = None, parts: object = None) -> Envelope:
+    """A version reader that no call here reaches: the work folder is refused before any version is read."""
+    raise AssertionError("a version was read before the work folder was checked")
+
+
 def _body(tool: str, link: Link) -> ToolBody:
     if tool == "model.export":
-        return export_body(link)
+        return export_body(link, _unread)
     if tool == "model.diff":
-        return diff_body(link, resolved, v8=True)
-    return inspect_body(tool, link)
+        return diff_body(link)
+    return inspect_body(tool, link, _unread)
 
 
 _INSPECT_INPUTS: dict[str, tuple[Any, str]] = {

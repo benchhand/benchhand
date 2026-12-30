@@ -10,9 +10,9 @@ through ``print_envelope``. The tool holds the work: it merges the ``benchhand``
 configuration. The command parses the arguments and decides the scope:
 
 - ``--project DIR`` is a registration for that project, and starts ``benchhand mcp --project DIR``. The folder is
-  resolved as ``benchhand mcp`` resolves it (``edge.SERVER_RULE_COMMANDS``): one whose ``benchhand.toml`` is a
-  regular file inside it. Any other folder, one that ``design/`` alone marks included, is the refusal of FR-011,
-  ``cli.project_required``, and nothing is written.
+  resolved as ``benchhand mcp`` resolves it (``edge.resolve_server_project``): one whose ``benchhand.toml`` is a
+  regular file inside it. Any other folder is the refusal of FR-011, ``cli.project_required``, and nothing is
+  written; one that holds the prototype's layout is the edge's ``project.old_layout`` first.
 - Every host but Claude Desktop, with neither option, is a registration for the working directory, as FR-011 says a
   project command takes it, and the same refusal outside a project. Codex's project file is ``.codex/config.toml``
   (read only for a trusted project), OpenCode's is ``opencode.json`` and Kiro's is ``.kiro/settings/mcp.json``. Pi's project file is ``.pi/mcp.json``, and ``--user``

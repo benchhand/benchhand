@@ -8,7 +8,6 @@ compile operation. Every case runs the production body, with the real compile to
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import shutil
@@ -149,14 +148,11 @@ def project_context(project: Path, *, provider_root: Path | None = None) -> Call
 
 
 def compile_root(
-    root: str | Path, context: CallContext, policy: Sequence[Path] = (), *, old_layout: bool = False
+    root: str | Path, context: CallContext, policy: Sequence[Path] = ()
 ) -> tuple[Envelope, ToolReport]:
-    """``rules.compile`` on ``root``, with ``policy`` the folders of the policy providers the host discovered, and
-    ``old_layout`` for a project the run bound by ``design/``."""
+    """``rules.compile`` on ``root``, with ``policy`` the folders of the policy providers the host discovered."""
     report = ToolReport(context)
-    return run_rules_compile(
-        str(root), context, report, lambda _target: policy, old_layout=old_layout
-    ), report
+    return run_rules_compile(str(root), context, report, lambda _target: policy), report
 
 
 def run(root: Path) -> Envelope:
@@ -302,7 +298,7 @@ def test_root_escapes_are_refused_before_the_walk(tmp_path: Path, selected: Path
     assert written(tmp_path) == set()
 
 
-@pytest.mark.parametrize("root", ["design", ".", ".benchhand", "out"])
+@pytest.mark.parametrize("root", ["parts", ".", ".benchhand", "out"])
 def test_a_project_folder_outside_rules_is_refused(
     tmp_path: Path, selected: Path, walked: list[str], root: str
 ) -> None:
@@ -332,13 +328,13 @@ def test_a_list_named_for_no_kind_is_a_finding_and_no_entry(tmp_path: Path, sele
 
 
 def project_with(root: Path, *files: str) -> Path:
-    """A project on the old layout, which ``design/`` marks: its own lists under ``rules/``, and other files that
-    must stay as they are. Its compile runs as a run that bound it by ``design/`` does (``old_layout``)."""
+    """A project its ``benchhand.toml`` marks, which no open has recorded yet: its own lists under ``rules/``, and
+    other files that must stay as they are."""
     for file in files:
         listing(root / "rules", file)
-    for name in ("design/product.yaml", "out/sealed/lamp.bin", ".benchhand/flow.json"):
+    for name in ("benchhand.toml", "parts/LMP-0001/part.toml", "out/lamp.bin", ".benchhand/flow.json"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_bytes(f"untouched {name}".encode())
+        (root / name).write_bytes(f"# untouched {name}\n".encode())
     return root
 
 
@@ -363,7 +359,7 @@ def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> No
     loaded = project_with(tmp_path / "loaded", *names)
     before = tree(ran)
 
-    envelope, _report = compile_root("rules", project_context(ran), old_layout=True)
+    envelope, _report = compile_root("rules", project_context(ran))
 
     assert (envelope.status, findings_of(envelope)) == (EnvelopeStatus.ok, [])
     assert bundles_of(envelope) == [
@@ -376,7 +372,7 @@ def test_project_list_matches_host_compile(tmp_path: Path, selected: Path) -> No
         for file in names
     ]
     host = CelHost({ScopeSlot.dispatch: "rule_list.dispatch"})
-    compiler = functools.partial(celcompile.compile_rule_list, old_layout=True)
+    compiler = celcompile.compile_rule_list
     for file in names:
         source = RuleListSource(Origin.project, RuleListKind.dispatch, file, loaded)
         load_bundle(host, source, compiler=compiler)
@@ -394,7 +390,7 @@ def test_a_root_below_rules_compiles_its_lists_at_their_path_from_rules(
 ) -> None:
     project = project_with(tmp_path / "project", "dispatch.cel.toml", "sub/dispatch.cel.toml")
 
-    envelope, _report = compile_root(project / "rules" / "sub", project_context(project), old_layout=True)
+    envelope, _report = compile_root(project / "rules" / "sub", project_context(project))
 
     assert [(b["file"], b["reason"]) for b in bundles_of(envelope)] == [
         ("sub/dispatch.cel.toml", "requested")

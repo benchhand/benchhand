@@ -29,6 +29,7 @@ from benchhand_core.config.limits import (
     SETTINGS_LIMIT_OUT_OF_RANGE,
 )
 from benchhand_core.config.load import SETTINGS_RETIRED_KEY
+from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from platformdirs import user_config_path
 from provider_world import CLI_RUN, SYNTHETIC, manifest_text
@@ -161,12 +162,12 @@ SWEEP = [
     # `serve` on a project serves until Ctrl-C, so the sweep gives it only arguments that stop it first.
     (["serve"], ["--no-such-option"], USAGE, "No such option"),
     (["serve"], ["--port", "0"], USAGE, "Invalid value"),
-    # The working directory holds no benchhand.toml, so `serve` has no project.
-    (["serve"], [], REFUSED, "error cli.project_required"),
+    # The working directory's benchhand.toml names no project id yet, so `serve`'s open is refused.
+    (["serve"], [], REFUSED, "error project.not_found"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
-    # Claude Code with no option registers the working directory, which design/ alone marks: no benchhand.toml.
-    (["install"], ["--harness", "claude-code"], REFUSED, "error cli.project_required"),
+    # Claude Code with no option registers the working directory, which its benchhand.toml marks.
+    (["install"], ["--harness", "claude-code"], OK, "benchhand starts"),
     (["install"], ["--harness", "claude-code", "--user", "--project", "."], USAGE, "not both"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
     (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
@@ -183,19 +184,20 @@ SWEEP = [
     ),
     (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
     (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
-    # The working directory holds the prototype's design/, which no v8 tool opens.
-    (["recovered", "list"], [], REFUSED, "error project.old_layout"),
+    # The working directory's benchhand.toml names no project id yet, so no v8 tool opens it.
+    (["recovered", "list"], [], REFUSED, "error project.not_found"),
     (["recovered", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["recovered", "clear"], [], REFUSED, "error recovered.target_missing"),
-    (["recovered", "clear"], ["--all"], REFUSED, "error project.old_layout"),
+    (["recovered", "clear"], ["--all"], REFUSED, "error project.not_found"),
     (["replay"], [], USAGE, "give exactly one of --resume and --abort"),
     (["replay"], ["--resume", "--abort"], USAGE, "give exactly one of --resume and --abort"),
     (["replay"], ["--no-such-option"], USAGE, "No such option"),
-    (["replay"], ["--resume"], REFUSED, "error project.old_layout"),
+    (["replay"], ["--resume"], REFUSED, "error project.not_found"),
     (["rules", "compile"], [], REFUSED, "error rules.compile.root_invalid"),
     (["rules", "compile"], ["--no-such-option"], USAGE, "No such option"),
     (["rules", "compile"], ["a", "b"], USAGE, "unexpected extra argument"),
     (["rules", "compile"], ["\x00"], USAGE, "embedded null character"),
+    # `setup` runs a source that can't plan (``_BrokenSource``), so neither row downloads or builds anything.
     (["setup"], [], REFUSED, "error setup.source_failed"),
     (["setup"], ["--yes"], REFUSED, "error setup.source_failed"),
     (["setup"], ["--no-such-option"], USAGE, "No such option"),
@@ -218,7 +220,10 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(name, str(tmp_path / folder))
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
-    (project / "design").mkdir()  # the record folder marks the project (spec 003, FR-001)
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks the project (design-v8.7 §1)
     monkeypatch.chdir(project)
     return project
 
@@ -227,6 +232,18 @@ def _run_main(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int,
     """The exit code and the combined output of ``main(args)``."""
     code, out, err = _run_main_split(args, capsys)
     return code, out + err
+
+
+class _BrokenSource:
+    """A setup source that can't plan: ``setup`` refuses with ``setup.source_failed`` and runs nothing."""
+
+    name = "double.broken"
+
+    def plan(self, context: object) -> list[object]:
+        raise RuntimeError("not built")
+
+    def run(self, step: object, context: object) -> object:
+        raise AssertionError("nothing runs")
 
 
 def _run_main_split(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
@@ -242,7 +259,10 @@ def _run_main_split(args: list[str], capsys: pytest.CaptureFixture[str]) -> tupl
 
 @pytest.mark.parametrize("row", SWEEP, ids=[" ".join([*path, *extra]) for path, extra, _, _ in SWEEP])
 def test_sweep_each_row_ends_with_its_outcome(
-    row: tuple[list[str], list[str], int, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+    row: tuple[list[str], list[str], int, str],
+    isolated_host: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every registered command, given malformed input, ends cleanly through ``main()`` with the outcome the row
     names: parsing the invocation, building the edge and running the command raise nothing, print no traceback,
@@ -250,6 +270,7 @@ def test_sweep_each_row_ends_with_its_outcome(
     (``error `` and exit 2) or a disabled command (exit 1), fails here."""
     path, extra, expected, text = row
     assert isolated_host.is_dir()
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: (_BrokenSource(),))
     code, output = _run_main([*path, *extra], capsys)
     assert "Traceback" not in output
     assert code == expected, output
@@ -688,7 +709,9 @@ def test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defau
     assert "Traceback" not in err
 
 
-@pytest.mark.parametrize("layer", ["user", "project"])
+# The user's layer alone: a project's benchhand.toml is what marks it (design-v8.7 §1), so a dangling one marks no
+# project, as ``benchhand mcp`` reads it, and there is no project layer to refuse (M5.7 slice (f2)).
+@pytest.mark.parametrize("layer", ["user"])
 def test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_takes_the_defaults(
     layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -120,13 +120,14 @@ cut = "bhn-bn3w.3"
 
 [[command]]
 id = "acceptance-rc1"
-title = "rc.1 acceptance: the installed wheels report their version and validate the reference record"
+title = "rc.1 acceptance: the installed wheels report their version"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"]
 
 [[command]]
 id = "acceptance-rc2"
 title = "rc.2 acceptance: the installed wheels run the record core on a design/ record"
-run = ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]
+# Retired: the gate reports it as retired and runs nothing (RETIRED_COMMANDS in gate.py pins the reason).
+retired = "design-v8.7 §13 retires test_acceptance_rc2 before M5.7d/f; the M5.6 journey replaces it; D15"
 
 [[command]]
 id = "acceptance-rc3"
@@ -136,7 +137,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]
 [[command]]
 id = "acceptance-rc4"
 title = "rc.4 acceptance: the installed wheels validate the record, run the profile tools, seal a build and verify it"
-run = ["uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"]
+# Retired: the gate reports it as retired and runs nothing (RETIRED_COMMANDS in gate.py pins the reason).
+retired = "design-v8.7 §1/§13: the old layout's record.validate, profile tools and seal went in M5.7 f2; the M5.6 journey replaces it; D15, D16"
 
 [[command]]
 id = "acceptance-rc5"

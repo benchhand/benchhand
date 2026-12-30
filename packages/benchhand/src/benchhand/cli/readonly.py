@@ -130,11 +130,9 @@ def registry_rows(registry: ToolRegistry, *, v8: bool = False, old: bool = True)
 
 
 def edge_rows(edge: Edge) -> dict[Words, ReadTool]:
-    """The rows the run of ``edge`` mounts: the v8 table on a v8 project, as ``benchhand mcp`` binds one, the FR-049
-    table on a project that ``design/`` marks, and both outside a project."""
-    v8 = edge.session.v8_layout
-    old_layout = edge.project_root is not None and not v8
-    return registry_rows(edge.registry, v8=not old_layout, old=not v8)
+    """The rows the run of ``edge`` mounts: the v8 table on a project, as ``benchhand mcp`` binds one, and both
+    tables outside a project. No run binds a project that ``design/`` marks: the edge refuses it (M5.7 slice (f2))."""
+    return registry_rows(edge.registry, v8=True, old=not edge.session.v8_layout)
 
 
 def retired_refusal(edge: Edge, command: Words) -> Envelope | None:

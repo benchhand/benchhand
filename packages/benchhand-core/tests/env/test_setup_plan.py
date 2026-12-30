@@ -782,9 +782,9 @@ def test_a_host_with_uv_plans_no_uv_step(machine: Machine, tmp_path: Path) -> No
 
 def test_the_installed_sources_plan_no_system_libraries_or_browser_step() -> None:
     """Design-v8.7 section 13 (``env/``) drops the Chromium and Debian setup step: the sources of ``env.setup`` are
-    the storage, uv, FreeCAD download and solver sources, so no plan holds a step whose run always fails."""
+    the uv, FreeCAD download and solver sources, so no plan holds a step whose run always fails. The old layout's
+    storage source went in M5.7 slice (f2)."""
     assert [source.name for source in installed_sources()] == [
-        "record.storage",
         "uv.install",
         FREECAD_DOWNLOAD_STEP,
         "solver.binaries",

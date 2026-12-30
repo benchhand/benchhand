@@ -320,11 +320,14 @@ def machine(
         home / ".config",
         home / ".local" / "state",
         home / ".cache",
-        project / "design",
+        project / "parts",
         project / LOGS,
         tmp_path / "trace",
     ):
         folder.mkdir(parents=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks a project (design-v8.7 §1)
     uv = shutil.which("uv")
     assert uv is not None, "the doctor sandbox needs uv"
     tools = tmp_path / "tools"
@@ -363,7 +366,7 @@ def test_the_sandbox_refuses_every_write_but_the_logs_and_every_connect(
     for target in (
         home / "refused",
         project / "refused",
-        project / "design" / "refused",
+        project / "parts" / "refused",
         tmp_path / "refused",
     ):
         assert not _attempt_write(sandbox, env, target), f"the sandbox let {target} be written"

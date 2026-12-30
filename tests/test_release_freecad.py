@@ -145,7 +145,10 @@ def test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_an
     }
     venv = install_host(tmp_path, without, dist)
     project = tmp_path / "project"
-    (project / "design").mkdir(parents=True)
+    project.mkdir(parents=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks a project (design-v8.7 §1)
     (project / "out").mkdir()
     shutil.copyfile(BOX, project / "box.step")
 

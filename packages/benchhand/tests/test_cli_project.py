@@ -91,7 +91,8 @@ def where(
 
 
 def _project(folder: Path) -> Path:
-    (folder / "design").mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     return folder
 
 
@@ -266,7 +267,7 @@ def test_a_project_command_help_shows_project_as_its_option_defines_it() -> None
     assert result.exit_code == 0
     text = re.sub(r"[\s│]+", " ", result.output)
     assert "--project DIR" in text
-    assert "The project folder, which holds design/; default: the working directory." in text
+    assert "The project folder, which holds benchhand.toml; default: the working directory." in text
 
 
 class CountingProvider(InMemoryProvider):

@@ -43,7 +43,10 @@ def _user(root: Path, monkeypatch: pytest.MonkeyPatch, freecad: Path) -> Path:
     fresh, and ``freecad`` as the folder of the FreeCAD installs. The user's file is left as it is, so nothing lists
     the manifest."""
     project = root / "project"
-    (project / "design").mkdir(parents=True)
+    project.mkdir(parents=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks a project (design-v8.7 §1)
     monkeypatch.setenv("HOME", str(root / "home"))
     for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(root / "home" / name.lower()))

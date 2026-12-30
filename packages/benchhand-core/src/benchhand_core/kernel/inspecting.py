@@ -22,9 +22,9 @@ What each operation reads of the version:
 - ``mass_props``: the same, and each part's density from its record's material (none where the record has none, so
   that part has no mass).
 - ``interference``: the placed occurrences of the version's product tree whose part has geometry, placed as the
-  version's build placed them (``ResolvedVersion.placements``). An occurrence whose part has none is left out and
-  named in the result's ``envelope.items_left_out`` warning. A staged build whose placements can't be known is
-  refused with ``kernel.placements_moved``, and nothing is sent.
+  version's build placed them, its scene tree (``ResolvedVersion.placements``). An occurrence whose part has none
+  is left out and named in the result's ``envelope.items_left_out`` warning. A version whose placements can't be
+  known is refused with their finding, and nothing is sent.
 - ``inspect`` of parts: also each part's process. A part whose declared process has no process checks gets
   ``process_checks``, ``not_applicable`` with its reason, beside the provider's values and apart from the strict
   Boolean report (FR-038).
@@ -75,7 +75,6 @@ from benchhand_core.kernel.common import (
     geometry_of,
     no_project,
     publish_export,
-    resolved,
     selector_of,
 )
 from benchhand_core.kernel.estimate import (
@@ -93,8 +92,7 @@ from benchhand_core.kernel.staging import (
     match_outputs,
     prepare_destinations,
 )
-from benchhand_core.kernel.trees import TreeRefusedError, assembly_tree
-from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion, SceneTree
+from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
@@ -111,7 +109,6 @@ STEP_INVALID = "kernel.step_unreadable"
 QUERY_INVALID = "kernel.query_invalid"
 _CHUNK = 1 << 20
 _INSPECT = "inspect"
-_TREE_MODEL = "interference"
 PROCESS_CHECK_KINDS = frozenset(
     {
         "fdm",
@@ -136,8 +133,6 @@ PROCESS_CHECK_KINDS = frozenset(
 )
 """The processes with process checks: the route kinds of the record evidence's check table, kept here when M5.7
 slice (e) deleted it (manufacturing_intent.py:2578 PROCESS_CHECKS)."""
-"""The model name of the tree an interference reads its leaves from: a fixed slug, as a staged build's job id isn't
-one, and only the leaves are sent."""
 
 
 class RequestRefused(Exception):
@@ -242,14 +237,8 @@ def _occurrences(version: ResolvedVersion) -> tuple[list[ExportTreeLeaf], list[s
     placements = version.placements
     if isinstance(placements, Finding):
         raise RequestRefused(placements)
-    if isinstance(placements, SceneTree):  # a v8 version's occurrences are its scene tree's (design-v8.7 §2)
-        leaves = list(_leaves(placements.tree.scene))
-        return _kept_leaves(leaves, version)
-    try:
-        tree = assembly_tree(_TREE_MODEL, placements.assembly, placements.parts)
-    except TreeRefusedError as refused:
-        raise _refuse(refused.code, version.key, str(refused)) from None
-    return _kept_leaves(list(_leaves(tree.product)), version)
+    # a version's occurrences are its scene tree's (design-v8.7 §2)
+    return _kept_leaves(list(_leaves(placements.tree.scene)), version)
 
 
 def _kept_leaves(
@@ -384,7 +373,7 @@ def _drawing(plan: Plan, out_dir: Path, reply: KernelReply) -> VerifiedArtifact 
 
 def _process_checks(version: ResolvedVersion, pn: str) -> dict[str, str] | None:
     """The ``process_checks`` of part ``pn``: ``not_applicable`` when the process its record declares has no process
-    checks (FR-038), else None. A part with no declared process (a staged part whose record moved) gets none."""
+    checks (FR-038), else None. A part with no declared process gets none."""
     found = version.declarations.get(pn)
     process = None if found is None else found.process
     if process is None or process in PROCESS_CHECK_KINDS:
@@ -509,7 +498,7 @@ def _planned(
         return error_envelope([finding_of(refused.code, Severity.error, tool, refused.message)])
 
 
-def inspect_body(tool: str, link: KernelLink, versions: VersionReader = resolved) -> ToolBody:
+def inspect_body(tool: str, link: KernelLink, versions: VersionReader) -> ToolBody:
     """The body of the inspect tool ``tool`` over ``link``, reading its version through ``versions``."""
     if tool not in INSPECT_TOOLS:
         raise ValueError(f"{tool} is no inspect tool")

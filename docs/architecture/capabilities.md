@@ -13,17 +13,17 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | Phase | Capabilities | built | partial | planned | proposed | dropped | baseline | deferred |
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
-| P1 | 7 | 4 | 1 | 0 | 0 | 2 | 5 | 2 |
-| P2 | 30 | 7 | 7 | 9 | 1 | 6 | 22 | 8 |
+| P1 | 7 | 4 | 0 | 1 | 0 | 2 | 5 | 2 |
+| P2 | 30 | 7 | 6 | 10 | 1 | 6 | 22 | 8 |
 | P3 | 11 | 1 | 2 | 7 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 4 | 2 | 18 | 8 | 0 | 24 | 8 |
 | P5 | 10 | 0 | 0 | 7 | 2 | 1 | 7 | 3 |
 | P6 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 1 | 1 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **100** | 17 | 15 | 47 | 12 | 9 | 73 | 27 |
+| **all** | **100** | 17 | 13 | 49 | 12 | 9 | 73 | 27 |
 
-MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built, 16 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 43 (13 built, 17 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -41,7 +41,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built
 | [contracts-pipeline](#contracts-pipeline) | Contracts and code generation | contracts | `containers.md:published` | built | baseline | `contracts`, `tools/gen` | 0 | 0 |
 | [contract-validation](#contract-validation) | Runtime contract validation | contracts | `containers.md:validator` | built | baseline | `packages/benchhand-contracts` | 0 | 0 |
 | [record-store](#record-store) | Record store, typed reads and writes | core | `containers.md:store` | built | baseline | `packages/benchhand-core` | 3 | 0 |
-| [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | partial | baseline | `packages/benchhand-core` | 1 | 0 |
+| [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | dropped | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
 | [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | dropped | deferred | `packages/benchhand-core` | 2 | 0 |
 | [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 0 |
@@ -73,7 +73,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built
 | [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | built | baseline | `packages/benchhand-core` | 0 | 0 |
 | [design-recheck](#design-recheck) | Design recheck record | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | built | baseline | `contracts` | 0 | 0 |
-| [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | partial | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | built | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [product-identity](#product-identity) | Product identity fields | contracts | `containers.md:record` | built | baseline | `contracts` | 0 | 0 |
 | [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | dropped | deferred | `contracts` | 0 | 0 |
@@ -115,7 +115,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 42 (13 built
 | [process-checks](#process-checks) | Process and form checks | providers | `containers.md:checks` | planned | baseline | `providers/checks-process` | 1 | 0 |
 | [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fits-calculators](#fits-calculators) | Fits and stack-ups | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
-| [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 4 | 0 |
+| [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 4 | 1 |
 | [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/kernel`, `providers/freecad` | 9 | 0 |
 | [render-output](#render-output) | Product renders | providers | `containers.md:renderer` | planned | baseline | `providers/render-chromium` | 2 | 0 |
 | [drawings](#drawings) | Part and assembly drawings | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 5 | 0 |
@@ -186,7 +186,7 @@ flowchart LR
     contracts_pipeline["Contracts and code generation<br/>P1, built"]:::built
     contract_validation["Runtime contract validation<br/>P1, built"]:::built
     record_store["Record store, typed reads and writes<br/>P1, built"]:::built
-    record_validate["Record validation<br/>P1, partial"]:::partial
+    record_validate["Record validation<br/>P1, planned"]:::planned
     record_migrate["Record migration<br/>P1, dropped"]:::dropped
     evidence_assessment["Evidence assessment<br/>P1, dropped"]:::dropped
     job_service["Job service<br/>P1, built"]:::built
@@ -215,7 +215,7 @@ flowchart LR
     middleware_chain["Middleware chain<br/>P2, built"]:::built
     design_recheck["Design recheck record<br/>P2, planned"]:::planned
     freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, built"]:::built
-    purchased_part_fidelity["Bought-part fidelity levels<br/>P2, partial"]:::partial
+    purchased_part_fidelity["Bought-part fidelity levels<br/>P2, planned"]:::planned
     supplier_calibration["Supplier data as calibration<br/>P2, built"]:::built
     product_identity["Product identity fields<br/>P2, built"]:::built
     decision_manifest_hash["The manifest hash of an approval<br/>P2, dropped"]:::dropped
@@ -299,7 +299,7 @@ flowchart LR
   contract_validation --> contracts_pipeline
   provider_protocol_contract --> contracts_pipeline
   record_store --> contract_validation
-  record_validate --> record_store
+  record_validate -.-> record_store
   record_migrate -.-> record_store
   record_migrate -.-> record_validate
   evidence_assessment -.-> record_store
@@ -443,8 +443,8 @@ flowchart LR
   sheet_metal_unfold --> supplier_calibration
   sheet_metal_unfold -.-> process_checks
   freecad_environment_pins --> provider_environments
-  purchased_part_fidelity --> record_validate
-  purchased_part_fidelity --> rule_lists
+  purchased_part_fidelity -.-> record_validate
+  purchased_part_fidelity -.-> rule_lists
   supplier_calibration -.-> evidence_assessment
   supplier_calibration -.-> machine_profile
   product_identity --> record_store
@@ -693,6 +693,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md#7-cli-d1` |
+| `benchhand solver-calculix probe` | [fea-analysis](#fea-analysis) | planned | P4 | – | read | provider | code: `providers/solver-calculix/src/benchhand_solver_calculix/provider.py#probe` |
 | `benchhand inspect` | [model-inspect](#model-inspect) | proposed | P3 | `model.inspect` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand measure` | [model-inspect](#model-inspect) | proposed | P3 | `model.measure` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand parts list` | [version-snapshots](#version-snapshots) | proposed | P3 | `version.parts` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
@@ -806,7 +807,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [part-source-provider](#part-source-provider) (P4, planned)
 - [sheet-metal-unfold](#sheet-metal-unfold) (P4, partial)
 - [freecad-environment-pins](#freecad-environment-pins) (P2, built)
-- [purchased-part-fidelity](#purchased-part-fidelity) (P2, partial)
+- [purchased-part-fidelity](#purchased-part-fidelity) (P2, planned)
 - [supplier-calibration](#supplier-calibration) (P2, built)
 - [product-identity](#product-identity) (P2, built)
 - [decision-manifest-hash](#decision-manifest-hash) (P2, dropped)
@@ -1278,15 +1279,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Record validation.** Check a whole record against its contracts and the cross-document rules (BOM, interfaces, assembly, drawing, decisions, verification) and report findings. It is how direct edits to design/ are caught, as findings and not prevented (D3).
 
 - Layer and container: core, `containers.md:validate`
-- Phase and status: P1, partial, baseline
+- Phase and status: P1, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `common/finding.schema.json`
 - MCP tools: `record.validate`
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0003, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/validate.py#validate`
-- Note: The library is on main with no CLI or tool. The reference map keeps part of the prototype's validate.py for later phases, and its SARIF output is homed in Phase 3 (skills/cad-record/scripts/sarif.py).
+- Note: The old layout's validator, record/validate.py, and the record.validate body went in M5.7 slice (f2) (design-v8.7 §1, bead bhn-dvcjf.7.1); the v8 project checks (project/checks/) judge a project's files.
+- Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/validate.py`, `skills/cad-record/scripts/design_rules.py`, `skills/cad-record/scripts/assembly_data.py`, `skills/cad-record/scripts/sarif.py`, `skills/cad-record/vendor/`
 - Open questions: [validate-surface](#validate-surface)
 
@@ -1650,8 +1651,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
-- Evidence: `contracts/record/annotations.tsp`, `packages/benchhand-core/src/benchhand_core/record/rules/annotation_index.py`, `packages/benchhand-core/src/benchhand_core/record/rules/annotations.py`, `packages/benchhand-core/tests/record/test_annotations.py`, `packages/benchhand-core/tests/record/test_annotation_edits.py`
-- Note: The contract and the validators of authored edits are on main. The validator takes an already derived set. Deriving the set from the record, and the drawings, renders, viewer and .FCStd export that read it, are not built; spec 005 assigns them to Phase 4 (specs/005-record-model-extensions/spec.md).
+- Evidence: `contracts/record/annotations.tsp`
+- Note: The contract is on main. The validators of authored edits, which read the old layout's record, went in M5.7 slice (f2). Deriving the set from the record, and the drawings, renders, viewer and .FCStd export that read it, are not built; spec 005 assigns them to Phase 4 (specs/005-record-model-extensions/spec.md).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Contracts not yet published: contracts/record/annotations
 - Open questions: [annotation-set-phase](#annotation-set-phase)
@@ -2072,7 +2073,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `providers/solver-calculix`, `providers/freecad`
 - Contracts: `provider/protocol.schema.json#/$defs/SolverSolveParams`, `provider/protocol.schema.json#/$defs/CadAppFemParams`
 - MCP tools: `fea.case_from_requirement`, `fea.static`, `fea.stop_reaction`, `analysis.topopt`
-- CLI: –
+- CLI: `benchhand solver-calculix probe`
 - Depends on: [freecad-runtime](#freecad-runtime), [job-service](#job-service), [model-build](#model-build)
 - ADRs: ADR-0006, ADR-0007
 - Note: CAD-libraries decision D-18: solver-calculix runs gmsh and CalculiX directly as subprocesses, with its own deck writer and result parser, not through FreeCAD FEM. Whether cad-app/fem stays in the protocol is a later contract decision.
@@ -2440,15 +2441,14 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Bought-part fidelity levels.** The F3 levels of a bought part. F3-envelope records its dimension source (datasheet, measurement or customer) and gives a gate warning, never a block. F3-as-bought needs a supplier STEP or a generated STEP the maker verified. At release, the BOM and the release notes list every envelope-only part.
 
 - Layer and container: contracts, `containers.md:record`
-- Phase and status: P2, partial, baseline
+- Phase and status: P2, planned, baseline
 - Owner: `contracts`, `packages/benchhand-core`
 - Contracts: `record/part.schema.json`
 - MCP tools: –
 - CLI: –
 - Depends on: [record-validate](#record-validate), [rule-lists](#rule-lists)
 - ADRs: ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/fidelity.py#check`, `packages/benchhand-core/tests/record/test_fidelity.py`
-- Note: The F3-envelope and F3-as-bought basis of a bought part, and the findings of its check, are on main (record/fidelity.py). The release BOM and release notes that list every envelope-only part are not built, as no release tool is registered. The F3 decision table is a standalone check of a legacy record, not a wired gate or validation warning, and validation gives none of its findings (record/test_fidelity.py).
+- Note: The old layout's check of a bought part's F3 basis, record/fidelity.py, had no caller and went in M5.7 slice (f2) (bead bhn-dvcjf.7.1). The release BOM and release notes that list every envelope-only part are not built.
 - Source: plan: `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
 - Contracts not yet published: the F3 levels and the dimension source (record part)
 

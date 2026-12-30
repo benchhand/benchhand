@@ -12,7 +12,6 @@ the text, and ``:429``, the exit code and the JSON."""
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -27,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand.cli import doctor as doctor_module
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
@@ -293,47 +291,11 @@ def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
     assert str(private_user_state) not in out
 
 
-def _converted_template(root: Path) -> Path:
-    """Write the project template's record, converted to this release's record version, to ``root``/design: the core
-    tests' frozen conversion (``record_support.convert``), since record migrate went in M5.7 slice (d)."""
-    spec = importlib.util.spec_from_file_location("record_support", CORE_TESTS / "record_support.py")
-    assert spec is not None and spec.loader is not None
-    support = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(support)
-    return support.convert(TEMPLATE_HW, root)
-
-
-def _project(root: Path, profile: dict[str, Any] | None = None) -> Path:
-    """A project whose design/ is the template's converted record, with ``profile`` as its ``flow.profile``."""
-    design = _converted_template(root)
-    if profile is not None:
-        product = yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
-        product["flow"]["profile"] = profile
-        (design / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+def _project(root: Path) -> Path:
+    """A project folder its ``benchhand.toml`` marks (design-v8.7 §1)."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     return root
-
-
-FEA_OFF_PROFILE = {
-    "stack_up": "auto",
-    "critique": "light",
-    "motion": "auto",
-    "storage_results_in_git": False,
-    "processes": {
-        "fdm": {
-            "orientation": "propose",
-            "supports": "allowed",
-            "overhang_deg": "calibrated",
-            "bridge_mm": "calibrated",
-            "min_wall_mm": "calibrated",
-            "min_feature_mm": "calibrated",
-            "warp": "calibrated",
-            "cosmetic_faces": False,
-            "print_in_place": False,
-            "pip_clearance_mm": {"xy": "calibrated", "z": "calibrated"},
-        }
-    },
-    "fea": {"enabled": False},
-}
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -358,7 +320,7 @@ def test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit
     files, are the same before and after, but for the call's one audit entry, and the call starts only the fixed
     local probe, ``uv --version``. No sandbox: the processes are the ones the call itself starts."""
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     audit_folder = project / ".benchhand" / "logs" / "audit"
     audit_folder.mkdir(parents=True)
     monkeypatch.chdir(project)
@@ -413,10 +375,10 @@ def _sha(data: bytes) -> str:
 def test_doctor_stamp_inputs(
     tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FR-058: the stamp lists ``benchhand.toml`` under ``user-config`` and, in a project call, the project's
-    ``design/product.yaml`` (which holds the profile that gates FEA) under the project root, and each provider
-    manifest the provider checks read under the root the host places it in (an installed one under ``provider``),
-    each with the digest of the bytes read. The FEA check read the same product: its profile turns FEA off."""
+    """FR-058: the stamp lists ``benchhand.toml`` under ``user-config`` and each provider manifest the provider
+    checks read under the root the host places it in (an installed one under ``provider``), each with the digest of
+    the bytes read, and the project's own ``benchhand.toml``, which marks it. The FEA check reads no project file: the
+    old layout's product record went in M5.7 slice (f2)."""
     installed, listed = _manifests(tmp_path, user_config_dir)
     # only a provider package that a distribution of the site registers is under the ``provider`` root (FR-046): a
     # manifest merely pinned by an absolute path in the site folder lies under no root
@@ -430,8 +392,7 @@ def test_doctor_stamp_inputs(
         b'[chain]\nmax_arguments_depth = 10\n\n[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
     )
     (user_config_dir / CONFIG_FILE).write_bytes(user)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
-    product = (project / "design" / "product.yaml").read_bytes()
+    project = _project(tmp_path / "project")
     # the built-in providers ship with the package, so their manifests are provider check's input as well, one per
     # shipped provider, in the order discovery reads them
     shipped = {
@@ -447,7 +408,7 @@ def test_doctor_stamp_inputs(
     stamped = envelope.provenance
     assert stamped is not None
     assert [item.model_dump(mode="json", exclude_none=True) for item in stamped.inputs] == [
-        {"path": "design/product.yaml", "sha256": _sha(product)},
+        {"path": "benchhand.toml", "sha256": _sha((project / "benchhand.toml").read_bytes())},
         *(
             {
                 "root": "package",
@@ -472,7 +433,7 @@ def test_doctor_stamp_inputs(
     checks = _checks(envelope.payload)
     assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (
         "skip",
-        "The project's profile doesn't enable FEA.",
+        "The project's files have no FEA setting yet, so no profile enables FEA.",
     )
     assert checks["provider.manifest.installed"]["status"] == "pass"
     assert checks["provider.manifest.listed"]["status"] == "pass"
@@ -584,31 +545,6 @@ def test_a_collision_message_names_no_losing_absolute_pin(
     assert str(home.resolve()) not in out
 
 
-def test_doctor_reads_product_yaml_under_the_record_yaml_limit(
-    tmp_path: Path,
-    machine: Path,
-    user_config_dir: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """``record.yaml_max_bytes`` bounds the FEA check's read of product.yaml, as it bounds every record read: with
-    the limit under the file's size, the check reports the limit finding."""
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
-    monkeypatch.chdir(project)
-    size = (project / "design" / "product.yaml").stat().st_size
-    assert size > 1024
-    code, out, _err = _run(["doctor", "--json", "--limit", "record.yaml_max_bytes=1024"], capsys)
-    fea = _checks(json.loads(out)["payload"])["fea.solver"]
-    facts = {fact["name"]: fact["value"] for fact in fea["facts"]}
-    assert (fea["status"], facts["code"], facts["path"]) == (
-        "fail",
-        "record.too_large",
-        "design/product.yaml",
-    )
-    _code, out, _err = _run(["doctor", "--json"], capsys)
-    assert _checks(json.loads(out)["payload"])["fea.solver"]["status"] == "skip"
-
-
 def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
     """Spec 011's argument budget refuses the call before the body runs, with its finding."""
     edge = make_edge(["doctor", "--limit", "chain.max_arguments_bytes=200"])
@@ -714,7 +650,7 @@ def test_doctor_warm_audit(
     ``chain.audit.not_written`` as a warning, and nothing else: it holds the same findings (however many the
     doctor makes of its checks, by code and severity) and the same status, verdict and payload."""
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
 
     code, doctor, warm, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
@@ -745,7 +681,7 @@ def test_plain_doctor_writes_one_audit_entry_and_never_calls_warm(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
 
     _run(["doctor", "--json"], capsys)
@@ -764,7 +700,7 @@ def test_doctor_warm_json_stdout_is_one_document_the_doctors(
     """FR-008: with ``--json`` stdout parses as one document, the doctor's envelope; the ``env.warm`` envelope, the
     two times and each environment's state are on stderr."""
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
 
     code, out, err = _run(["doctor", "--warm", "--json"], capsys)
@@ -823,7 +759,7 @@ def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exi
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
     )
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
     wait_warm = ProviderHost.wait_warm
 
@@ -879,7 +815,7 @@ def test_doctor_warm_that_isnt_done_in_time_says_so_exits_1_and_ends_the_build(
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
     )
-    monkeypatch.chdir(_project(tmp_path / "project", FEA_OFF_PROFILE))
+    monkeypatch.chdir(_project(tmp_path / "project"))
     monkeypatch.setattr(doctor_module, "WAIT_SECONDS", 0.5)
     wait_warm = ProviderHost.wait_warm
 
@@ -935,7 +871,7 @@ def test_doctor_warm_names_a_freecad_environment_it_didnt_build_and_fails(
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["gamma/benchhand-provider.toml"]\nselect = ["gamma"]\n', encoding="utf-8"
     )
-    monkeypatch.chdir(_project(machine.parent / "project", FEA_OFF_PROFILE))
+    monkeypatch.chdir(_project(machine.parent / "project"))
     printed = doctor_module.print_envelope
 
     def plain_passes(envelope: Any, **options: Any) -> int:
@@ -975,7 +911,7 @@ def test_the_command_an_unbuilt_environments_fix_names_builds_that_environment(
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
     )
-    monkeypatch.chdir(_project(tmp_path / "project", FEA_OFF_PROFILE))
+    monkeypatch.chdir(_project(tmp_path / "project"))
 
     _code, out, _err = _run(["doctor", "--json"], capsys)
     fix = _checks(json.loads(out)["payload"])["provider.environment.alpha"]["fix"]

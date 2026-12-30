@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The debug-entry worker of the fuzz targets (spec 017 research R2): a long-lived child that serves one call per
-stdin line through the in-process chain on surface ``debug``, so F1 and F2 judge each call from outside its
-process.
+stdin line through the in-process chain on surface ``debug``, so the fuzz targets judge each call from outside
+its process. Record validation's ``validate`` op went with the old layout in M5.7 slice (f2).
 
 The harness runs this file by its path with the candidate's interpreter, with ``PYTHONPATH`` cleared, so it imports
 only benchhand and the standard library. Until spec 014's ``bound_registry()`` lands, the chain is the one
@@ -17,7 +17,6 @@ Each request is one JSON object per line, and each reply one JSON line:
 - ``{"op": "list", "project": <folder>}``: the tool names offered on ``debug``, as ``{"offered": [...]}``;
 - ``{"op": "call", "project": <folder>, "tool": <name>, "arguments": <JSON text>}``: the call's envelope, as
   ``{"envelope": {...}}``; the argument text goes to the chain byte for byte;
-- ``{"op": "validate", "project": <folder>}``: record validation's findings, as ``{"findings": [...]}``;
 - ``{"op": "cel_check", "scope": <scope name>, "expression": <text>}``: ``CelHost.check`` of a standalone expression
   against the scope's slot (F4), as ``{"cel": {"accepted": <bool>, "output_type": ..., "issues": [...]}}``, each issue
   with its code, line, column and message. With an ``"activation"``, an accepted expression is also run by
@@ -31,7 +30,9 @@ A ``call`` may name a ``"surface"``, ``cli`` for an admin tool, which ``debug`` 
 ``rules.compile``). Edge code sets the surface, never a client value, so the worker is that edge code. A request
 with ``"v8": true`` runs on ``benchhand mcp``'s edge over a v8 project (``build_edge(..., server=True)``), so the
 v8 tools reach the project, its files and its git, as F6, F7 and F8's v8 cells need; without it the edge is the
-debug entry's, whose session binds the prototype's layout alone.
+CLI's one-shot edge. An edge that can't be built, such as the CLI's on a folder that holds the prototype's layout,
+which it refuses with ``project.old_layout`` before it binds, is the reply ``{"edge_failed": {"message": <text>,
+"findings": [...]}}``, never a crash of the worker.
 
 A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "ordering": <ordering>, "stage":
 <bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
@@ -66,7 +67,7 @@ from pathlib import Path
 from typing import Any
 
 import benchhand_core
-from benchhand.cli.edge import Edge, Host, build_edge
+from benchhand.cli.edge import Edge, EdgeFailed, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
@@ -77,7 +78,6 @@ from benchhand_core.cel.host import PACKAGED_PROFILES, Program
 from benchhand_core.cel.profile import DECLARATION_SUFFIX
 from benchhand_core.middleware import Surface
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.record.validate import validate
 from benchhand_core.storage import atomic
 
 EDGES_KEPT = 8
@@ -181,11 +181,11 @@ def _reply(request: dict, edges: dict[tuple[Path, bool], Edge], user_config: Pat
     if request["op"] == "rule_list":
         return _rule_list(host, request)
     project = Path(request["project"])
-    if request["op"] == "validate":
-        return {
-            "findings": [finding.model_dump(mode="json", exclude_none=True) for finding in validate(project)]
-        }
-    edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
+    try:
+        edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
+    except EdgeFailed as failed:
+        findings = [finding.model_dump(mode="json", exclude_none=True) for finding in failed.findings]
+        return {"edge_failed": {"message": str(failed), "findings": findings}}
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}
     arguments = request["arguments"].encode("utf-8")

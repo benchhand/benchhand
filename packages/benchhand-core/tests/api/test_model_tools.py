@@ -8,16 +8,17 @@
 ``sdk.describe`` (FR-049; research R15) answers from the SDK's signature listing with no flag on, starting no
 provider and loading no kernel.
 
-The inspect tools (FR-034, FR-035, FR-065) run over the real storage, with a fake kernel provider behind the link
-(``kernel_support.FakeKernel``): a lamp-arm project with a staged build, whose STEP files hold
-their own volume, so a request that reaches the wrong file gives the wrong answer."""
+The kernel tools (FR-034, FR-035, FR-065) run over a version read from known files, with a fake kernel provider
+behind the link (``kernel_support.FakeKernel``): the version is a v8 saved version and the build job that built it,
+written below the project as ``built_version`` resolves one (``kernel_support.resolved_version``), whose STEP files
+hold their own volume, so a request that reaches the wrong file gives the wrong answer. The version reader proper,
+over a saved lamp built through ``model.build``, is tested in ``kernel/test_built_version.py``."""
 
 from __future__ import annotations
 
 import hashlib
 import io
 import json
-import shutil
 import sys
 import zipfile
 from importlib import metadata
@@ -30,7 +31,6 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.model.export_schema import ExportPayload
 from benchhand_contracts.models.model.inspect_schema import InspectPayload
 from benchhand_contracts.models.sdk.describe_schema import SdkDescription
-from benchhand_core.kernel import versions
 from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware import CallContext, Envelope, Surface
 from benchhand_core.middleware.step import InputHandle
@@ -40,15 +40,16 @@ from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
 from api.kernel_support import (
     DENSITY,
-    RING,
-    VOLUMES,
+    HEAD_PLACEMENT,
+    JOB,
+    OCCURRENCES,
+    SAVED,
     FakeKernel,
-    lamp_arm,
+    FixedReader,
+    declared,
+    fixed_reader,
     mesh_bytes,
-    move_occurrence,
     package_of,
-    set_process,
-    stage,
     tree_digest,
 )
 
@@ -134,33 +135,38 @@ def test_sdk_describe_refuses_an_argument_its_input_does_not_declare(tmp_path: P
 
 
 @pytest.fixture
-def project(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The lamp-arm project with the staged build of job ``JOB``."""
-    root = lamp_arm(tmp_path, tmp_path_factory)
-    stage(root, JOB)
-    return root
+def project(tmp_path: Path) -> Path:
+    """A project folder. ``fixed_reader`` writes below it the files of the build job ``JOB``, which built the saved
+    version ``SAVED``, when a call or a test makes the reader."""
+    return tmp_path
 
 
 def call_tool(
-    root: Path, tool: str, arguments: dict[str, Any], kernel: FakeKernel, monkeypatch: pytest.MonkeyPatch
+    root: Path,
+    tool: str,
+    arguments: dict[str, Any],
+    kernel: FakeKernel,
+    reader: FixedReader | None = None,
 ) -> Envelope:
-    """``tool`` through the chain with the kernel flag on, over the real storage and ``kernel`` as the provider."""
-    make = export_body if tool == "model.export" else lambda link: inspect_body(tool, link)
-    bodies = {**wiring.BODIES, tool: lambda _inputs: make(kernel)}
-    monkeypatch.setattr(wiring, "BODIES", MappingProxyType(bodies))
-    _registry, chain = build_chain(
-        Inputs(project_root=root), defined_flags=SHIPPED_FLAGS, enabled_flags=("kernel-tools",)
-    )
-    return chain.call(tool, json.dumps(arguments).encode(), context(root))
+    """``tool`` through the chain with the kernel flag on, ``kernel`` as the provider and ``reader`` (by default the
+    one of ``fixed_reader(root)``) as the version reader."""
+    versions = reader or fixed_reader(root)
+    make = export_body if tool == "model.export" else lambda link, found: inspect_body(tool, link, found)
+    bodies = {**wiring.BODIES, tool: lambda _inputs: make(kernel, versions)}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(wiring, "BODIES", MappingProxyType(bodies))
+        _registry, chain = build_chain(
+            Inputs(project_root=root), defined_flags=SHIPPED_FLAGS, enabled_flags=("kernel-tools",)
+        )
+        return chain.call(tool, json.dumps(arguments).encode(), context(root))
 
 
-JOB = "build-00FIXED"
 STAGED = {"staged": JOB}
-MEASURE = {"version": STAGED, "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
-SECTION = {"version": STAGED, "plane": {"origin": [0, 0, 6], "normal": [0, 0, 1]}, "parts": ["LMP-0001"]}
-MASS = {"version": STAGED, "parts": ["LMP-0001", "LMP-0004"]}
-INTERFERENCE = {"version": STAGED}
-INSPECT = {"version": STAGED, "parts": ["LMP-0001"]}
+MEASURE = {"version": SAVED, "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+SECTION = {"version": SAVED, "plane": {"origin": [0, 0, 6], "normal": [0, 0, 1]}, "parts": ["LMP-0001"]}
+MASS = {"version": SAVED, "parts": ["LMP-0001", "LMP-0004"]}
+INTERFERENCE = {"version": SAVED}
+INSPECT = {"version": SAVED, "parts": ["LMP-0001"]}
 CASES = {
     "model.measure": (MEASURE, {"operation": "measure", "distance_mm": 12.5, "method": "exact"}),
     "model.section": (
@@ -169,7 +175,7 @@ CASES = {
             "operation": "section",
             "area_mm2": 100.0,
             "perimeter_mm": 40.0,
-            "svg": f".benchhand/exports/{JOB}/section.svg",
+            "svg": f".benchhand/exports/{SAVED}/section.svg",
         },
     ),
     "model.mass_props": (
@@ -213,11 +219,11 @@ CASES = {
 
 @pytest.mark.parametrize("tool", sorted(CASES))
 def test_each_inspect_tool_gives_the_providers_values_as_a_payload_that_validates_against_inspect_payload(
-    project: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+    project: Path, tool: str
 ) -> None:
     arguments, expected = CASES[tool]
 
-    result = call_tool(project, tool, arguments, FakeKernel(), monkeypatch)
+    result = call_tool(project, tool, arguments, FakeKernel())
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     assert result.payload == expected
@@ -225,12 +231,10 @@ def test_each_inspect_tool_gives_the_providers_values_as_a_payload_that_validate
 
 
 @pytest.mark.parametrize("tool", sorted(CASES))
-def test_a_malformed_query_gives_one_finding_and_no_payload(
-    project: Path, monkeypatch: pytest.MonkeyPatch, tool: str
-) -> None:
+def test_a_malformed_query_gives_one_finding_and_no_payload(project: Path, tool: str) -> None:
     arguments, _expected = CASES[tool]
 
-    result = call_tool(project, tool, arguments, FakeKernel(refuse="kernel.query_invalid"), monkeypatch)
+    result = call_tool(project, tool, arguments, FakeKernel(refuse="kernel.query_invalid"))
 
     assert result.status is EnvelopeStatus.error
     assert [(finding.code, finding.message) for finding in result.findings] == [
@@ -240,23 +244,22 @@ def test_a_malformed_query_gives_one_finding_and_no_payload(
 
 
 @pytest.mark.parametrize("tool", sorted(CASES))
-def test_an_inspection_leaves_the_records_files_byte_identical(
-    project: Path, monkeypatch: pytest.MonkeyPatch, tool: str
-) -> None:
-    before = tree_digest(project, "design", ".benchhand/sealed")
+def test_an_inspection_leaves_the_records_files_byte_identical(project: Path, tool: str) -> None:
+    reader = fixed_reader(project)
+    before = tree_digest(project, ".benchhand/tmp")
     arguments, _expected = CASES[tool]
 
-    call_tool(project, tool, arguments, FakeKernel(), monkeypatch)
+    call_tool(project, tool, arguments, FakeKernel(), reader)
 
-    assert before and tree_digest(project, "design", ".benchhand/sealed") == before
+    assert before and tree_digest(project, ".benchhand/tmp") == before
 
 
-def test_interference_checks_the_placed_occurrences_of_the_versions_assembly(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+def test_interference_checks_the_occurrences_of_the_versions_scene_tree_that_have_geometry(
+    project: Path,
 ) -> None:
     kernel = FakeKernel()
 
-    result = call_tool(project, "model.interference", INTERFERENCE, kernel, monkeypatch)
+    result = call_tool(project, "model.interference", INTERFERENCE, kernel)
 
     ((_hook, request),) = kernel.requests
     occurrences = [each["occurrence"] for each in request["occurrences"]]
@@ -265,123 +268,33 @@ def test_interference_checks_the_placed_occurrences_of_the_versions_assembly(
         (a, b) for i, a in enumerate(occurrences) for b in occurrences[i + 1 :]
     ]
     assert {each["pn"] for each in request["geometry"]} == {each["pn"] for each in request["occurrences"]}
+    assert {each["occurrence"]: each["placement"] for each in request["occurrences"]}[
+        "head"
+    ] == HEAD_PLACEMENT
+    assert sorted(occurrences) == sorted(name for name, pn in OCCURRENCES.items() if pn != "LMP-0011")
     assert [finding.code for finding in result.findings] == ["envelope.items_left_out"]
 
 
-"""The geometry of a later build: every part three times the staged build's volume."""
-
-
-def test_a_staged_interference_after_an_occurrence_moved_is_refused_and_sends_nothing(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-037, FR-065: a staged build's placements are the working assembly's only while it hashes as the build read
-    it. Once an occurrence moves after the build, the same job id never measures the moved placements."""
-    stage(project, "build-01JDQ4", {**VOLUMES, **RING})
-    staged = {"version": {"staged": "build-01JDQ4"}}
-    before = FakeKernel()
-    kept = call_tool(project, "model.interference", staged, before, monkeypatch)
-    move_occurrence(project)
-    after = FakeKernel()
-
-    moved = call_tool(project, "model.interference", staged, after, monkeypatch)
-
-    assert (kept.status, [finding.code for finding in kept.findings]) == (
-        EnvelopeStatus.ok,
-        ["envelope.items_left_out"],
-    )
-    assert len(before.requests) == 1
-    assert moved.status is EnvelopeStatus.error
-    assert [(finding.code, finding.subject, finding.message) for finding in moved.findings] == [
-        (
-            "kernel.placements_moved",
-            "build-01JDQ4",
-            "the placements of the staged build build-01JDQ4 can't be known: design/assembly.yaml changed since the "
-            "build read it, so its occurrences aren't placed",
-        )
-    ]
-    assert moved.payload is None and after.requests == []
-
-
-def test_a_staged_interference_names_a_part_the_build_never_read_before_a_file_that_changed(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A part added after the build, whose ``part.yaml`` the build never read, and an occurrence moved since it read
-    the assembly: the one finding names both, the unread file first."""
-    stage(project, "build-01JDQ4", {**VOLUMES, **RING})
-    added = project / "design" / "parts" / "LMP-0099"
-    shutil.copytree(project / "design" / "parts" / "LMP-0001", added)
-    part = added / "part.yaml"
-    part.write_text(part.read_text(encoding="utf-8").replace("LMP-0001", "LMP-0099"), encoding="utf-8")
-    move_occurrence(project)
-    kernel = FakeKernel()
-
-    refused = call_tool(
-        project, "model.interference", {"version": {"staged": "build-01JDQ4"}}, kernel, monkeypatch
-    )
-
-    assert [(finding.code, finding.message) for finding in refused.findings] == [
-        (
-            "kernel.placements_moved",
-            "the placements of the staged build build-01JDQ4 can't be known: the build read no "
-            "design/parts/LMP-0099/part.yaml and design/assembly.yaml changed since the build read it, so its "
-            "occurrences aren't placed",
-        )
-    ]
-    assert kernel.requests == []
-
-
-def test_a_staged_interference_places_occurrences_from_the_bytes_it_hashed(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The working record is read with the joint moved, then the editor restores assembly.yaml before the staged
-    check hashes it: the placements sent are those of the restored bytes, the build's, never the moved read's."""
-    stage(project, "build-01JDQ4", {**VOLUMES, **RING})
-    staged = {"version": {"staged": "build-01JDQ4"}}
-    before = FakeKernel()
-    call_tool(project, "model.interference", staged, before, monkeypatch)
-    assembly = project / "design" / "assembly.yaml"
-    built = assembly.read_bytes()
-    move_occurrence(project)
-    load = versions.load_record
-
-    def load_then_restore(root: Path) -> Any:
-        record = load(root)
-        assembly.write_bytes(built)
-        return record
-
-    monkeypatch.setattr(versions, "load_record", load_then_restore)
-    after = FakeKernel()
-
-    result = call_tool(project, "model.interference", staged, after, monkeypatch)
-
-    assert result.status is EnvelopeStatus.ok
-    assert after.requests == before.requests
-
-
-def _occurrence_pair(project: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+def _occurrence_pair(project: Path) -> tuple[str, str]:
     """Two placed occurrences of the staged build, from the request of a plain interference."""
     probe = FakeKernel()
-    call_tool(project, "model.interference", INTERFERENCE, probe, monkeypatch)
+    call_tool(project, "model.interference", INTERFERENCE, probe)
     ((_hook, request),) = probe.requests
     first, second = (each["occurrence"] for each in request["occurrences"][:2])
     return first, second
 
 
 def test_an_interference_estimated_over_30_s_is_refused_with_job_required_and_sends_nothing(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path,
 ) -> None:
     """Spec 011 FR-011: a sync-or-job tool decides before it starts from its own estimate. 10,000 Boolean commons
     are over the threshold, and with no job service the call is refused rather than run in the call, with nothing
     sent."""
-    first, second = _occurrence_pair(project, monkeypatch)
+    first, second = _occurrence_pair(project)
     kernel = FakeKernel()
 
     result = call_tool(
-        project,
-        "model.interference",
-        {**INTERFERENCE, "pairs": [{"a": first, "b": second}] * 10000},
-        kernel,
-        monkeypatch,
+        project, "model.interference", {**INTERFERENCE, "pairs": [{"a": first, "b": second}] * 10000}, kernel
     )
 
     assert result.status is EnvelopeStatus.error
@@ -392,19 +305,13 @@ def test_an_interference_estimated_over_30_s_is_refused_with_job_required_and_se
     assert kernel.requests == []
 
 
-def test_a_malformed_pair_is_refused_by_name_whatever_the_estimate(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_malformed_pair_is_refused_by_name_whatever_the_estimate(project: Path) -> None:
     """A self-pair repeated 10,000 times is the query the provider refuses, not a long call."""
-    first, _second = _occurrence_pair(project, monkeypatch)
+    first, _second = _occurrence_pair(project)
     kernel = FakeKernel()
 
     result = call_tool(
-        project,
-        "model.interference",
-        {**INTERFERENCE, "pairs": [{"a": first, "b": first}] * 10000},
-        kernel,
-        monkeypatch,
+        project, "model.interference", {**INTERFERENCE, "pairs": [{"a": first, "b": first}] * 10000}, kernel
     )
 
     assert result.status is EnvelopeStatus.error
@@ -419,8 +326,8 @@ def test_a_step_query_estimated_over_30_s_is_refused_before_the_file_is_read(
 ) -> None:
     """The estimate of a STEP query is from the file's size: a 400 MB file is 120 s of reading and checking, so it
     is refused with no byte of it read."""
-    (project / "design" / "studies").mkdir()
-    study = project / "design" / "studies" / "large.step"
+    (project / "studies").mkdir()
+    study = project / "studies" / "large.step"
     with study.open("wb") as handle:
         handle.truncate(400_000_000)  # sparse: no disk is used
     reads: list[int | None] = []
@@ -429,11 +336,7 @@ def test_a_step_query_estimated_over_30_s_is_refused_before_the_file_is_read(
     kernel = FakeKernel()
 
     result = call_tool(
-        project,
-        "model.inspect",
-        {"step": "design/studies/large.step", "select": {"kind": "faces"}},
-        kernel,
-        monkeypatch,
+        project, "model.inspect", {"step": "studies/large.step", "select": {"kind": "faces"}}, kernel
     )
 
     assert result.status is EnvelopeStatus.error
@@ -447,8 +350,8 @@ def test_a_step_file_that_grows_past_the_estimate_while_it_is_read_is_refused_as
     """A 1 MiB STEP file is weighed under the threshold; once its first chunk is read it grows to 400 MB, which
     the bytes read so far are weighed against after each chunk, so the read stops once they pass the threshold and
     nothing is sent."""
-    (project / "design" / "studies").mkdir()
-    study = project / "design" / "studies" / "growing.step"
+    (project / "studies").mkdir()
+    study = project / "studies" / "growing.step"
     study.write_bytes(b"\0" * (1 << 20))
     got: list[int] = []
     read = InputHandle.read
@@ -465,11 +368,7 @@ def test_a_step_file_that_grows_past_the_estimate_while_it_is_read_is_refused_as
     kernel = FakeKernel()
 
     result = call_tool(
-        project,
-        "model.inspect",
-        {"step": "design/studies/growing.step", "select": {"kind": "faces"}},
-        kernel,
-        monkeypatch,
+        project, "model.inspect", {"step": "studies/growing.step", "select": {"kind": "faces"}}, kernel
     )
 
     assert result.status is EnvelopeStatus.error
@@ -478,21 +377,15 @@ def test_a_step_file_that_grows_past_the_estimate_while_it_is_read_is_refused_as
     assert sum(got) < 400_000_000 and got[-1] > 0
 
 
-def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_reason(
-    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-038: the part's measurements, no process check and the reason, from the build's record, apart from the
+def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_reason(project: Path) -> None:
+    """FR-038: the part's measurements, no process check and the reason, from the version's record, apart from the
     strict Boolean report; a part whose process has checks gets no such entry."""
-    root = lamp_arm(tmp_path, tmp_path_factory)
-    set_process(root, "LMP-0004", "other")
-    stage(root, JOB)
+    reader = fixed_reader(
+        project, {"LMP-0001": declared("LMP-0001"), "LMP-0004": declared("LMP-0004", process="other")}
+    )
 
     result = call_tool(
-        root,
-        "model.inspect",
-        {"version": STAGED, "parts": ["LMP-0001", "LMP-0004"]},
-        FakeKernel(),
-        monkeypatch,
+        project, "model.inspect", {"version": SAVED, "parts": ["LMP-0001", "LMP-0004"]}, FakeKernel(), reader
     )
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
@@ -508,13 +401,11 @@ def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_r
     assert InspectPayload.model_validate(result.payload).root is not None
 
 
-def test_a_tool_sends_the_provider_geometry_and_only_the_declarations_it_reads(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_tool_sends_the_provider_geometry_and_only_the_declarations_it_reads(project: Path) -> None:
     mass, section = FakeKernel(), FakeKernel()
 
-    call_tool(project, "model.mass_props", MASS, mass, monkeypatch)
-    call_tool(project, "model.section", SECTION, section, monkeypatch)
+    call_tool(project, "model.mass_props", MASS, mass)
+    call_tool(project, "model.section", SECTION, section)
 
     ((_hook, mass_request),) = mass.requests
     ((_hook, section_request),) = section.requests
@@ -526,15 +417,15 @@ def test_a_tool_sends_the_provider_geometry_and_only_the_declarations_it_reads(
     assert "densities" not in section_request
     assert [each["pn"] for each in section_request["geometry"]] == ["LMP-0001"]
     step = Path(section_request["geometry"][0]["step"]["path"])
-    assert step == project / f".benchhand/staging/{JOB}/build/parts/LMP-0001.step"
+    assert step == project / f".benchhand/tmp/job-{JOB}/step/LMP-0001.step"
 
 
 def test_a_section_saves_its_drawing_under_the_versions_exports_and_lists_it_as_an_artifact(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path,
 ) -> None:
-    result = call_tool(project, "model.section", SECTION, FakeKernel(), monkeypatch)
+    result = call_tool(project, "model.section", SECTION, FakeKernel())
 
-    saved = project / ".benchhand" / "exports" / JOB / "section.svg"
+    saved = project / ".benchhand" / "exports" / SAVED / "section.svg"
     assert saved.read_bytes() == b"<svg/>\n"
     assert [(each.path, each.role, each.bytes) for each in result.artifacts or []] == [
         (str(saved), "section", 7)
@@ -542,84 +433,59 @@ def test_a_section_saves_its_drawing_under_the_versions_exports_and_lists_it_as_
     assert not list((project / ".benchhand" / "work" / "kernel").iterdir())
 
 
-def test_a_staged_build_is_inspected_by_its_job_id(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    stage(project, "build-01JDQ4", {"LMP-0003": 3000.0})
+def test_a_staged_build_is_inspected_by_its_job_id(project: Path) -> None:
+    reader = fixed_reader(project, builds={"build-01JDQ4": {"LMP-0003": 3000.0}})
     kernel = FakeKernel()
 
-    result = call_tool(
-        project, "model.mass_props", {"version": {"staged": "build-01JDQ4"}}, kernel, monkeypatch
-    )
+    result = call_tool(project, "model.mass_props", {"version": {"staged": "build-01JDQ4"}}, kernel, reader)
 
     assert result.payload is not None
     assert [(row["pn"], row["volume_mm3"]) for row in result.payload["parts"]] == [("LMP-0003", 3000.0)]
     ((_hook, request),) = kernel.requests
     assert request["geometry"][0]["step"]["path"] == str(
-        project / ".benchhand/staging/build-01JDQ4/build/parts/LMP-0003.step"
+        project / ".benchhand/tmp/job-build-01JDQ4/step/LMP-0003.step"
     )
+    assert reader.asked == [({"staged": "build-01JDQ4"}, None)]
 
 
-@pytest.mark.parametrize("label", ["v1", "v9", "0.1.0"])
-def test_a_sealed_label_on_the_old_layout_is_version_unknown_with_its_fix_and_sends_nothing(
-    project: Path, monkeypatch: pytest.MonkeyPatch, label: str
-) -> None:
-    """M5.7 slice (e) deleted the reader of the old layout's sealed versions: a label, sealed or not, names no version
-    a tool reads, and the finding says what to name instead. Nothing is sent to the kernel."""
-    kernel = FakeKernel()
-
-    result = call_tool(project, "model.measure", {**MEASURE, "version": label}, kernel, monkeypatch)
-
-    assert (result.status, [finding.code for finding in result.findings]) == (
-        EnvelopeStatus.error,
-        ["kernel.version_unknown"],
-    )
-    (finding,) = result.findings
-    assert "aren't readable since M5.7" in finding.message
-    assert finding.action is not None and "{staged: <job id>}" in finding.action
-    # A saved version has no geometry until model.build builds it, and model.diff reads only a whole attached build.
-    assert "build the saved version with model.build" in finding.action
-    assert "model.diff reads only a saved version whose build attached whole" in finding.action
-    assert kernel.requests == []
-
-
-def test_a_step_file_query_hashes_the_file_the_call_opened(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (project / "design" / "studies").mkdir()
-    study = project / "design" / "studies" / "bracket.step"
+def test_a_step_file_query_hashes_the_file_the_call_opened(project: Path) -> None:
+    (project / "studies").mkdir()
+    study = project / "studies" / "bracket.step"
     study.write_bytes(b"ISO-10303-21;\n")
     kernel = FakeKernel()
-    arguments = {"step": "design/studies/bracket.step", "select": {"kind": "faces"}}
+    arguments = {"step": "studies/bracket.step", "select": {"kind": "faces"}}
 
-    result = call_tool(project, "model.inspect", arguments, kernel, monkeypatch)
+    result = call_tool(project, "model.inspect", arguments, kernel)
 
     assert result.payload == {"operation": "inspect", "step": {"faces": 18}}
     ((_hook, request),) = kernel.requests
     assert request["operation"] == "step_query"
     assert request["step"] == {"path": str(study), "sha256": hashlib.sha256(study.read_bytes()).hexdigest()}
     assert result.provenance is not None
-    assert "design/studies/bracket.step" in {item.path for item in result.provenance.inputs}
+    assert "studies/bracket.step" in {item.path for item in result.provenance.inputs}
 
 
 # --------------------------------------------------------------------------- model.export
 
-EXPORT = {"version": STAGED, "parts": ["LMP-0001", "LMP-0004"], "formats": ["stl", "3mf"]}
+EXPORT = {"version": SAVED, "parts": ["LMP-0001", "LMP-0004"], "formats": ["stl", "3mf"]}
 EXPORTS = ".benchhand/exports"
 
 
 def test_an_export_writes_the_verified_files_under_the_versions_exports_and_returns_an_export_payload(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path,
 ) -> None:
-    sealed, staging = tree_digest(project, ".benchhand/sealed"), tree_digest(project, ".benchhand/staging")
+    reader = fixed_reader(project)
+    built = tree_digest(project, ".benchhand/tmp")
 
-    result = call_tool(project, "model.export", EXPORT, FakeKernel(), monkeypatch)
+    result = call_tool(project, "model.export", EXPORT, FakeKernel(), reader)
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     payload = ExportPayload.model_validate(result.payload)
     assert [(each.pn, each.format.value, each.path) for each in payload.files] == [
-        ("LMP-0001", "stl", f"{EXPORTS}/{JOB}/LMP-0001.stl"),
-        ("LMP-0001", "3mf", f"{EXPORTS}/{JOB}/LMP-0001.3mf"),
-        ("LMP-0004", "stl", f"{EXPORTS}/{JOB}/LMP-0004.stl"),
-        ("LMP-0004", "3mf", f"{EXPORTS}/{JOB}/LMP-0004.3mf"),
+        ("LMP-0001", "stl", f"{EXPORTS}/{SAVED}/LMP-0001.stl"),
+        ("LMP-0001", "3mf", f"{EXPORTS}/{SAVED}/LMP-0001.3mf"),
+        ("LMP-0004", "stl", f"{EXPORTS}/{SAVED}/LMP-0004.stl"),
+        ("LMP-0004", "3mf", f"{EXPORTS}/{SAVED}/LMP-0004.3mf"),
     ]
     assert [(each.pn, each.format.value, each.closed, each.outward) for each in payload.checks] == [
         ("LMP-0001", "stl", True, True),
@@ -630,28 +496,25 @@ def test_an_export_writes_the_verified_files_under_the_versions_exports_and_retu
     for each in payload.files:
         data = (project / each.path).read_bytes()
         assert (each.sha256, each.bytes) == (hashlib.sha256(data).hexdigest(), len(data))
-    assert (project / EXPORTS / JOB / "LMP-0001.3mf").read_bytes() == mesh_bytes(
+    assert (project / EXPORTS / SAVED / "LMP-0001.3mf").read_bytes() == mesh_bytes(
         "3mf", "3mf LMP-0001 volume=1000.0 #336699 PETG"
     )
-    assert (project / EXPORTS / JOB / "LMP-0004.stl").read_bytes() == mesh_bytes(
+    assert (project / EXPORTS / SAVED / "LMP-0004.stl").read_bytes() == mesh_bytes(
         "stl", "stl LMP-0004 volume=4000.0 None PETG"
     )
-    assert sorted(path.name for path in (project / EXPORTS / JOB).iterdir()) == sorted(
+    assert sorted(path.name for path in (project / EXPORTS / SAVED).iterdir()) == sorted(
         f"{pn}.{fmt}" for pn in ("LMP-0001", "LMP-0004") for fmt in ("stl", "3mf")
     )
-    assert (tree_digest(project, ".benchhand/sealed"), tree_digest(project, ".benchhand/staging")) == (
-        sealed,
-        staging,
-    )
+    assert tree_digest(project, ".benchhand/tmp") == built
     assert sorted(each.role for each in result.artifacts or []) == ["export-3mf"] * 2 + ["export-stl"] * 2
 
 
 def test_a_cracked_mesh_gives_one_finding_naming_the_part_and_the_condition_and_its_file_is_not_kept(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path,
 ) -> None:
     kernel = FakeKernel(cracked=[("LMP-0001", "stl")])
 
-    result = call_tool(project, "model.export", EXPORT, kernel, monkeypatch)
+    result = call_tool(project, "model.export", EXPORT, kernel)
 
     assert result.status is EnvelopeStatus.error
     assert [(finding.code, finding.subject, finding.message) for finding in result.findings] == [
@@ -673,20 +536,19 @@ def test_a_cracked_mesh_gives_one_finding_naming_the_part_and_the_condition_and_
         "stl",
         False,
     )
-    assert not (project / EXPORTS / JOB / "LMP-0001.stl").exists()
+    assert not (project / EXPORTS / SAVED / "LMP-0001.stl").exists()
 
 
-def test_a_staged_build_exports_by_its_job_id(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    stage(project, "build-01JDQ4", {"LMP-0001": 1500.0})
-    staging = tree_digest(project, ".benchhand/staging")
-    sealed = tree_digest(project, ".benchhand/sealed")
+def test_a_staged_build_exports_by_its_job_id(project: Path) -> None:
+    reader = fixed_reader(project, builds={"build-01JDQ4": {"LMP-0001": 1500.0}})
+    built = tree_digest(project, ".benchhand/tmp")
 
     result = call_tool(
         project,
         "model.export",
         {"version": {"staged": "build-01JDQ4"}, "formats": ["stl"]},
         FakeKernel(),
-        monkeypatch,
+        reader,
     )
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
@@ -695,42 +557,13 @@ def test_a_staged_build_exports_by_its_job_id(project: Path, monkeypatch: pytest
     assert (project / payload.files[0].path).read_bytes() == mesh_bytes(
         "stl", "stl LMP-0001 volume=1500.0 #336699 PETG"
     )
-    assert (tree_digest(project, ".benchhand/staging"), tree_digest(project, ".benchhand/sealed")) == (
-        staging,
-        sealed,
-    )
+    assert tree_digest(project, ".benchhand/tmp") == built
 
 
-def test_a_staged_builds_part_whose_record_changed_since_the_build_is_exported_without_its_declarations(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stage(project, "build-01JDQ4", {"LMP-0001": 1500.0})
-    part = project / "design" / "parts" / "LMP-0001" / "part.yaml"
-    part.write_text(part.read_text(encoding="utf-8").replace("#336699", "#00FF00"), encoding="utf-8")
+def test_a_part_the_version_holds_no_geometry_for_is_refused_by_name_and_sends_nothing(project: Path) -> None:
     kernel = FakeKernel()
 
-    result = call_tool(
-        project,
-        "model.export",
-        {"version": {"staged": "build-01JDQ4"}, "formats": ["stl"]},
-        kernel,
-        monkeypatch,
-    )
-
-    assert result.status is EnvelopeStatus.ok
-    assert [finding.code for finding in result.findings] == ["kernel.declaration_moved"]
-    ((_hook, request),) = kernel.requests
-    assert request["parts"] == [{"pn": "LMP-0001"}]
-
-
-def test_a_part_the_version_holds_no_geometry_for_is_refused_by_name_and_sends_nothing(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    kernel = FakeKernel()
-
-    result = call_tool(
-        project, "model.export", {**EXPORT, "parts": ["LMP-0001", "LMP-0009"]}, kernel, monkeypatch
-    )
+    result = call_tool(project, "model.export", {**EXPORT, "parts": ["LMP-0001", "LMP-0009"]}, kernel)
 
     assert result.status is EnvelopeStatus.error
     assert [(finding.code, "LMP-0009" in finding.message) for finding in result.findings] == [
@@ -797,13 +630,13 @@ def cut_after_a_triangle() -> str:
     ],
 )
 def test_an_empty_mesh_with_a_passing_check_is_not_kept_and_gives_one_finding(
-    project: Path, monkeypatch: pytest.MonkeyPatch, fmt: str, data: bytes, condition: str
+    project: Path, fmt: str, data: bytes, condition: str
 ) -> None:
     """A provider that lists an empty file with the right length and digest, and a closed, outward check, still
     publishes nothing for it: an empty mesh is no export."""
     kernel = FakeKernel(written={("LMP-0001", fmt): data})
 
-    result = call_tool(project, "model.export", {**EXPORT, "parts": ["LMP-0001"]}, kernel, monkeypatch)
+    result = call_tool(project, "model.export", {**EXPORT, "parts": ["LMP-0001"]}, kernel)
 
     assert result.status is EnvelopeStatus.error
     assert [(finding.code, finding.subject, finding.message) for finding in result.findings] == [
@@ -812,12 +645,10 @@ def test_an_empty_mesh_with_a_passing_check_is_not_kept_and_gives_one_finding(
     payload = ExportPayload.model_validate(result.payload)
     other = {"stl": "3mf", "3mf": "stl"}[fmt]
     assert [(each.pn, each.format.value) for each in payload.files] == [("LMP-0001", other)]
-    assert not (project / EXPORTS / JOB / f"LMP-0001.{fmt}").exists()
+    assert not (project / EXPORTS / SAVED / f"LMP-0001.{fmt}").exists()
 
 
-def test_a_3mf_package_as_the_kernel_providers_writer_writes_it_is_kept_byte_for_byte(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_3mf_package_as_the_kernel_providers_writer_writes_it_is_kept_byte_for_byte(project: Path) -> None:
     """The host's emptiness check reads the package the providers write: its relationships name the model, whose
     mesh holds the triangles."""
     from benchhand_kernel import threemf  # noqa: PLC0415  # the providers' writer, on the standard library only
@@ -828,9 +659,7 @@ def test_a_3mf_package_as_the_kernel_providers_writer_writes_it_is_kept_byte_for
     )
     kernel = FakeKernel(written={("LMP-0001", "3mf"): data})
 
-    result = call_tool(
-        project, "model.export", {**EXPORT, "parts": ["LMP-0001"], "formats": ["3mf"]}, kernel, monkeypatch
-    )
+    result = call_tool(project, "model.export", {**EXPORT, "parts": ["LMP-0001"], "formats": ["3mf"]}, kernel)
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
-    assert (project / EXPORTS / JOB / "LMP-0001.3mf").read_bytes() == data
+    assert (project / EXPORTS / SAVED / "LMP-0001.3mf").read_bytes() == data

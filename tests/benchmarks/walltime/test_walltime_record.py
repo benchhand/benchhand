@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Wall-time benchmarks of the record service on the lamp-arm record: the read and its contract checks, the
-validation of the whole record and the read of the current side. Each reads the record's files, so they run on the
+"""Wall-time benchmarks of the record service on the lamp-arm record: the read and its contract checks and the read
+of the current side; the validation of the whole record went with record.validate (M5.7 slice (f2)). Each reads the record's files, so they run on the
 macro runners, not in simulation."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from benchhand_core.record.store import read_record
-from benchhand_core.record.validate import validate
 from pytest_codspeed import BenchmarkFixture
 
 
@@ -30,6 +29,3 @@ def test_read_the_record_of_50_parts(
 
 
 # walltime-justified: reads the record tree from disk: many small file reads and the YAML parse of each, system time the CPU simulation leaves out
-def test_validate_the_record(lamp_arm: Path, bench_arch: str, benchmark: BenchmarkFixture) -> None:
-    findings = benchmark(validate, lamp_arm)
-    assert not any(finding.code == "record.schema" for finding in findings)

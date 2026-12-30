@@ -21,6 +21,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
+from benchhand.cli import main
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill
@@ -461,19 +462,22 @@ def test_a_dangling_linked_configuration_is_refused_and_its_target_is_not_create
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "claude-desktop", "pi"])
-def test_a_folder_that_only_design_marks_is_refused_as_the_server_would(
-    project: Path, tmp_path: Path, make_edge: MakeEdge, harness: str
+def test_a_folder_that_holds_the_prototypes_layout_is_refused_and_registers_nothing(
+    project: Path, tmp_path: Path, harness: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``benchhand mcp --project`` starts only on a folder with a ``benchhand.toml``, so a registration of an
-    old-layout folder, one with ``design/`` alone, is refused and writes no file of either host."""
+    """``benchhand mcp`` refuses a folder that holds ``design/`` with ``project.old_layout``, and so does the edge of
+    ``install`` before it registers anything (M5.7 slice (f2)): exit 2, and no file of either host is written."""
     old = tmp_path / "old"
     (old / "design").mkdir(parents=True)
+    (old / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
 
-    result, envelope = run(make_edge, "--harness", harness, "--project", str(old))
+    with pytest.raises(SystemExit) as stopped:
+        main(["install", "--harness", harness, "--project", str(old), "--json"])
 
-    assert result.exit_code == 1
-    assert [finding["code"] for finding in envelope["findings"]] == ["cli.project_required"]
-    assert sorted(path.name for path in old.iterdir()) == ["design"]
+    envelope = json.loads(capsys.readouterr().out)
+    assert stopped.value.code == 2
+    assert "project.old_layout" in [finding["code"] for finding in envelope["findings"]]
+    assert sorted(path.name for path in old.iterdir()) == ["benchhand.toml", "design"]
     assert not (tmp_path / ".claude.json").exists()
     assert not (tmp_path / ".config").exists()
     assert not (tmp_path / "Library").exists()

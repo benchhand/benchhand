@@ -155,6 +155,9 @@ def user_of(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str],
         "BENCHHAND_WHEELHOUSE": str(candidate.dist),
     }
     project = tmp_path / "project"
-    (project / "design").mkdir(parents=True)
+    project.mkdir(parents=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks a project (design-v8.7 §1)
     (project / "out").mkdir()
     return project, env, caches["benchhand-cache"]

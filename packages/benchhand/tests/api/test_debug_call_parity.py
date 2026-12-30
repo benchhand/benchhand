@@ -287,8 +287,8 @@ def test_shared_binding(
     """``debug call`` runs the tool body the server runs, from the one binding of ``wiring.BODIES``: a body wrapped
     there is the one both surfaces reach, once each, on their own surface, and they give one result.
 
-    The read-only subcommands are not in this test. They bind the old layout (``edge.V8_COMMANDS`` names no one of
-    them), where ``model.inspect`` is a placeholder: ``benchhand inspect`` over a v8 project gives ``chain.tool.failed``
+    The FR-049 read-only subcommands are not in this test. On a v8 project they are retired, and ``model.inspect`` is a
+    placeholder: ``benchhand inspect`` over a v8 project gives ``chain.tool.failed``
     (a ``RuntimeError``, "is a placeholder and is never dispatched"), so no body of theirs is shared yet."""
     reached: list[Surface] = []
     real = wiring.BODIES["flow.guide"]

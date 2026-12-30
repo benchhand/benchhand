@@ -31,7 +31,7 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [middleware-chain](../architecture/capabilities.md#middleware-chain) | Middleware chain | built | [SpecKit 011-tool-contract-middleware](../../specs/011-tool-contract-middleware/spec.md) |
 | [design-recheck](../architecture/capabilities.md#design-recheck) | Design recheck record | planned | [selection-change-impact](selection-change-impact.md) |
 | [freecad-environment-pins](../architecture/capabilities.md#freecad-environment-pins) | FreeCAD addon pins and Python lock | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
-| [purchased-part-fidelity](../architecture/capabilities.md#purchased-part-fidelity) | Bought-part fidelity levels | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [purchased-part-fidelity](../architecture/capabilities.md#purchased-part-fidelity) | Bought-part fidelity levels | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [supplier-calibration](../architecture/capabilities.md#supplier-calibration) | Supplier data as calibration | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [product-identity](../architecture/capabilities.md#product-identity) | Product identity fields | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 | [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | dropped | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |

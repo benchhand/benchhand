@@ -53,14 +53,15 @@ capabilities:
     layer: core
     container: containers.md:validate
     phase: 1
-    status: partial
+    status: planned
     scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/validate.py#validate
-    note: The library is on main with no CLI or tool. The reference
-      map keeps part of the prototype's validate.py for later phases,
-      and its SARIF output is homed in Phase 3
-      (skills/cad-record/scripts/sarif.py).
+    note: The old layout's validator, record/validate.py, and the
+      record.validate body went in M5.7 slice (f2) (design-v8.7 §1,
+      bead bhn-dvcjf.7.1); the v8 project checks (project/checks/)
+      judge a project's files.
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -357,18 +358,14 @@ capabilities:
     scope: baseline
     evidence:
       - contracts/record/annotations.tsp
-      - packages/benchhand-core/src/benchhand_core/record/rules/annotation_index.py
-      - packages/benchhand-core/src/benchhand_core/record/rules/annotations.py
-      - packages/benchhand-core/tests/record/test_annotations.py
-      - packages/benchhand-core/tests/record/test_annotation_edits.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
     owner:
       - contracts
       - packages/benchhand-core
-    note: The contract and the validators of authored edits are on main.
-      The validator takes an already derived set. Deriving the set from the
+    note: The contract is on main. The validators of authored edits,
+      which read the old layout's record, went in M5.7 slice (f2). Deriving the set from the
       record, and the drawings, renders, viewer and .FCStd export that read
       it, are not built; spec 005 assigns them to Phase 4
       (specs/005-record-model-extensions/spec.md).

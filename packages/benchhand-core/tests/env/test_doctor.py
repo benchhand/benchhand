@@ -28,7 +28,6 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
-import yaml
 from api.wheel_support import FakeUv
 from benchhand_contracts import Finding, validation
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
@@ -78,8 +77,6 @@ from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
-from record_support import convert
-from repo_support import CHECKOUT
 
 from .provider_support import SYSTEM, Session, manifest_text, select, selected, session, switch_link
 from .provider_support import UV as UV_ENVIRONMENT
@@ -444,49 +441,15 @@ def test_finding_message_and_action_reach_the_check() -> None:
 
 # --- Phase 3 sources (B4) -----------------------------------------------------------------------------------
 
-TEMPLATE_HW = CHECKOUT / "reference/skills/cad-record/assets/project-template/hw"
 SECRET = "sk-SEEDED-0123456789abcdef"  # gitleaks:allow (a seeded test value, never a credential)
-PROFILE = {
-    "stack_up": "auto",
-    "critique": "light",
-    "motion": "auto",
-    "storage_results_in_git": False,
-    "processes": {
-        "fdm": {
-            "orientation": "propose",
-            "supports": "allowed",
-            "overhang_deg": "calibrated",
-            "bridge_mm": "calibrated",
-            "min_wall_mm": "calibrated",
-            "min_feature_mm": "calibrated",
-            "warp": "calibrated",
-            "cosmetic_faces": False,
-            "print_in_place": False,
-            "pip_clearance_mm": {"xy": "calibrated", "z": "calibrated"},
-        }
-    },
-}
-FEA_OFF = {"enabled": False}
-FEA_ON = {"enabled": True, "mode": "accurate"}
 SMALL = ProbeLimits(timeout_s=1.5, max_output_bytes=1024)
 
 
-@pytest.fixture(scope="session")
-def template_product(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """The project template's product.yaml, migrated to this release's record version once per session."""
-    work = tmp_path_factory.mktemp("template")
-    design = convert(TEMPLATE_HW, work)
-    return yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
-
-
-def project_with(tmp_path: Path, template: dict[str, Any], profile: Any = None) -> Path:
-    """A project root whose design/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
+def v8_project(tmp_path: Path) -> Path:
+    """A project folder its ``benchhand.toml`` marks (design-v8.7 §1)."""
     root = tmp_path / "project"
-    (root / "design").mkdir(parents=True)
-    product = json.loads(json.dumps(template))
-    if profile is not None:
-        product["flow"]["profile"] = profile
-    (root / "design" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+    root.mkdir(parents=True)
+    (root / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     return root
 
 
@@ -970,7 +933,7 @@ def test_the_most_severe_finding_sets_the_status_and_every_finding_is_a_fact() -
         f'token = "{SECRET}\n',
     ],
 )
-def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], user_text: str) -> None:
+def test_doctor_secret_absent(tmp_path: Path, user_text: str) -> None:
     """A secret seeded in a malformed config, and in the caller's environment, reaches no fact, reason or fix."""
     findings = config_findings(tmp_path, user_text)
     assert findings, "the seeded config must be malformed"
@@ -978,7 +941,7 @@ def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], 
     sources = phase3_sources(
         environ=environ,
         config=ConfigCheck(findings),
-        project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF}),
+        project_root=v8_project(tmp_path),
         freecad=freecad_for(environ),
     )
     report = DoctorService(sources, benchhand_version="1").run()
@@ -1064,86 +1027,6 @@ def test_fea_without_a_project_is_skipped() -> None:
     check = only(FeaSolverCheck(None))
     assert (check.status, check.owner) == (S, "solver-provider")
     assert check.reason
-
-
-def test_fea_off_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF})))
-    assert (check.status, check.reason) == (S, "The project's profile doesn't enable FEA.")
-
-
-def test_fea_on_is_unknown_until_the_solver_provider_lands(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
-    assert check.status is U
-    assert check.reason and check.fix
-
-
-def test_fea_on_names_the_tools_on_path_and_the_platforms_whose_bundled_tools_have_run(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    """gmsh and CalculiX come from PATH or the FreeCAD install (bead bhn-u9dh5). The bundled tools have run on Linux
-    aarch64 only, and ``benchhand setup`` isn't built, so the fix is the one a user can follow today: PATH."""
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
-    assert check.reason == (
-        "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: gmsh 4.15.0 or 5.0.0 and ccx "
-        "2.23 or 2.24 on PATH, or the ones a managed FreeCAD 1.1.4 install (about 1 GB) carries. Those bundled tools "
-        "have run on Linux aarch64 only, and not yet on Linux x86-64 or macOS arm64."
-    )
-    assert check.fix == "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH."
-
-
-def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
-    """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
-    root = project_with(tmp_path, template_product, None)
-    product = yaml.safe_load((root / "design" / "product.yaml").read_text(encoding="utf-8"))
-    assert product["flow"].get("profile") is None
-    check = only(FeaSolverCheck(root))
-    assert (check.status, check.reason) == (
-        S,
-        "The project's product.yaml has no profile, so no profile enables FEA.",
-    )
-
-
-def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product: dict[str, Any]) -> None:
-    """FR-065: the record service's message quotes the record_version it found; the check keeps the finding's
-    code and location under the doctor's own message."""
-    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
-    product = tmp_path / "project" / "design" / "product.yaml"
-    data = yaml.safe_load(product.read_text(encoding="utf-8"))
-    product.write_text(yaml.safe_dump({**data, "record_version": SECRET}), encoding="utf-8")
-    report = DoctorService([FeaSolverCheck(root)], benchhand_version="1").run()
-    check = report.checks[0]
-    assert SECRET not in report.model_dump_json()
-    assert check.status is F
-    assert [(fact.name, fact.value) for fact in check.facts or []] == [
-        ("code", "record.version_unsupported"),
-        ("message", "product.yaml's record_version isn't the one this release reads."),
-        ("path", "design/product.yaml"),
-        ("pointer", "/record_version"),
-    ]
-    assert SECRET not in json.dumps(report.model_dump(mode="json"))
-
-
-def test_a_malformed_profile_fails_with_its_validation_finding(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    check = only(
-        FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": {"enabled": SECRET}}))
-    )
-    assert check.status is F
-    facts = [(fact.name, fact.value) for fact in check.facts or []]
-    assert ("code", "record.schema") in facts
-    assert ("path", "design/product.yaml") in facts
-    assert ("pointer", "/flow/profile/fea/enabled") in facts
-    assert SECRET not in check.model_dump_json()
-    assert check.fix
-
-
-def test_a_missing_product_fails_with_the_record_finding(tmp_path: Path) -> None:
-    (tmp_path / "project" / "design").mkdir(parents=True)
-    check = only(FeaSolverCheck(tmp_path / "project"))
-    assert (check.status, facts_of(check)["code"]) == (F, "record.missing")
 
 
 def test_a_v8_project_skips_because_its_files_hold_no_fea_setting(tmp_path: Path) -> None:
@@ -1314,7 +1197,7 @@ def test_phase3_report_passes_on_a_host_with_uv_and_freecad_never_changes_it(tmp
 # every fix (SC-001)
 
 
-def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
+def every_fix(tmp_path: Path) -> dict[str, str]:
     """Each fix the sources can give, by the case that gives it."""
     scripts = {
         "uv.missing": None,
@@ -1328,20 +1211,13 @@ def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
         check = only(UvCheck(machine(tmp_path / case, script), budget=budget))
         fixes[case] = check.fix or ""
     fixes["config"] = only(ConfigCheck(config_findings(tmp_path, "[providers\n"))).fix or ""
-    fixes["fea.on"] = (
-        only(FeaSolverCheck(project_with(tmp_path / "on", template, {**PROFILE, "fea": FEA_ON}))).fix or ""
-    )
-    malformed = project_with(tmp_path / "bad", template, {**PROFILE, "fea": {"enabled": "yes"}})
-    fixes["fea.malformed"] = only(FeaSolverCheck(malformed)).fix or ""
     for source in [ViewerCheck(tmp_path / "no-viewer.js"), freecad_for(machine(tmp_path / "freecad"))]:
         fixes[source.id] = only(source).fix or ""
     return fixes
 
 
-def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    fixes = every_fix(tmp_path, template_product)
+def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(tmp_path: Path) -> None:
+    fixes = every_fix(tmp_path)
     assert all(fixes.values()), fixes
     assert [case for case, fix in fixes.items() if "mise" in fix.lower()] == []
     assert "benchhand setup" in fixes["uv.missing"]
@@ -1350,16 +1226,14 @@ def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(
 # the probe budget (security S6)
 
 
-def test_probe_allowlist(
-    tmp_path: Path, template_product: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_probe_allowlist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each check is passive or runs its one named probe: only uv runs one, uv --version, and no check opens a
     network connection."""
     environ = machine(tmp_path, UV_OK)
     sources = phase3_sources(
         environ=environ,
         config=ConfigCheck([]),
-        project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON}),
+        project_root=v8_project(tmp_path),
         freecad=freecad_for(environ),
     )
     assert {source.id: source.probe for source in sources if source.probe is not None} == {
@@ -1398,9 +1272,9 @@ def test_probe_allowlist(
     assert next(check for check in report.checks if check.id == "uv").status is P
 
 
-def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_product: dict[str, Any]) -> None:
+def test_running_the_sources_imports_no_new_package(tmp_path: Path) -> None:
     """No provider code reaches core: running every source loads no package that importing them hadn't."""
-    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
+    root = v8_project(tmp_path)
     script = textwrap.dedent(
         """
         import json, sys

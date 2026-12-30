@@ -12,7 +12,6 @@ bundles in ``rules/`` being equal byte for byte, with no ``.celbundle.mac`` file
 from __future__ import annotations
 
 import errno
-import functools
 import hashlib
 import json
 import os
@@ -29,6 +28,7 @@ import benchhand_contracts
 import benchhand_core
 import pytest
 from benchhand.cli import edge as edge_module
+from benchhand.cli import main
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge, Host
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
@@ -85,12 +85,13 @@ def listing(folder: Path, file: str, source: Path = DISPATCH) -> Path:
 
 
 def project_with(root: Path, *files: str) -> Path:
-    """A project: its own lists under ``rules/``, and other files that must stay as they are."""
+    """A project its ``benchhand.toml`` marks, which no open has recorded yet: its own lists under ``rules/``, and
+    other files that must stay as they are."""
     for file in files:
         listing(root / "rules", file)
-    for name in ("design/product.yaml", "out/sealed/lamp.bin", ".benchhand/flow.json"):
+    for name in ("benchhand.toml", "parts/LMP-0001/part.toml", "out/lamp.bin", ".benchhand/flow.json"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_bytes(f"untouched {name}".encode())
+        (root / name).write_bytes(f"# untouched {name}\n".encode())
     return root
 
 
@@ -238,8 +239,7 @@ def test_project_list_matches_host_compile(
         "rules/sub/dispatch.celbundle.json",
     ]
     host = CelHost(SCOPES)
-    # the host's load of a project bound by design/, as the command bound it
-    compiler = functools.partial(celcompile.compile_rule_list, old_layout=True)
+    compiler = celcompile.compile_rule_list
     for file in names:
         load_bundle(
             host, RuleListSource(Origin.project, RuleListKind.dispatch, file, loaded), compiler=compiler
@@ -1079,11 +1079,15 @@ def refused_and_untouched(
 
 
 def test_a_v8_project_that_holds_the_prototypes_sealed_store_gets_no_bundle(
-    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An opened v8 project with a good bundle, whose list then changes and which then holds ``.benchhand/sealed``
-    but no ``design/``, binds as a v8 project, and its compile is ``project.old_layout``, as the opener refuses it:
-    the prototype's layout lets no write past main's store admission, and the bundle stays as it was."""
+    """An opened v8 project with a good bundle, whose list then changes and which then holds ``.benchhand/sealed``,
+    is refused before the compile runs, with the opener's ``project.old_layout`` (M5.7 slice (f2)): the edge binds no
+    folder that holds the prototype's layout, exits 2 and writes nothing, and the bundle stays as it was."""
     project = v8_project(tmp_path / "project")
     compiled = run(make_edge, monkeypatch, ["rules", "compile", "--project", str(project)], cwd=tmp_path)
     assert compiled.exit_code == 0, compiled.output
@@ -1091,8 +1095,18 @@ def test_a_v8_project_that_holds_the_prototypes_sealed_store_gets_no_bundle(
     edited = project / "rules" / "dispatch.cel.toml"
     edited.write_bytes(edited.read_bytes() + b"\n# edited after the compile\n")
     (project / ".benchhand" / "sealed").mkdir(parents=True)
+    refused = inspect_project(project)
+    assert isinstance(refused, Refused) and refused.finding.code == OLD_LAYOUT
+    before = tree(project)
+    capsys.readouterr()
 
-    refused_and_untouched(make_edge, monkeypatch, project, OLD_LAYOUT)
+    with pytest.raises(SystemExit) as stopped:
+        main(["rules", "compile", "--json", "--project", str(project)])
+
+    envelope = json.loads(capsys.readouterr().out)
+    assert (stopped.value.code, envelope["status"]) == (2, "error")
+    assert OLD_LAYOUT in [finding["code"] for finding in envelope["findings"]]
+    assert tree(project) == before
 
 
 def test_a_v8_project_below_the_root_of_a_repository_it_isnt_opened_in_gets_no_bundle(

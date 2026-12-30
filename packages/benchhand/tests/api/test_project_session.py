@@ -769,3 +769,42 @@ def test_the_session_id_is_32_random_url_safe_bytes(tmp_path: Path, clients: lis
 
     assert all(re.fullmatch(r"[A-Za-z0-9_-]{43}", each) for each in ids)
     assert ids[0] != ids[1]
+
+
+def _mixed(tmp_path: Path, name: str, marker: str) -> Path:
+    """A lamp copy with the prototype's ``marker`` beside its ``benchhand.toml``: a file there holds ``OLD_TEXT``."""
+    lamp = _lamp(tmp_path, name)
+    (lamp / marker).mkdir(parents=True)
+    (lamp / marker / "kept.yaml").write_text(OLD_TEXT, encoding="utf-8")
+    return lamp
+
+
+OLD_TEXT = "the prototype's record, which benchhand no longer serves\n"
+
+
+@pytest.mark.parametrize("marker", ["design", ".benchhand/sealed"])
+@pytest.mark.parametrize("route", ["root", "working_directory"])
+def test_a_folder_that_holds_the_prototypes_layout_never_binds_and_record_read_gets_nothing_from_it(
+    tmp_path: Path, clients: list[RootsClient], marker: str, route: str
+) -> None:
+    """Root discovery checks the old-layout marker before it binds: a client root, or the working directory, that
+    holds ``benchhand.toml`` beside ``design/`` or ``.benchhand/sealed/`` binds nothing, so ``record.read`` reads
+    nothing of it. Naming the folder to ``project.open`` gives the opener's ``project.old_layout`` and its fix."""
+    mixed = _mixed(tmp_path, "mixed", marker)
+    if route == "root":
+        client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[mixed.as_uri()]]))
+    else:
+        client = _start(clients, tmp_path, mixed, Script(ROOTS, [[]]))
+
+    read = client.call("record.read", {"path": f"{marker}/kept.yaml"})
+    v8_file = client.call("record.read", {"path": "benchhand.toml"})
+    unbound = client.call("project.open", {})
+    refused = client.call("project.open", {"folder": str(mixed)})
+
+    assert read["status"] != "ok", read
+    assert OLD_TEXT.strip() not in json.dumps(read)
+    assert v8_file["status"] != "ok", v8_file
+    assert "root" not in (unbound.get("payload") or {}), unbound
+    assert [finding["code"] for finding in refused["findings"]] == ["project.old_layout"], refused
+    assert "start a new project in another folder" in refused["findings"][0]["message"]
+    assert client.call("record.read", {"path": f"{marker}/kept.yaml"})["status"] != "ok"

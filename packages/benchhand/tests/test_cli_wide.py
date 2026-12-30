@@ -51,7 +51,6 @@ from typing import Any, NamedTuple
 import pytest
 import typer
 import typer.main
-import yaml
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
@@ -73,7 +72,6 @@ from benchhand_core.env.providers import (
     ProviderManifestCheck,
 )
 from benchhand_core.env.setup import CONSENT_MISSING, SetupContext, StepDone, StepOutcome
-from benchhand_core.env.steps import StorageSource
 from benchhand_core.freecad import host as freecad_host
 from benchhand_core.freecad import versions as freecad_versions
 from benchhand_core.middleware import Chain
@@ -182,8 +180,6 @@ class Row(NamedTuple):
     """Whether the command serves until Ctrl-C, which the run gives it as soon as it serves."""
 
 
-RECORD = "project/design/*"
-"""FR-002: the folder of the record, which only ``debug call`` writes under (through a tool)."""
 USER_FILE = "config/benchhand/benchhand.toml"
 PROJECT_FILE = "project/benchhand.toml"
 PROJECT_MCP = "project/.mcp.json"
@@ -238,13 +234,14 @@ ROWS: dict[Words, tuple[Row, ...]] = {
         ),
     ),
     # No write plan is interrupted in the world, so there is nothing to resume: `write.not_interrupted`, exit 1.
-    ("replay",): (Row(("--resume",), "write.replay", code=1),),
+    # M5.7 slice (f2): every command binds the v8 project, so its call goes to the project's audit log.
+    ("replay",): (Row(("--resume",), "write.replay", code=1, audit="project"),),
     # A v8 project is found by its `benchhand.toml` (bhn-dty7n), so each of these binds it and its call goes to the
     # project's audit log, as any project-bound command's does. It writes nothing else.
     ("config", "list"): (Row(tool="config.list", audit="project"),),
     ("config", "get"): (Row(("audit.retention_days",), "config.get", audit="project"),),
     # FR-002 and ADR-0024: `config set` writes only a benchhand.toml, the user's, or with --project that project's.
-    # The second row runs it on a project of the `design/` layout, which `--project` accepts.
+    # The second row runs it on a folder only an empty benchhand.toml marks, which `--project` accepts.
     ("config", "set"): (
         Row(
             ("audit.retention_days", "7"),
@@ -259,7 +256,7 @@ ROWS: dict[Words, tuple[Row, ...]] = {
             audit="project",
             writes=(PROJECT_FILE,),
             must=(PROJECT_FILE,),
-            layout="design",
+            layout="plain",
         ),
     ),
     # `rules compile` writes only the bundle of each list it compiles.
@@ -273,12 +270,9 @@ ROWS: dict[Words, tuple[Row, ...]] = {
         ),
     ),
     # The tool it calls is the doctor's, with the doctor's verdict `unknown`, exit 1.
-    ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, audit="project", writes=(RECORD,)),),
-    ("recovered", "list"): (Row(tool="recovered.list"),),
-    ("recovered", "clear"): (Row(("--all",), "recovered.clear"),),
-    # No `--project`, so no sealed version to read: `flow.migration.no_project`, exit 1, and the audit entry is the user's.
-    ("parts", "list"): (Row(tool="version.parts", code=1),),
-    ("parts", "show"): (Row(tool="version.parts", code=1),),
+    ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, audit="project"),),
+    ("recovered", "list"): (Row(tool="recovered.list", audit="project"),),
+    ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
     # but the project's audit entry.
     ("versions",): (Row(tool="version.list", audit="project"),),
@@ -286,6 +280,13 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("machine", "list"): (Row(tool="machine.list", audit="project"),),
     # The world's project has no saved version, so `version.verify` refuses with `verify.version_unknown`, exit 1.
     ("verify",): (Row(tool="version.verify", code=1, audit="project"),),
+    # M5.7 slice (f2): a command binds a v8 project, and its registry keeps provider.cli, so each built-in provider's
+    # `read` entry is mounted there. A probe's coverage is unknown, so it exits 1 (exit_codes.py).
+    ("freecad", "probe"): (Row(tool="provider.cli", code=1, audit="project"),),
+    # The solver probe builds its environment in the user's cache.
+    ("solver-calculix", "probe"): (
+        Row(tool="provider.cli", code=1, audit="project", writes=("cache/benchhand/*",)),
+    ),
     # The world's project has no machine in use, so `machine.show` refuses with `machine.missing`, exit 1.
     ("machine", "show"): (
         Row(tool="machine.show", code=1, audit="project"),
@@ -383,9 +384,8 @@ class Result(NamedTuple):
 @pytest.fixture
 def make_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., World]:
     """Build a world and work in it: the folders of the platform point into it, and its project is the working
-    directory. ``layout="v8"`` is a project ``open_project`` made, with one rule list; ``"old"`` is a project of the
-    prototype's layout, with a product record that has no main line, which the storage step of setup restores;
-    ``"design"`` is a project that is only a ``design/`` folder, which a ``--project`` setting accepts."""
+    directory. ``layout="v8"`` is a project ``open_project`` made, with one rule list; ``"plain"`` is a folder that only
+    an empty ``benchhand.toml`` marks, which no open has recorded and a ``--project`` setting accepts."""
     counter = iter(range(100))
 
     def make(layout: str = "v8", name: str | None = None) -> World:
@@ -400,10 +400,8 @@ def _build_world(root: Path, monkeypatch: pytest.MonkeyPatch, layout: str = "v8"
     world = World(root)
     world.project.mkdir(parents=True)
     _point_at(monkeypatch, root)
-    if layout == "old":
-        _old_layout(world.project)
-    elif layout == "design":
-        (world.project / "design").mkdir()
+    if layout == "plain":
+        (world.project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     else:
         (world.project / "rules").mkdir()
         (world.project / "rules" / "dispatch.cel.toml").write_bytes(DISPATCH.read_bytes())
@@ -411,15 +409,6 @@ def _build_world(root: Path, monkeypatch: pytest.MonkeyPatch, layout: str = "v8"
         assert isinstance(opened, Opened), opened
     monkeypatch.chdir(world.project)
     return world
-
-
-def _old_layout(project: Path) -> None:
-    (project / "design").mkdir()
-    cases: Any = json.loads(PRODUCT.read_text())["cases"]
-    product: dict[str, Any] = cases[0]["valid"][0]
-    product.pop("storage", None)
-    (project / "design" / "product.yaml").write_text(yaml.safe_dump(product, sort_keys=False))
-    (project / "benchhand.toml").write_text("[audit]\nretention_days = 30\n")
 
 
 def run_main(argv: Sequence[str], capsys: pytest.CaptureFixture[str]) -> Result:
@@ -758,6 +747,8 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),
     ("machine", "show"): JsonResult("refused", ("machine.missing",), ()),
     ("verify",): JsonResult("error", ("verify.version_unknown",), ()),
+    ("freecad", "probe"): JsonResult("ok", ("provider.external_missing",), ()),
+    ("solver-calculix", "probe"): JsonResult("ok", (), ("artifacts", "coverage", "output")),
 }
 """Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails the
 collection of ``TestEachCommandResult``."""
@@ -841,33 +832,6 @@ class TestEachCommandResultOfTheCompile(TestEachCommandResult):
     def path(self, request: pytest.FixtureRequest) -> Words:
         words: Words = request.param
         return words
-
-
-def test_setup_writes_the_managed_files_the_storage_step_restores(
-    make_world: Callable[..., World],
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    private_user_state: Path,
-) -> None:
-    """FR-002 lets ``setup`` write the main line and, through project storage, the managed files (FR-039). A run with
-    consent and the real storage step, on a project with no managed files, writes them and nothing else."""
-    monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
-    monkeypatch.setattr(env_tools, "_provider_sources", lambda inputs, report: ())  # the storage step alone
-    world = make_world("old")
-    before = _snapshot(world, private_user_state)
-
-    result = run_main(["setup", "--yes", "--json"], capsys)
-
-    assert (result.code, result.envelope()["status"]) == LEAVES_OK, result.out
-    changed = _changed(before, _snapshot(world, private_user_state))
-    managed = (
-        "project/.benchhand/.gitignore",
-        "project/.benchhand/.gitattributes",
-        "project/.benchhand/lock",
-    )
-    allowed = (*AUDIT_AT.values(), *managed, "project/design/product.yaml")
-    assert sorted(name for name in changed if not _matches(name, allowed)) == []
-    assert "project/.benchhand/.gitignore" in changed
 
 
 # --- test_help and test_fix_inventory -------------------------------------------------------------------------------
@@ -1521,8 +1485,7 @@ def test_flag_definitions_no_setting_has_an_option_or_a_variable(
         for spelling in (key.replace("_", "-"), name.replace("_", "-"), f"{table}-{name}".replace("_", "-"))
     }
     assert sorted(_option_names() & spellings) == []
-    world = make_world()
-    (world.project / "design").mkdir()
+    make_world()
     limits = _limits(run_main(["config", "list", "--json"], capsys))
     checks = _provider_checks(run_main(["doctor", "--json"], capsys))
     assert checks["provider.manifest.freecad"] == "pass", (

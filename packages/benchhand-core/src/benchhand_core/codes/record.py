@@ -38,7 +38,6 @@ CODES: Mapping[str, str] = {
     "record.unit_overflow": "a quantity is too large to compare",
     "record.unit_unknown": "a quantity's unit isn't on the unit list",
     "record.unreadable": "a record file can't be read: the system refused the read, or it can't be read as its format",
-    "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     "record.work_limit": "the profile check or the annotation rules stopped at a work bound: the document, or its count of references or part files, is past it, so nothing is judged",
     "record.write_pending": "a named save or a one-path write, such as a record.edit, hasn't finished in this worktree, from a kill or because it still runs, or its record can't be read, so record.list can't say its files are the record's; the next open finishes it",

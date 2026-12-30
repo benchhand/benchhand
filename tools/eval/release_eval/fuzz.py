@@ -41,6 +41,7 @@ from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
 from release_eval.budget import Cap, CellBudget, ExampleSource, TargetCap, observed_all
+from release_eval.coverage import RETIRED_TARGETS
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
 from release_eval.oracles import O6_SAMPLE_EVERY, OracleId, OracleResult, Outcome
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
@@ -138,11 +139,6 @@ class DebugWorker:
         """``call`` with F8's editor ``save``, which the worker writes at its ordering's point (research R10)."""
         request = {"op": "call", "project": str(project), "tool": tool, "arguments": arguments, "save": save}
         return self.request(request, deadline_seconds)
-
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        """Record validation's findings on ``project``, None when no reply came."""
-        reply = self.request({"op": "validate", "project": str(project)}, deadline_seconds)
-        return reply.run, (reply.message or {}).get("findings")
 
     def cel_check(
         self,
@@ -644,11 +640,15 @@ class FuzzRun:
         return replayed
 
 
-def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, dict[str, Any]]:
+def replay_targets(
+    runs: Iterable[FuzzRun], roots: Iterable[Path], retired: Mapping[str, str] = RETIRED_TARGETS
+) -> dict[str, dict[str, Any]]:
     """Replay each of ``roots`` for every target in turn, so the committed corpus replays for every cell of every
     target before the open findings' reproducers. Gives the budget line of each cell whose replay failed or left
-    an oracle unobserved, and of each target that left reproducers unreplayed: it stopped, or a cell can't run here."""
-    runs = list(runs)
+    an oracle unobserved, and of each target that left reproducers unreplayed: it stopped, a cell can't run here,
+    or the target is one of ``retired``, which has no run, so its saved reproducers are named unreplayed with the
+    retirement's reason and never pass as replayed (FR-030)."""
+    runs, roots = list(runs), list(roots)
     for root in roots:
         for run in runs:
             run.replay([root])
@@ -661,7 +661,19 @@ def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, 
     for run in runs:
         if run.stopped or run.unreplayable:
             problems[run.target] = _unreplayed(run)
+    problems.update(retired_reproducers(roots, retired))
     return problems
+
+
+def retired_reproducers(roots: Iterable[Path], retired: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """The budget line of each target of ``retired`` that has reproducers under any of ``roots``: the cases left
+    unreplayed and why the target is retired. A retired target has no run, so nothing replays its inputs."""
+    found: dict[str, dict[str, Any]] = {}
+    for target, reason in sorted(retired.items()):
+        cases = sorted({item.case_id for root in roots for item in load_reproducers(root, target)})
+        if cases:
+            found[target] = {"unreplayed": cases, "retired": reason}
+    return found
 
 
 def _unreplayed(run: FuzzRun) -> dict[str, Any]:

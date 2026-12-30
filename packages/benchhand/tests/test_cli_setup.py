@@ -7,9 +7,9 @@ FR-058, FR-059; research R8; critique C6; bead bhn-wqqi). Every case runs the co
 
 The plan comes from step sources. Most cases give the body a source double, whose automatic steps write a marker
 file under ``effects`` when they run and whose FreeCAD download counts the bytes it fetched, so a snapshot of the
-files and the byte count show that a call without consent has no setup effect. Some cases run the real sources:
-spec 003's storage source on a project of the old layout, and the solver source, with a host that has neither
-solver, on the v8 ``fea-beam`` fixture and on the parts it plans from."""
+files and the byte count show that a call without consent has no setup effect. Some cases run the real solver
+source, with a host that has neither solver, on the v8 ``fea-beam`` fixture and on the parts it plans from. The old
+layout's storage source went in M5.7 slice (f2)."""
 
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
-import yaml
 from benchhand.cli import setup as setup_cli
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
@@ -37,7 +36,6 @@ from benchhand_core.env import steps as env_steps
 from benchhand_core.env.freecad_download import FreecadDownloadSource
 from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome, StepSource
 from benchhand_core.env.solvers import SOLVER_STEP, SolverSource
-from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
 from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
@@ -104,13 +102,9 @@ class Source:
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A project with a valid product record and a project ``benchhand.toml``, the working directory of the run."""
+    """A project its ``benchhand.toml`` marks, the working directory of the run."""
     root = tmp_path / "project"
-    (root / "design").mkdir(parents=True)
-    cases: Any = json.loads(PRODUCT.read_text())["cases"]
-    product: dict[str, Any] = cases[0]["valid"][0]
-    product.pop("storage", None)
-    (root / "design" / "product.yaml").write_text(yaml.safe_dump(product, sort_keys=False))
+    root.mkdir(parents=True)
     (root / "benchhand.toml").write_text("[audit]\nretention_days = 30\n")
     monkeypatch.chdir(root)
     return root
@@ -413,35 +407,6 @@ def test_setup_stamp_inputs(
     ]
 
 
-def test_the_stamp_names_the_product_bytes_the_real_storage_source_planned_from(
-    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An ordinary edit of ``design/product.yaml`` lands in each call just before the plan reads the record: the
-    stamp of every call must name the bytes that plan read, not an earlier read's."""
-    monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
-    product = project / "design" / "product.yaml"
-    settled = env_steps.settled_transaction_state
-    edits: list[str] = []
-
-    def edited_then_settled(root: Path) -> Any:
-        edits.append(f"# edit {len(edits) + 1}\n")
-        product.write_text(product.read_text() + edits[-1])
-        return settled(root)
-
-    monkeypatch.setattr(env_steps, "settled_transaction_state", edited_then_settled)
-
-    result = run(make_edge, ["setup", "--yes", "--json"])
-
-    assert result.exit_code == 0, result.output
-    assert len(edits) == 2  # one plan for each call
-    inputs = json.loads(result.stdout)["provenance"]["inputs"]
-    [stamped] = [item for item in inputs if item["path"] == "design/product.yaml"]
-    assert (stamped.get("root"), stamped["sha256"]) == (
-        None,
-        hashlib.sha256(product.read_bytes()).hexdigest(),
-    )
-
-
 def test_a_plan_that_changed_after_review_prints_the_new_plan_and_applies_nothing(
     project: Path, make_edge: MakeEdge, source: Source, tmp_path: Path
 ) -> None:
@@ -493,20 +458,6 @@ def test_setup_outside_a_project_prints_the_refusal_envelope(
     assert result.stderr == ""
 
 
-def test_the_real_storage_source_restores_the_managed_files(
-    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
-    assert not (project / ".benchhand" / ".gitignore").exists()
-
-    result = run(make_edge, ["setup", "--yes", "--json"])
-
-    assert result.exit_code == 0, result.output
-    steps = json.loads(result.stdout)["payload"]["steps"]
-    assert [(step["id"], step["state"]) for step in steps] == [(MANAGED_FILES_STEP, "done")]
-    assert (project / ".benchhand" / ".gitignore").read_text().startswith("# Managed by benchhand")
-
-
 def test_env_setup_is_not_reachable_on_the_mcp_or_debug_surface(make_edge: MakeEdge, project: Path) -> None:
     edge = make_edge(["setup"])
 
@@ -540,15 +491,14 @@ def no_solver_sources(tmp_path: Path) -> tuple[StepSource, ...]:
     """The installed sources in their order (``env.setup.installed_sources``), each over a host that is injected: a
     Linux machine with an empty ``PATH`` and no FreeCAD install, so neither gmsh nor ccx is there."""
     machine = MachineHost("linux", "x86_64", tmp_path, {"PATH": ""}, tmp_path / "data")
-    return (StorageSource(), SolverSource(machine))
+    return (SolverSource(machine),)
 
 
 def test_setup_on_a_v8_project_plans_the_solver_step_and_downloads_nothing(
     tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A project on the v8 layout, ``fea-beam`` as it ships with no ``design/``, is bound and planned: the storage
-    source, whose steps are the old layout's, plans none and never fails on the product record it has none of, and
-    the solver step stays manual and planned, so nothing is downloaded or written."""
+    """A project on the v8 layout, ``fea-beam`` as it ships, is bound and planned: the solver step stays manual and
+    planned, so nothing is downloaded or written."""
     project = tmp_path / "fea-beam"
     shutil.copytree(FEA_BEAM, project)
     sources = no_solver_sources(tmp_path)
@@ -598,27 +548,6 @@ def test_the_stamp_names_the_part_files_the_solver_plan_read(
     assert (steps_without, steps_with) == ([], [SOLVER_STEP])
     assert entry_without[0] is entry_with[0] is None  # the project root
     assert entry_without != entry_with
-
-
-def test_the_stamp_names_the_managed_files_the_storage_plan_compared(
-    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Whether a managed file matches its content decides the managed-files step, so each one the plan read for that
-    comparison is an input of the call, stamped with the bytes it read (FR-058)."""
-    monkeypatch.setattr(env_tools, "installed_sources", lambda: (StorageSource(),))
-    gitignore = project / ".benchhand" / ".gitignore"
-    gitignore.parent.mkdir()
-    gitignore.write_bytes(b"an edited managed file\n")
-    read = hashlib.sha256(gitignore.read_bytes()).hexdigest()
-
-    result = run(make_edge, ["setup", "--yes", "--json"])
-
-    assert result.exit_code == 0, result.output
-    inputs = json.loads(result.stdout)["provenance"]["inputs"]
-    assert [
-        (item.get("root"), item["sha256"]) for item in inputs if item["path"] == ".benchhand/.gitignore"
-    ] == [(None, read)]
-    assert gitignore.read_bytes().startswith(b"# Managed by benchhand")  # the step restored it after the read
 
 
 @pytest.fixture

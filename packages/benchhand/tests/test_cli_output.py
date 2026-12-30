@@ -298,7 +298,8 @@ def broken_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "project"
-    (folder / "design").mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     monkeypatch.chdir(folder)
     return folder
 

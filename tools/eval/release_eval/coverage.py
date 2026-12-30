@@ -198,6 +198,30 @@ def _f8() -> dict[str, str]:
     }
 
 
+RETIRED_TARGETS: Mapping[str, str] = {
+    "F2": (
+        "the old layout's record file kinds went with record.validate in M5.7 slice (f2) (design-v8.7 §1, D15); "
+        "tests/fuzz/test_f02_project_files.py fuzzes the v8 project file kinds, with no round budget yet"
+    ),
+    "F3": (
+        "the old layout's decision records and design/policy.yaml went with record.validate in M5.7 slice (f2) "
+        "(design-v8.7 §1, D15); tests/fuzz/test_f02_project_files.py fuzzes the v8 decision front matter and "
+        "flow.toml, with no round budget yet"
+    ),
+}
+"""The targets retired whole, with why: every cell of theirs is named not covered, never run and never credited
+(``not_covered``), and the round's report lists them as retired (``report.py``)."""
+
+
+def not_covered(name: str) -> str | None:
+    """Why the cell ``name`` is never run or credited: a cell ``uncovered`` retires, or any cell of a target
+    ``RETIRED_TARGETS`` retires; None for a cell that may run."""
+    target = name.split("/", 1)[0]
+    if target in RETIRED_TARGETS:
+        return f"the target {target} is retired: {RETIRED_TARGETS[target]}"
+    return uncovered().get(name)
+
+
 @cache
 def uncovered() -> Mapping[str, str]:
     """Every retired F6, F7 and F8 cell, with why no kept tool is reached through it."""

@@ -268,11 +268,6 @@ def verify_version_bundles(
     return VersionVerification(tuple(bundles), tuple(findings), reads)
 
 
-def latest_label(layout: ProjectLayout) -> str | None:
-    """The highest taken label, None when no label is taken."""
-    return max(taken_labels(layout), key=_by_number, default=None)
-
-
 def verify_versions(
     layout: ProjectLayout, *, version: str | None = None, sealed_binaries: SealedBinaries | None = None
 ) -> tuple[Finding, ...]:

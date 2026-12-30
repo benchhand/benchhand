@@ -55,7 +55,6 @@ from benchhand_core.kernel.common import (
     geometry_of,
     no_project,
     publish_export,
-    resolved,
     selector_of,
 )
 from benchhand_core.kernel.estimate import hash_seconds, job_required, pass_seconds, step_bytes
@@ -381,7 +380,7 @@ def _planned(
     return version, request
 
 
-def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBody:
+def export_body(link: KernelLink, versions: VersionReader) -> ToolBody:
     """The body of ``model.export`` over ``link``, reading its version through ``versions``."""
 
     def body(call: CallState) -> Envelope:

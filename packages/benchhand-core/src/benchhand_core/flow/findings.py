@@ -41,21 +41,11 @@ TOO_MANY_ISSUES = "flow.load.too_many_issues"
 # flow/migration.py, flow/migration_surface.py, tools/flow_migrate.py
 NO_PROJECT = "flow.migration.no_project"
 
-# flow/boundary.py
-CONFLICT = "flow.write.conflict"
-
 # flow/decisions.py
 
 # flow/decision_request.py
 
 # flow/transition.py
-
-# flow/files.py
-OUTSIDE_ROOT = "flow.file.outside_root"
-NOT_REGULAR = "flow.file.not_regular"
-
-# flow/records.py
-UNVALIDATED = "flow.record.unvalidated"
 
 # flow/policy.py
 
@@ -82,10 +72,6 @@ SUMMARIES: Mapping[str, str] = {
     LIMIT_EXCEEDED: "the file is over a size or depth bound, so it isn't parsed",
     TOO_MANY_ISSUES: "more issues were found than one load reports",
     NO_PROJECT: "the call names no project",
-    CONFLICT: "a file changed or conflicts with the flow write",
-    OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
-    NOT_REGULAR: "a path names something other than a regular file",
-    UNVALIDATED: "the record can't be validated, so no evaluation reads it",
     CONDITION_UNMET: "a condition of a transition out of the current stage fails or is unknown; it only warns",
     NO_TRANSITION: "no transition out of the current stage leads to the stage asked for",
     REASON_MISSING: "a loop back needs a reason that isn't blank",

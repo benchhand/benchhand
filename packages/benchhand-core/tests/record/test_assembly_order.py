@@ -49,17 +49,14 @@ import pytest
 import yaml
 from benchhand_contracts import violations
 from benchhand_core.record.contracts import schema
-from benchhand_core.record.model import Assembly, as_json
+from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import Inventory, inventory
 from benchhand_core.record.store import load_record
-from benchhand_core.record.validate import validate
 
 from .conftest import REFERENCE_ROOT
 
 COMMON = "https://benchhand.dev/contracts/record/common.schema.json"
-ASSEMBLY_SCHEMA = "https://benchhand.dev/contracts/record/assembly.schema.json"
-ASSEMBLY_YAML = "design/assembly.yaml"
 
 PRESS = {
     "id": "fit-bearing",
@@ -722,149 +719,3 @@ def test_each_corpus_mutant_fails_the_order_and_its_twin_passes(pair: Any, code:
 
 
 # validate: the order findings it gives (research R6; the supervisor's ruling on bhn-bwpw)
-
-
-def lamp_arm_steps(root: Path, change: Any) -> None:
-    """Apply `change` to the lamp-arm record's operations list in place."""
-    document = read_yaml(root, "assembly.yaml")
-    change(document["operations"])
-    write_yaml(root, "assembly.yaml", document)
-
-
-def test_the_lamp_arm_order_report_keeps_its_never_installed_findings_and_validate_leaves_them_out(
-    lamp_arm: Path,
-) -> None:
-    """The pin's check_order on the lamp-arm record: LMP-0002, LMP-0003 and LMP-0004 float beside the base
-    LMP-0001, as assembly_operations.py:548 finds them at 412b5d9. Validate gives no finding for them: a
-    product-level finding has no step, and it reaches the user through a packet (NeverInstalledPacketTests)."""
-    record = load_record(lamp_arm)
-    placed, _ = inventory(record.assembly, record.parts)
-    report = ops.check_order(ops.normalize(as_json(record.assembly)), placed)
-    floating = [(f["code"], f["subject"]["PN"]) for f in report.findings]
-    assert floating == [("assembly.never_installed", pn) for pn in ("LMP-0002", "LMP-0003", "LMP-0004")]
-    assert report.outcome("assembly.order@product")["outcome"] == "fail"
-    assert {row["outcome"] for row in report.outcomes if row["obligation"] != "assembly.order@product"} == {
-        "pass"
-    }
-    assert validate(lamp_arm) == []
-
-
-def swap_ring_base_before_its_pin(steps: list[dict[str, Any]]) -> None:
-    steps[3], steps[4] = steps[4], steps[3]
-
-
-def unknown_predecessor(steps: list[dict[str, Any]]) -> None:
-    steps[0]["predecessors"] = ["nope"]
-
-
-@pytest.mark.parametrize(
-    ("change", "code", "step"),
-    [
-        (
-            swap_ring_base_before_its_pin,
-            "assembly.into_absent",
-            ("ring_base", 3, "the step's receiving part isn't in place"),
-        ),
-        (
-            unknown_predecessor,
-            "assembly.predecessor_unknown",
-            ("heat_set_base_bushing", 0, "a predecessor of the step names no operation"),
-        ),
-    ],
-)
-def test_validate_gives_a_step_finding_as_an_error_at_the_step(
-    lamp_arm: Path, change: Any, code: str, step: tuple[str, int, str]
-) -> None:
-    """A producer finding about a step, critical (into_absent) or major (predecessor_unknown), is a validator
-    error at assembly.yaml and the step's pointer, with the step as its subject and the remedy as its action.
-    `step` is the step's id, its index and how the message starts."""
-    ident, index, message = step
-    lamp_arm_steps(lamp_arm, change)
-    [finding] = validate(lamp_arm)
-    assert (finding.code, finding.path, finding.pointer, finding.subject) == (
-        code,
-        ASSEMBLY_YAML,
-        f"/operations/{index}",
-        ident,
-    )
-    assert finding.severity.value == "error"
-    assert finding.message.startswith(message)
-    assert finding.action
-
-
-def zero_direction(steps: list[dict[str, Any]]) -> None:
-    steps[0]["direction"] = [0, 0, 0]
-
-
-def seated_with_one_feature(steps: list[dict[str, Any]]) -> None:
-    steps[3]["acceptance"] = {"kind": "seated", "features": ["a"]}
-
-
-def repeated_id(steps: list[dict[str, Any]]) -> None:
-    steps.append(copy.deepcopy(steps[0]))
-
-
-def zero_tool_approach(steps: list[dict[str, Any]]) -> None:
-    steps[0]["tool_access"] = [{"tool": "press", "approach": [0, 0, 0]}]
-
-
-def last_leg_across(steps: list[dict[str, Any]]) -> None:
-    steps[0]["path"] = {"start": [10, 0, 30]}
-
-
-def last_leg_against(steps: list[dict[str, Any]]) -> None:
-    steps[0]["path"] = {"start": [0, 0, -5]}
-
-
-def zero_length_leg(steps: list[dict[str, Any]]) -> None:
-    steps[0]["path"] = {"start": [0, 0, 30], "via": [[0, 0, 30]]}
-
-
-def blank_tool_name(steps: list[dict[str, Any]]) -> None:
-    steps[0]["tools"] = ["  "]
-
-
-def blank_consumable(steps: list[dict[str, Any]]) -> None:
-    steps[0]["consumables"] = [" "]
-
-
-def blank_tool_access_tool(steps: list[dict[str, Any]]) -> None:
-    steps[0]["tool_access"] = [{"tool": "   "}]
-
-
-def blank_inspection(steps: list[dict[str, Any]]) -> None:
-    steps[0]["inspection"] = "\t"
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        (zero_direction, "operations/0/direction must not be zero"),
-        (seated_with_one_feature, "operations/3/acceptance seated names 2 feature(s)"),
-        (repeated_id, "operations: an operation id repeats"),
-        (zero_tool_approach, "operations/0/tool_access/0/approach must not be zero"),
-        (last_leg_across, "operations/0/path: the last leg must arrive along direction"),
-        (last_leg_against, "operations/0/path: the last leg must arrive along direction"),
-        (zero_length_leg, "operations/0/path: leg 1 has zero length"),
-        (blank_tool_name, "operations/0/tools must be a non-empty string"),
-        (blank_consumable, "operations/0/consumables must be a non-empty string"),
-        (blank_tool_access_tool, "operations/0/tool_access/0/tool must be a non-empty string"),
-        (blank_inspection, "operations/0/inspection must be a non-empty string"),
-    ],
-)
-def test_steps_the_contract_admits_but_normalize_refuses_are_one_validate_error(
-    lamp_arm: Path, change: Any, message: str
-) -> None:
-    """Each OperationsError a contract-valid assembly.yaml can raise (assembly_operations.py:185-340) is one
-    intent.schema error at assembly.yaml: validate doesn't raise, and runs no order check on those steps. A
-    whitespace-only text is one: the contract admits it, and the pin's `_text` strips it (:229)."""
-    lamp_arm_steps(lamp_arm, change)
-    assert violations(ASSEMBLY_SCHEMA, read_yaml(lamp_arm, "assembly.yaml")) == []
-    [finding] = validate(lamp_arm)
-    assert (finding.code, finding.path, finding.pointer, finding.message) == (
-        "intent.schema",
-        ASSEMBLY_YAML,
-        None,
-        message,
-    )
-    assert finding.severity.value == "error"

@@ -26,19 +26,15 @@ from benchhand_contracts.models.model.diff_schema import DiffInput
 from benchhand_core.kernel import diffing
 from benchhand_core.kernel.attach import attach, build_ref
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.kernel.common import VersionReader, resolved
 from benchhand_core.kernel.diffing import diff_body
-from benchhand_core.kernel.geometry_diff import step_role
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.process_stage import Processes
-from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
-from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
 from kernel.test_attach import _forged, _job_files
@@ -113,7 +109,7 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> World:
 def _diff(project: World, link: Link, a: Any = "0.1.0", b: Any = "0.1.1") -> Envelope:
     call = CallState(descriptor=None, context=context(project.folder))
     call.input = DiffInput.model_validate({"a": a, "b": b})
-    return diff_body(link, resolved, v8=True)(call)
+    return diff_body(link)(call)
 
 
 def test_a_changed_part_is_the_one_pair_sent_and_every_other_part_is_unchanged_by_hash(lamp: World) -> None:
@@ -235,43 +231,21 @@ def _partial(project: World, version: str) -> BuildDone:
     return done
 
 
-def _job_reader(jobs: dict[str, BuildDone], asked: list[Any]) -> VersionReader:
-    """A reader that credits a staged build's job directory, whatever parts it built, as the v8 reader of a
-    ``{staged: <job id>}`` does."""
-
-    def read(call: CallState, selector: Any, preflight: Any = None, parts: Any = None) -> ResolvedVersion:
-        asked.append(selector)
-        done = jobs[selector["staged"]]
-        folder = done.job.folder
-        receipt = json.loads((folder / "receipt.json").read_bytes())
-        sha = {row["role"]: row["sha256"] for row in receipt["outputs"]}
-        geometry = {}
-        for row in receipt["parts"]:
-            role = step_role(receipt["outputs"], row["pn"])
-            assert role is not None
-            geometry[row["pn"]] = PartFiles(row["pn"], folder / role, sha[role], folder / role, sha[role])
-        unplaced = error(GEOMETRY_MISSING, "assembly", "no occurrence is placed", subject=done.job_id)
-        return ResolvedVersion(done.job_id, folder, geometry, {}, unplaced)
-
-    return read
-
-
 def test_two_staged_builds_of_some_parts_are_refused_on_a_v8_project_and_nothing_is_read_or_sent(
     fresh: World,
 ) -> None:
     a = _partial(fresh, saved(fresh.save("the lamp")).version)
     _edit(fresh, "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.25")
     b = _partial(fresh, saved(fresh.save("a thicker cap")).version)
-    asked: list[Any] = []
     link = Link()
     call = CallState(descriptor=None, context=context(fresh.folder))
     call.input = DiffInput.model_validate({"a": {"staged": a.job_id}, "b": {"staged": b.job_id}})
 
-    found = diff_body(link, _job_reader({a.job_id: a, b.job_id: b}, asked), v8=True)(call)
+    found = diff_body(link)(call)
 
     assert found.status is EnvelopeStatus.error
     assert [(each.code, each.subject) for each in found.findings] == [("kernel.geometry_missing", a.job_id)]
-    assert (asked, link.requests) == ([], [])
+    assert link.requests == []
 
 
 def _publish_without(project: World, done: BuildDone, pn: str) -> None:

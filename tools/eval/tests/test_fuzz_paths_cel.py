@@ -23,7 +23,7 @@ import pytest
 from benchhand_contracts.validation import violations
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from release_eval.boundary import ProjectCopies, RecordCell
+from release_eval.boundary import ProjectCopies
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource, TargetCap
 from release_eval.cel_fuzz import (
     BUNDLE_SCHEMA_ID,
@@ -372,43 +372,6 @@ def test_a_decision_record_is_written_as_front_matter_and_read_back_as_the_same_
     assert text.startswith("---\nid: DR-099\n")
     assert "\n---\n# A decision" in text
     assert read_front_matter(text) == front
-
-
-def test_a_decision_cell_writes_its_documents_through_its_renderer_and_reports_its_own_target(
-    copies: ProjectCopies,
-) -> None:
-    written: list[str] = []
-
-    class Reader:
-        def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-            written.append((project / "design/decisions/DR-099-fuzz.md").read_text())
-            return run_with(), [
-                {"code": "record.schema", "severity": "error", "path": "design/decisions/DR-099-fuzz.md"}
-            ]
-
-        def call_envelope(
-            self, project: Path, tool: str, arguments: str, deadline_seconds: float
-        ) -> tuple[ContainedRun, dict[str, Any] | None]:
-            return run_with(), {"status": "ok", "payload": {"status": "fail"}}
-
-    cell = RecordCell(
-        "F3/decision",
-        "design/decisions/DR-099-fuzz.md",
-        "decision",
-        False,
-        Reader(),
-        copies,
-        declared_limit("record.validate", None),
-        (),
-        render=front_matter_text,
-        target="F3",
-    )
-
-    judged = cell.check({"id": "DR-099"}, 1)
-
-    assert written == [front_matter_text({"id": "DR-099"})]
-    assert judged.results[OracleId.O4].outcome is Outcome.passed
-    assert not (copies.work / "design/decisions/DR-099-fuzz.md").exists()
 
 
 # F4: the judgements of a reply
@@ -770,73 +733,6 @@ def test_an_f4_second_load_with_no_time_left_is_not_sent_and_leaves_o6_unobserve
     assert worker.calls == 1
     assert judged.results[OracleId.O6].outcome is Outcome.incomplete
     assert judged.results[OracleId.O4].outcome is Outcome.passed
-
-
-class SpendingReader:
-    """Record validation and a read that pass, the cap spent once ``calls_left`` calls have been answered."""
-
-    def __init__(self, cap: PassesAfterTheCall, calls_left: int) -> None:
-        self.cap = cap
-        self.calls_left = calls_left
-        self.calls: list[str] = []
-
-    def _spend(self, name: str) -> None:
-        self.calls.append(name)
-        self.calls_left -= 1
-        self.cap.spent = self.calls_left <= 0
-
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        self._spend("validate")
-        return run_with(), []
-
-    def call_envelope(
-        self, project: Path, tool: str, arguments: str, deadline_seconds: float
-    ) -> tuple[ContainedRun, dict[str, Any] | None]:
-        self._spend("read")
-        return run_with(), {"status": "ok", "verdict": "pass", "payload": {}}
-
-
-def decision_cell(reader: SpendingReader, copies: ProjectCopies, cap: PassesAfterTheCall) -> RecordCell:
-    return RecordCell(
-        "F3/decision",
-        "design/decisions/DR-099-fuzz.md",
-        "decision",
-        False,
-        reader,
-        copies,
-        declared_limit("record.validate", None),
-        (),
-        deadline=cap,
-        render=front_matter_text,
-        target="F3",
-    )
-
-
-def test_an_f3_read_with_no_time_left_after_validation_is_not_sent_and_the_example_is_unobserved(
-    copies: ProjectCopies,
-) -> None:
-    cap = PassesAfterTheCall()
-    reader = SpendingReader(cap, calls_left=1)
-
-    judged = decision_cell(reader, copies, cap).check({"id": "DR-099"}, 1)
-
-    assert reader.calls == ["validate"]
-    observed = {
-        oracle for oracle, result in judged.results.items() if result.outcome is not Outcome.incomplete
-    }
-    assert observed == {OracleId.O7}
-    assert not (copies.work / "design/decisions/DR-099-fuzz.md").exists()
-
-
-def test_an_f3_twin_with_no_time_left_is_not_sent_and_leaves_o6_unobserved(copies: ProjectCopies) -> None:
-    cap = PassesAfterTheCall()
-    reader = SpendingReader(cap, calls_left=2)
-
-    judged = decision_cell(reader, copies, cap).check({"id": "DR-099"}, 0)
-
-    assert reader.calls == ["validate", "read"]
-    assert judged.results[OracleId.O6].outcome is Outcome.incomplete
-    assert judged.results[OracleId.O5].outcome is Outcome.passed
 
 
 # One stop switch and one fresh cap per target, across its replay and its generation

@@ -25,18 +25,6 @@ disposition = "keep"
 reason = "new v8 test module: F2 and F3's decision cell over the project TOML file kinds: one place of a valid file changes, and the file loads to a model or gives a named finding (bhn-yxm1r.4, INV-9)"
 
 [[module]]
-path = "tests/fuzz/test_f02_record_files.py"
-disposition = "port"
-bead = "M1.4"
-reason = "INV-9: random bytes into the record files; M1.4 owns this target over the TOML file kinds, ported as tests/fuzz/test_f02_project_files.py"
-
-[[module]]
-path = "tests/fuzz/test_f03_decision_policy.py"
-disposition = "port"
-bead = "M1.4"
-reason = "the decision cell (:104-124, :194-202) ports to M1.4's TOML loader: valid front matter reads, malformed input gets a named refusal and structure-aware mutations are handled (ported in tests/fuzz/test_f02_project_files.py); the policy cell covers design/policy.yaml, which becomes gates.toml, one of the file kinds of test_f02's M1.4 port"
-
-[[module]]
 path = "tests/fuzz/test_f04_cel.py"
 disposition = "keep"
 reason = "CEL fuzz; cel/ stays under O3 (c)"
