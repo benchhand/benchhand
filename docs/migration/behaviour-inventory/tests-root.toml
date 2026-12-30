@@ -328,6 +328,11 @@ disposition = "keep"
 reason = "envelope retrieve contract; kept"
 
 [[module]]
+path = "tests/test_envelope_example_next_actions.py"
+disposition = "keep"
+reason = "new v8 test module: the envelope example's next action names a tool the registry ships (bhn-ygz0f, after M5.7 slice e)"
+
+[[module]]
 path = "tests/test_equiv_decoded.py"
 disposition = "keep"
 reason = "ADR-0017 equivalence tooling"
