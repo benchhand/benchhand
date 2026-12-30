@@ -30,6 +30,7 @@ DECISION = "https://benchhand.dev/contracts/record/decision.schema.json"
 PROTOTYPE_ROOTS = (
     "reference/",
     "tests/fixtures/replay/",
+    "tests/fixtures/prototype-lamp/",
 )
 
 
