@@ -11,7 +11,9 @@ lines reach the file as the cases run, so a step killed at the deadline leaves w
 and no result was started with its checks unobserved (``incomplete``), and a planned case with no line was never
 started (``unrun``). A case's result line is written once its teardown has reported: a failure in any phase is
 ``fail``, a skip in any phase, the teardown's included, is ``unrun`` (a skip is never a pass), and ``pass`` needs a
-passed call. With no suite folder named the plugin does nothing."""
+passed call. A case that ends short of its budget at its wall-clock cap passes in pytest and names itself with
+``assert_finished``: the plugin then records it ``incomplete``, never ``pass`` (FR-050), and a failure in any phase
+still outranks it. With no suite folder named the plugin does nothing."""
 
 from __future__ import annotations
 
@@ -22,14 +24,19 @@ from typing import Any
 
 import pytest
 
+from release_eval.budget import CellBudget
 from release_eval.results import DIGEST_VARIABLE, result_line
 
 SUITE_DIR_VARIABLE = "BENCHHAND_EVAL_SUITE_DIR"
 SUITE_VARIABLE = "BENCHHAND_EVAL_SUITE"
 _STATUS = {"passed": "pass", "failed": "fail", "skipped": "unrun"}
-_RANK = {"pass": 0, "unrun": 1, "fail": 2}
+_RANK = {"pass": 0, "unrun": 1, "incomplete": 2, "fail": 3}
 _CASES: dict[str, str] = {}
 """Each running case's status so far, the worst of its phases."""
+_RUNNING: list[str] = []
+"""The case now running: its node id, set when it starts."""
+_SHORT: set[str] = set()
+"""The cases that named themselves short of their budget (``assert_finished``)."""
 
 
 def _folder() -> Path | None:
@@ -57,7 +64,18 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         )
 
 
+def assert_finished(budget: CellBudget) -> None:
+    """Fail the running case unless its cell ``finished``: it spent its budget, or its own wall-clock cap ended it
+    and no target halt did. A cell the cap ended short of its count passes in pytest, since a loaded host is no
+    failure of the code under test, and the plugin records the case ``incomplete``: its checks weren't all
+    observed. Outside a round, with no plugin running the case, the case just passes."""
+    assert budget.finished, budget.report()
+    if not budget.spent and _RUNNING:
+        _SHORT.add(_RUNNING[-1])
+
+
 def pytest_runtest_logstart(nodeid: str, location: object) -> None:
+    _RUNNING[:] = [nodeid]
     _append("results.jsonl", _line(nodeid, event="start"))
 
 
@@ -69,4 +87,9 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         before = _CASES.get(report.nodeid)
         _CASES[report.nodeid] = status if before is None or _RANK[status] > _RANK[before] else before
     if report.when == "teardown":
-        _append("results.jsonl", _line(report.nodeid, status=_CASES.pop(report.nodeid, "unrun")))
+        status = _CASES.pop(report.nodeid, "unrun")
+        if report.nodeid in _SHORT:
+            _SHORT.discard(report.nodeid)
+            status = max(status, "incomplete", key=_RANK.__getitem__)
+        _RUNNING.clear()
+        _append("results.jsonl", _line(report.nodeid, status=status))

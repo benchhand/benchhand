@@ -52,6 +52,7 @@ from release_eval.coverage import (
 )
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
 from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
+from release_eval.round_plugin import assert_finished
 from release_eval.runner import ContainedRun, OutsideScratchError
 from release_eval.tree_states import (
     CONTENT_DAMAGES,
@@ -321,11 +322,12 @@ def kit(f06_context: TreeContext, v8_worker: DebugWorker, v8_seed_project: Path,
 
 def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
     """Write what failed to the round, and fail on any failure, incomplete example, or budget left unspent for a
-    reason other than the target's cap, which the cell's report carries to the round's budget check."""
+    reason other than the target's cap. A cap is no pytest failure, but the round records the case ``incomplete``
+    and the cell's report carries its shortfall to the round's budget check."""
     written = cell.finish(round_dir)
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{cell.failures[0][1]}; written to {[str(path) for path in written]}"
-    assert cell.budget.finished, cell.budget.report()
+    assert_finished(cell.budget)
 
 
 # The matrix and the random combinations (FR-032)

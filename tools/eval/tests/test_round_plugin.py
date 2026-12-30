@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from release_eval import round_plugin
+from release_eval.report import EXPECTED_STEPS, Evidence, Verdict, case_statuses, compute_verdict
 from release_eval.round_plugin import DIGEST_VARIABLE, SUITE_DIR_VARIABLE, SUITE_VARIABLE
 
 EVAL = Path(__file__).resolve().parents[1]
@@ -150,3 +151,170 @@ def test_each_case_ends_with_one_result_line_written_after_its_teardown(recorded
     ended = [line["case"] for line in lines(recorded / "results.jsonl") if "status" in line]
 
     assert len(ended) == len(set(ended)) == 6
+
+
+# A fuzz cell its wall-clock cap stopped short passes in pytest and is ``incomplete`` in the round (FR-050)
+
+CELL_SUITE = """
+import json
+from pathlib import Path
+
+import pytest
+from hypothesis import strategies as st
+from release_eval.budget import BudgetCounter, Deadline
+from release_eval.fuzz import FuzzCell, Halt, Judged
+from release_eval.oracles import CaseKind, OracleResult, Outcome, applicable_oracles
+from release_eval.round_plugin import assert_finished
+
+COUNTER = BudgetCounter()
+
+
+def applicable(index):
+    return applicable_oracles(CaseKind.fuzz, "F1", index)
+
+
+def passes(_value, index):
+    return Judged({oracle: OracleResult(oracle, Outcome.passed) for oracle in applicable(index)})
+
+
+def fails(_value, index):
+    results = {oracle: OracleResult(oracle, Outcome.passed) for oracle in applicable(index)}
+    results[min(results)] = OracleResult(min(results), Outcome.failed)
+    return Judged(results)
+
+
+def cell(name, check=passes, deadline=None, halt=None):
+    made = FuzzCell("F1", name, COUNTER.cell(name, 25), check, applicable, seed=0, deadline=deadline, halt=halt)
+    return made
+
+
+@pytest.fixture(scope="module", autouse=True)
+def write_budgets():
+    yield
+    Path("budgets.json").write_text(json.dumps(COUNTER.report()))
+
+
+def test_spent():
+    made = cell("F1/a.tool/spent")
+    made.generate(st.integers())
+    assert_finished(made.budget)
+
+
+def test_capped():
+    made = cell("F1/a.tool/capped", deadline=Deadline.after(0.0))
+    made.generate(st.integers())
+    assert made.budget.counted == 0
+    assert_finished(made.budget)
+
+
+def test_capped_and_failed():
+    made = cell("F1/a.tool/failed", check=fails, deadline=Deadline.after(0.0))
+    made.generate(st.integers())
+    assert_finished(made.budget)
+    assert False
+
+
+def test_halted():
+    halt = Halt()
+    halt.trip("a sentinel change")
+    made = cell("F1/a.tool/halted", halt=halt, deadline=Deadline.after(60.0))
+    made.generate(st.integers())
+    assert made.budget.counted == 0
+    assert_finished(made.budget)
+"""
+
+
+@pytest.fixture(scope="module")
+def cells_recorded(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[dict[str, str], Path, subprocess.CompletedProcess]:
+    folder = tmp_path_factory.mktemp("cells")
+    (folder / "pytest.ini").write_text("[pytest]\n")
+    (folder / "test_cells.py").write_text(CELL_SUITE)
+    results = folder / "round" / "fuzz"
+    environment = {
+        **os.environ,
+        "PYTHONPATH": str(EVAL),
+        SUITE_DIR_VARIABLE: str(results),
+        SUITE_VARIABLE: "fuzz",
+        DIGEST_VARIABLE: "d" * 64,
+    }
+    run = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:randomly",
+            "-p",
+            "release_eval.round_plugin",
+            "-rA",
+            "test_cells.py",
+        ],
+        cwd=folder,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    ended = {
+        line["case"].split("::")[1]: line["status"]
+        for line in lines(results / "results.jsonl")
+        if "status" in line
+    }
+    return ended, folder, run
+
+
+def test_a_cell_its_cap_stopped_passes_in_pytest_and_is_incomplete_in_the_round(
+    cells_recorded: tuple[dict[str, str], Path, subprocess.CompletedProcess],
+) -> None:
+    ended, _folder, run = cells_recorded
+
+    assert "PASSED test_cells.py::test_capped\n" in run.stdout
+    assert ended["test_capped"] == "incomplete"
+    assert ended["test_spent"] == "pass"
+
+
+def test_a_failure_outranks_a_cap_and_a_halted_cell_fails_in_pytest(
+    cells_recorded: tuple[dict[str, str], Path, subprocess.CompletedProcess],
+) -> None:
+    ended, _folder, run = cells_recorded
+
+    assert ended["test_capped_and_failed"] == "fail"
+    assert ended["test_halted"] == "fail"
+    assert "FAILED test_cells.py::test_halted" in run.stdout
+
+
+def verdict_of(folder: Path, cell_case: str, cell: str) -> Verdict:
+    """The round's verdict when its fuzz suite held only ``cell_case``, and every other kind passed."""
+    results = folder / "round" / "fuzz"
+    plan = [item for item in lines(results / "plan.jsonl") if item["case"].endswith(f"::{cell_case}")]
+    written = [line for line in lines(results / "results.jsonl") if line["case"].endswith(f"::{cell_case}")]
+    others = [{"case": f"{kind}-case", "kind": kind} for kind in ("simple", "agent", "journey")]
+    others += [{**item, "status": "pass"} for item in others]
+    cases = case_statuses([*plan, *others[:3]], [*written, *others[3:]])
+    budgets = json.loads((folder / "budgets.json").read_text())
+    evidence = Evidence(budgets={cell: budgets[cell]}, planned={cell: 25})
+    steps: dict[str, str] = dict.fromkeys(EXPECTED_STEPS, "complete")
+    return compute_verdict(cases, steps, evidence, [], {})
+
+
+def test_a_round_whose_fuzz_cell_a_cap_stopped_is_incomplete_with_its_budget_unmet(
+    cells_recorded: tuple[dict[str, str], Path, subprocess.CompletedProcess],
+) -> None:
+    _ended, folder, _run = cells_recorded
+
+    capped = verdict_of(folder, "test_capped", "F1/a.tool/capped")
+    spent = verdict_of(folder, "test_spent", "F1/a.tool/spent")
+
+    assert (capped.conditions["suites_ran"], capped.conditions["fuzz_budgets"]) == (False, False)
+    assert capped.state == "incomplete"
+    assert spent.conditions["suites_ran"] is True
+    budgets = json.loads((folder / "budgets.json").read_text())
+    assert budgets["F1/a.tool/capped"]["counted"] == 0
+    assert (
+        "F1/a.tool/capped: not spent"
+        in Evidence(budgets=budgets, planned={"F1/a.tool/capped": 25}).budget_problems()
+    )

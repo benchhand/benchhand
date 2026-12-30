@@ -61,6 +61,7 @@ from release_eval.concurrent_edits import (
 from release_eval.coverage import F8_REACHING, uncovered
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
 from release_eval.oracles import CallLimit, CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
+from release_eval.round_plugin import assert_finished
 from release_eval.runner import ContainedRun, Lane
 from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, V8_PROJECT, seed_arguments, stdio_caller
 
@@ -677,7 +678,7 @@ def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzR
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.finished, cell.budget.report()
+    assert_finished(cell.budget)
 
 
 @pytest.mark.fuzz_generation
