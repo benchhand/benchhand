@@ -285,7 +285,8 @@ def _sketch(saved: Saved, path: str) -> dict[str, str] | None:
 
 
 def _decision_status(saved: Saved, identifier: str | None) -> str | None:
-    """The status the decision ``identifier`` reads as in the version, None when it names none the tree holds."""
+    """The status the decision ``identifier`` reads as in the version, None when it names none the tree holds: a file
+    named for ``identifier`` whose own ``id`` is another is none."""
     if identifier is None:
         return None
     listed = _names(saved.tree, DECISIONS_DIR, folders=False, most=_MOST_DECISIONS)
@@ -304,6 +305,8 @@ def _decision_status(saved: Saved, identifier: str | None) -> str | None:
     if loaded.model is None:
         raise failed(loaded)
     front = loaded.model.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    if front.get("id") != identifier:
+        return None  # a file moved to another decision's name carries that decision's approval, not this one's
     return read_status(front, loaded.body or "")[0]
 
 

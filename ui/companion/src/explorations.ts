@@ -104,7 +104,8 @@ function conceptView(round: ServeRound, at: number): ConceptView {
       id: c.id,
       label: c.label,
       weight: c.weight,
-      score: file.scores?.[c.id] ?? null,
+      // An own key only: `constructor` is a valid criterion id, and an object's inherited one is no score.
+      score: file.scores && Object.hasOwn(file.scores, c.id) ? (file.scores[c.id] ?? null) : null,
     })),
   };
 }
@@ -133,6 +134,10 @@ export function explorationView(body: ServeExploration): ExplorationView {
   rounds.forEach((r, at) => {
     if (r.round.round !== at + 1)
       throw new ShapeError(`${exploration.id}: round ${at + 1} is numbered ${r.round.round}`);
+    // The file's name carries a number too, and the two must agree: a file renamed and not edited is no round of that number.
+    const named = /\/round-(\d+)\.toml$/.exec(r.path)?.[1];
+    if (named === undefined || Number(named) !== r.round.round)
+      throw new ShapeError(`${exploration.id}: ${r.path} declares round ${r.round.round}`);
   });
   return {
     id: exploration.id,

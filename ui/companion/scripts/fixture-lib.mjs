@@ -191,7 +191,7 @@ const fateOf = (status, decisionStatus) => {
  * `concept_total`). */
 const totalOf = (concept, criteria, scale) => {
   const scores = concept.scores ?? {};
-  const scored = criteria.filter((c) => c.id in scores).length;
+  const scored = criteria.filter((c) => Object.hasOwn(scores, c.id)).length;
   if (!criteria.length || scored < criteria.length) return { percent: null, scored, of: criteria.length };
   const weighted = criteria.reduce((sum, c) => sum + c.weight * scores[c.id], 0);
   const weights = criteria.reduce((sum, c) => sum + c.weight, 0);

@@ -94,6 +94,30 @@ describe("explorationView", () => {
     expect(() => explorationView(counted)).toThrow(/5 rounds counted, 2 served/);
   });
 
+  it("refuses a round whose file name carries another number than the round declares", () => {
+    const renamed = lamp("EX-001");
+    const last = renamed.rounds[1];
+    if (!last) throw new Error("no round");
+    last.path = last.path.replace("round-02.toml", "round-03.toml");
+    expect(() => explorationView(renamed)).toThrow(/round-03\.toml declares round 2/);
+  });
+
+  it("reads a criterion called constructor with no score as unscored, not as the inherited constructor", () => {
+    const body = lamp("EX-001");
+    const first = body.rounds[0];
+    const file = first?.round.concepts[0];
+    if (!first || !file) throw new Error("no concept");
+    first.round.criteria = [
+      { id: "print", label: "Printable", weight: 1 },
+      { id: "constructor", label: "Constructor fit", weight: 1 },
+    ];
+    file.scores = { print: 4 };
+    expect(explorationView(body).rounds[0]?.concepts[0]?.marks.map((m) => [m.id, m.score])).toEqual([
+      ["print", 4],
+      ["constructor", null],
+    ]);
+  });
+
   it("refuses a body whose fates are shown under a decision that is not decided, or hidden under one that is", () => {
     const early = lamp("EX-001");
     const proposed = early.rounds[1];

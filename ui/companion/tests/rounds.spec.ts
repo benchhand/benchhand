@@ -234,6 +234,14 @@ test.describe("a read that fails or can't be trusted is an error, never an empty
     await failsWith(page, "explorations/EX-001?version=0.3.0", body);
   });
 
+  test("a round file renamed to another number and not edited is not the newest round", async ({ page }) => {
+    const body = (await fixture("explorations/EX-001", "lamp")) as { rounds: { path: string }[] };
+    const last = body.rounds.at(-1);
+    if (!last) throw new Error("no round");
+    last.path = last.path.replace("round-02.toml", "round-03.toml");
+    await failsWith(page, "explorations/EX-001?version=0.3.0", body);
+  });
+
   test("an exploration counts more rounds than it serves", async ({ page }) => {
     const body = (await fixture("explorations/EX-001", "lamp")) as { exploration: { rounds: number } };
     body.exploration.rounds = 3;
@@ -367,7 +375,10 @@ test("on a phone the concepts of a round are a list, a small sketch beside the l
           left: r.left,
           sketchWidth: sketch?.width ?? 0,
           sketchBesideLabel: (sketch?.right ?? 1e9) <= (label?.left ?? 0),
-          scoreAtEnd: (score?.left ?? 0) >= (label?.right ?? 1e9) - 1 || (score?.right ?? 0) > r.right - 8,
+          // Beside the label: right of it and on its line, not beneath it; at the end: flush with the row's trailing edge.
+          scoreBesideLabel:
+            !!score && !!label && score.left >= label.right - 1 && score.top < label.bottom && score.bottom > label.top,
+          scoreAtEnd: !!score && Math.abs(score.right - r.right) <= 1,
         };
       }),
     );
@@ -376,4 +387,39 @@ test("on a phone the concepts of a round are a list, a small sketch beside the l
   expect(rows[1]?.top).toBeGreaterThan(rows[0]?.top ?? 1e9);
   expect(new Set(rows.map((r) => r.left)).size).toBe(1);
   expect(rows.every((r) => r.sketchWidth <= 80 && r.sketchBesideLabel)).toBe(true);
+  expect(rows.map((r) => [r.scoreBesideLabel, r.scoreAtEnd])).toEqual([
+    [true, true],
+    [true, true],
+    [true, true],
+  ]);
+});
+
+test("a criterion named constructor with no score is Not scored, not the object's inherited constructor", async ({
+  page,
+}) => {
+  const body = (await fixture("explorations/EX-001", "lamp")) as {
+    rounds: {
+      round: { criteria: { id: string; label: string; weight: number }[]; concepts: { id: string; scores: object }[] };
+      concepts: { id: string; total: object; incomplete: boolean }[];
+    }[];
+  };
+  const first = body.rounds[0];
+  const file = first?.round.concepts[0];
+  const served = first?.concepts[0];
+  if (!first || !file || !served) throw new Error("no concept");
+  first.round.criteria = [
+    { id: "print", label: "Printable", weight: 1 },
+    { id: "constructor", label: "Constructor fit", weight: 1 },
+  ];
+  file.scores = { print: 4 };
+  served.total = { percent: null, scored: 1, of: 2 };
+  served.incomplete = true;
+  site.override("explorations/EX-001?version=0.3.0", { body: JSON.stringify(body) });
+  await design(page);
+  await tabOf(page, "EX-001", 1).click();
+  const card = concept(page, "EX-001", file.id);
+  await expect(card.locator(".concept-score")).toHaveText("Not scored: 1 of 2 criteria");
+  await card.locator("summary").click();
+  await expect(card.locator('dd[data-mark="print"]')).toHaveText("4 of 5");
+  await expect(card.locator('dd[data-mark="constructor"]')).toHaveText("Not scored");
 });
