@@ -174,6 +174,34 @@ def test_a_value_the_schema_accepts_and_the_model_refuses_is_a_finding_not_an_ex
     assert [(each.code, each.pointer) for each in loaded.findings] == [("record.schema", "/extra")]
 
 
+INTERFACE = """[IF-012]
+kind = "fit"
+a = {{ occ = "ring", feature = "bore" }}
+b = {{ occ = "collar", feature = "ribs" }}
+
+[IF-012.fit]
+hole = "a"
+
+[IF-012.fit.limits]
+a = {{ size_mm = 10.0, lower_mm = 0.0, upper_mm = 0.015 }}
+b = {{ size_mm = 10.6, lower_mm = {lower}, upper_mm = {upper} }}
+"""
+
+
+def test_a_fit_side_whose_lower_deviation_exceeds_its_upper_is_refused_with_how_to_fix_it() -> None:
+    """The schema can't order two fields, so the loader does: limits that are no interval would let a press fit
+    explain a depth no part has. Equal deviations are an interval of one size."""
+    refused = judge("interfaces.toml", INTERFACE.format(lower=1.0, upper=0.5), load.INTERFACES)
+    equal = judge("interfaces.toml", INTERFACE.format(lower=0.5, upper=0.5), load.INTERFACES)
+
+    assert (refused.model, refused.document is not None) == (None, True)
+    assert [(each.code, each.pointer, each.line) for each in refused.findings] == [
+        ("interface.limits_unordered", "/IF-012/fit/limits/b", 11)
+    ]
+    assert refused.findings[0].action is not None and "lower_mm" in refused.findings[0].action
+    assert (equal.model is not None, equal.findings) == (True, ())
+
+
 def test_an_empty_key_is_judged_by_the_contract_not_an_exception() -> None:
     """An object with an empty key under a ``propertyNames`` rule gets the contract's own findings, at the empty key."""
     loaded = judge("assembly.toml", '[occurrence]\n"" = 0\n', load.ASSEMBLY)

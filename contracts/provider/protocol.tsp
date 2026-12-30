@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.31.0",
+      note: """
+        `provider/protocol.schema.json` 2.31.0 lets a press fit that states its limits explain each of its overlap components (bead `bhn-5ecrd`, the lead's D18). `KernelInterferenceInput`'s `pairs` gain the optional `fits`, at most 64 `KernelInterferenceFit` each, and the input the optional `features`, a features.json holding each named part's entry. A fit names its interface `id`, the pair's occurrence that holds the bore, `hole`, and the two features its ends meet at (`KernelFitFeatures`). The kernel resolves the bore's faces, which must be coaxial cylinders of one radius that face their axis, read as trimmed, and the shaft feature's faces, and lists each fit in the reply pair's optional `fits`, `KernelSurfaceFit`, resolved or with the reason it isn't. Each component of the reply gains the optional `surfaces`, one `KernelSurfaceReading` for each resolved fit: `located` when it touches the bore and the shaft's named feature, every face it takes from the shaft's occurrence comes from that feature, and each point of it lies out from the bore along its radius with nothing between, outside the bore's radius, with `depth_mm`, an upper bound on how far it reaches beyond the bore's radius. The core credits a located component whose depth is within half the largest shaft less the smallest hole. `KernelSweepFit` gains the optional `surfaces`, `KernelSweepSurfaces`, the same features with that `max_depth_mm`, and `KernelJointSweepInput` the optional `features`: at each sample the kernel reads a component as `interference` does, and one it locates within `max_depth_mm` is intended. Such a fit bounds no interval between samples, and a resolved one is listed in `left_out`. The wire protocol stays 1.
+        Migration note: a request that 2.30.0 accepted still validates and means what it did, as an omitted `fits`, `features` or `surfaces` is none. A provider that predates them drops them, as a receiver drops a field its schema doesn't define (section 9), and gives no reading, so the core judges the fit as 2.30.0 did.
+        """,
+    },
+    #{
       version: "2.30.0",
       note: """
         `provider/protocol.schema.json` 2.30.0 changes what kernel-build123d draws for `KernelDrawSheetInput`'s `fits` (design-v8.7 §10 Part sheets; bead `bhn-hdcaj.36`, the lead's D2): a feature that a `KernelSheetFit` names, whose intent is `size = "general"` or `size = "interface"` and whose size no size dimension of the table gives, gets its diameter, with the id `<feature>_diameter`, followed by its fit, when its cylinder faces' trims prove it a whole bore or shaft and the host negotiated the protocol feature `fit-diameter` in `initialize` (PR #1527 review r1, P0). Any other such feature refuses the sheet with `drawing.unsupported`. 2.29.0's provider added no diameter to a feature a fit names, and the core then refused such a sheet before it was drawn. The core now checks the added diameter's painted fit as it checks a table dimension's, and credits it only when the reply's annotation model has exactly one `diameter` of that feature alone, under the added id, reading the painted text. No shape changes; the wire protocol stays 1.
@@ -329,7 +336,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.30.0")
+@extension("x-version", "2.31.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

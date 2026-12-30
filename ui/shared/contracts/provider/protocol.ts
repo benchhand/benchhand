@@ -1768,7 +1768,14 @@ export interface KernelInterferenceInput {
   pairs?: {
     a: KernelInstancePath;
     b: KernelInstancePath;
+    /**
+     * The press fits that name the pair and state their limits but no region, each with the features its two ends meet at (provider protocol 2.31.0; bead `bhn-5ecrd`). The kernel reads each component of the pair's overlap against each of them, as `KernelSurfaceReading`. Absent, none
+     *
+     * @maxItems 64
+     */
+    fits?: KernelInterferenceFit[];
   }[];
+  features?: KernelFileRef2;
 }
 /**
  * One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
@@ -1800,6 +1807,31 @@ export interface KernelInterferenceOccurrence {
     number,
     number
   ];
+}
+/**
+ * A press fit of a pair, by its interface's id: the occurrence that holds the hole, `a` or `b` of the pair, and the features of the hole's part and of the shaft's part that the fit's ends name
+ */
+export interface KernelInterferenceFit {
+  /**
+   * A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+   */
+  id: string;
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef2 {
+  path: KernelAbsPath;
+  sha256: Sha256;
 }
 export interface KernelInspectPartsInput {
   operation: "inspect";
@@ -1870,6 +1902,7 @@ export interface KernelJointSweepInput {
    * @maxItems 10000
    */
   fits?: KernelSweepFit[];
+  features?: KernelFileRef3;
 }
 /**
  * A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
@@ -1912,6 +1945,29 @@ export interface KernelSweepFit {
      */
     max: [number, number, number];
   };
+  surfaces?: KernelSweepSurfaces;
+}
+/**
+ * A press fit that states its limits and no region: its mating surfaces, and the most a component may reach beyond the bore's radius, half the largest shaft less the smallest hole (provider protocol 2.31.0). At each sample a component that lies on them within it is intended, as `interference` reads it (`KernelSurfaceReading`); it bounds no interval between samples
+ */
+export interface KernelSweepSurfaces {
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+  max_depth_mm: number;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef3 {
+  path: KernelAbsPath;
+  sha256: Sha256;
 }
 /**
  * A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -1953,8 +2009,8 @@ export interface KernelDiffInput {
 export interface KernelDrawSheetInput {
   operation: "draw_sheet";
   pn: KernelPartNumber;
-  step: KernelFileRef2;
-  features: KernelFileRef3;
+  step: KernelFileRef4;
+  features: KernelFileRef5;
   drawing: ProjectPartDrawing;
   defaults: ProjectProductDrawing;
   title_block: KernelSheetTitle;
@@ -1968,14 +2024,14 @@ export interface KernelDrawSheetInput {
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef2 {
+export interface KernelFileRef4 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef3 {
+export interface KernelFileRef5 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2478,7 +2534,7 @@ export interface KernelSupportMapInput {
    * @maxItems 5000
    */
   parts?: KernelPartNumber[];
-  features: KernelFileRef4;
+  features: KernelFileRef6;
   /**
    * The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect
    *
@@ -2657,7 +2713,7 @@ export interface KernelSupportMapInput {
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef4 {
+export interface KernelFileRef6 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2667,6 +2723,51 @@ export interface KernelFileRef4 {
 export interface ProjectRotation2 {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed
+ */
+export interface KernelFitFeatures {
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+}
+/**
+ * Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it
+ */
+export interface KernelSurfaceFit {
+  id: KernelLabel;
+  resolved: boolean;
+  reason?: KernelText;
+}
+/**
+ * How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+ */
+export interface KernelSurfaceReading {
+  id: KernelLabel;
+  located: boolean;
+  depth_mm?: number;
+}
+/**
+ * A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm
+ */
+export interface KernelSweepSurfaces1 {
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+  max_depth_mm: number;
 }
 export interface KernelMeasureOutput {
   operation: "measure";
@@ -2755,7 +2856,19 @@ export interface KernelInterferenceOutput {
            */
           max: [number, number, number];
         };
+        /**
+         * The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0)
+         *
+         * @maxItems 64
+         */
+        surfaces?: KernelSurfaceReading[];
       }[];
+      /**
+       * Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0)
+       *
+       * @maxItems 64
+       */
+      fits?: KernelSurfaceFit[];
     }[];
   };
 }

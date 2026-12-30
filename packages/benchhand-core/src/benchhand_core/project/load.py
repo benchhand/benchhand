@@ -14,7 +14,9 @@ by what it holds:
   bytes.
 - *Representable but wrong:* the file parses and breaks its contract. ``document`` is kept, ``model`` is ``None``,
   and each failure is a ``record.schema`` finding at its JSON pointer, with the line and column of the nearest key
-  the file names. The save goes ahead and records the failure.
+  the file names. The save goes ahead and records the failure. A rule the schema can't state, as that a side's
+  limits in ``interfaces.toml`` run from the lower deviation up to the upper (``interface.limits_unordered``), is
+  held the same way once the model loads, with a finding that says how to fix it.
 
 A decision is a Markdown file whose TOML front matter sits between ``+++`` lines (design-v8.4 §1). Its findings
 name the line in the file, and ``body`` is the Markdown that follows, verbatim."""
@@ -22,7 +24,7 @@ name the line in the file, and ``body`` is the Markdown that follows, verbatim."
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,17 +53,52 @@ FRONT_MATTER = re.compile(r"\A\+\+\+\r?\n(?P<front>(?:.*?\n)?)\+\+\+(?:\r?\n|\Z)
 
 
 @dataclass(frozen=True)
+class Refusal:
+    """A rule the contract can't state, broken at ``pointer``: its finding code, what is wrong and how to fix it."""
+
+    code: str
+    pointer: str
+    message: str
+    action: str
+
+
+@dataclass(frozen=True)
 class FileKind[T: BaseModel]:
-    """One kind of project file: the published contract that judges it and the generated model it loads to."""
+    """One kind of project file: the published contract that judges it, the generated model it loads to, and the rules
+    the contract can't state, which a valid model is then held to."""
 
     schema_id: str
     model: type[T]
+    rules: Callable[[T], list[Refusal]] | None = None
+
+
+LIMITS_UNORDERED = "interface.limits_unordered"
+
+
+def _unordered_limits(interfaces: InterfacesFile) -> list[Refusal]:
+    """Each side of a fit whose lower deviation exceeds its upper: its limits are no interval, and a press fit read by
+    them would explain a depth no part has. The schema can't order two fields, so the loader holds it."""
+    found = []
+    for if_id, interface in interfaces.root.items():
+        limits = interface.fit.limits if interface.fit is not None else None
+        for name in ("a", "b"):
+            side = getattr(limits, name, None) if limits is not None else None
+            if side is not None and not side.lower_mm <= side.upper_mm:
+                message = (
+                    f"{if_id}: side {name}'s lower deviation {side.lower_mm:g} mm exceeds its upper "
+                    f"{side.upper_mm:g} mm, so its limits are no interval"
+                )
+                action = (
+                    f"Swap lower_mm and upper_mm of {if_id}'s side {name}, or correct the one that is wrong."
+                )
+                found.append(Refusal(LIMITS_UNORDERED, f"/{if_id}/fit/limits/{name}", message, action))
+    return found
 
 
 PART = FileKind(CONTRACTS + "part.schema.json", PartFile)
 REQUIREMENTS = FileKind(CONTRACTS + "requirements.schema.json", RequirementsFile)
 MATERIALS = FileKind(CONTRACTS + "materials.schema.json", MaterialsFile)
-INTERFACES = FileKind(CONTRACTS + "interfaces.schema.json", InterfacesFile)
+INTERFACES = FileKind(CONTRACTS + "interfaces.schema.json", InterfacesFile, _unordered_limits)
 MACHINES = FileKind(CONTRACTS + "machines.schema.json", ProjectMachines)
 FLOW = FileKind(CONTRACTS + "flow.schema.json", FlowFile)
 ASSEMBLY = FileKind(CONTRACTS + "assembly.schema.json", AssemblyFile)
@@ -175,7 +212,31 @@ def judge[T: BaseModel](
     except ValidationError as refusal:
         # The schema accepts what the model refuses: a gap in the contract, kept as a finding so the load goes on.
         return Loaded(path, parsed, None, _model_findings(path, refusal), body)
+    refused = kind.rules(model) if kind.rules is not None else []
+    if refused:
+        positions = key_positions(text)
+        found = tuple(_refusal_finding(path, each, parsed, positions, line_offset) for each in refused)
+        return Loaded(path, parsed, None, found, body)
     return Loaded(path, parsed, model, (), body)
+
+
+def _refusal_finding(
+    path: str,
+    refusal: Refusal,
+    document: dict[str, Any],
+    positions: dict[KeyPath, Position],
+    line_offset: int,
+) -> Finding:
+    found = locate(positions, key_path(document, refusal.pointer))
+    return error(
+        refusal.code,
+        path,
+        f"{refusal.pointer}: {refusal.message}",
+        pointer=refusal.pointer,
+        line=None if found is None else found.line + line_offset,
+        column=None if found is None else found.column,
+        action=refusal.action,
+    )
 
 
 def too_deep_finding(path: str) -> Finding:
