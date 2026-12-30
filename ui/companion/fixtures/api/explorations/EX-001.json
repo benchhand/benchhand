@@ -1,0 +1,85 @@
+{
+  "version": "0.6.0",
+  "exploration": {
+    "id": "EX-001",
+    "path": "explorations/EX-001-latch-catch",
+    "file": {
+      "id": "EX-001",
+      "title": "Latch catch",
+      "question": "How does the hook hold the lid?"
+    },
+    "rounds": 1,
+    "first_version": "0.1.0"
+  },
+  "rounds": [
+    {
+      "path": "explorations/EX-001-latch-catch/round-01.toml",
+      "round": {
+        "round": 1,
+        "title": "First ideas",
+        "date": "2026-12-01",
+        "decision": "DR-001",
+        "criteria": [
+          {
+            "id": "hold",
+            "label": "Holding force",
+            "weight": 2
+          },
+          {
+            "id": "reach",
+            "label": "One-hand reach",
+            "weight": 1
+          }
+        ],
+        "concepts": [
+          {
+            "id": "hook",
+            "label": "Sprung hook",
+            "scores": {
+              "hold": 4,
+              "reach": 5
+            },
+            "status": "chosen",
+            "reason": "Holds best"
+          },
+          {
+            "id": "magnet",
+            "label": "Magnet",
+            "scores": {
+              "hold": 2,
+              "reach": 5
+            },
+            "status": "carried"
+          }
+        ]
+      },
+      "decision_status": "proposed",
+      "fate_shown": false,
+      "concepts": [
+        {
+          "id": "hook",
+          "fate": null,
+          "total": {
+            "percent": 86.66666666666667,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": null
+        },
+        {
+          "id": "magnet",
+          "fate": null,
+          "total": {
+            "percent": 60,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": null
+        }
+      ],
+      "first_version": "0.1.0"
+    }
+  ]
+}

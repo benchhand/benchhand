@@ -23,6 +23,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.preview.api_record import reading
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from benchhand_core.project.explorations import concept_total
 from project.save_support import world
 from repo_support import CHECKOUT
 
@@ -42,6 +43,8 @@ def _schema(name: str) -> str:
     if head == "parts":
         kind = "parts-index" if name.startswith("parts/index") else "part"
         return f"{SERVE}{kind}.schema.json"
+    if head == "explorations" and "/" in name:
+        return f"{SERVE}exploration.schema.json"
     return f"{SERVE}{head}.schema.json"
 
 
@@ -66,6 +69,7 @@ def test_the_fixtures_cover_every_route_the_page_reads(project: str) -> None:
         "diff",
         "requirements",
         "decisions",
+        "explorations",
     }
 
 
@@ -108,6 +112,72 @@ def test_each_decision_reads_as_the_status_the_route_takes_from_its_file(project
             ("accepted", "valid"),
             ("proposed", "stale"),
         }
+
+
+def _explorations(project: str) -> list[dict[str, Any]]:
+    listed = _read(project, "explorations")["explorations"]
+    return [_read(project, f"explorations/{each['id']}") for each in listed]
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_each_exploration_is_listed_with_its_round_count_and_its_rounds_are_numbered_from_one(
+    project: str,
+) -> None:
+    listed = _read(project, "explorations")
+    assert listed["version"] == _read(project, "versions")["previous"]
+    assert listed["explorations"]
+    for each, body in zip(listed["explorations"], _explorations(project), strict=True):
+        assert body["exploration"] == each
+        assert body["version"] == listed["version"]
+        assert [r["round"]["round"] for r in body["rounds"]] == list(range(1, each["rounds"] + 1))
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_each_round_shows_its_decision_s_status_and_fates_by_the_rules_of_the_route(project: str) -> None:
+    """A round's ``decision_status`` is the status ``/api/decisions`` gives its decision, its fates show only for an
+    accepted or rejected one, and ``chosen`` only for an accepted one, so a fixture never shows a fate the server
+    would hide (a stale approval's included)."""
+    status = {each["decision"]["id"]: each["status"] for each in _read(project, "decisions")["decisions"]}
+    for body in _explorations(project):
+        for each in body["rounds"]:
+            named = each["round"].get("decision")
+            assert each["decision_status"] == (status[named] if named else None), each["path"]
+            assert each["fate_shown"] is (each["decision_status"] in {"accepted", "rejected"}), each["path"]
+            for concept, served in zip(each["round"]["concepts"], each["concepts"], strict=True):
+                assert concept["id"] == served["id"]
+                expected = concept["status"] if each["fate_shown"] else None
+                if each["decision_status"] != "accepted" and expected == "chosen":
+                    expected = None
+                assert served["fate"] == expected, (each["path"], served["id"])
+
+
+@pytest.mark.parametrize("project", PROJECTS)
+def test_each_concept_total_is_the_one_concept_total_works_out_and_a_missing_score_is_incomplete(
+    project: str,
+) -> None:
+    for body in _explorations(project):
+        scale = body["exploration"]["file"].get("scale", 5)
+        for each in body["rounds"]:
+            criteria = [(c["id"], c["weight"]) for c in each["round"].get("criteria", [])]
+            for concept, served in zip(each["round"]["concepts"], each["concepts"], strict=True):
+                want = concept_total(concept.get("scores", {}), criteria, scale)
+                assert served["total"]["scored"] == want.scored
+                assert served["total"]["of"] == want.of
+                assert served["total"]["percent"] == pytest.approx(want.percent)
+                assert served["incomplete"] is (want.of > 0 and want.percent is None)
+
+
+def test_the_lamp_shows_a_round_of_every_fate_state_the_page_draws() -> None:
+    rounds = [each for body in _explorations("lamp") for each in body["rounds"]]
+    assert {(r["decision_status"], r["fate_shown"]) for r in rounds} == {
+        (None, False),
+        ("proposed", False),
+        ("accepted", True),
+    }
+    concepts = [c for r in rounds for c in r["concepts"]]
+    assert any(c["incomplete"] for c in concepts)
+    assert any(c["sketch"] is None for c in concepts)
+    assert {c["fate"] for c in concepts} >= {None, "chosen", "dropped", "merged"}
 
 
 @pytest.mark.parametrize("project", PROJECTS)
