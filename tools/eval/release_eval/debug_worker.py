@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The debug-entry worker of the fuzz targets (spec 017 research R2): a long-lived child that serves one call per
-stdin line through the in-process chain on surface ``debug``, so F1 and F2 judge each call from outside its
-process.
+stdin line through the in-process chain on surface ``debug``, so the fuzz targets judge each call from outside
+its process. Record validation's ``validate`` op went with the old layout in M5.7 slice (f2).
 
 The harness runs this file by its path with the candidate's interpreter, with ``PYTHONPATH`` cleared, so it imports
 only benchhand and the standard library. Until spec 014's ``bound_registry()`` lands, the chain is the one
@@ -17,7 +17,6 @@ Each request is one JSON object per line, and each reply one JSON line:
 - ``{"op": "list", "project": <folder>}``: the tool names offered on ``debug``, as ``{"offered": [...]}``;
 - ``{"op": "call", "project": <folder>, "tool": <name>, "arguments": <JSON text>}``: the call's envelope, as
   ``{"envelope": {...}}``; the argument text goes to the chain byte for byte;
-- ``{"op": "validate", "project": <folder>}``: record validation's findings, as ``{"findings": [...]}``;
 - ``{"op": "cel_check", "scope": <scope name>, "expression": <text>}``: ``CelHost.check`` of a standalone expression
   against the scope's slot (F4), as ``{"cel": {"accepted": <bool>, "output_type": ..., "issues": [...]}}``, each issue
   with its code, line, column and message. With an ``"activation"``, an accepted expression is also run by
@@ -77,7 +76,6 @@ from benchhand_core.cel.host import PACKAGED_PROFILES, Program
 from benchhand_core.cel.profile import DECLARATION_SUFFIX
 from benchhand_core.middleware import Surface
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.record.validate import validate
 from benchhand_core.storage import atomic
 
 EDGES_KEPT = 8
@@ -181,10 +179,6 @@ def _reply(request: dict, edges: dict[tuple[Path, bool], Edge], user_config: Pat
     if request["op"] == "rule_list":
         return _rule_list(host, request)
     project = Path(request["project"])
-    if request["op"] == "validate":
-        return {
-            "findings": [finding.model_dump(mode="json", exclude_none=True) for finding in validate(project)]
-        }
     edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}

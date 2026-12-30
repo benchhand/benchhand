@@ -28,9 +28,11 @@ from benchhand_core.middleware import (
     NoJobService,
     OneShotSession,
     PlaceholderBody,
+    ProjectBinding,
     ProjectSession,
     RegistryRefused,
     RunInputs,
+    ServerSession,
     Surface,
     ToolBody,
     ToolRegistry,
@@ -305,11 +307,98 @@ def test_spec_014_s_placeholder_tools_stay_hidden_until_their_bodies_land(
     assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
 
 
-@pytest.mark.parametrize("tool", ["project.questions", "project.record_profile", "project.check_profile"])
-def test_spec_005_s_profile_tools_are_bound_to_their_bodies(tool: str) -> None:
-    """Spec 005, B11 (FR-077; bead bhn-6bia): each profile tool is bound to its body, so the registry lists it on each
-    surface. ``tests/api/test_profile_tools.py`` runs each through the chain."""
+@pytest.mark.parametrize("surface", list(Surface))
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "project.check_profile",
+        "project.questions",
+        "project.record_profile",
+        "record.validate",
+        "version.parts",
+    ],
+)
+def test_an_old_layout_tool_is_a_hidden_placeholder_that_no_surface_lists_or_runs(
+    surface: Surface, tool: str, tmp_path: Path
+) -> None:
+    """M5.7 slice (f2): these five read the old layout's record, which benchhand no longer opens (design-v8.7 §1), so
+    their bodies went and their descriptors, which slice (h) drops, are bound to the hidden placeholder: the registry
+    neither lists nor dispatches them, so an agent is never offered a tool that can only fail."""
     assert tool in SHIPPED_TOOLS
-    assert not isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
-    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert [surface for surface in Surface if tool in registry.view(surface)] != []
+    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert tool not in registry.view(surface)
+    result = chain.call(tool, b"{}", _context(tmp_path, surface))
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert [finding.code for finding in result.findings] == [codes.DISPATCH_UNKNOWN_TOOL]
+
+
+def _stand_in(call: CallState) -> Envelope:
+    """A body that answers ok, standing for ``provider.cli`` over a provider host."""
+    return Envelope(
+        status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+    )
+
+
+@pytest.fixture
+def provider_cli_built(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``provider.cli`` bound to a real body, as a run with a provider host binds it: a non-admin tool whose
+    descriptor sets no ``v8_layout``."""
+    monkeypatch.setattr(wiring, "BODIES", {**wiring.BODIES, "provider.cli": lambda _inputs: _stand_in})
+
+
+def _v8_command_session(root: Path) -> OneShotSession:
+    return OneShotSession(ProjectBinding(root.resolve(), "working_directory"), on_v8=True)
+
+
+@pytest.mark.usefixtures("provider_cli_built")
+def test_on_a_v8_project_the_mcp_server_offers_no_tool_its_layout_lacks_and_a_command_keeps_the_cli_s_own(
+    tmp_path: Path,
+) -> None:
+    """M5.7 slice (f2): ``benchhand mcp``'s registry holds only the tools that work on the v8 layout, so an agent is
+    never offered ``provider.cli``, nor any other non-admin tool whose descriptor sets no ``v8_layout``. A command's
+    registry on the same v8 project keeps the CLI's own, which ``benchhand <provider> <name>`` runs."""
+    descriptors = {
+        entry["descriptor"]["name"]: entry["descriptor"]
+        for entry in json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
+    }
+    not_v8 = sorted(
+        name
+        for name, descriptor in descriptors.items()
+        if not descriptor.get("v8_layout") and descriptor["access"] != "admin"
+    )
+    assert "provider.cli" in not_v8
+    server, server_chain = build_chain(
+        Inputs(project_root=tmp_path, session=ServerSession()),
+        defined_flags=SHIPPED_FLAGS,
+        enabled_flags=SHIPPED_FLAGS,
+    )
+    for surface in Surface:
+        assert sorted(set(not_v8) & set(server.view(surface))) == [], surface
+    refused = server_chain.call("provider.cli", b"{}", _context(tmp_path, Surface.mcp))
+    assert [finding.code for finding in refused.findings] == [codes.DISPATCH_UNKNOWN_TOOL]
+
+    command, _chain = build_chain(
+        Inputs(project_root=tmp_path, session=_v8_command_session(tmp_path)),
+        defined_flags=SHIPPED_FLAGS,
+        enabled_flags=SHIPPED_FLAGS,
+    )
+    assert "provider.cli" in command.view(Surface.cli)
+
+
+@pytest.mark.parametrize("tool", ["contracts.describe", "record.validate", "version.parts"])
+def test_on_a_v8_project_a_command_still_neither_lists_nor_dispatches_a_placeholder(
+    tool: str, tmp_path: Path
+) -> None:
+    """The command's registry keeps the CLI's own tools, never a placeholder: one is refused on the CLI as an unknown
+    tool (M5.7 slice (f2))."""
+    registry, chain = build_chain(
+        Inputs(project_root=tmp_path, session=_v8_command_session(tmp_path)),
+        defined_flags=SHIPPED_FLAGS,
+        enabled_flags=SHIPPED_FLAGS,
+    )
+    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    assert tool not in registry.view(Surface.cli)
+    result = chain.call(tool, b"{}", _context(tmp_path, Surface.cli))
+    assert [finding.code for finding in result.findings] == [codes.DISPATCH_UNKNOWN_TOOL]

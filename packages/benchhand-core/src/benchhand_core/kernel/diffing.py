@@ -5,16 +5,15 @@
 """The ``model.diff`` tool body: the geometry diff of two versions (design-v8.7 §8; spec 016, FR-039 to FR-042,
 FR-065; M4.4, bead bhn-hdcaj.4).
 
-Each side is resolved once. On a v8 project each side is a saved version, such as ``0.1.0``, read from its attached
+Each side is resolved once. Each side is a saved version, such as ``0.1.0``, read from its attached
 build, ``<P>/builds/<version commit>``, read whole (:func:`~benchhand_core.kernel.attach.attached_build`): each
 part's STEP is the one its receipt lists (:func:`~benchhand_core.kernel.geometry_diff.step_role`), held to its
 sha256. Which parts the side holds is the version's, not the receipt's: each part the version commit's tree models
 (:func:`~benchhand_core.kernel.built_version.needed_parts`) must have its row and its STEP, so a receipt that leaves
 a part out never reads as a removed part. A version with no attached build, or whose build lacks a part, is refused
 with ``kernel.geometry_missing``, which says why; a ref naming anything but a whole build of the version keeps
-``build.wrong_version``; nothing is built. A staged build, ``{staged: <job id>}``, is refused on a v8 project: its
-job directory isn't a kept build, and one of some parts is never attached. On a project of the old layout each
-side is read through the call's version reader, as the inspect tools read them.
+``build.wrong_version``; nothing is built. A staged build, ``{staged: <job id>}``, is refused: its job directory
+isn't a kept build, and one of some parts is never attached.
 
 The fast path (:func:`~benchhand_core.kernel.geometry_diff.fast_rows`) settles the parts that need no kernel. The
 rest go in one ``kernel/inspect`` ``diff`` request with ``budget_s``, the smaller of ``kernel.diff_time_budget_s``
@@ -44,7 +43,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.kernel import estimate
 from benchhand_core.kernel.attach import AttachedBuild, attached_build, attached_output, build_ref
 from benchhand_core.kernel.built_version import needed_parts
-from benchhand_core.kernel.common import VersionReader, error_envelope, no_project
+from benchhand_core.kernel.common import error_envelope, no_project
 from benchhand_core.kernel.drift import STEP_CAP
 from benchhand_core.kernel.geometry_diff import (
     PartStep,
@@ -122,9 +121,8 @@ def partition(
     return Partition(rows, findings, reply.uses)
 
 
-def diff_body(link: KernelLink, versions: VersionReader, *, v8: bool) -> ToolBody:
-    """The body of ``model.diff`` over ``link``: a v8 project's saved versions read from ``builds/`` when ``v8``,
-    and an old-layout project's selectors through ``versions``."""
+def diff_body(link: KernelLink) -> ToolBody:
+    """The body of ``model.diff`` over ``link``: a project's saved versions read from ``builds/``."""
 
     def body(call: CallState) -> Envelope:
         root = call.context.project_root
@@ -135,8 +133,8 @@ def diff_body(link: KernelLink, versions: VersionReader, *, v8: bool) -> ToolBod
 
         def run(out_dir: Path) -> Envelope:
             try:
-                a = _side(call, (versions, v8), arguments.a, out_dir / "a")
-                b = _side(call, (versions, v8), arguments.b, out_dir / "b")
+                a = _side(call, arguments.a, out_dir / "a")
+                b = _side(call, arguments.b, out_dir / "b")
             except _Refused as refused:
                 return refused.envelope
             return _compared(call, link, (arguments, a, b), out_dir)
@@ -151,25 +149,10 @@ def _selector(named: DiffStagedBuildRef | str) -> str | Mapping[str, str]:
     return {"staged": named.staged} if isinstance(named, DiffStagedBuildRef) else named
 
 
-def _side(
-    call: CallState, reading: tuple[VersionReader, bool], named: DiffStagedBuildRef | str, folder: Path
-) -> Side:
-    versions, v8 = reading
-    if v8:
-        if isinstance(named, DiffStagedBuildRef):
-            raise _staged(named.staged)
-        return _attached_side(call, named, folder)
-    found = versions(call, _selector(named))
-    if isinstance(found, Envelope):
-        raise _Refused(found)
-    side: Side = {}
-    for pn, files in sorted(found.geometry.items()):
-        data = _read(files.step, files.step_sha256)
-        if data is None:
-            message = f"the STEP of {pn} in {found.key} isn't the bytes its build lists any more"
-            raise _Refused(error_envelope([error(GEOMETRY_MISSING, str(files.step), message, subject=pn)]))
-        side[pn] = PartStep(pn, files.step, files.step_sha256, data_sha256(data))
-    return side
+def _side(call: CallState, named: DiffStagedBuildRef | str, folder: Path) -> Side:
+    if isinstance(named, DiffStagedBuildRef):
+        raise _staged(named.staged)
+    return _attached_side(call, named, folder)
 
 
 def _read(path: Path, sha256: str) -> bytes | None:
@@ -188,7 +171,7 @@ def _missing(version: str, why: str) -> _Refused:
 
 def _staged(job_id: str) -> _Refused:
     message = (
-        f"the staged build {job_id} isn't compared on a v8 project: model.diff reads only a saved version's "
+        f"the staged build {job_id} isn't compared: model.diff reads only a saved version's "
         "attached build, builds/<V>, and a job directory, such as one of some parts, is no attached build"
     )
     finding = error(GEOMETRY_MISSING, "builds", message, subject=job_id, action=_NAME_SAVED)

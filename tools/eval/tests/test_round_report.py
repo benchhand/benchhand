@@ -13,8 +13,9 @@ import re
 from pathlib import Path
 
 import pytest
+from release_eval.budget import BudgetCounter, UncoveredCellError
 from release_eval.cli import main
-from release_eval.coverage import uncovered
+from release_eval.coverage import RETIRED_TARGETS, not_covered, uncovered
 from release_eval.findings import build_findings, findings_document, read_drafts
 from release_eval.report import (
     CONDITIONS,
@@ -606,6 +607,43 @@ def test_a_retired_cell_with_a_budget_line_shows_as_not_covered_and_never_as_a_c
     assert f"- Not covered: {retired}: {uncovered()[retired]}" in body
     assert f"- {retired}: " not in body
     assert "- F1/cell: 1000 of 1000 counted, 0 unspent, 0 incomplete, 0 failed" in body
+
+
+@pytest.mark.parametrize("planned", [True, False], ids=["planned", "outside the plan"])
+@pytest.mark.parametrize("target", ["F2", "F3"])
+def test_a_cell_of_a_retired_target_is_not_covered_whatever_its_budget_line_says(
+    tmp_path: Path, target: str, planned: bool
+) -> None:
+    """M5.7 slice (f2): F2's record cells and F3 went with record.validate. A spent line of an old harness for any
+    cell of theirs is named not covered, in the plan or outside it, and fails the budgets; the target needs no cell
+    of its own any more."""
+    retired = f"{target}/product"
+    cells = {**CELLS, retired: spent_cell(1)}
+    fixture = Round(tmp_path, budget=cells)
+    if planned:
+        fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+
+    report = build_report(fixture.write().folder)
+
+    assert target not in REQUIRED_FUZZ_TARGETS
+    assert f"{retired}: not covered: {not_covered(retired)}" in report.evidence.budget_problems()
+    assert report.verdict.conditions["fuzz_budgets"] is False
+    body = dict(report.sections)["Fuzz budgets spent"]
+    assert f"- Retired target, not covered: {target}: {RETIRED_TARGETS[target]}" in body
+    assert f"- {retired}: " not in body
+
+
+def test_a_retired_target_s_cell_gets_no_budget() -> None:
+    for name in ("F2/product", "F3/decision"):
+        with pytest.raises(UncoveredCellError, match="is retired"):
+            BudgetCounter().cell(name, 25)
+
+
+def test_a_round_without_a_retired_target_s_cell_is_clean_on_its_budgets(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path).write().folder)
+
+    assert not any(name.startswith(("F2/", "F3/")) for name in CELLS)
+    assert report.evidence.budget_problems() == []
 
 
 def test_a_manifest_without_a_frozen_plan_is_never_clean(tmp_path: Path) -> None:

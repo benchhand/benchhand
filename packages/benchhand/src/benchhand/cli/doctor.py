@@ -45,10 +45,10 @@ DoctorProjectOption = Annotated[
     typer.Option(
         PROJECT_OPTION,
         metavar="DIR",
-        help="The project folder, which holds design/ or benchhand.toml; default: the working directory.",
+        help="The project folder, which holds benchhand.toml; default: the working directory.",
     ),
 ]
-"""``doctor`` binds a project on either layout (``edge.V8_COMMANDS``), so its ``--project`` says both markers."""
+"""``doctor``'s ``--project``, which names the project file that marks a project (``edge.resolve_server_project``)."""
 WARM_TOOL = "env.warm"
 
 

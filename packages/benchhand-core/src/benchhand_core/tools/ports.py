@@ -101,7 +101,8 @@ class ProjectSession(Protocol):
     @property
     def v8_layout(self) -> bool:
         """Whether the session binds only a project on the v8 layout, a folder with ``benchhand.toml``
-        (design-v8.7 §1). Its registry then holds only the tools that work there (design-v8.7 §14, M1.7)."""
+        (design-v8.7 §1). ``benchhand mcp``'s registry then holds only the tools that work there (design-v8.7 §14,
+        M1.7); a command's keeps the CLI's own tools as well (``middleware.build.build_chain``; M5.7 slice (f2))."""
         ...
 
 
@@ -132,8 +133,8 @@ class OneShotSession:
     start: ProjectBinding | None
     """The binding the run resolved at start, or None outside a project."""
     on_v8: bool = False
-    """Whether ``start`` is a project on the v8 layout, a folder with ``benchhand.toml`` and no ``design/``, which
-    only a command that serves both layouts binds (``benchhand.cli.edge.V8_COMMANDS``)."""
+    """Whether ``start`` is a project on the v8 layout, a folder with ``benchhand.toml``, which every command binds
+    (``benchhand.cli.edge.resolve_server_project``)."""
 
     def binding(self) -> ProjectBinding | None:
         return self.start
@@ -156,7 +157,7 @@ class OneShotSession:
 
     @property
     def v8_layout(self) -> bool:
-        """``on_v8``: most commands resolve their project by ``design/``, the old layout."""
+        """``on_v8``: a command binds only a v8 project, so it is False only outside a project."""
         return self.on_v8
 
 

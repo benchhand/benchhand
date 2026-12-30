@@ -31,6 +31,7 @@ from benchhand.cli.edge import Edge, Host
 from benchhand.cli.readonly import (
     READ_ONLY_COMMANDS,
     RETIRED,
+    V8_READ_ONLY_COMMANDS,
     Kind,
     Option,
     argument_texts,
@@ -166,10 +167,11 @@ def _body(name: str, calls: Calls) -> Callable[[RunInputs], ToolBody]:
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A project with a record folder holding one file, the working directory of the run."""
+    """A folder outside any project holding one file, the working directory of the run: the FR-049 commands are
+    mounted there, and a project retires them (M5.7 slice (f2))."""
     folder = tmp_path / "project"
-    (folder / "design").mkdir(parents=True)
-    (folder / "design" / "decision.yaml").write_text("decision: kept\n")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "decision.yaml").write_text("decision: kept\n")
     monkeypatch.chdir(folder)
     return folder
 
@@ -361,7 +363,12 @@ def test_a_tool_that_is_not_read_gets_no_subcommand(tmp_path: Path, make_edge: C
     assert registry_rows(edge.registry) == {}
 
 
-AVAILABLE = {words: tool for words, tool in READ_ONLY_COMMANDS.items() if tool is not None}
+AVAILABLE = {
+    words: tool
+    for words, tool in READ_ONLY_COMMANDS.items()
+    if tool is not None and words not in V8_READ_ONLY_COMMANDS
+}
+"""The FR-049 commands a run outside a project mounts: a command of both tables is the v8 one there."""
 
 
 @pytest.mark.parametrize("words", sorted(AVAILABLE), ids=" ".join)
@@ -378,7 +385,7 @@ def test_a_read_only_command_writes_no_file_of_the_project(
     assert code == 0
     assert calls.seen == [(AVAILABLE[words], {"pn": "LMP-0001"})]
     assert _tree(project) == before
-    assert before == {"design/decision.yaml": b"decision: kept\n"}
+    assert before == {"decision.yaml": b"decision: kept\n"}
 
 
 def test_docset_preview_is_unavailable_even_with_every_tool_built(

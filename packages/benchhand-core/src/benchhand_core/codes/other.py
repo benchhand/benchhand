@@ -44,6 +44,4 @@ CODES: Mapping[str, str] = {
     "save.path_alias": "two captured project paths differ only in case or Unicode normalisation, so a case-insensitive volume would hold one and no version can be saved",
     "save.source_ignored": "a named source file that a git ignore rule hides is captured all the same",
     "solver.reply_too_large": "a solver/mesh or solver/density reply lists one of its hook's roles twice, an artifact with no size or past its role's cap, or artifacts past the hook's caps together, so none of it is copied",
-    "trial.identity_unverified": "a trial binds to a seal that can't be read, so the trial doesn't count",
-    "trial.seal_integrity": "a trial binds to a seal that fails verification, so the trial doesn't count",
 }

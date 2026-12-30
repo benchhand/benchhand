@@ -59,7 +59,6 @@ modules = [
   "benchhand_core.storage.legacy",
   "benchhand_core.storage.objects",
   "benchhand_core.storage.parts",
-  "benchhand_core.storage.project_setup",
   "benchhand_core.storage.record_changes",
   "benchhand_core.storage.recovery",
   "benchhand_core.storage.seal",

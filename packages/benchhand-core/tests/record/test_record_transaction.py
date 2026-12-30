@@ -33,7 +33,6 @@ import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTransactionError
 from benchhand_core.record.model import as_json
-from benchhand_core.record.validate import validate
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import LOCK_PATH
 from store_support import patch_store
@@ -590,29 +589,6 @@ def test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused(
 # --- readers ------------------------------------------------------------------------------------------------
 
 
-def test_a_read_while_another_process_holds_a_transaction_reports_it_open_and_no_validity(
-    lamp_arm: Path,
-) -> None:
-    """The bead's fifth criterion: a child holds the lock mid-transaction, after its first write. A read reports
-    record.transaction_open alone and no document; validate reports that one error; load_record raises it."""
-    with writer(
-        lamp_arm, {"kind": "writes", "writes": changed_pair(lamp_arm), "stop_after": PRODUCT}
-    ) as process:
-        assert _line(process) == "stopped\n"
-        read = store.read_record(lamp_arm)
-        findings = validate(lamp_arm)
-        with pytest.raises(RecordTransactionError) as loaded:
-            store.load_record(lamp_arm)
-        finish(process)
-
-    assert transaction_codes(read) == ["record.transaction_open"] and len(read.errors) == 1
-    assert read.product is None and read.requirements is None
-    assert [(finding.code, finding.severity.value) for finding in findings] == [
-        ("record.transaction_open", "error")
-    ]
-    assert loaded.value.code == "record.transaction_open"
-
-
 def after_first_file(monkeypatch: pytest.MonkeyPatch, hook: Callable[[int], None]) -> None:
     """Run `hook(n)` right after the n-th read pass reads its first file, product.yaml."""
     read_document = store.read_document
@@ -678,62 +654,6 @@ def test_a_transaction_that_only_starts_after_the_first_file_gives_it_open_or_th
     assert transaction_codes(read) == ["record.transaction_open"]  # the second pass found the journal
     assert len(read.errors) == 1
     assert read.product is None and read.requirements is None
-
-
-def test_a_transaction_that_commits_on_every_pass_gives_one_read_inconsistent_and_no_validity(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The bead's eighth criterion: a transaction commits after the first file of every read pass. The read gives
-    exactly one record.read_inconsistent and no document, and validate that one error."""
-    texts = [changed_pair(lamp_arm, "first"), changed_pair(lamp_arm, "second")]
-    commits: list[int] = []
-
-    def commit_each_pass(n: int) -> None:
-        commits.append(n)
-        commit(lamp_arm, texts[len(commits) % 2])
-
-    after_first_file(monkeypatch, commit_each_pass)
-
-    read = store.read_record(lamp_arm)
-    findings = validate(lamp_arm)
-
-    assert transaction_codes(read) == ["record.read_inconsistent"] and len(read.errors) == 1
-    assert read.product is None
-    assert [(finding.code, finding.severity.value) for finding in findings] == [
-        ("record.read_inconsistent", "error")
-    ]
-    assert commits == [1, 2, 3, 4]  # two passes for the read, two for validate's
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
-def test_a_read_of_a_copy_whose_machine_folder_is_read_only_succeeds_and_creates_nothing(
-    lamp_arm: Path,
-) -> None:
-    """The bead's ninth criterion: a reader takes no lock and needs no write access. With .benchhand/ and all in it
-    read-only, the record reads and validates as before, and no file or folder is made."""
-    expected = validate(lamp_arm)
-    store.recover(lamp_arm)  # .benchhand/ holds the lock files a writer leaves
-    machine = lamp_arm / ".benchhand"
-    folders = [machine, *(path for path in machine.rglob("*") if path.is_dir())]
-    before = sorted(lamp_arm.rglob("*"))
-    for folder in folders:
-        folder.chmod(0o555)
-    try:
-        read = store.read_record(lamp_arm)
-        findings = validate(lamp_arm)
-    finally:
-        for folder in reversed(folders):
-            folder.chmod(0o755)
-
-    assert transaction_codes(read) == []
-    assert findings == expected
-    assert sorted(lamp_arm.rglob("*")) == before
-
-
-def test_a_read_of_a_project_with_no_machine_folder_creates_none(lamp_arm: Path) -> None:
-    store.read_record(lamp_arm)
-    validate(lamp_arm)
-    assert not (lamp_arm / ".benchhand").exists()
 
 
 # --- round 1: durability of new folders ---------------------------------------------------------------------

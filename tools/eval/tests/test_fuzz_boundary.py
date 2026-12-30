@@ -23,16 +23,7 @@ import pytest
 from benchhand_core.record.store import VERIFICATION_COLUMNS
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
-from release_eval.boundary import (
-    CallCell,
-    ProjectCopies,
-    RecordCell,
-    call_bounded,
-    read_fails_closed,
-    record_fails_closed,
-    refused_with,
-    schema_refusal,
-)
+from release_eval.boundary import CallCell, ProjectCopies, call_bounded, refused_with, schema_refusal
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.fuzz import FuzzCell, FuzzRun, argument_strategies, gap_report, schema_examples
 from release_eval.mutate import contract_examples, csv_problems, document_text
@@ -197,53 +188,6 @@ def test_a_csv_file_is_judged_by_the_record_s_own_decoder_and_its_row_contracts(
     assert csv_problems("verification-row", without_first_column, VERIFICATION_COLUMNS)[0] == (
         "missing column requirement"
     )
-
-
-def test_a_refused_document_needs_an_error_finding_on_that_document() -> None:
-    elsewhere = [{"severity": "error", "path": "design/bom.csv", "code": "bom.unknown_part"}]
-    on_it = [{"severity": "error", "path": "design/product.yaml", "code": "record.schema"}]
-
-    assert record_fails_closed(elsewhere, ["a problem"], "design/product.yaml").outcome is Outcome.failed
-    assert record_fails_closed(on_it, ["a problem"], "design/product.yaml").outcome is Outcome.passed
-    assert record_fails_closed(elsewhere, [], "design/product.yaml").outcome is Outcome.passed
-
-
-def test_the_read_tool_never_passes_a_refused_document() -> None:
-    passing = {"status": "ok", "verdict": "pass", "payload": {}, "findings": []}
-    failing = {"status": "ok", "verdict": "fail", "payload": {}, "findings": []}
-
-    assert read_fails_closed(passing, ["a problem"], "design/product.yaml").outcome is Outcome.failed
-    assert read_fails_closed(failing, ["a problem"], "design/product.yaml").outcome is Outcome.passed
-    assert read_fails_closed(passing, [], "design/product.yaml").outcome is Outcome.passed
-    assert read_fails_closed(None, ["a problem"], "design/product.yaml").outcome is Outcome.incomplete
-
-
-@dataclass
-class ScriptedReader:
-    """Record validation's findings and the read tool's reply, the twin's read crashing."""
-
-    reads: int = 0
-
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        return clean_run(), []
-
-    def call_envelope(
-        self, project: Path, tool: str, arguments: str, deadline_seconds: float
-    ) -> tuple[ContainedRun, Any]:
-        self.reads += 1
-        return clean_run(CRASH if project.name == "twin" else b""), ERROR_ENVELOPE
-
-
-def test_the_f2_twin_read_is_judged_for_a_crash(copies: ProjectCopies) -> None:
-    reader = ScriptedReader()
-    cell = RecordCell(
-        "F2/product", "design/product.yaml", "product", False, reader, copies, declared_limit(TOOL, None), ()
-    )
-
-    judged = cell.check(contract_examples("product")[0], 0)
-
-    assert reader.reads == 2
-    assert (judged.failure.oracle if judged.failure else None) == "O1"
 
 
 # An unresolvable schema (research R1)

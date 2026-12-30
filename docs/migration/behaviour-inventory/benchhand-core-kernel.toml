@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
-path = "packages/benchhand-core/tests/kernel/test_build.py"
-disposition = "port"
-bead = "M3.7"
-reason = "the checks of model.build before dispatch (assembly too large, completeness, a placed part with no BOM row) move to the v8 build job"
-
-[[module]]
 path = "packages/benchhand-core/tests/kernel/test_coordinator.py"
 disposition = "port"
 bead = "M3.7"

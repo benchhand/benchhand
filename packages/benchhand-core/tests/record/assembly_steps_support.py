@@ -161,23 +161,6 @@ def two_unit_record() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return record, steps
 
 
-def benched_steps(assembly: dict[str, Any], base: str = "LMP-0002") -> list[dict[str, Any]]:
-    """The lamp-arm steps with its arm built on the bench as the `arm_sub` unit on `base` and placed onto the base."""
-    steps: list[dict[str, Any]] = assembly["operations"]
-    base_bushing, arm = steps[0], steps[1:]
-    bench = {"id": "bench_arm", "kind": "bench", "part": base, "sub_build": "arm_sub"}
-    place = {
-        "id": "place_arm",
-        "kind": "place",
-        "part": "arm_sub",
-        "into": "LMP-0001",
-        "direction": [0, 0, -1],
-        "acceptance": {"kind": "engaged", "features": ["base_pin"]},
-        "retained_by": HELD,
-    }
-    return [bench, *({**step, "sub_build": "arm_sub"} for step in arm), base_bushing, place]
-
-
 # --------------------------------------------------------------------------- validate text
 
 MAIN_ONLY: dict[str, Any] = {

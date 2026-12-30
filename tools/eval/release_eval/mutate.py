@@ -16,12 +16,11 @@ import csv
 import io
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from importlib.resources import files
 from typing import Any
 
 import yaml
-from benchhand_contracts import schema_at
 from benchhand_contracts.validation import violations
 from benchhand_core.record.contracts import schema as record_schema
 from benchhand_core.record.formats import FormatError, parse_csv, parse_csv_by_header
@@ -89,21 +88,6 @@ def csv_problems(contract: str, text: str, keyed_columns: tuple[str, ...] | None
     except FormatError as error:
         return [f"unreadable: {error}"]
     return faults + contract_problems(contract, rows, csv_rows=True)
-
-
-def without_first_needed_member(contract: str, document: Any) -> Any:
-    """``document`` with the first member its contract's root needs left out, row by row for CSV rows: the
-    invalid variant of a legal seed."""
-    needed = _root_schema(contract).get("required", [])
-    if not needed:
-        raise ValueError(f"the {contract} contract needs no member")
-    if isinstance(document, list):
-        return [{key: value for key, value in row.items() if key != needed[0]} for row in document]
-    return {key: value for key, value in document.items() if key != needed[0]}
-
-
-def _root_schema(contract: str) -> Mapping[str, Any]:
-    return schema_at(contract_id(contract))
 
 
 # Places in a document

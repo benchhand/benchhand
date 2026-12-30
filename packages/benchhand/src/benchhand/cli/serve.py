@@ -6,7 +6,7 @@
 bead bhn-dvcjf.10).
 
 The command parses its arguments and hands over to :mod:`benchhand_core.preview.host`. Its project is bound by the
-server's rule, a folder whose ``benchhand.toml`` is a regular file inside it (``edge.SERVER_RULE_COMMANDS``), and
+server's rule, a folder whose ``benchhand.toml`` is a regular file inside it (``edge.resolve_server_project``), and
 outside one it is refused with ``cli.project_required``, exit 1. A project that doesn't open, as
 ``inspect_project`` judges it with nothing written, and a port that can't be bound are refused with their finding,
 exit 1. Otherwise it prints the companion page's URL on stdout, opens it in the default browser with ``--open`` once the

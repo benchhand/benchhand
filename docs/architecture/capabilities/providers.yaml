@@ -426,6 +426,17 @@ cli:
     source:
       kind: plan
       ref: docs/design-plan.md#7-cli-d1
+  - name: solver-calculix probe
+    capability: fea-analysis
+    status: planned
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: code
+      ref: providers/solver-calculix/src/benchhand_solver_calculix/provider.py#probe
+    note: The solver provider's `read` entry, which reports the gmsh and
+      ccx it finds; mounted on a v8 project since M5.7 slice (f2).
 
 prototype_commands:
   - command: clean_envs.py

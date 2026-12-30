@@ -143,11 +143,14 @@ def _git(folder: Path, *args: str) -> str:
 
 
 def _tree(folder: Path) -> dict[str, bytes]:
-    """Every file below ``folder`` but git's own, by its relative path, with its bytes."""
+    """Every file below ``folder`` but git's own and the audit log, by its relative path, with its bytes: the command
+    binds the project, so its call's audit entry is the project's (M5.7 slice (f2))."""
     return {
         path.relative_to(folder).as_posix(): path.read_bytes()
         for path in sorted(folder.rglob("*"))
-        if path.is_file() and ".git" not in path.relative_to(folder).parts
+        if path.is_file()
+        and ".git" not in path.relative_to(folder).parts
+        and not path.relative_to(folder).as_posix().startswith(".benchhand/logs/audit/")
     }
 
 

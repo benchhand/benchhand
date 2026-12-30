@@ -382,17 +382,15 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-flow/scripts/flow_profile.py
-    home:
-      - packages/benchhand-core/src/benchhand_core/record/profile/questions.py
-      - packages/benchhand-core/src/benchhand_core/record/profile/recorder.py
-      - packages/benchhand-core/src/benchhand_core/record/profile/check.py
+    home: packages/benchhand-core/src/benchhand_core/record/profile/questions.py
     phase: 2
     status: partial
     note: >-
-      Ported: the project-start questions, the recording of their answers and
-      the check (spec 005, research R1 and R12). Left out: the `questions`,
-      `record` and `check` commands, which become the project.* profile tools
-      of spec 005 B11 (Phase 3).
+      Ported: the project-start questions (spec 005, research R1 and R12;
+      design-v8.7 §13). Left out: the recording of their answers and the
+      check, whose ports wrote the old layout's product record and went in
+      M5.7 slice (f2) (bead bhn-dvcjf.7.1), and the `questions`, `record` and
+      `check` commands.
     basis: inferred
   - path: skills/cad-flow/scripts/preflight.py
     home: packages/benchhand/src/benchhand/cli/doctor.py
@@ -785,20 +783,11 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-record/scripts/flow_profile_gate.py
-    home:
-      - packages/benchhand-core/src/benchhand_core/record/profile/cases.py
-      - packages/benchhand-core/src/benchhand_core/record/profile/check.py
-      - packages/benchhand-core/src/benchhand_core/record/profile/conflicts.py
-    phase: 2
-    status: partial
-    note: >-
-      Ported: the profile findings and the conflicts with the record (spec 005,
-      research R1 and R12). The FEA-off conflict with an authored FEA case
-      lists design/analysis/cases/ and parses no case.yaml, so every case
-      that no interface cites as its stack-up case counts. Left out: the
-      stage from which a finding blocks, which spec 001's flow rules place
-      (005-M10). The bare-word check (`unquoted`) is gone: the record reader
-      judges a value by its field's contract.
+    status: dropped
+    reason: >-
+      M5.7 slice (f2), design-v8.7 §1 and §13; its port, the profile check and
+      its conflicts under record/profile/, read the old layout's product
+      record and went in M5.7f2 (bead bhn-dvcjf.7.1)
     basis: inferred
   - path: skills/cad-record/scripts/generated_docs.py
     home: packages/benchhand-core/src/benchhand_core/record/docs/
@@ -876,14 +865,13 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-record/scripts/validate.py
-    home: packages/benchhand-core/src/benchhand_core/record/validate.py
-    phase: 1
-    status: partial
-    note: >-
-      Ported: the contract and cross-document rules of the record. Left out:
-      the motion-case check (`check_motion_cases`) and the release-readiness
-      check (`check_release_readiness`), which go with the motion and release
-      tools in Phase 4.
+    status: dropped
+    reason: >-
+      M5.7 slice (f2), design-v8.7 §1 and §13; its port, record/validate.py
+      with its cross-document rules, read the old layout's record and went in
+      M5.7f2 (bead bhn-dvcjf.7.1); the v8 project checks (project/checks/)
+      judge a project's files
+    basis: inferred
   - path: skills/cad-record/scripts/yaml_loader.py
     status: dropped
     reason: >-

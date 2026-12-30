@@ -16,7 +16,6 @@ from benchhand_core.record import documents, formats, store
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 from benchhand_core.record.rules import run_limits
-from benchhand_core.record.yaml_edit import Document
 from store_support import patch_store
 
 PRODUCT = documents.PRODUCT
@@ -120,13 +119,6 @@ def test_a_matrix_at_the_row_cap_is_read(small_row_cap: int) -> None:
 
     assert len(matrix.rows) == small_row_cap
     assert errors  # the header and each row are faulty; the cap alone refuses nothing
-
-
-def test_the_migration_editor_composes_under_the_same_caps() -> None:
-    """The one bounded loader serves every YAML parse of project input, so a migration's targeted editor refuses
-    the alias bomb too, as a format error, instead of composing it."""
-    with pytest.raises(TooLarge):
-        Document.parse(ALIAS_BOMB)
 
 
 def test_an_alias_counts_the_depth_of_the_node_it_names() -> None:

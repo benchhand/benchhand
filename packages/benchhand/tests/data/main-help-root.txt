@@ -27,7 +27,6 @@
 │ rules      Compile rule lists.                                               │
 │ debug      Call a tool through the chain, as an MCP client would.            │
 │ recovered  List and clear the files and goals write plans kept.              │
-│ parts      Read-only parts commands.                                         │
 │ machine    Read-only machine commands.                                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 

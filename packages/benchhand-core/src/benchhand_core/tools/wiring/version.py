@@ -13,27 +13,18 @@ from benchhand_core.machines.library import library_dir
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.version_delete import version_delete_body
-from benchhand_core.tools.version_parts import version_parts_body
 from benchhand_core.tools.version_store import (
     version_diff_body,
     version_list_body,
     version_restore_body,
     version_save_body,
 )
-from benchhand_core.tools.version_verify import version_store_verify_body, version_verify_body
-from benchhand_core.tools.wiring.shared import built_factory
+from benchhand_core.tools.version_verify import version_store_verify_body
+from benchhand_core.tools.wiring.shared import built_factory, placeholder
 
-
-def _version_verify(inputs: RunInputs) -> ToolBody:
-    """``version.verify``: on a v8 project the verification of a saved version, its kept build and its release
-    (design-v8.7 §5 Verify; bead bhn-hdcaj.7), else spec 003's re-hash of a sealed version. It reads the project root
-    from each call."""
-    factory = version_store_verify_body if inputs.session.v8_layout else version_verify_body
-    return built_factory(factory)(inputs)
-
-
-_version_parts = built_factory(version_parts_body)
-"""Spec 003's ``version.parts`` body. It reads the project root from each call."""
+_version_verify = built_factory(version_store_verify_body)
+"""``version.verify``, the verification of a saved version, its kept build and its release (design-v8.7 §5 Verify;
+bead bhn-hdcaj.7). It reads the project root from each call."""
 
 
 def _version_save(inputs: RunInputs) -> ToolBody:
@@ -66,7 +57,9 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "version.delete": _version_delete,
         "version.diff": _version_diff,
         "version.list": _version_list,
-        "version.parts": _version_parts,
+        "version.parts": placeholder(
+            "version.parts"
+        ),  # M5.7 slice (f2): the old layout's; slice (h) drops it
         "version.restore": _version_restore,
         "version.save": _version_save,
         "version.verify": _version_verify,

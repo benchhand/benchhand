@@ -282,10 +282,19 @@ def _questions_examples() -> list[list[dict[str, Any]]]:
     return [payload["questions"] for payload in _examples()[f"{SCHEMA_ID}#/$defs/ProfileQuestions"]]
 
 
+def _asked_key(pointer: str) -> str:
+    """A field's key in the published ``asked`` list: its pointer below ``flow.profile``, else from the root."""
+    return pointer.removeprefix("/flow/profile/").removeprefix("/")
+
+
 def test_each_questions_example_is_a_full_response_with_every_question_in_order() -> None:
     examples = _questions_examples()
     service = [
-        (question.number, question.text, [(field.asked_key, field.default) for field in question.fields])
+        (
+            question.number,
+            question.text,
+            [(_asked_key(field.pointer), field.default) for field in question.fields],
+        )
         for question in QUESTIONS
     ]
 
