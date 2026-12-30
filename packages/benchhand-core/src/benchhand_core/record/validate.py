@@ -34,6 +34,7 @@ from benchhand_core.record.rules import (
     parameters,
     policy_scope,
     print_settings,
+    retired_checks,
     role_checks,
     stage_documents,
     trials,
@@ -126,7 +127,8 @@ def validate(root: Path, *, legacy_record: bool = False) -> list[Finding]:
 
     No flow is read, so no stage is known: a missing document other than product.yaml, or no part record, is one
     `record.check_skipped` (`rules.stage_documents`), never a missing-document error. The evidence, freeze, gate-mode
-    and declared-edge checks went with the old gate flow and record evidence (M5.7 slice (e)).
+    and declared-edge checks went with the old gate flow and record evidence (M5.7 slice (e)): a record that claims
+    what they judged gets one `record.check_skipped` for each (`rules.retired_checks`), never a pass.
 
     `legacy_record` is the record-migration flag, decided at the edge: with it on, a project with no design/ has its
     prototype record under hw/ read where it lies."""
@@ -148,6 +150,7 @@ def _validated(
         return [finding for found in unsettled for finding in found.findings()]
     findings = stage_documents.check(read)
     findings.extend(decisions.check(read))
+    findings.extend(retired_checks.check(read))
     if not from_legacy:
         findings.extend(policy_scope.check(root, read))
     findings.extend(_part_rules(read))

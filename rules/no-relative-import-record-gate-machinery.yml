@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Nothing directly in record/ imports a record/ module M5.7 slice (e) deleted. Its absolute form is no-import-flow-gate-machinery; this rule is the relative form, scoped to the one folder
+# where `.` names the deleted module's own folder, since the same name in another folder is another module.
+id: no-relative-import-record-gate-machinery
+language: python
+severity: error
+message: Don't import a module M5.7 slice (e) deleted (record evidence, impact, selection or reconcile), by a relative import either.
+note: The save checks and build checks replace the evidence.
+files:
+  - packages/benchhand-core/src/benchhand_core/record/*.py
+rule:
+  any:
+    # from .<deleted>[.x] import y
+    - kind: relative_import
+      all:
+        - has: {kind: import_prefix, regex: ^\.$}
+        - has: {kind: dotted_name, regex: ^(evidence|impact|selection|reconcile)(\.\w+)*$}
+    # from . import <deleted> [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: relative_import, regex: ^\.$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^(evidence|impact|selection|reconcile)$}
+              - kind: aliased_import
+                has: {field: name, regex: ^(evidence|impact|selection|reconcile)$}

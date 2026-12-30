@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-relative-import-codes-gate-machinery
+valid:
+  - from . import decisions, evidence
+  - from .decisions import DECISION_CODES
+  - from .. import flow
+  - from ..record import approval
+invalid:
+  - from . import approval
+  - from . import impact as change_impact
+  - from .recheck import RECHECK
+  - from .selection.sub import x
+  - from . import decisions, selection

@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-relative-import-record-gate-machinery
+valid:
+  - from . import documents, model
+  - from .model import Decision
+  - from .rules import decisions
+  - from .profile.decision_index import decision_index
+  - from .. import flow
+  - from ..codes import evidence
+invalid:
+  - from . import evidence
+  - from . import impact as change_impact
+  - from .selection import assess
+  - from .evidence.digest import digest
+  - from .reconcile import made_parts
+  - from . import documents, reconcile
