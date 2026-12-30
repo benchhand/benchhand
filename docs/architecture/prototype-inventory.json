@@ -21553,14 +21553,12 @@
    "path": "skills/cad-record/scripts/evidence.py",
    "area": "cad-record",
    "map_entry": "skills/cad-record/scripts/evidence.py",
-   "home": [
-    "packages/benchhand-core/src/benchhand_core/record/evidence/"
-   ],
-   "phase": 1,
-   "status": "partial",
-   "reason": "",
-   "note": "Ported: the assessment of one built version and its acceptance digest. Left out: the stage gates and the selection gate (Phase 2); release policy, stamped packets and version acceptance (Phase 4); producer orchestration and the CLI, which go to the tool that runs the checks, not yet named.",
-   "inferred": false,
+   "home": [],
+   "phase": null,
+   "status": "dropped",
+   "reason": "M5.7 slice (e), design-v8.7 §13; its port, record/evidence/, went in M5.7e (bead bhn-dvcjf.7)",
+   "note": "",
+   "inferred": true,
    "summary": "Evidence of a record version 2 design: what each expected check, requirement and part has shown,",
    "entry_points": [
     "sys.modules.setdefault('cad_record_evidence', sys.modules[__name__])",
