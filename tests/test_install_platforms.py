@@ -18,7 +18,11 @@ ROW = re.compile(r"^\|[^|]+\|\s*`([a-z]+-[0-9a-z_.-]+)`\s*\|$")  # the header's 
 
 def _documented_platforms() -> list[str]:
     """The `sysconfig` platform of each row of the "Supported platforms" table, in the page's order."""
-    section = INSTALL_PAGE.read_text(encoding="utf-8").split("\n## Supported platforms\n", 1)[1].split("\n## ", 1)[0]
+    section = (
+        INSTALL_PAGE.read_text(encoding="utf-8")
+        .split("\n## Supported platforms\n", 1)[1]
+        .split("\n## ", 1)[0]
+    )
     return [match.group(1) for line in section.splitlines() if (match := ROW.match(line))]
 
 
