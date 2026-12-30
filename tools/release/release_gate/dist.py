@@ -508,13 +508,21 @@ def check_dist(
             seen.setdefault(name, []).append("wheel" if path.suffix == ".whl" else "sdist")
             names.setdefault(name, []).append(path.name)
     tags = {_normalise(name): found for name, found in (platforms or {}).items()}
-    for name in sorted(internal | set(own)):
-        if name in tags:
-            if problem := platform_wheels_problem(name, names.get(name, []), tags[name]):
-                problems.append(problem)
-        elif sorted(seen.get(name, [])) != ["sdist", "wheel"]:
-            problems.append(f"{name}: expected one wheel and one sdist, found {sorted(seen.get(name, []))}")
-    return problems
+    per_package = (
+        _files_problem(name, seen.get(name, []), names.get(name, []), tags.get(name))
+        for name in sorted(internal | set(own))
+    )
+    return problems + [problem for problem in per_package if problem is not None]
+
+
+def _files_problem(name: str, kinds: list[str], names: list[str], tags: dict[str, str] | None) -> str | None:
+    """What is wrong with the files of one package in check_dist's directory, given their `kinds` and `names`: one
+    wheel and one sdist, or for a project of `tags` one wheel per platform (platform_wheels_problem)."""
+    if tags is not None:
+        return platform_wheels_problem(name, names, tags)
+    if sorted(kinds) != ["sdist", "wheel"]:
+        return f"{name}: expected one wheel and one sdist, found {sorted(kinds)}"
+    return None
 
 
 def platform_wheels_problem(project: str, names: list[str], tags: dict[str, str]) -> str | None:
