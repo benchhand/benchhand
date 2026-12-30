@@ -59,9 +59,14 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A project folder, the working directory of the run. HOME and the XDG folders are private to the test
     (``conftest.private_user_state``)."""
     folder = tmp_path / "project"
-    (folder / "design").mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "benchhand.toml").write_text(PROJECT_TEXT, encoding="utf-8")
     monkeypatch.chdir(folder)
     return folder
+
+
+PROJECT_TEXT = '[project]\ntitle = "Lamp"\n'
+"""The project's own ``benchhand.toml``, which marks it (design-v8.7 §1) and sets no limit."""
 
 
 def _write_user(text: str) -> Path:
@@ -641,7 +646,7 @@ def test_config_set_then_get_shows_the_value_from_the_user_file(
     assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     assert out == BYTES_TEXT.format(value=4096, file=_user_file_shown())
     assert (user_config_path(APP_NAME) / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 4096\n"
-    assert not (project / CONFIG_FILE).exists()
+    assert (project / CONFIG_FILE).read_text(encoding="utf-8") == PROJECT_TEXT
 
     status, out, err = _run(["config", "get", BYTES, "--json"], capsys)
 
@@ -687,7 +692,7 @@ def test_config_set_with_project_writes_that_projects_file(
         out
         == "chain.max_arguments_bytes = 5000 (project, benchhand.toml); default 1048576, range 1 to 16777216 bytes\n"
     )
-    assert (project / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 5000\n"
+    assert (project / CONFIG_FILE).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 5000\n"
     assert not (user_config_path(APP_NAME) / CONFIG_FILE).exists()
     assert not (elsewhere / CONFIG_FILE).exists()
 
@@ -703,7 +708,7 @@ def test_config_set_with_project_may_raise_a_value_over_the_users(
 
     assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     assert _limit_of(_envelope(out), BYTES)["value"] == 3000
-    assert (project / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 3000\n"
+    assert (project / CONFIG_FILE).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 3000\n"
 
 
 def test_config_set_with_project_may_lower_a_value_under_the_users(
@@ -716,7 +721,7 @@ def test_config_set_with_project_may_lower_a_value_under_the_users(
     assert (status, err) == (0, "config set: ok\n")  # the status line of a tool result, FR-064
     got = _limit_of(_envelope(out), BYTES)
     assert (got["value"], got["source"], got["file"]) == (800, "project", CONFIG_FILE)
-    assert (project / CONFIG_FILE).read_bytes() == b"[chain]\nmax_arguments_bytes = 800\n"
+    assert (project / CONFIG_FILE).read_bytes() == PROJECT_TEXT.encode() + b"\n[chain]\nmax_arguments_bytes = 800\n"
 
 
 def test_config_set_of_the_user_file_reports_the_project_value_that_overrides_it(
@@ -773,7 +778,7 @@ def test_a_refused_config_set_creates_no_file(project: Path, capsys: pytest.Capt
     status, _, _ = _run(["config", "set", "chain.no_such_limit", "5", "--project", str(project)], capsys)
 
     assert status == 1
-    assert not (project / CONFIG_FILE).exists()
+    assert (project / CONFIG_FILE).read_text(encoding="utf-8") == PROJECT_TEXT
     assert not (user_config_path(APP_NAME) / CONFIG_FILE).exists()
 
 
@@ -860,7 +865,7 @@ def test_config_set_of_a_value_that_is_no_whole_number_is_a_coded_finding_of_the
     assert envelope.status is EnvelopeStatus.error
     assert _codes(envelope) == [codes.VALIDATION_ARGUMENT_INVALID]
     assert user.read_text(encoding="utf-8") == COMMENTED
-    assert not (project / CONFIG_FILE).exists()
+    assert (project / CONFIG_FILE).read_text(encoding="utf-8") == PROJECT_TEXT
 
 
 def test_config_set_of_a_value_that_is_no_whole_number_in_text_prints_the_finding(
@@ -976,7 +981,8 @@ def test_a_bad_limit_prints_nothing_on_stdout_even_with_json(
 def test_config_get_reports_the_file_it_read_to_provenance(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FR-058: the stamp names the configuration file with the digest of the bytes the run parsed."""
+    """FR-058: the stamp names each configuration file with the digest of the bytes the run parsed: the project's,
+    which marks it, and the user's."""
     user = _write_user("[chain]\nmax_arguments_bytes = 1500\n")
 
     status, out, _ = _run(["config", "get", BYTES, "--json"], capsys)
@@ -985,7 +991,13 @@ def test_config_get_reports_the_file_it_read_to_provenance(
     provenance = _envelope(out).provenance
     assert provenance is not None
     inputs = [(item.root.value if item.root else None, item.path, item.sha256) for item in provenance.inputs]
-    assert inputs == [("user-config", CONFIG_FILE, hashlib.sha256(user.read_bytes()).hexdigest())]
+    assert sorted(inputs, key=str) == sorted(
+        [
+            (None, CONFIG_FILE, hashlib.sha256((project / CONFIG_FILE).read_bytes()).hexdigest()),
+            ("user-config", CONFIG_FILE, hashlib.sha256(user.read_bytes()).hexdigest()),
+        ],
+        key=str,
+    )
 
 
 def test_none_of_the_config_tools_is_an_mcp_tool(make_edge: MakeEdge, project: Path) -> None:

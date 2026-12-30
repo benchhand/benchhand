@@ -15,10 +15,9 @@ from benchhand_core.tools.record_approve_decision import record_approve_decision
 from benchhand_core.tools.record_edit import record_edit_body
 from benchhand_core.tools.record_list import record_list_body
 from benchhand_core.tools.record_read import record_read_body
-from benchhand_core.tools.record_validate import record_validate_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
 from benchhand_core.tools.record_write_exploration import record_write_exploration_body
-from benchhand_core.tools.wiring.shared import built_factory
+from benchhand_core.tools.wiring.shared import built_factory, placeholder
 
 _record_read = built_factory(record_read_body)
 """The ``record.read`` body, the baseline tool of spec 014's record resources (bhn-1co8s)."""
@@ -47,15 +46,14 @@ def _record_write_exploration(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: record_write_exploration_body(inputs.session))(inputs)
 
 
-_record_validate = built_factory(record_validate_body)
-"""Spec 007's ``record.validate`` body, which reads the packaged flow the record pins."""
-
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "record.edit": _record_edit,
         "record.list": _record_list,
         "record.read": _record_read,
-        "record.validate": _record_validate,
+        "record.validate": placeholder(
+            "record.validate"
+        ),  # M5.7 slice (f2): the old layout's; slice (h) drops it
         "record.write_decision": _record_write_decision,
         "record.approve_decision": _record_approve_decision,
         "record.write_exploration": _record_write_exploration,

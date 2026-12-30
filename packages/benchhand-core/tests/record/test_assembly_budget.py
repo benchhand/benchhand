@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.config.limits import DEPTH_CEILING
-from benchhand_core.record.rules import assembly as assembly_rules
 from benchhand_core.record.rules import assembly_steps
 from benchhand_core.record.rules.assembly import (
     MAX_OCCURRENCES,
@@ -28,7 +27,6 @@ from benchhand_core.record.rules.assembly import (
     SizeLimits,
     too_large,
 )
-from benchhand_core.record.validate import validate
 
 ASSEMBLY = "design/assembly.yaml"
 PN = "LMP-0001"
@@ -184,18 +182,6 @@ def nest_a_deep_chain(lamp_arm: Path) -> None:
     file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
-def test_validate_past_the_depth_gives_one_too_large_and_builds_no_inventory(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    built: list[object] = []
-    real: Callable[..., Any] = assembly_rules._build_inventory
-    monkeypatch.setattr(assembly_rules, "_build_inventory", lambda *args: built.append(args) or real(*args))
-    nest_a_deep_chain(lamp_arm)
-    [refusal] = [item for item in validate(lamp_arm) if item.code.startswith(("assembly.", "existing."))]
-    assert refusal.code == TOO_LARGE and "(assembly.max_depth)" in refusal.message
-    assert not built
-
-
 def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
     file = root / "design" / "assembly.yaml"
     record = yaml.safe_load(file.read_text(encoding="utf-8"))
@@ -214,37 +200,3 @@ def occurrences_up_to(total: int) -> Callable[[dict[str, Any]], None]:
         record["subassemblies"][1]["occurrences"] += [f"@{ident}" for ident in extra]
 
     return change
-
-
-def test_validate_one_past_the_occurrence_bound_gives_one_too_large_before_the_order_walk(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    built: list[object] = []
-    walked: list[object] = []
-    real_build, real_walk = assembly_rules._build_inventory, assembly_steps._walk
-    monkeypatch.setattr(
-        assembly_rules, "_build_inventory", lambda *args: built.append(args) or real_build(*args)
-    )
-    monkeypatch.setattr(
-        assembly_steps, "_walk", lambda *args, **kwargs: walked.append(args) or real_walk(*args, **kwargs)
-    )
-    edit_assembly(lamp_arm, occurrences_up_to(MAX_OCCURRENCES + 1))
-    [refusal] = [item for item in validate(lamp_arm) if item.code.startswith(("assembly.", "existing."))]
-    assert refusal.code == TOO_LARGE
-    assert refusal.message == (
-        f"design/assembly.yaml has {MAX_OCCURRENCES + 1:,} occurrences, past the fixed bound of {MAX_OCCURRENCES:,}"
-    )
-    assert not built and not walked
-
-
-def test_validate_at_the_occurrence_bound_builds_the_inventory(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    built: list[object] = []
-    real_build = assembly_rules._build_inventory
-    monkeypatch.setattr(
-        assembly_rules, "_build_inventory", lambda *args: built.append(args) or real_build(*args)
-    )
-    edit_assembly(lamp_arm, occurrences_up_to(MAX_OCCURRENCES))
-    assert TOO_LARGE not in {item.code for item in validate(lamp_arm)}
-    assert built

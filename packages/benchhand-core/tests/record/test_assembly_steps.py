@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_contracts import violations
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
@@ -19,7 +18,6 @@ from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import read_record
-from benchhand_core.record.validate import validate
 
 from .assembly_steps_support import (
     ASSEMBLY_OPERATION,
@@ -371,14 +369,3 @@ def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
         for n in range(100 - len(steps))
     ]
     return [*steps, *looks]
-
-
-def test_validate_on_a_hundred_step_record_finds_nothing_in_its_operations(lamp_arm: Path) -> None:
-    """A synthetic 100-step assembly (plan.md, Performance Goals) validates with no finding on its operations."""
-    path = lamp_arm / documents.ASSEMBLY.path
-    assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assembly["operations"] = hundred_steps(assembly)
-    assert len(assembly["operations"]) == 100
-    path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
-    found = validate(lamp_arm)
-    assert not [item for item in found if (item.pointer or "").startswith("/operations")]

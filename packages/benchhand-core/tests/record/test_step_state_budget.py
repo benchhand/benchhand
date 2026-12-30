@@ -12,13 +12,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules import assembly_steps
-from benchhand_core.record.rules.assembly import MAX_OCCURRENCES, MAX_STEPS, TOO_LARGE, inventory
+from benchhand_core.record.rules.assembly import MAX_OCCURRENCES, MAX_STEPS, inventory
 from benchhand_core.record.rules.assembly_steps import MAX_STEP_STATE, StepState
 from benchhand_core.record.store import load_record
-from benchhand_core.record.validate import validate
 
 from .test_assembly_budget import edit_assembly
 
@@ -29,18 +27,6 @@ def _inspect(index: int) -> dict[str, Any]:
         "kind": "inspect",
         "part": "LMP-0001",
         "acceptance": {"kind": "inspected", "features": ["face"]},
-    }
-
-
-def _fasten(index: int) -> dict[str, Any]:
-    """A fasten of the extra occurrence `extra<index>` into the base plate: each one changes the build's state."""
-    return {
-        "id": f"fix{index}",
-        "kind": "fasten",
-        "part": f"@extra{index}",
-        "into": "LMP-0001",
-        "direction": [0, 0, -1],
-        "acceptance": {"kind": "seated", "features": ["head", "face"]},
     }
 
 
@@ -82,26 +68,3 @@ def test_steps_that_change_nothing_share_their_state_so_a_record_at_the_caps_kee
     assert (
         _retained(state.steps) < 20 * MAX_OCCURRENCES
     )  # the 9 lamp-arm steps each change it, the rest share
-
-
-def test_a_record_at_the_caps_whose_states_would_pass_the_bound_is_refused_before_they_are_made(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    taken: list[int] = []
-    real = assembly_steps._Run.snapshot
-
-    def spy(run: Any, key: str | None) -> Any:
-        found = real(run, key)
-        taken.append(run.retained)
-        return found
-
-    monkeypatch.setattr(assembly_steps._Run, "snapshot", spy)
-    _at_the_caps(lamp_arm, _fasten)
-    [refusal] = [item for item in validate(lamp_arm) if item.code.startswith(("assembly.", "existing."))]
-    assert (refusal.code, refusal.path) == (TOO_LARGE, "design/assembly.yaml")
-    assert refusal.message == (
-        "design/assembly.yaml needs more than 1,000,000 occurrence references in its per-step build states, "
-        "past the fixed bound"
-    )
-    assert taken and max(taken) <= MAX_STEP_STATE
-    assert len(taken) < MAX_STEPS

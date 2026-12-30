@@ -140,7 +140,7 @@ Without `BENCHHAND_WHEELHOUSE`, as a stable install from PyPI has it, the host a
 
 Pass every workspace wheel by path. With only the `benchhand` wheel, uv looks for `benchhand-core==0.3.0rc1` on PyPI, where no package has that name. A package published there under that name would be installed in its place. A path requirement outranks an index, so the `--with` options rule that out. No `--prerelease allow` is needed either: the versions are pinned exactly.
 
-rc.1 has no record command beyond `record migrate`, which stays off. Builds after rc.1 remove it (2026-12-21, bhn-g4zs0), so they have no `record` command; rc.1 itself still ships it. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API. To validate a copy of a record, run the same call in the tool's environment. It prints the findings, one per problem:
+rc.1 has no record command beyond `record migrate`, which stays off. Builds after rc.1 remove it (2026-12-21, bhn-g4zs0), so they have no `record` command; rc.1 itself still ships it. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API. To validate a copy of a record with rc.1's wheels, run the same call in the tool's environment. It prints the findings, one per problem. Builds from M5.7 slice (f2) on have no `validate()`: it went with the old layout, which they refuse.
 
 ```sh
 uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \

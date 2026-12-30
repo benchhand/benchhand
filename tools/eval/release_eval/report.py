@@ -49,7 +49,7 @@ from jsonschema import Draft202012Validator
 from release_eval import findings as findings_module
 from release_eval.agent_tasks import RETIRED_TASKS
 from release_eval.budget import ROUND_BUDGETS
-from release_eval.coverage import retired_cell, uncovered
+from release_eval.coverage import RETIRED_TARGETS, not_covered, retired_cell, uncovered
 from release_eval.install import MANIFEST_SCHEMA
 from release_eval.results import manifest_digest
 
@@ -62,9 +62,11 @@ EXPECTED_STEPS = ("simple", "fuzz", "agents")
 REQUIRED_KINDS = ("simple", "fuzz", "agent", "journey")
 REQUIRED_JOURNEYS = ("migration", "lamp-arm", "assembly", "change-after-freeze")
 """FR-018's journeys, each a ``journey:<id>`` case whatever the round planned."""
-REQUIRED_FUZZ_TARGETS = tuple(sorted({target for target, _ in ROUND_BUDGETS}, key=lambda name: int(name[1:])))
-"""The targets with a budget in the spec's Fuzz budgets table: the frozen plan needs a cell, ``<target>/...``, of
-each."""
+REQUIRED_FUZZ_TARGETS = tuple(
+    sorted({target for target, _ in ROUND_BUDGETS} - set(RETIRED_TARGETS), key=lambda name: int(name[1:]))
+)
+"""The targets with a budget in the spec's Fuzz budgets table, but the retired ones (``coverage.RETIRED_TARGETS``),
+which the report names not covered: the frozen plan needs a cell, ``<target>/...``, of each."""
 SUITES = (
     ("simple", "simple/plan.jsonl", "simple/results.jsonl"),
     ("fuzz", "fuzz/plan.jsonl", "fuzz/results.jsonl"),
@@ -155,17 +157,17 @@ class Evidence:
             f"{name}: not in the frozen plan" for name in sorted(self.budgets) if name not in self.planned
         ]
         problems += [
-            f"{name}: not covered: {uncovered()[name]}"
+            f"{name}: not covered: {not_covered(name)}"
             for name in sorted(self.budgets)
-            if name not in self.planned and name in uncovered()
+            if name not in self.planned and not_covered(name) is not None
         ]
         problems = [problem for problem in problems if problem]
         return problems + [f"{digest}: a seed-only reproducer, not replayed" for digest in self.unreplayable]
 
 
 def _cell_problem(name: str, budget: int, cell: Any) -> str:
-    if name in uncovered():
-        return f"{name}: not covered: {uncovered()[name]}"
+    if (why := not_covered(name)) is not None:
+        return f"{name}: not covered: {why}"
     if cell is None:
         return f"{name}: no result"
     if not _spent(cell):
@@ -679,9 +681,12 @@ def _budget_body(report: RoundReport) -> str:
     rows = [
         f"- {name}: {cell.get('counted')} of {cell.get('budget')} counted, {cell.get('unspent')} unspent, {cell.get('incomplete')} incomplete, {cell.get('failed')} failed"
         for name, cell in sorted(report.budgets.items())
-        if isinstance(cell, dict) and name not in uncovered()
+        if isinstance(cell, dict) and not_covered(name) is None
     ]
     rows += [f"- Problem: {problem}" for problem in report.evidence.budget_problems()]
+    rows += [
+        f"- Retired target, not covered: {target}: {why}" for target, why in sorted(RETIRED_TARGETS.items())
+    ]
     rows += [f"- Not covered: {name}: {why}" for name, why in sorted(uncovered().items())]
     return "\n".join(rows) or "- No budget report"
 

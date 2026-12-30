@@ -139,11 +139,6 @@ class DebugWorker:
         request = {"op": "call", "project": str(project), "tool": tool, "arguments": arguments, "save": save}
         return self.request(request, deadline_seconds)
 
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        """Record validation's findings on ``project``, None when no reply came."""
-        reply = self.request({"op": "validate", "project": str(project)}, deadline_seconds)
-        return reply.run, (reply.message or {}).get("findings")
-
     def cel_check(
         self,
         scope: str,

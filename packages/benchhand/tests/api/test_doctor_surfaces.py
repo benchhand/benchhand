@@ -50,7 +50,8 @@ def test_doctor_json_and_the_mcp_tool_give_equal_checks_statuses_and_fixes(
     make_edge: MakeEdge, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     work = tmp_path / "work"
-    (work / "design").mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     monkeypatch.chdir(work)
     with pytest.raises(SystemExit) as left:
         main(["doctor", "--json"])
@@ -66,7 +67,6 @@ def test_doctor_json_and_the_mcp_tool_give_equal_checks_statuses_and_fixes(
         (check["id"], check["status"], check.get("fix")) for check in cli["payload"]["checks"]
     ]
     assert (over_mcp["verdict"], over_mcp["findings"]) == (cli["verdict"], cli["findings"])
-    assert cli["payload"]["status"] == "fail"  # the project has no product.yaml, so the FEA gate fails
 
 
 def test_env_doctor_registered_with_generated_annotations(tmp_path: Path) -> None:

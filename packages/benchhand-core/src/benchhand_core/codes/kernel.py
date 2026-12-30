@@ -48,10 +48,10 @@ CODES: Mapping[str, str] = {
     "build.version_unknown": "a build names a version this project's named saves didn't write, so no job is made",
     "build.viewer_refused": "the product GLB a build's assemble stage gave isn't a whole GLB 2.0 file, or its viewer page would pass the bound of a build output, so no viewer page is published and the build fails with no receipt",
     "build.wrong_version": "a build's version tag no longer names the commit the build read, or builds/<version-commit> names a commit that isn't a whole build of that version, so nothing is attached and the ref is left as it is",
+    "drawing.policy": "a drawing names a tolerance policy that the project doesn't declare, or that doesn't apply to the part's process",
     "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
     "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",
     "kernel.coverage_unknown": "a kernel hook judged only part of a request, so its coverage is unknown and the result carries the reason",
-    "kernel.declaration_moved": "a part's record changed since a staged build read it, so its colour, material, process and mass are left out of a kernel tool's request",
     "kernel.declaration_unread": "a part.toml in a saved version's commit tree doesn't read, so a kernel tool's request leaves out that part's material, process and mass",
     "kernel.export_empty": "an exported mesh file is empty, 0 bytes or a mesh with no triangle, so it isn't kept",
     "kernel.export_failed": "a kernel provider couldn't tessellate or write the meshes of an export, so it wrote none",
@@ -72,7 +72,6 @@ CODES: Mapping[str, str] = {
     "kernel.input_outside_project": "a part's bound input file doesn't resolve beneath the request's project root, so the part isn't built from it",
     "kernel.input_too_large": "an input file of a kernel request is over the 1 GiB bound, so it isn't read",
     "kernel.input_unreadable": "an input file of a kernel request isn't a regular file, can't be read or doesn't read as the shape it should be",
-    "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.job_required": "a kernel call is estimated to run over spec 011's 30 s long-call threshold, so it runs only as a job, and no job service runs yet: nothing is sent",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.manufacture_failed": "a part's manufacturing state is invalid, holds no solid or other solids than the installed state, or its volume is out of tolerance",
@@ -80,7 +79,6 @@ CODES: Mapping[str, str] = {
     "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
     "kernel.part_stopped": "a part's worker was still running it when the run's deadline passed, so the worker was killed and the part got no result",
     "kernel.part_unreached": "no worker took a part before the run's deadline, so the part never ran",
-    "kernel.placements_moved": "a staged build's assembly or a part record its placements come from changed since the build read it, or the build read none, so no occurrence is placed",
     "kernel.provider_outdated": "a part has an integer parameter and its kernel provider doesn't list integer-parameters, so it would read the integer as a float, or is imported as STEP and its provider doesn't list step-import, so it would take the STEP file for a model: the part isn't sent, and upgrading the provider fixes it; or a tool reach is asked of a kernel provider that doesn't list reach-engagement, so it could pass a reach that collides with the operated part or its unit: the request isn't sent, and its reaches stay unknown",
     "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reply_invalid": "a kernel hook's reply breaks its contract, answers another operation than the one asked, or fails with no finding that names why",
@@ -90,7 +88,6 @@ CODES: Mapping[str, str] = {
     "kernel.source_changed": "a part's model or a file beside it or under lib/ is missing or isn't the bytes the request names when its kernel reads it, so the part isn't built from it and fails with build.source_changed",
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     "kernel.step_unreadable": "the STEP file a model.inspect query names can't be opened or is over 1 GiB, so it isn't sent to the provider",
-    "kernel.version_unknown": "a staged build has no complete build.json, or a sealed version's record snapshot doesn't read, so a kernel tool has no version to read",
     "kernel.work_refused": "a folder on the way to .benchhand/work/kernel below the project is a link or not a folder, so a kernel inspect, export or diff tool makes no scratch folder and sends nothing to the provider",
     "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
     "parameters.missing": "a part's model reads a parameter that its part.toml's [parameters] and [inputs] don't hold, so the part failed",
@@ -99,6 +96,7 @@ CODES: Mapping[str, str] = {
 
 UNEMITTED: frozenset[str] = frozenset(
     {
+        "drawing.policy",  # the kernel provider's sheet refusal; record.validate emitted it until M5.7 slice (f2)
         "kernel.agreement_unknown",
         "kernel.assembly_failed",
         "kernel.features_invalid",

@@ -30,7 +30,6 @@ import pytest
 from benchhand_core.kernel.attach import build_ref
 from benchhand_core.kernel.part_cache import PartCache, evict
 from benchhand_core.middleware import CallContext, Envelope, OneShotSession, Surface, build_chain
-from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.release import archive as archiving
@@ -38,8 +37,8 @@ from benchhand_core.release.tag import tag_message as release_message
 from benchhand_core.release.verify import ReleaseZip, Verified, verify_version
 from git_support import git
 from kernel.test_attach import _attached, _build
+from middleware.test_build import SHIPPED_FLAGS, Inputs
 from project.save_support import World, saved, world
-from storage.test_version_verify_tool import FLAGS_FILE, _RunInputs
 
 from release.test_release_compose import (
     FOLDER,
@@ -551,8 +550,8 @@ def test_a_plain_verify_re_deflates_nothing(lamp: tuple[World, str], monkeypatch
 def _chain_verify(project: World, arguments: dict[str, Any]) -> Envelope:
     """``version.verify`` through the shipped registry, wiring and chain on a v8 project, as ``benchhand verify``
     calls it (``cli/read_commands.py``)."""
-    inputs = _RunInputs(project.folder, session=OneShotSession(None, on_v8=True))
-    _registry, chain = build_chain(inputs, defined_flags=defined_flags(FLAGS_FILE), enabled_flags=())
+    inputs = Inputs(project.folder, session=OneShotSession(None, on_v8=True))
+    _registry, chain = build_chain(inputs, defined_flags=SHIPPED_FLAGS, enabled_flags=())
     context = CallContext(
         project_root=project.folder,
         session_id="session",

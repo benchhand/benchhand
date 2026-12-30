@@ -17,7 +17,6 @@ from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import inventory
-from benchhand_core.record.validate import validate
 
 from .assembly_steps_support import (
     BENCH,
@@ -39,7 +38,6 @@ from .assembly_steps_support import (
     unit_steps,
     units,
 )
-from .test_record_validate import edit, us4_record
 
 # --------------------------------------------------------------------------- a unit's base (FR-024, bhn-gh8m)
 
@@ -220,63 +218,8 @@ def drop_arm_base(*, before_install: bool) -> Callable[[dict[str, Any]], None]:
     return change
 
 
-def errors_of(root: Path) -> list[Finding]:
-    return [item for item in validate(root) if item.severity is Severity.error]
-
-
-def found_by_validate(root: Path, code: str) -> list[tuple[Severity, str | None, str]]:
-    """Each public-validate finding of `code` as (severity, subject, message)."""
-    return [(item.severity, item.subject, item.message) for item in validate(root) if item.code == code]
-
-
 def arm_pairs(root: Path) -> list[tuple[str, str, str]]:
     """`declared_interference` on the record's own assembly.yaml, as (step, part, into)."""
     document = yaml.safe_load((root / documents.ASSEMBLY.path).read_text(encoding="utf-8"))
     placed, _ = inventory(Assembly.model_validate(document), {})
     return [(pair.step, pair.part, pair.into) for pair in ops.declared_interference(document, placed)]
-
-
-def test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install(
-    lamp_arm: Path,
-) -> None:
-    """FR-024, FR-030 through the public validate: the arm unit installed by a heat_set is clean, then the unit's
-    base is disassembled first and validate gives `assembly.sub_build_base_absent` at the install, while
-    `declared_interference` gives that step no pair, and still gives the record's other heat_sets theirs."""
-    others = [
-        ("heat_set_head_bushing", "LMP-0009", "LMP-0004"),
-        ("heat_set_socket_insert", "LMP-0010", "LMP-0004"),
-        ("heat_set_base_bushing", "LMP-0008", "LMP-0001"),
-    ]
-    us4_record(lamp_arm)
-    edit(lamp_arm, "assembly.yaml", install_arm_by(HEAT_SET_ARM))
-    assert errors_of(lamp_arm) == []
-    assert arm_pairs(lamp_arm) == [*others, (ARM_INSTALL, ARM_BASE, "LMP-0001")]
-    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
-    assert found_by_validate(lamp_arm, "assembly.sub_build_base_absent") == [
-        (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
-    ]
-    assert arm_pairs(lamp_arm) == others
-
-
-def test_validate_gives_base_absent_for_a_place_install(lamp_arm: Path) -> None:
-    """FR-024 through the public validate: the arm unit installed by a place is clean, then its base is
-    disassembled first and validate gives `assembly.sub_build_base_absent` at the place."""
-    us4_record(lamp_arm)
-    assert errors_of(lamp_arm) == []
-    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
-    assert found_by_validate(lamp_arm, "assembly.sub_build_base_absent") == [
-        (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
-    ]
-
-
-def test_validate_gives_base_removed_for_the_base_of_an_installed_unit_with_members_present(
-    lamp_arm: Path,
-) -> None:
-    """FR-024 through the public validate: the arm unit is installed and clean, then its base is disassembled while
-    the unit's other parts are still on it, and validate gives `assembly.sub_build_base_removed` at that step."""
-    us4_record(lamp_arm)
-    assert errors_of(lamp_arm) == []
-    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=False))
-    assert found_by_validate(lamp_arm, "assembly.sub_build_base_removed") == [
-        (Severity.error, DROP_ARM_BASE["id"], BASE_REMOVED_TEXT)
-    ]

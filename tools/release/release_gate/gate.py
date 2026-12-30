@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 from . import rulesets
 from .tags import RC, STABLE, Tag, parse_tag
 
-PASS, FAIL, INCOMPLETE = "pass", "fail", "incomplete"
+PASS, FAIL, INCOMPLETE, RETIRED = "pass", "fail", "incomplete", "retired"
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFIG = REPO_ROOT / "tools" / "release" / "release-gate.toml"
@@ -46,9 +46,7 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 # exits 5 when the marker selects no test, so a candidate whose acceptance tests don't exist fails.
 TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc1": ("uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"),
-    "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
-    "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
     "acceptance-rc9": ("uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"),
@@ -63,6 +61,19 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
 # request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
 # stable tag, runs it.
 CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10}
+
+# A retired acceptance runs nothing: what it checked went with the old layout, and the row says so, with the reason
+# pinned here, so it is never reported as a pass and an edit to release-gate.toml alone can't retire a live command.
+# Its entry holds `retired`, equal to the reason here, and no `run`. A candidate may still name it.
+RETIRED_COMMANDS: dict[str, str] = {
+    "acceptance-rc2": (
+        "design-v8.7 §13 retires test_acceptance_rc2 before M5.7d/f; the M5.6 journey replaces it; D15"
+    ),
+    "acceptance-rc4": (
+        "design-v8.7 §1/§13: the old layout's record.validate, profile tools and seal went in M5.7 f2; "
+        "the M5.6 journey replaces it; D15, D16"
+    ),
+}
 
 # The sandboxed doctor check (`pytest -m doctor_sandbox`, tests/test_release_doctor_sandbox.py) is not an item: a
 # hosted runner has no unprivileged user namespaces or strace, and the gate has no waiver. It runs by hand on a
@@ -172,7 +183,8 @@ def _configured_problems(config: dict, key: str, pins: dict[str, tuple[str, ...]
     missing = [command for command in pins if command not in entries]
     if missing:
         problems.append(f"missing: {', '.join(missing)}")
-    extra = [command for command in entries if command not in pins]
+    retired = RETIRED_COMMANDS if key == "command" else {}
+    extra = [command for command in entries if command not in pins and command not in retired]
     if extra:
         problems.append(f"not a trusted {key}: {', '.join(extra)}")
     for command in pins:
@@ -180,6 +192,22 @@ def _configured_problems(config: dict, key: str, pins: dict[str, tuple[str, ...]
             bad = _pin_problem(command, entries[command].get("run"), pins)
             if bad:
                 problems.append(f"{command}: {bad}")
+    problems += [
+        problem for command in retired for problem in _retired_problems(command, entries.get(command))
+    ]
+    return problems
+
+
+def _retired_problems(command_id: str, entry: dict | None) -> list[str]:
+    """What is wrong with the entry of a retired command: it is missing, it holds a `run`, or its `retired` reason
+    isn't the pinned one."""
+    if entry is None:
+        return [f"missing: {command_id}"]
+    problems = []
+    if "run" in entry:
+        problems.append(f"{command_id}: a retired command has no run")
+    if entry.get("retired") != RETIRED_COMMANDS[command_id]:
+        problems.append(f"{command_id}: retired must be exactly `{RETIRED_COMMANDS[command_id]}`")
     return problems
 
 
@@ -191,7 +219,8 @@ def check_commands_configured(config: dict) -> Result:
     problems += _configured_problems(config, "scenario", TRUSTED_SCENARIOS)
     if problems:
         return Result("commands-configured", title, FAIL, "; ".join(problems))
-    return Result("commands-configured", title, PASS, ", ".join([*TRUSTED_COMMANDS, *TRUSTED_SCENARIOS]))
+    trusted = ", ".join([*TRUSTED_COMMANDS, *TRUSTED_SCENARIOS])
+    return Result("commands-configured", title, PASS, f"{trusted}; retired: {', '.join(RETIRED_COMMANDS)}")
 
 
 def _candidate(entry: object) -> Candidate:
@@ -428,12 +457,17 @@ def _command_results(config: dict, runner: Runner, logs: Path, tag_name: str | N
     doesn't cover; check_commands_configured reports the rest."""
     entries, _ = _commands(config)
     covered = _covered_numbers(config, tag_name)
-    return [
+    ran = [
         check_command(runner, entry, logs)
         for command_id, entry in entries.items()
         if command_id in TRUSTED_COMMANDS
         and _pin_problem(command_id, entry.get("run")) is None
         and CANDIDATE_COMMANDS.get(command_id, 0) in covered | {0}
+    ]
+    return ran + [
+        Result(command_id, str(entry.get("title") or command_id), RETIRED, f"retired, nothing run: {reason}")
+        for command_id, reason in RETIRED_COMMANDS.items()
+        if (entry := entries.get(command_id)) is not None and not _retired_problems(command_id, entry)
     ]
 
 

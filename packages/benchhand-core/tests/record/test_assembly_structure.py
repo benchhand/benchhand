@@ -7,13 +7,10 @@ member's composed placement, and the final-assembly marker that changes nothing 
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_contracts.models.record import assembly_schema
-from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import nesting
@@ -25,7 +22,6 @@ from benchhand_core.record.rules.assembly import (
 )
 from benchhand_core.record.rules.nesting import CYCLE, FINAL_ASSEMBLY_REPEATED, PARENT_UNKNOWN, Nesting
 from benchhand_core.record.rules.pose import net_pose
-from benchhand_core.record.validate import validate
 
 PN = "LMP-0001"
 
@@ -203,17 +199,6 @@ def test_a_record_past_the_size_budget_gets_no_nesting_and_no_nesting_finding() 
         nesting.nesting(assembly, built)
 
 
-def test_validate_reports_each_nesting_finding(lamp_arm: Path) -> None:
-    path = lamp_arm / "design" / "assembly.yaml"
-    record = yaml.safe_load(path.read_text(encoding="utf-8"))
-    record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
-    record["subassemblies"][0]["final_assembly"] = True
-    record["subassemblies"].append({**subassembly("extra", parent="nowhere"), "final_assembly": True})
-    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
-    found = {finding.code for finding in validate(lamp_arm)}
-    assert {PARENT_UNKNOWN, CYCLE, FINAL_ASSEMBLY_REPEATED} <= found
-
-
 def test_the_nesting_order_walks_roots_and_siblings_in_record_order_each_after_its_parent() -> None:
     record = {
         "subassemblies": [
@@ -296,15 +281,6 @@ def test_a_repeat_with_an_unknown_parent_gets_only_the_duplicate_finding_from_ne
     assert codes(record) == []
 
 
-def test_validate_reports_a_repeated_subassembly_id(lamp_arm: Path) -> None:
-    path = lamp_arm / documents.ASSEMBLY.path
-    record = yaml.safe_load(path.read_text(encoding="utf-8"))
-    record["subassemblies"].append(dict(record["subassemblies"][0]))
-    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
-    found = [f for f in validate(lamp_arm) if f.code == SUBASSEMBLY_DUPLICATE]
-    assert [f.pointer for f in found] == [f"/subassemblies/{len(record['subassemblies']) - 1}/id"]
-
-
 # --------------------------------------------------------------------------- net pose
 
 
@@ -364,75 +340,3 @@ def test_a_rotation_about_no_axis_has_no_pose_but_a_whole_turn_needs_none() -> N
 
 
 # --------------------------------------------------------------------------- the assembly_zero frame check
-
-
-def frame_findings(root: Path, carrier: dict[str, Any], base: dict[str, Any]) -> dict[str, str]:
-    """Each `assembly.model_frame` finding's subject and message, once the lamp arm's base_sub (whose parts are
-    modelled assembly_zero) nests in a new `carrier` that holds one part_local ring and takes `carrier`'s
-    placement, and base_sub takes `base`."""
-    path = root / "design" / "assembly.yaml"
-    record = yaml.safe_load(path.read_text(encoding="utf-8"))
-    base_sub, arm_sub = record["subassemblies"]
-    arm_sub["occurrences"].remove("@ring-base")
-    base_sub.update(parent="carrier", **base)
-    record["subassemblies"].append(
-        {"id": "carrier", "title": "Carrier", "occurrences": ["@ring-base"], **carrier}
-    )
-    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
-    return {
-        str(finding.subject): finding.message
-        for finding in validate(root)
-        if finding.code == "assembly.model_frame"
-    }
-
-
-def test_an_inherited_translation_moves_an_assembly_zero_part(lamp_arm: Path) -> None:
-    found = frame_findings(lamp_arm, {"placement": {"translation_mm": [10, 0, 0]}}, {})
-    assert set(found) == {"LMP-0001", "LMP-0008"}
-    assert "LMP-0001 has a non-identity composed placement" in found["LMP-0001"]
-
-
-def test_a_cancelling_pair_of_translations_leaves_it_in_place(lamp_arm: Path) -> None:
-    carrier = {"placement": {"translation_mm": [10, 0, 0]}}
-    assert frame_findings(lamp_arm, carrier, {"placement": {"translation_mm": [-10, 0, 0]}}) == {}
-
-
-@pytest.mark.parametrize(
-    ("inner", "moved"),
-    [
-        # The carrier's quarter turn takes base_sub's [10, 0, 0] to [0, 10, 0], which the carrier's own
-        # [0, -10, 0] cancels; base_sub's opposite turn cancels the rotation.
-        ({"translation_mm": [10, 0, 0], "rotation": {"axis": [0, 0, 1], "angle_deg": -90}}, False),
-        # Without the carrier's turn applied to it, [10, 0, 0] would cancel nothing.
-        ({"translation_mm": [0, 10, 0], "rotation": {"axis": [0, 0, 1], "angle_deg": -90}}, True),
-        ({"translation_mm": [10, 0, 0]}, True),
-    ],
-)
-def test_a_nested_rotation_turns_what_it_holds(lamp_arm: Path, inner: dict[str, Any], moved: bool) -> None:
-    carrier = {"placement": {"translation_mm": [0, -10, 0], "rotation": {"axis": [0, 0, 1], "angle_deg": 90}}}
-    found = frame_findings(lamp_arm, carrier, {"placement": inner})
-    assert set(found) == ({"LMP-0001", "LMP-0008"} if moved else set())
-
-
-def test_a_placement_with_no_rotation_axis_fails_the_check_closed(lamp_arm: Path) -> None:
-    carrier = {"placement": {"rotation": {"axis": [0, 0, 0], "angle_deg": 90}}}
-    found = frame_findings(lamp_arm, carrier, {})
-    assert set(found) == {"LMP-0001", "LMP-0008"}
-    assert found["LMP-0008"].startswith("LMP-0008's composed placement can't be worked out")
-
-
-def test_an_assembly_zero_part_in_a_self_loop_gets_only_the_cycle_finding(lamp_arm: Path) -> None:
-    """base_sub nests in itself, so its assembly_zero parts have no composed placement; the cycle is the one
-    fault, reported once (FR-026), and the inventory is still refused."""
-    path = lamp_arm / "design" / "assembly.yaml"
-    record = yaml.safe_load(path.read_text(encoding="utf-8"))
-    record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
-    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
-    errors = [
-        (finding.code, finding.pointer)
-        for finding in validate(lamp_arm)
-        if finding.severity is Severity.error
-    ]
-    assert errors == [(CYCLE, "/subassemblies/0/parent")]
-    _, built = placed({"subassemblies": [subassembly("loop", parent="loop")]})
-    assert built.refused

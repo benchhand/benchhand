@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
-from release_eval.coverage import uncovered
+from release_eval.coverage import not_covered
 from release_eval.oracles import OracleId, OracleResult, Outcome
 
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
@@ -316,8 +316,8 @@ class BudgetCounter:
     cells: dict[str, CellBudget] = field(default_factory=dict)
 
     def cell(self, name: str, budget: int) -> CellBudget:
-        if name in uncovered():
-            raise UncoveredCellError(f"{name} is not covered: {uncovered()[name]}")
+        if (why := not_covered(name)) is not None:
+            raise UncoveredCellError(f"{name} is not covered: {why}")
         return self.cells.setdefault(name, CellBudget(name, budget))
 
     def complete(self) -> bool:

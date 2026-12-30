@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from release_gate import gate
 from release_gate.cli import main
-from release_gate.gate import FAIL, INCOMPLETE, PASS, Result, exit_code, run_gate
+from release_gate.gate import FAIL, INCOMPLETE, PASS, RETIRED, Result, exit_code, run_gate
 from task_support import TaskEnv
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,8 +34,14 @@ def config(**changes: object) -> dict:
         "beads": {"allowed_open": []},
         "candidate": [{"n": 1, "summary": SUMMARY, "acceptance": "acceptance-rc1", "cut": "bhn-cut1"}],
         "command": [
-            {"id": command_id, "title": f"{command_id} acceptance", "run": list(argv)}
-            for command_id, argv in gate.TRUSTED_COMMANDS.items()
+            *(
+                {"id": command_id, "title": f"{command_id} acceptance", "run": list(argv)}
+                for command_id, argv in gate.TRUSTED_COMMANDS.items()
+            ),
+            *(
+                {"id": command_id, "title": f"{command_id} acceptance", "retired": reason}
+                for command_id, reason in gate.RETIRED_COMMANDS.items()
+            ),
         ],
         "scenario": [
             {"id": scenario_id, "title": f"{scenario_id} owner scenario", "run": list(argv)}
@@ -549,6 +555,60 @@ def test_the_committed_candidates_fail_closed_past_rc9() -> None:
         assert gate.check_candidate(committed, tag).status == PASS, tag
     for tag in ("rc/v0.3.0-rc.10", "rc/v0.3.0-rc.13", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
+
+
+# --- retired commands ---
+
+
+def test_a_retired_acceptance_is_reported_retired_with_its_reason_and_never_runs() -> None:
+    """M5.7 slice (f2), D15: rc.2's and rc.4's acceptances ran on the old layout, which benchhand no longer opens. The
+    gate reports each as retired, never as a pass, and runs nothing for it, in a pull request's run and a tag's."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    assert set(gate.RETIRED_COMMANDS) == {"acceptance-rc2", "acceptance-rc4"}
+    for tag in (None, "rc/v0.3.0-rc.4", "rc/v0.3.0-rc.9"):
+        runner = Runner()
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        for command_id, reason in gate.RETIRED_COMMANDS.items():
+            assert (results[command_id].status, reason in results[command_id].evidence) == (RETIRED, True), (
+                tag
+            )
+        assert not any(argv[-3:-2] in (("rc2",), ("rc4",)) for argv in runner.ran), runner.ran
+        assert exit_code(list(results.values())) == 0, tag
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"retired": "the old layout went"},
+        {"run": ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]},
+        {"retired": None},
+    ],
+    ids=["another reason", "a run beside it", "no reason"],
+)
+def test_a_retired_acceptance_whose_entry_isnt_the_pinned_one_fails_and_isnt_reported(change: dict) -> None:
+    """The reason is pinned in gate.py, as a command's argv is, so an edit to release-gate.toml alone can neither
+    retire a live acceptance nor run a retired one."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    entry = next(command for command in committed["command"] if command["id"] == "acceptance-rc2")
+    entry.update({key: value for key, value in change.items() if value is not None})
+    if change.get("retired", "") is None:
+        del entry["retired"]
+    configured = gate.check_commands_configured(committed)
+    assert (configured.status, "acceptance-rc2:" in configured.evidence) == (FAIL, True)
+    runner = Runner()
+    results = by_id(run_gate(committed, runner, commands_only=True))
+    assert "acceptance-rc2" not in results
+    assert exit_code(list(results.values())) == 1
+
+
+def test_a_live_acceptance_retired_only_in_the_config_fails() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    entry = next(command for command in committed["command"] if command["id"] == "acceptance-rc3")
+    del entry["run"]
+    entry["retired"] = "no longer needed"
+    configured = gate.check_commands_configured(committed)
+    assert configured.status == FAIL
+    assert "acceptance-rc3: run must be a list of strings" in configured.evidence
 
 
 # --- owner scenarios ---

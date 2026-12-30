@@ -6,14 +6,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record.model import Assembly, Interfaces, as_json
+from benchhand_core.record.model import Assembly, Interfaces
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import inventory
-from benchhand_core.record.store import read_record
 
 from .assembly_steps_support import (
     BENCH,
@@ -33,7 +31,6 @@ from .assembly_steps_support import (
     unit_record,
     unit_steps,
 )
-from .test_record_validate import edit, us4_record
 
 # --------------------------------------------------------------------------- place and retained_by (FR-016 to FR-019)
 
@@ -241,58 +238,6 @@ def test_place_interface_unknown_for_a_cited_id_the_read_interfaces_dont_list() 
     report = interface_order(steps, tab_record(), interface_of("IF-001", HOUSING, "@tab"))
     assert codes(report) == codes(report, "place-tab") == ["assembly.place_interface_unknown"]
     assert report.outcome("assembly.order@op:place-tab")["outcome"] == "fail"
-
-
-def _set_place_arm_interface(assembly: dict[str, Any]) -> None:
-    [step] = [step for step in assembly["operations"] if step["id"] == "place_arm"]
-    step["interface"] = "IF-999"
-
-
-def _lamp_arm_order(root: Path) -> ops.OrderReport:
-    """check_order on the record at `root` with the BuildFacts validate gives, interfaces.yaml's ends among them."""
-    read = read_record(root)
-    assert read.assembly is not None
-    placed, _ = inventory(read.assembly, read.parts)
-    facts = ops.build_facts(read.assembly, read.parts, placed, read.interfaces)
-    return ops.check_order(ops.normalize(as_json(read.assembly)), placed, facts)
-
-
-def test_a_cited_interface_id_the_lamp_arm_doesnt_list_fails_the_places_order(lamp_arm: Path) -> None:
-    """FR-016 on the migrated lamp-arm record (bhn-0r4i4): `interface: IF-999` on the otherwise valid place_arm
-    turns its order row from pass to fail, with the finding at that step."""
-    us4_record(lamp_arm)
-    assert _lamp_arm_order(lamp_arm).outcome("assembly.order@op:place_arm")["outcome"] == "pass"
-    edit(lamp_arm, "assembly.yaml", _set_place_arm_interface)
-    report = _lamp_arm_order(lamp_arm)
-    assert codes(report) == codes(report, "place_arm") == ["assembly.place_interface_unknown"]
-    assert report.outcome("assembly.order@op:place_arm")["outcome"] == "fail"
-
-
-def _set_place_arm_unresolved_receiver_and_missing_interface(assembly: dict[str, Any]) -> None:
-    [step] = [step for step in assembly["operations"] if step["id"] == "place_arm"]
-    step["interface"] = "IF-999"
-    step["into"] = "@no-such-occurrence"
-
-
-def test_a_missing_cited_interface_is_reported_beside_an_unresolved_receiver(lamp_arm: Path) -> None:
-    """FR-016 on the migrated lamp-arm record (bhn-f2gqs): `interface: IF-999` with `into: '@no-such-occurrence'`
-    names no single occurrence, yet the readable interfaces.yaml lists no IF-999, so the step fails with
-    `assembly.place_interface_unknown` and not only `assembly.step_reference`."""
-    us4_record(lamp_arm)
-    edit(lamp_arm, "assembly.yaml", _set_place_arm_unresolved_receiver_and_missing_interface)
-    report = _lamp_arm_order(lamp_arm)
-    assert report.unresolved == ("place_arm",)
-    assert codes(report) == codes(report, "place_arm") == ["assembly.place_interface_unknown"]
-    assert report.outcome("assembly.order@op:place_arm")["outcome"] == "fail"
-    read = read_record(lamp_arm)
-    assert read.assembly is not None
-    placed, _ = inventory(read.assembly, read.parts)
-    facts = ops.build_facts(read.assembly, read.parts, placed, read.interfaces)
-    found = ops.validator_findings(as_json(read.assembly), placed, facts)
-    assert sorted((item.code, item.subject) for item in found if item.subject == "place_arm") == [
-        ("assembly.place_interface_unknown", "place_arm"),
-        ("assembly.step_reference", "place_arm"),
-    ]
 
 
 def test_interface_ends_keep_a_repeated_part_number_once_never_its_occurrences() -> None:

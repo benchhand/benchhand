@@ -30,8 +30,7 @@ list still holds the bytes this compile read and the path the bundle it held whe
 compile is ``write.conflict`` and nothing is replaced, so an older compile never overwrites a newer bundle
 (ADR-0026). The write goes through main's store admission: a folder the v8 opener refuses, as the prototype's layout
 (``project.old_layout``) or a repository above it that no open adopted (``git.enclosing_repo``), refuses it with
-the opener's finding, and only a folder no open has recorded yet writes under the folder lock alone; a caller that
-bound the project by ``design/``, the old layout, says so (``old_layout``). The list is checked before the write
+the opener's finding, and only a folder no open has recorded yet writes under the folder lock alone. The list is checked before the write
 and again inside it, once the path is classified and before anything moves. Each read of the bundle stops past
 ``MAX_ARTIFACT_BYTES``: a bundle past it is ``cel.limit.exceeded`` and kept. The write's warnings, such as
 ``write.recovered``, are the compile's ``findings``. Benchhand's and a provider's bundles the tool publishes in
@@ -87,7 +86,6 @@ from benchhand_core.project.onepath import OnePathWrite, conflict, sha256_of, wr
 from benchhand_core.project.open import (
     NOT_FOUND,
     NOT_OPENED,
-    OLD_LAYOUT,
     Opened,
     inspect_project,
 )
@@ -312,14 +310,11 @@ def compile_rule_list(
     text: bytes,
     reason: CompileReason,
     profile: ScopeProfile | None = None,
-    *,
-    old_layout: bool = False,
 ) -> RuleListCompile:
     """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
     ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
     The bundle of a project's list the tool writes into its working folder, and the host installs it by
-    ``publish_project_bundle``, with ``old_layout`` as given: whether the caller bound the project on the old
-    layout, by ``design/``. Any other bundle the tool publishes at ``source.bundle_root``. Raises
+    ``publish_project_bundle``. Any other bundle the tool publishes at ``source.bundle_root``. Raises
     ``CompileRefused`` for no trusted tool, a tool that isn't of record, a list that doesn't compile, a bound
     passed, a bundle that isn't the list's and a project the opener refuses."""
     try:
@@ -336,7 +331,7 @@ def compile_rule_list(
         _confirm_version(source, tool, work, profile)
         run = _ToolRun(source, tool, _write_profile(source, profile, work), text, work)
         if source.origin is Origin.project:
-            published, findings = _compile_project(run, old_layout=old_layout)
+            published, findings = _compile_project(run)
         else:
             published, findings = _compile_in_place(run, anchor), ()
     fields = {
@@ -381,7 +376,7 @@ class _ToolRun:
         _judge_run(source, _start(source, argv, self.text, self.work, inherited))
 
 
-def _compile_project(run: _ToolRun, *, old_layout: bool) -> tuple[str, tuple[Finding, ...]]:
+def _compile_project(run: _ToolRun) -> tuple[str, tuple[Finding, ...]]:
     """Compile a project's list into the tool's working folder, then install the bundle by
     ``publish_project_bundle``."""
     source, text = run.source, run.text
@@ -390,7 +385,7 @@ def _compile_project(run: _ToolRun, *, old_layout: bool) -> tuple[str, tuple[Fin
     run.publish(root)
     goal = _bundle_bytes(source, root, text)
     fault_point(COMPILED_POINT)
-    return publish_project_bundle(source, text, start, goal, old_layout=old_layout)
+    return publish_project_bundle(source, text, start, goal)
 
 
 def _compile_in_place(run: _ToolRun, anchor: Path) -> str:
@@ -679,7 +674,7 @@ def _destination_start(source: RuleListSource) -> str | None:
 
 
 def publish_project_bundle(
-    source: RuleListSource, text: bytes, start: str | None, goal: bytes, *, old_layout: bool = False
+    source: RuleListSource, text: bytes, start: str | None, goal: bytes
 ) -> tuple[str, tuple[Finding, ...]]:
     """Install ``goal`` as the bundle of the project's list ``source`` by a one-path write, and return its sha256
     with the write's warnings, such as ``write.recovered``.
@@ -695,13 +690,10 @@ def publish_project_bundle(
 
     The project's folder is judged by the v8 opener's ``inspect_project`` first, and every refusal of it refuses
     the write with its finding, ``project.old_layout`` and ``git.enclosing_repo`` among them, except a folder no
-    open has recorded yet (``UNOPENED``), whose write runs under the folder lock. With ``old_layout``, for a project
-    the caller bound on the old layout by ``design/``, ``project.old_layout``, the refusal of such a folder, is an
-    unopened folder's as well (``OLD_LAYOUT_UNOPENED``)."""
+    open has recorded yet (``UNOPENED``), whose write runs under the folder lock."""
     path = f"{PROJECT_LISTS}/{source.bundle_file}"
     recheck = _source_check(source, text)
-    unopened = OLD_LAYOUT_UNOPENED if old_layout else UNOPENED
-    with _project_lock(source, unopened) as site:
+    with _project_lock(source, UNOPENED) as site:
         settled = () if site is None else admit(site)
         if isinstance(settled, Finding):
             raise CompileRefused([settled])
@@ -737,10 +729,6 @@ UNOPENED: Final = frozenset({NOT_FOUND, NOT_OPENED})
 under the folder lock, which every open holds while it records a project. Any other refusal of the inspection, a
 hard refusal of the opener such as ``project.old_layout`` or ``git.enclosing_repo``, refuses the publish with its
 finding, so a write never goes where an open would refuse to go (ADR-0026)."""
-OLD_LAYOUT_UNOPENED: Final = UNOPENED | {OLD_LAYOUT}
-"""``UNOPENED`` for a project bound on the old layout, by ``design/``, which the v8 opener never records: the
-prototype's layout, which it refuses before it looks any further, is such a folder's own, and its writes run under
-the folder lock as well. Any other refusal still refuses the publish."""
 
 
 @contextlib.contextmanager

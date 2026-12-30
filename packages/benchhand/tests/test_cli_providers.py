@@ -34,7 +34,8 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Make ``where`` the run's host: its project the working directory, its user folder the user configuration."""
 
     def place(where: World) -> None:
-        (where.project / "design").mkdir(exist_ok=True)
+        where.project.mkdir(parents=True, exist_ok=True)
+        (where.project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
         monkeypatch.chdir(where.project)
         real = Host.current
         monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))

@@ -61,6 +61,6 @@ The journey passed 5 runs in a row, and `release/test_backup.py` passed 5 runs i
 - **`lamp-fdm-full`** waits on bhn-hdcaj.36, the lamp's part sheets. Its case is written against `tests/fixtures/lamp-fdm-full`, the lamp with its steps, sheets and FCStd, which is committed with those sheets. It also needs FreeCAD on the host for its FCStd.
 - **The owner's run** of the journey, from an empty folder through an agent host on a second machine, is manual. The CLI has no write command on a v8 project, so the owner's own command in the test is `benchhand verify`.
 - **macOS.** The journey has no OS-specific code. CI's macOS job runs `-m rc9` and the `hold_cost` test, not `-m wheel`, so the journey needs a macOS job entry (see the PR).
-- **`test_acceptance_rc4.py` isn't retired yet.** It is the acceptance of release candidate 4 (`tools/release/release-gate.toml`, `acceptance-rc4`). The gate runs `pytest -m rc4`, which exits 5 when the marker selects nothing. Removing it changes the release gate's trusted commands, which waits for the whole journey.
+- **`test_acceptance_rc4.py`** was retired in M5.7 slice (f2): the gate reports `acceptance-rc4` as `retired` (`tools/release/release-gate.toml`).
 - **Restoring from `git push --mirror`** isn't tested. The guide describes that route by what it leaves out.
 - **`benchhand doctor` doesn't report the size of `recovered/`**, as §1 says it should. The guide points to `benchhand recovered list`, which does.

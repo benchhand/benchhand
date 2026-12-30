@@ -11,13 +11,8 @@ from types import MappingProxyType
 
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
-from benchhand_core.tools.profile_tools import (
-    project_check_profile_body,
-    project_questions_body,
-    project_record_profile_body,
-)
 from benchhand_core.tools.project_open import project_open_body
-from benchhand_core.tools.wiring.shared import built_factory
+from benchhand_core.tools.wiring.shared import built_factory, placeholder
 
 
 def _project_open(inputs: RunInputs) -> ToolBody:
@@ -33,20 +28,12 @@ def _project_open(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: project_open_body(inputs.session, builds, client, written, settle))(inputs)
 
 
-_project_questions = built_factory(project_questions_body)
-"""Spec 005's ``project.questions`` body. It reads the project root from each call."""
-
-_project_record_profile = built_factory(project_record_profile_body)
-"""Spec 005's ``project.record_profile`` body."""
-
-_project_check_profile = built_factory(project_check_profile_body)
-"""Spec 005's ``project.check_profile`` body."""
-
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "project.open": _project_open,
-        "project.check_profile": _project_check_profile,
-        "project.questions": _project_questions,
-        "project.record_profile": _project_record_profile,
+        # M5.7 slice (f2): spec 005's profile tools read the old layout's record; slice (h) drops their contracts.
+        "project.check_profile": placeholder("project.check_profile"),
+        "project.questions": placeholder("project.questions"),
+        "project.record_profile": placeholder("project.record_profile"),
     }
 )

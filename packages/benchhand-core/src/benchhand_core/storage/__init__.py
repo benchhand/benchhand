@@ -26,15 +26,12 @@ from benchhand_core.storage.state import (
 
 if TYPE_CHECKING:
     from benchhand_core.storage.collection import CollectionResult, collect
-    from benchhand_core.storage.project_setup import SetupRefused, SetupResult, setup
 
 __all__ = [
     "STORAGE_TABLES",
     "BundleKind",
     "CollectionResult",
     "ProjectLayout",
-    "SetupRefused",
-    "SetupResult",
     "StateDatabase",
     "StateLimits",
     "StateOpening",
@@ -44,7 +41,6 @@ __all__ = [
     "TableSchema",
     "UserFolders",
     "collect",
-    "setup",
     "storage_registry",
     "user_folders",
 ]
@@ -53,16 +49,12 @@ __all__ = [
 _LAZY_NAMES = {
     "CollectionResult": "collection",
     "collect": "collection",
-    "SetupRefused": "project_setup",
-    "SetupResult": "project_setup",
-    "setup": "project_setup",
 }
 
 
 def __getattr__(name: str) -> Any:
-    """`setup`, `SetupResult`, `SetupRefused`, `collect` and `CollectionResult`, loaded on first use: the setup reads
-    and writes the record, and `benchhand_core.record` imports this package, so an import at the top would be
-    circular."""
+    """`collect` and `CollectionResult`, loaded on first use: `benchhand_core.record` imports this package, so an
+    import at the top would be circular."""
     if module := _LAZY_NAMES.get(name):
         return getattr(importlib.import_module(f"{__name__}.{module}"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

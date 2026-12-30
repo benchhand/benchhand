@@ -334,10 +334,10 @@ def test_every_target_replays_its_committed_corpus_before_any_target_replays_its
 ) -> None:
     committed, open_findings = tmp_path / "corpus", tmp_path / "open"
     _classes_of("f1-committed", A_CELL).write(committed)
-    f2_cell = "F2/fake-kind"
-    f2 = CrashClasses()
-    f2.add(Failure("O1", f2_cell, "F2", "P1", "unobserved", seed=7, exception_type="E"))
-    f2.write(committed)
+    f5_cell = "F5/fake-kind"
+    f5 = CrashClasses()
+    f5.add(Failure("O1", f5_cell, "F5", "P1", "unobserved", seed=7, exception_type="E"))
+    f5.write(committed)
     _classes_of("f1-open", A_CELL).write(open_findings)
     seen: list[Any] = []
 
@@ -348,7 +348,7 @@ def test_every_target_replays_its_committed_corpus_before_any_target_replays_its
     counter = BudgetCounter()
     runs = [
         FuzzRun("F1", frozenset({A_CELL}), lambda case: cell_of(counter, case, 25, check)),
-        FuzzRun("F2", frozenset({f2_cell}), lambda case: cell_of(counter, case, 25, check)),
+        FuzzRun("F5", frozenset({f5_cell}), lambda case: cell_of(counter, case, 25, check)),
     ]
 
     problems = replay_targets(runs, [committed, open_findings])
@@ -356,7 +356,7 @@ def test_every_target_replays_its_committed_corpus_before_any_target_replays_its
     assert seen == ["f1-committed", "unobserved", "f1-open"]
     assert {case: (line["replay_failed"], line["replay_incomplete"]) for case, line in problems.items()} == {
         A_CELL: (1, 0),
-        f2_cell: (0, 1),
+        f5_cell: (0, 1),
     }
 
 

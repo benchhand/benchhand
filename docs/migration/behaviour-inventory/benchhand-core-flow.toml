@@ -15,12 +15,6 @@ bead = "M3.8"
 reason = "new in M3.8a: a fact the advisory engine can't read, such as a folder it can't list, a newer save with no manifest or the project's own rule list, is unknown, never a stand-in value (§5 Flow graph)"
 
 [[module]]
-path = "packages/benchhand-core/tests/flow/test_files.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "flow/files.py stays with the loader: port the contained read, a flow file past the limit refused and one under a raised limit read, now under the 4 MiB TOML cap"
-
-[[module]]
 path = "packages/benchhand-core/tests/flow/test_findings_catalogue.py"
 disposition = "port"
 bead = "bhn-yxm1r.8"

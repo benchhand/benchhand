@@ -28,8 +28,6 @@ from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorChec
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.project import system_git
 from benchhand_core.providers.environments.builder import GET_UV
-from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError
 from benchhand_core.storage.inside import read_regular
 
 from .probe import (
@@ -405,40 +403,15 @@ def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
 
 # --- fea.solver ----------------------------------------------------------------------------------------------
 
-_FEA_OFF = "The project's profile doesn't enable FEA."
-_FEA_NO_PROFILE = "The project's product.yaml has no profile, so no profile enables FEA."
 _FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
 _FEA_V8 = "The project's files have no FEA setting yet, so no profile enables FEA."
-_SOLVER_MISSING = (
-    "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: gmsh 4.15.0 or 5.0.0 and ccx 2.23 "
-    "or 2.24 on PATH, or the ones a managed FreeCAD 1.1.4 install (about 1 GB) carries. Those bundled tools have run "
-    "on Linux aarch64 only, and not yet on Linux x86-64 or macOS arm64."
-)
-_SOLVER_FIX = "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH."
-_RECORD_MESSAGES = {
-    "record.missing": "The project has no product.yaml.",
-    "record.unreadable": "product.yaml can't be read as YAML.",
-    "record.too_large": "product.yaml is past a record size limit.",
-    "record.version_unsupported": "product.yaml's record_version isn't the one this release reads.",
-    "record.schema": "product.yaml breaks its contract at the pointer shown.",
-}
-_RECORD_MESSAGE = "product.yaml can't be read as its contract."
-"""The doctor's own message for a record finding: the record service's message can quote the file, such as
-its ``record_version`` value or a parser's text (FR-065), so only the finding's code and location are kept."""
-
-
-def _value_free(finding: Finding) -> Finding:
-    return finding.model_copy(update={"message": _RECORD_MESSAGES.get(finding.code, _RECORD_MESSAGE)})
 
 
 class FeaSolverCheck:
-    """``fea.solver`` (owner ``solver-provider``): passive. It reads ``flow.profile.fea.enabled`` from the
-    project's ``product.yaml`` through the record service (FR-025, IR-164). ``skip`` with no project, no profile
-    or FEA off, and on a v8 project, one with no ``design/`` folder, whose files hold no FEA setting until the solver
-    beads (design-v8.7 §6; bead bhn-yxm1r.7); ``fail`` with the record's finding codes and locations, under the doctor's own messages, when
-    ``product.yaml`` can't be read as its contract; otherwise ``unknown`` until the solver provider lands
-    (bhn-he29). The contract's default, FEA on, holds for ``fea.enabled`` inside a profile, not for a product
-    with no profile."""
+    """``fea.solver`` (owner ``solver-provider``): passive, and it reads nothing. ``skip`` with no project, and on a
+    project, whose files hold no FEA setting until the solver beads (design-v8.7 §6; bead bhn-yxm1r.7). The old
+    layout's ``product.yaml``, which held ``flow.profile.fea.enabled``, went with that layout (M5.7 slice (f2)): a
+    folder that holds it is refused before any check runs."""
 
     id = "fea.solver"
     title = "FEA solver"
@@ -446,33 +419,13 @@ class FeaSolverCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(
-        self, project_root: Path | None, on_read: Callable[[str, bytes], None] | None = None
-    ) -> None:
+    def __init__(self, project_root: Path | None) -> None:
         self._root = project_root
-        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
-        if self._root is None:
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
-        if not (self._root / documents.DESIGN).is_dir():
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_V8)]
-        try:
-            data = store.read_bytes(self._root, documents.PRODUCT.path)
-            if self._on_read is not None:
-                self._on_read(documents.PRODUCT.path, data)
-            product = store.document_from_text(
-                documents.PRODUCT, store.decoded_text(documents.PRODUCT.path, data)
-            )
-        except RecordError as error:
-            return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
-        profile = product.flow.profile
-        if profile is None:
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROFILE)]
-        if not profile.fea.enabled:
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_OFF)]
-        return [DoctorCheck(**identity, status=CheckStatus.unknown, reason=_SOLVER_MISSING, fix=_SOLVER_FIX)]
+        reason = _FEA_NO_PROJECT if self._root is None else _FEA_V8
+        return [DoctorCheck(**identity, status=CheckStatus.skip, reason=reason)]
 
 
 # --- the viewer ------------------------------------------------------------------------------------------------
@@ -538,14 +491,11 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     providers: Sequence[CheckSource] = (),
     hosts: CheckSource | None = None,
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
-    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
     (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
     ``--allow-unsupported`` flag and the call's report. ``hosts`` is the check of the agent hosts ``benchhand install`` registered (``harness.check.HostsCheck``), or
-    None for none.
-    ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
-    caller can report them to the call's provenance (FR-058)."""
+    None for none."""
     return (
         UvCheck(environ, budget=budget),
         GitCheck(environ, budget=budget),
@@ -553,6 +503,6 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
         *providers,
         ViewerCheck(),
         freecad,
-        FeaSolverCheck(project_root, on_read),
+        FeaSolverCheck(project_root),
         *(() if hosts is None else (hosts,)),
     )

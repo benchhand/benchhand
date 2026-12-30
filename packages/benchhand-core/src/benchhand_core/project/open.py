@@ -151,6 +151,7 @@ __all__ = [
     "SettingsWritten",
     "handle_site",
     "inspect_project",
+    "old_layout_finding",
     "open_project",
     "recheck_handle",
     "recheck_site",
@@ -249,6 +250,14 @@ def _finding(code: str, message: str, *, path: str | None = None, subject: str =
     if path is None:
         return Finding(code=code, severity=Severity.error, message=message, subject=subject)
     return Finding(code=code, severity=Severity.error, message=message, path=path, subject=subject)
+
+
+def old_layout_finding(folder: Path) -> Finding | None:
+    """The opener's ``project.old_layout`` refusal of ``folder``, with its fix, when it holds the prototype's
+    layout (``OLD_LAYOUT_MARKERS``), else None. Every one-shot command gives it as ``benchhand mcp``'s open does
+    (design-v8.7 §1; M5.7 slice (f2)). It reads nothing but the markers' names."""
+    refused = _old_layout(folder)
+    return None if refused is None else refused.finding
 
 
 def _old_layout(folder: Path) -> Refused | None:

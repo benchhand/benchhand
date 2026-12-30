@@ -127,12 +127,9 @@ def installed_sources() -> tuple[StepSource, ...]:
     """The step sources this install has, in plan order, for the ``env.setup`` body."""
     from benchhand_core.env.freecad_download import FreecadDownloadSource  # noqa: PLC0415 - it imports this module.
     from benchhand_core.env.solvers import SolverSource  # noqa: PLC0415 - solvers imports this module.
-    from benchhand_core.env.steps import (  # noqa: PLC0415 - steps imports this module.
-        StorageSource,
-        UvSource,
-    )
+    from benchhand_core.env.steps import UvSource  # noqa: PLC0415 - steps imports this module.
 
-    return (StorageSource(), UvSource(), FreecadDownloadSource(), SolverSource())
+    return (UvSource(), FreecadDownloadSource(), SolverSource())
 
 
 Opener = Callable[[Path], BufferedIOBase]

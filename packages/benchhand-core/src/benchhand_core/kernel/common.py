@@ -24,20 +24,10 @@ from benchhand_contracts.models.provider.protocol_schema import KernelFileRef, P
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.kernel.staging import KernelStagingError
-from benchhand_core.kernel.version_reads import report_reads
-from benchhand_core.kernel.versions import (
-    EXPORT_REFUSED,
-    VERSION_UNKNOWN,
-    PartFiles,
-    Preflight,
-    ResolvedVersion,
-    VersionRefused,
-    resolve,
-)
+from benchhand_core.kernel.versions import EXPORT_REFUSED, PartFiles, Preflight, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.providers import ProviderUse
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import write_atomic_at
 from benchhand_core.storage.inside import open_folder_below
@@ -48,7 +38,6 @@ __all__ = [
     "geometry_of",
     "no_project",
     "publish_export",
-    "resolved",
     "selector_of",
 ]
 
@@ -66,7 +55,7 @@ def no_project() -> Envelope:
 
 
 def selector_of(version: object) -> str | Mapping[str, str]:
-    """The version a call names, as ``resolve`` takes it: its label, or ``{"staged": job_id}``."""
+    """The version a call names, as a ``VersionReader`` takes it: its name, or ``{"staged": job_id}``."""
     if isinstance(version, StagedBuildRef):
         return {"staged": version.staged}
     return str(getattr(version, "root", version))
@@ -87,8 +76,8 @@ def geometry_of(files: Sequence[PartFiles]) -> list[PartGeometry]:
 
 class VersionReader(Protocol):
     """How a tool reads the version a call names: the version resolved once, or the ``error`` envelope that ends
-    the call. :func:`resolved` reads the old layout's staged builds; ``kernel.built_version``
-    reads a v8 project's saved versions from their build's job directory. ``parts`` are the parts the call needs
+    the call. ``kernel.built_version`` reads a v8 project's saved versions from their build's job directory, the
+    only reader since the old layout went (M5.7 slice (f2)). ``parts`` are the parts the call needs
     geometry of, every part of the version when None, for a reader that picks one of several builds of a version.
     """
 
@@ -99,53 +88,6 @@ class VersionReader(Protocol):
         preflight: Preflight | None = None,
         parts: Sequence[str] | None = None,
     ) -> ResolvedVersion | Envelope: ...
-
-
-SEALED_UNREADABLE = "{selector} names no version a tool reads here: the old layout's sealed versions aren't readable since M5.7"
-SEALED_UNREADABLE_ACTION = (
-    "Name a staged build as {staged: <job id>}, or move the project to the v8 layout, save a version with "
-    "version.save, build the saved version with model.build and name it. model.diff reads only a saved "
-    "version whose build attached whole, so wait for that build to succeed."
-)
-
-
-def resolved(
-    call: CallState,
-    selector: str | Mapping[str, str],
-    preflight: Preflight | None = None,
-    parts: Sequence[str] | None = None,
-) -> ResolvedVersion | Envelope:
-    """The version ``selector`` names on the old layout, resolved once, with the files its read took in reported
-    to the call. Only a staged build, ``{"staged": job_id}``, resolves: a name, a sealed version's label or a v8
-    project's ``0.1.0``, is ``kernel.version_unknown``, because M5.7 slice (e) deleted the reader of the old
-    layout's sealed versions. A refusal is the ``error`` envelope of its findings. ``preflight`` is the tool's own
-    once the staged build resolves, as before, and ``parts`` picks nothing: a staged build has one set of files."""
-    del preflight, parts
-    root = call.context.project_root
-    if root is None:
-        return no_project()
-    if isinstance(selector, str):
-        message = SEALED_UNREADABLE.format(selector=selector[:64])
-        subject = selector[:64]
-        finding = error(
-            VERSION_UNKNOWN, documents.PRODUCT.path, message, subject=subject, action=SEALED_UNREADABLE_ACTION
-        )
-        return error_envelope([finding])
-    try:
-        found = resolve(root, selector)
-    except RecordError as failure:
-        return error_envelope(failure.findings())
-    except VersionRefused as refused:
-        report_reads(call.report, refused.reads)
-        return error_envelope(refused.findings)
-    except OSError as failure:
-        message = f"a file of the version couldn't be read ({failure.strerror or 'an unknown error'})"
-        return error_envelope([error(VERSION_READ_FAILED, documents.PRODUCT.path, message)])
-    report_reads(call.report, found.reads)
-    return found
-
-
-VERSION_READ_FAILED = "version.read_failed"
 
 
 def publish_export(root: Path, version: ResolvedVersion, name: str, data: bytes) -> Path:

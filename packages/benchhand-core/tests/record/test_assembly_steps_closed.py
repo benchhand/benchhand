@@ -15,20 +15,11 @@ import pytest
 import yaml
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
-from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import assembly_steps as ops
-from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
+from benchhand_core.record.rules.assembly import Inventory
 from benchhand_core.record.rules.steps import (
-    access,
-    build_rules,
-    model,
-    normalize,
-    placement,
     sequence,
-    step_rules,
 )
-from benchhand_core.record.rules.steps import order as order_module
-from benchhand_core.record.validate import validate
 
 from .assembly_steps_support import (
     BENCH,
@@ -43,13 +34,10 @@ from .assembly_steps_support import (
     bond,
     codes,
     counting_step_visits,
-    existing_part,
     look,
     order,
     placed_and_facts,
     put,
-    unit_record,
-    unit_steps,
     units,
 )
 
@@ -87,55 +75,6 @@ def too_deep(assembly: dict[str, Any]) -> None:
         above = ident
 
 
-@pytest.mark.parametrize(
-    "base",
-    [
-        pytest.param("@nowhere", id="an occurrence that doesn't exist"),
-        pytest.param("LMP-9999", id="a PN with no occurrence"),
-        pytest.param("LMP-0011", id="a PN placed three times"),
-    ],
-)
-def test_validate_gives_bench_misplaced_for_a_base_that_names_no_single_occurrence(
-    lamp_arm: Path, base: str
-) -> None:
-    """FR-021 on a usable inventory: a bench step's base must resolve to a product occurrence, so one that names
-    no single occurrence is misplaced, never left unknown. The message doesn't echo the reference."""
-    edit_assembly(lamp_arm, bench_on(base))
-    [found] = [item for item in validate(lamp_arm) if item.code == ops.BENCH_MISPLACED]
-    assert (found.severity, found.path, found.pointer, found.subject) == (
-        Severity.error,
-        documents.ASSEMBLY.path,
-        "/operations/0",
-        "bench_arm",
-    )
-    for text in (found.message, found.action or ""):
-        assert base not in text
-        assert "bench_arm" not in text
-
-
-@pytest.mark.parametrize(
-    ("refuse", "blocking"),
-    [
-        pytest.param(two_homes, "assembly.occurrence", id="refused"),
-        pytest.param(too_deep, TOO_LARGE, id="too large"),
-    ],
-)
-def test_validate_leaves_an_unresolved_bench_base_to_the_refused_inventorys_own_error(
-    lamp_arm: Path, refuse: Callable[[dict[str, Any]], None], blocking: str
-) -> None:
-    """A refused inventory, or one past the size budget, makes no build state: the bench step stays unknown, and
-    the inventory's own error blocks the record."""
-
-    def change(assembly: dict[str, Any]) -> None:
-        bench_on("@nowhere")(assembly)
-        refuse(assembly)
-
-    edit_assembly(lamp_arm, change)
-    found = validate(lamp_arm)
-    assert blocking in {item.code for item in found if item.severity is Severity.error}
-    assert not {ops.BENCH_MISPLACED, ops.STEP_REFERENCE} & {item.code for item in found}
-
-
 def into_nothing(assembly: dict[str, Any]) -> None:
     assembly["operations"][0]["into"] = "TST-9999"
 
@@ -146,48 +85,6 @@ def part_nowhere(assembly: dict[str, Any]) -> None:
 
 def ring_by_its_pn(assembly: dict[str, Any]) -> None:
     assembly["operations"][4]["part"] = "LMP-0011"
-
-
-@pytest.mark.parametrize(
-    ("change", "index", "step", "reference"),
-    [
-        pytest.param(
-            into_nothing, 0, "heat_set_base_bushing", "TST-9999", id="a receiver PN with no occurrence"
-        ),
-        pytest.param(
-            part_nowhere, 1, "heat_set_head_bushing", "@nowhere", id="an occurrence that doesn't exist"
-        ),
-        pytest.param(ring_by_its_pn, 4, "ring_base", "LMP-0011", id="a PN placed three times"),
-    ],
-)
-def test_validate_refuses_a_step_whose_reference_names_no_single_occurrence(
-    lamp_arm: Path, change: Callable[[dict[str, Any]], None], index: int, step: str, reference: str
-) -> None:
-    """Fail closed: the step's order is unknown, as at the pin, and validate blocks the record with
-    `assembly.step_reference` at the step. Before it, validate gave this record no finding at all."""
-    edit_assembly(lamp_arm, change)
-    [found] = validate(lamp_arm)
-    assert (found.code, found.severity, found.pointer, found.subject) == (
-        ops.STEP_REFERENCE,
-        Severity.error,
-        f"/operations/{index}",
-        step,
-    )
-    assert (found.message, found.action) == ops.VALIDATE_TEXT[ops.STEP_REFERENCE]
-    assert reference not in found.message
-
-
-def test_a_refused_inventory_leaves_an_unresolved_step_to_its_own_error(lamp_arm: Path) -> None:
-    """A refused inventory may resolve a reference to a guess: its own error blocks, not `assembly.step_reference`."""
-
-    def change(assembly: dict[str, Any]) -> None:
-        two_homes(assembly)
-        into_nothing(assembly)
-
-    edit_assembly(lamp_arm, change)
-    found = {item.code for item in validate(lamp_arm) if item.severity is Severity.error}
-    assert "assembly.occurrence" in found
-    assert ops.STEP_REFERENCE not in found
 
 
 @pytest.mark.parametrize(
@@ -429,53 +326,3 @@ def test_repeated_installs_of_one_unit_move_its_members_once(
 
 
 # --------------------------------------------------------------------------- work (item: one existing view)
-
-
-def counting_existing_copies(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Count each existing occurrence (a `mount-` id) copied into a set or a frozenset the module makes."""
-    copies = [0]
-
-    def counted(kind: Callable[..., Any]) -> Callable[..., Any]:
-        def make(items: Any = ()) -> Any:
-            made = kind(items)
-            copies[0] += sum(1 for ref in made if isinstance(ref, str) and ref.startswith("mount-"))
-            return made
-
-        return make
-
-    for module in (
-        access,
-        build_rules,
-        model,
-        normalize,
-        order_module,
-        placement,
-        sequence,
-        step_rules,
-        validate,
-    ):
-        monkeypatch.setattr(module, "frozenset", counted(frozenset), raising=False)
-        monkeypatch.setattr(module, "set", counted(set), raising=False)
-    return copies
-
-
-@pytest.mark.parametrize("size", [6, 12])
-def test_existing_equipment_isnt_copied_per_step(monkeypatch: pytest.MonkeyPatch, size: int) -> None:
-    """E existing occurrences and S steps over two builds: every build and step shares one view of the existing
-    occurrences and keeps only its removals, so one validation copies them a fixed number of times, never E x S."""
-    existing = 4
-    mounts = {f"mount-{number}": f"TST-09{number:02d}" for number in range(existing)}
-    record = unit_record()
-    record["occurrences"] += [{"id": ident, "PN": pn} for ident, pn in mounts.items()]
-    record["subassemblies"][0]["occurrences"] = [f"@{ident}" for ident in mounts]
-    steps = [*unit_steps(), *(look(f"look-{number}", HOUSING) for number in range(size - 4))]
-    document = {**record, "operations": steps}
-    assembly = Assembly.model_validate(document)
-    parts = {pn: existing_part(pn) for pn in mounts.values()}
-    placed, problems = inventory(assembly, parts)
-    assert not placed.refused, problems
-    facts = ops.build_facts(assembly, parts, placed)
-    assert set(mounts) <= facts.existing
-    copies = counting_existing_copies(monkeypatch)
-    assert ops.validator_findings(document, placed, facts) == []
-    assert copies[0] <= existing, copies

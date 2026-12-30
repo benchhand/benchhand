@@ -20,10 +20,10 @@ from release_eval.budget import (
 )
 from release_eval.oracles import CaseKind, OracleId, OracleResult, Outcome, applicable_oracles
 
-F2 = applicable_oracles(CaseKind.fuzz, "F2", example_index=1)
+F5 = applicable_oracles(CaseKind.fuzz, "F5", example_index=1)
 
 
-def every(outcome: Outcome, oracles: frozenset[OracleId] = F2) -> dict[OracleId, OracleResult]:
+def every(outcome: Outcome, oracles: frozenset[OracleId] = F5) -> dict[OracleId, OracleResult]:
     return {oracle: OracleResult(oracle, outcome) for oracle in oracles}
 
 
@@ -61,34 +61,34 @@ def test_hypothesis_profile_names_the_profile_and_ci_is_the_default() -> None:
 
 
 def test_a_corpus_replay_counts_toward_no_budget() -> None:
-    cell = BudgetCounter().cell("F2/part.yaml", budget=3)
+    cell = BudgetCounter().cell("F5/rules.compile/root", budget=3)
 
-    assert cell.record(ExampleSource.corpus_replay, F2, every(Outcome.passed)) is ExampleStatus.not_counted
-    assert cell.record(ExampleSource.shrink, F2, every(Outcome.failed)) is ExampleStatus.not_counted
-    assert cell.record(ExampleSource.skipped, F2, {}) is ExampleStatus.not_counted
+    assert cell.record(ExampleSource.corpus_replay, F5, every(Outcome.passed)) is ExampleStatus.not_counted
+    assert cell.record(ExampleSource.shrink, F5, every(Outcome.failed)) is ExampleStatus.not_counted
+    assert cell.record(ExampleSource.skipped, F5, {}) is ExampleStatus.not_counted
     assert cell.counted == 0
     assert cell.unspent == 3
 
 
 def test_an_example_with_an_unobserved_oracle_is_incomplete_and_counts_nothing() -> None:
     counter = BudgetCounter()
-    cell = counter.cell("F2/part.yaml", budget=1)
+    cell = counter.cell("F5/rules.compile/root", budget=1)
     unobserved = every(Outcome.passed) | {OracleId.O5: OracleResult(OracleId.O5, Outcome.incomplete)}
     missing = {
         oracle: result for oracle, result in every(Outcome.passed).items() if oracle is not OracleId.O7
     }
 
-    assert cell.record(ExampleSource.generated, F2, unobserved) is ExampleStatus.incomplete
-    assert cell.record(ExampleSource.generated, F2, missing) is ExampleStatus.incomplete
+    assert cell.record(ExampleSource.generated, F5, unobserved) is ExampleStatus.incomplete
+    assert cell.record(ExampleSource.generated, F5, missing) is ExampleStatus.incomplete
     assert (cell.counted, cell.incomplete) == (0, 2)
-    assert cell.record(ExampleSource.generated, F2, every(Outcome.passed)) is ExampleStatus.counted
+    assert cell.record(ExampleSource.generated, F5, every(Outcome.passed)) is ExampleStatus.counted
     assert cell.unspent == 0
     assert not counter.clean()
 
 
 def test_the_o6_second_run_counts_toward_no_budget() -> None:
-    with_o6 = applicable_oracles(CaseKind.fuzz, "F2", example_index=10)
-    cell = BudgetCounter().cell("F2/part.yaml", budget=5)
+    with_o6 = applicable_oracles(CaseKind.fuzz, "F5", example_index=10)
+    cell = BudgetCounter().cell("F5/rules.compile/root", budget=5)
 
     cell.record(ExampleSource.generated, with_o6, every(Outcome.passed, with_o6))
     cell.record(ExampleSource.o6_second_run, with_o6, every(Outcome.passed, with_o6))
@@ -102,10 +102,10 @@ def test_a_failing_cell_counts_its_failure_and_leaves_the_other_cells_alone() ->
     other = counter.cell("F1/jobs.status", budget=1)
 
     failing.record(
-        ExampleSource.generated, F2, every(Outcome.passed) | every(Outcome.failed, frozenset({OracleId.O3}))
+        ExampleSource.generated, F5, every(Outcome.passed) | every(Outcome.failed, frozenset({OracleId.O3}))
     )
-    failing.record(ExampleSource.generated, F2, every(Outcome.passed))
-    other.record(ExampleSource.generated, F2, every(Outcome.passed))
+    failing.record(ExampleSource.generated, F5, every(Outcome.passed))
+    other.record(ExampleSource.generated, F5, every(Outcome.passed))
 
     assert (failing.counted, failing.failed) == (2, 1)
     assert (other.counted, other.failed) == (1, 0)

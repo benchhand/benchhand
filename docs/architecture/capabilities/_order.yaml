@@ -129,6 +129,7 @@ cli:
 - <provider> <cmd>
 - <provider> <admin-cmd>
 - freecad probe
+- solver-calculix probe
 - inspect
 - measure
 - parts list
