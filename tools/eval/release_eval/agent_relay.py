@@ -22,8 +22,12 @@ Server stderr goes to the run's raw folder up to the output bound. A traceback o
 entry, never as its text (O1); a line that is a JSON object with ``runtime`` and ``step`` is a provider host trace
 line, logged as a ``trace`` entry (FR-023).
 
-Usage: ``python -m release_eval.agent_relay --log <log> --project <dir> --raw <dir> --server-env <json> --
-<server argv>``."""
+With ``--propagate-exit`` the relay's own exit status is 1 unless the server exited 0, so a scripted client's
+close sees a server that crashed or was killed without a traceback; without it the status is always 0, as the agent
+suite's runner expects.
+
+Usage: ``python -m release_eval.agent_relay --log <log> --project <dir> --raw <dir> --server-env <json>
+[--propagate-exit] -- <server argv>``."""
 
 from __future__ import annotations
 
@@ -257,6 +261,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--raw", type=Path, required=True)
     parser.add_argument("--server-env", type=Path, required=True)
+    parser.add_argument(
+        "--propagate-exit",
+        action="store_true",
+        help="exit 1 unless the server exited 0, as a scripted client that must see a server's crash needs",
+    )
     parser.add_argument("server", nargs=argparse.REMAINDER)
     arguments = parser.parse_args(argv)
     server_argv = arguments.server[1:] if arguments.server[:1] == ["--"] else arguments.server
@@ -284,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
             append(arguments.log, "relay_end", relay=relay_id)
     finally:
         signal.signal(signal.SIGTERM, previous)
-    return 0
+    return 1 if arguments.propagate_exit and server.returncode != 0 else 0
 
 
 if __name__ == "__main__":
