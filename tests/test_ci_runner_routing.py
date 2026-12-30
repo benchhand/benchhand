@@ -20,7 +20,7 @@ import coverage
 import pytest
 import taskfile_support
 import yaml
-from test_release_workflows import evaluate
+from test_release_workflows import Expression
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
@@ -884,7 +884,27 @@ def expression_body(value: str) -> str:
     return matched[1]
 
 
-def saving_matrix_entries(action: dict[str, Any], savers: list[tuple[str, str]], ref: str) -> list[str]:
+class ModeledContext(dict[str, str]):
+    """A context that fails on a name the test does not model, where the shared evaluator reads it as empty."""
+
+    def get(self, name: str, default: object = None) -> str:
+        assert name in self, f"the test does not model the context name {name!r}"
+        return self[name]
+
+
+def raw_value(expression: str, context: dict[str, str]) -> object:
+    """The evaluator's own result for `${{ expression }}`, not its truthiness, over a context it must fully know."""
+    return Expression(expression_body(expression), ModeledContext(context), {}).value()
+
+
+def input_text(value: object) -> str:
+    """What Actions hands an action input: a string stays as it is, a boolean becomes `true` or `false`."""
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def saving_matrix_entries(
+    action: dict[str, Any], savers: list[tuple[str, str]], ref: str, base_ref: str
+) -> list[str]:
     """The matrix entries of the jobs passing `save-uv-cache` whose setup-uv step would save the cache on `ref`, with
     the action's `save-cache` and each job's input evaluated by the Actions expression evaluator."""
     (setup_uv,) = [
@@ -895,9 +915,9 @@ def saving_matrix_entries(action: dict[str, Any], savers: list[tuple[str, str]],
         matrix = JOBS[name]["strategy"]["matrix"]
         assert set(matrix) == {"part"}, "an include or exclude would change the entries this expands"
         for part in matrix["part"]:
-            given = str(evaluate(expression_body(passed), {"matrix.part": part}, {})).lower()
-            context = {"inputs.save-uv-cache": given, "github.ref": ref}
-            if evaluate(expression_body(setup_uv["with"]["save-cache"]), context, {}):
+            given = input_text(raw_value(passed, {"matrix.part": part}))
+            context = {"inputs.save-uv-cache": given, "github.ref": ref, "github.base_ref": base_ref}
+            if raw_value(setup_uv["with"]["save-cache"], context):
                 saving.append(f"{name} ({part})")
     return saving
 
@@ -921,9 +941,10 @@ def test_the_uv_cache_keys_on_the_root_lock_and_one_job_saves_it_on_main_only() 
     assert action["inputs"]["save-uv-cache"]["default"] == "false"
     # The saver syncs every workspace package and runs on the nightly run, which tests `main`.
     assert "uv sync --all-packages --locked" in run_scripts(JOBS["lint"])
-    assert saving_matrix_entries(action, savers, "refs/heads/main") == ["lint (contracts)"]
-    assert saving_matrix_entries(action, savers, "refs/pull/1/merge") == []
-    assert saving_matrix_entries(action, savers, "refs/heads/gh-readonly-queue/main/pr-1") == []
+    assert saving_matrix_entries(action, savers, "refs/heads/main", "") == ["lint (contracts)"]
+    # A pull request into `main` has a base ref of `main`, which the action must not mistake for a push to it.
+    assert saving_matrix_entries(action, savers, "refs/pull/1/merge", "main") == []
+    assert saving_matrix_entries(action, savers, "refs/heads/gh-readonly-queue/main/pr-1", "") == []
 
 
 def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
