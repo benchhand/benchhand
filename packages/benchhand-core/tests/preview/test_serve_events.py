@@ -498,9 +498,12 @@ def test_a_walk_past_the_ref_limit_reads_as_unreadable_and_tells_the_build_once_
 ) -> None:
     """The walk of the repository's refs is cut at :data:`~events.MOST_REFS_WALKED`: a poll past it reads no refs,
     keeps the last state and tells nothing, rather than a part of them; the build attached meanwhile is told by the
-    first poll the walk fits (bead bhn-asfud)."""
+    first poll the walk fits (bead bhn-asfud). The host's own poller never wakes during the test (its period is
+    set past the run), so the only polls are the two this test makes: one of its ticks between the attach and the
+    cut would tell the build before the walk is cut (bead bhn-r33is)."""
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp", version="0.1.0")).version
+    monkeypatch.setattr(events, "POLL_S", 3600.0)
     with _serving(project) as host:
         listener = _listen(host.port)
         assert attach(project.open(), _build(project, version))
