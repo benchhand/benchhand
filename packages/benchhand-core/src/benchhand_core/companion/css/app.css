@@ -643,6 +643,8 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   @media (max-height: 30rem) {
     .workbench[data-sheet="full"] { grid-template-rows: max-content minmax(12rem, 1fr); overflow-y: auto; }
     .workbench[data-sheet="full"] .viewer-col { overflow: visible; }
+    /* The record's scroll area fills what is left of the screen, so a wheel or a touch at its top must carry on to the workbench, or Try again above it is out of reach. */
+    .workbench[data-sheet="full"] .panel-body { overscroll-behavior-y: auto; }
   }
   .panel-handle { display: none; }
   .panel { position: relative; grid-template-rows: auto auto minmax(0, 1fr); }
