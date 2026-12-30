@@ -739,6 +739,57 @@ def test_tags_of_other_projects_never_cross_the_tag_limit_so_the_build_is_follow
     assert commit == project.git("rev-parse", "v0.2.0^{commit}").strip()
 
 
+def _near_miss_tags(project: World, names: list[str]) -> None:
+    """Tags that start with the project's prefix ``v`` or hold a semver under another prefix, none of them a version
+    of this project: a tag that is a prefix of the project and a valid semver is what counts."""
+    commit = project.git("rev-parse", "HEAD").strip()
+    for name in names:
+        project.git("update-ref", f"refs/tags/{name}", commit)
+
+
+def test_tags_that_only_start_with_the_prefix_or_end_in_a_semver_never_cross_the_tag_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-b2486: ``ver-0.1.0`` starts with ``v`` and ``rel-1.0.0`` ends in a semver, and neither is this
+    project's tag, as the save side's overlap rule reads ``prefix + semver``. With room for two, six of them change
+    nothing: the save is told and the feed isn't degraded."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    monkeypatch.setattr(events, "MOST_TAGS_WALKED", 2, raising=False)
+    _near_miss_tags(
+        project,
+        ["ver-0.1.0", "ver-0.2.0", "vnext", "v-wip", "rel-1.0.0", "release/v1.0.0"],
+    )
+    with _serving(project) as host:
+        listener = _listen(host.port)
+        _save_again(project, "0.2.0")
+        host.events.poll()
+        _, told = listener.until("version.saved")
+        degraded = host.events.degraded
+        listener.close()
+
+    assert told["version"] == "0.2.0"
+    assert not degraded
+
+
+def test_the_tags_of_a_prefix_the_settings_no_longer_name_count_when_serve_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-b2486: two versions were saved under ``v`` and the settings now say ``r``. On a cold start the poller
+    has no version of its own to take the old prefix from, so it reads the project's recorded prefixes: its two
+    tags count, and past a limit of one the feed is degraded as serve starts."""
+    project = world(tmp_path, lamp=True)
+    saved(project.save("the lamp", version="0.1.0"))
+    _save_again(project, "0.2.0")
+    config = project.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "r"\n')
+    monkeypatch.setattr(events, "MOST_TAGS_WALKED", 1, raising=False)
+    with _serving(project) as host:
+        degraded = host.events.degraded
+
+    assert degraded
+
+
 def test_a_feed_past_the_tag_limit_says_so_to_a_new_stream_and_ends_it_with_a_resync_when_it_fits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
