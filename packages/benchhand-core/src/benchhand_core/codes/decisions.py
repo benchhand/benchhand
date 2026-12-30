@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "decision.approval_missing": "an accepted or rejected decision has no approval of the user's that the decision's contract accepts",
+    "decision.approval_missing": "a decision states, or a write requests, accepted or rejected without the required user approval",
     "decision.approval_stale": "an accepted or rejected decision's approval names another digest or status than the file, so it reads as proposed",
     "decision.duplicate": "two decision files have the same id",
     "decision.file_name": "a decision file isn't named DR-###-<slug>.md, with the slug lowercase words joined by -",

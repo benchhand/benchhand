@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The agent suite's tasks (spec 017 FR-021; plan, The agent tasks; analyze 2026-12-12: A01 to A13, of which A02,
-A05, A10 and A12 are retired since the tools their oracles named went: flow.transition with #1133, the others with
-M5.7b and M5.7c)."""
+A04, A05, A08, A10 and A12 are retired since the tools their oracles named went or have no body: flow.transition
+with #1133, the others with M5.7b and M5.7c, selection.assess and flow.impact with bead bhn-1frvd)."""
 
 from __future__ import annotations
 
+import json
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -29,9 +31,8 @@ KEPT = [f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in R
 def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_each_valid_against_the_task_schema() -> None:
     tasks = load_tasks()
 
-    assert sorted(RETIRED_TASKS) == ["A02", "A05", "A10", "A12"]
-    assert [task.id for task in tasks] == KEPT
-    assert len(tasks) == 9
+    assert sorted(RETIRED_TASKS) == ["A02", "A04", "A05", "A08", "A10", "A12"]
+    assert [task.id for task in tasks] == KEPT == ["A01", "A03", "A06", "A07", "A09", "A11", "A13"]
 
 
 def oracle_tools(oracle: object) -> list[str]:
@@ -44,10 +45,22 @@ def oracle_tools(oracle: object) -> list[str]:
     return []
 
 
-def test_every_tool_event_a_task_requires_names_a_registered_tool() -> None:
-    """A task whose oracle needs an event of a tool the registry no longer holds can never pass: the relay records
-    a call of it as unlisted (agent_relay.py)."""
-    registered = set(registered_tool_ids())
+def unavailable_tool_ids() -> set[str]:
+    """The registry's tools whose descriptor opens with ``Unavailable:``: no body exists, so no surface lists them."""
+    registry = json.loads(
+        files("benchhand_contracts").joinpath("tools/registry.json").read_text(encoding="utf-8")
+    )
+    return {
+        entry["descriptor"]["name"]
+        for entry in registry["tools"]
+        if entry["descriptor"]["description"].startswith("Unavailable:")
+    }
+
+
+def test_every_tool_event_a_task_requires_names_a_registered_available_tool() -> None:
+    """A task whose oracle needs an event of a tool the registry no longer holds, or holds with no body, can never
+    pass: the relay records a call of it as unlisted (agent_relay.py)."""
+    registered = set(registered_tool_ids()) - unavailable_tool_ids()
 
     unknown = {task.id: sorted(set(oracle_tools(task.oracle)) - registered) for task in load_tasks()}
 

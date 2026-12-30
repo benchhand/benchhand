@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.2",
+      note: """
+        `envelope/envelope.schema.json` 0.9.2 changes two `@@example` next actions (bead `bhn-1frvd`). The `jobs.status` and `jobs.result` next actions carried `{jobId}`, but the input field of both tools is `job_id` (`jobs/tools` `JobIdInput`); they now carry `{job_id}`. The `job` object keeps `jobId`, which is its field in `jobs/job`. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.9.1",
       note: """
         `envelope/envelope.schema.json` 0.9.1 changes one `@@example` (bead `bhn-ygz0f`). The example's next action named the retired `flow.transition` with `{to: parts, version: v3}`; it now names `flow.advance` with `{op_id, to: parts}`, a `flow/advance` `FlowAdvanceArguments`. No accepted instance changes and no field or constraint changes.
@@ -66,7 +72,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.dev/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.9.1")
+@extension("x-version", "0.9.2")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -303,7 +309,7 @@ model EnvelopeNextAction {
     next_actions: #[
       #{
         tool: "jobs.status",
-        arguments: #{ jobId: "3f9c1a7b02de" },
+        arguments: #{ job_id: "3f9c1a7b02de" },
         reason: "the full check of v3 is still running",
         needs_user: false,
       }
@@ -321,7 +327,7 @@ model EnvelopeNextAction {
     next_actions: #[
       #{
         tool: "jobs.result",
-        arguments: #{ jobId: "3f9c1a7b02de" },
+        arguments: #{ job_id: "3f9c1a7b02de" },
         reason: "the sweep runs longer than one tool call",
         needs_user: false,
       }

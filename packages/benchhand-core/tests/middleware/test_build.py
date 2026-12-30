@@ -173,6 +173,15 @@ def test_an_unbuilt_tool_is_a_hidden_placeholder_that_no_surface_lists_or_runs(
     assert [finding.code for finding in result.findings] == [codes.DISPATCH_UNKNOWN_TOOL]
 
 
+@pytest.mark.parametrize("tool", ["flow.impact", "selection.assess"])
+def test_an_unbuilt_tool_s_published_descriptor_says_it_is_unavailable(tool: str) -> None:
+    """The registry still ships the descriptor, so it must not read as a working tool (bead bhn-1frvd)."""
+    shipped = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
+    [description] = [e["descriptor"]["description"] for e in shipped if e["descriptor"]["name"] == tool]
+    assert description.startswith("Unavailable: no tool body exists yet")
+    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+
+
 def _context(tmp_path: Path, surface: Surface) -> CallContext:
     return CallContext(
         project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=surface
