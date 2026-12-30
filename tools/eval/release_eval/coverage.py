@@ -202,3 +202,27 @@ def _f8() -> dict[str, str]:
 def uncovered() -> Mapping[str, str]:
     """Every retired F6, F7 and F8 cell, with why no kept tool is reached through it."""
     return {**_f6(), **_f7(), **_f8()}
+
+
+F8_CASES = {
+    "test_f08_interleaving_cell": "interleaving",
+    "test_f08_two_sessions_on_one_project": "two_session",
+}
+"""The F8 suite's tests that stand for one cell of a write tool, each with the cell's kind; the test's parameter
+names the tool."""
+F8_FILE = "test_f08_concurrent_edits.py"
+
+
+def retired_cell(suite: object, case: object) -> str | None:
+    """The retired cell the pytest case ``case`` of ``suite`` stands for, or None. Only an F8 case of the fuzz suite
+    stands for a cell, ``F8/<tool>/<kind>`` from its test and parameter, and only when ``uncovered`` retires that
+    cell: a skip of any other case is never a retired one, whatever its reason says."""
+    if suite != "fuzz" or not isinstance(case, str) or not case.endswith("]"):
+        return None
+    path, _, rest = case.partition("::")
+    name, _, parameter = rest[:-1].partition("[")
+    kind = F8_CASES.get(name)
+    if kind is None or path.rsplit("/", 1)[-1] != F8_FILE or not parameter:
+        return None
+    cell = f"F8/{parameter}/{kind}"
+    return cell if cell in uncovered() else None

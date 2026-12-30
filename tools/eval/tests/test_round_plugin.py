@@ -53,12 +53,27 @@ def skips_before():
 
 def test_setup_skips(skips_before):
     pass
+
+def test_retired_cell():
+    pytest.skip("retired: F8/flow.advance/two_session is not covered: its tool is gone")
+"""
+F8_SUITE = """
+import pytest
+
+@pytest.mark.parametrize("tool", ["flow.advance"])
+def test_f08_two_sessions_on_one_project(tool):
+    pytest.skip(f"retired: F8/{tool}/two_session is not covered: its tool is gone")
+
+@pytest.mark.parametrize("tool", ["flow.advance", "record.edit"])
+def test_f08_interleaving_cell(tool):
+    pytest.skip(f"retired: F8/{tool}/{'interleaving' if tool == 'record.edit' else 'two_session'} is not covered")
 """
 
 
 def run_suite(folder: Path) -> Path:
     (folder / "pytest.ini").write_text("[pytest]\n")
     (folder / "test_suite.py").write_text(SUITE)
+    (folder / "test_f08_concurrent_edits.py").write_text(F8_SUITE)
     results = folder / "round" / "fuzz"
     environment = {
         **os.environ,
@@ -79,6 +94,7 @@ def run_suite(folder: Path) -> Path:
             "-p",
             "release_eval.round_plugin",
             "test_suite.py",
+            "test_f08_concurrent_edits.py",
         ],
         cwd=folder,
         env=environment,
@@ -103,29 +119,42 @@ def test_the_plan_lists_every_case_and_each_ends_with_its_status_under_the_manif
     results = run_suite(tmp_path)
 
     assert [item["case"] for item in lines(results / "plan.jsonl")] == [
-        f"test_suite.py::{name}"
-        for name in (
-            "test_passes",
-            "test_fails",
-            "test_skipped",
-            "test_teardown_fails",
-            "test_teardown_skips",
-            "test_setup_skips",
-        )
+        *(
+            f"test_suite.py::{name}"
+            for name in (
+                "test_passes",
+                "test_fails",
+                "test_skipped",
+                "test_teardown_fails",
+                "test_teardown_skips",
+                "test_setup_skips",
+                "test_retired_cell",
+            )
+        ),
+        "test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project[flow.advance]",
+        "test_f08_concurrent_edits.py::test_f08_interleaving_cell[flow.advance]",
+        "test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]",
     ]
     ended: dict[str, str] = {}
     for line in lines(results / "results.jsonl"):
         assert (line["kind"], line["manifest"]) == ("fuzz", "d" * 64)
         if "status" in line:
             ended[line["case"]] = line["status"]
-    assert ended == {
-        "test_suite.py::test_passes": "pass",
-        "test_suite.py::test_fails": "fail",
-        "test_suite.py::test_skipped": "unrun",
-        "test_suite.py::test_teardown_fails": "fail",
-        "test_suite.py::test_teardown_skips": "unrun",
-        "test_suite.py::test_setup_skips": "unrun",
-    }
+    assert (
+        ended
+        == {
+            "test_suite.py::test_passes": "pass",
+            "test_suite.py::test_fails": "fail",
+            "test_suite.py::test_skipped": "unrun",
+            "test_suite.py::test_teardown_fails": "fail",
+            "test_suite.py::test_teardown_skips": "unrun",
+            "test_suite.py::test_setup_skips": "unrun",
+            "test_suite.py::test_retired_cell": "unrun",  # a retired reason, but no cell this case stands for
+            "test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project[flow.advance]": "retired",
+            "test_f08_concurrent_edits.py::test_f08_interleaving_cell[flow.advance]": "unrun",  # names another cell
+            "test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]": "unrun",  # a cell not retired
+        }
+    )
 
 
 def test_a_case_leaves_its_start_line_before_its_result(recorded: Path) -> None:
@@ -149,4 +178,4 @@ def test_without_a_suite_folder_the_plugin_writes_nothing(
 def test_each_case_ends_with_one_result_line_written_after_its_teardown(recorded: Path) -> None:
     ended = [line["case"] for line in lines(recorded / "results.jsonl") if "status" in line]
 
-    assert len(ended) == len(set(ended)) == 6
+    assert len(ended) == len(set(ended)) == 10

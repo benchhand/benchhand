@@ -166,8 +166,9 @@ def test_the_table_is_read_once_per_process(monkeypatch: pytest.MonkeyPatch) -> 
 def test_each_use_of_the_cached_table_tells_the_observer_the_digest_of_the_bytes_its_load_parsed(
     lamp_arm: Path, shipped_as: Any, tmp_path: Path
 ) -> None:
-    """bhn-f9nh r1, P3, ported from the evidence tools' stamp test (M5.7b), which ``record.validate`` now reaches
-    through the frozen record's downgrade check (``waivers.service_class``): one read and one digest. The table
+    """bhn-f9nh r1, P3, ported from the evidence tools' stamp test (M5.7b). No kept tool asks the table now
+    (``record.validate``'s downgrade check reads the recorded class only), so this drives ``waivers.service_class``
+    itself: one read and one digest. The table
     loads once a process; a later use tells the packaged-read observer, which stamps a tool's inputs, the bytes that
     load parsed, without reading the file again, though it changed since."""
     raw = (files("benchhand_core.record.evidence") / "data" / scope.TABLE_FILE).read_bytes()

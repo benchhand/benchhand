@@ -376,7 +376,9 @@ ROOT_READS_ANY_FILE = pytest.mark.skipif(
 
 def matrix_param(case: str) -> Any:
     if case in KNOWN_FAILURES:
-        return pytest.param(case, marks=pytest.mark.xfail(reason=KNOWN_FAILURES[case], strict=True))
+        return pytest.param(
+            case, marks=pytest.mark.xfail(reason=KNOWN_FAILURES[case], raises=AssertionError, strict=True)
+        )
     return case
 
 
