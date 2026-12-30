@@ -12,6 +12,7 @@ message: Only release.yml uploads to PyPI.
 note: Move the upload into release.yml's pypi job, which runs after the GitHub release of the tag's kind is published.
 files:
   - .github/workflows/*.yml
+  - .github/workflows/*.yaml
 ignores:
   - .github/workflows/release.yml
 rule:

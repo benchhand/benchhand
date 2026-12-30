@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: release-checkout-takes-the-events-commit
+valid:
+  - |
+    jobs:
+      build:
+        steps:
+          - uses: actions/checkout@abc
+            with:
+              persist-credentials: false
+  - |
+    jobs:
+      build:
+        steps:
+          - uses: actions/checkout@abc
+            with: {persist-credentials: false}
+invalid:
+  - |
+    jobs:
+      build:
+        steps:
+          - uses: actions/checkout@abc
+            with:
+              ref: main
+  - |
+    jobs:
+      build:
+        steps:
+          - uses: actions/checkout@abc
+            with: {ref: main, persist-credentials: false}
+  - |
+    jobs:
+      build:
+        steps:
+          - {uses: "actions/checkout@abc", with: {ref: main}}
+  - |
+    jobs:
+      build:
+        steps:
+          - uses: actions/checkout@abc
+            with:
+              ref: ${{ needs.validate.outputs.sha }}
