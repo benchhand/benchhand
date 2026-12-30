@@ -109,3 +109,16 @@ test("a part picked on the model selects it after the model is rebuilt for anoth
 
   expect(await pickOnModel(page)).toHaveLength(1);
 });
+
+test("the button to the nearest version with a model opens the same view from the URL it leaves", async ({ page }) => {
+  await page.goto(`${site.url}?version=0.5.0`);
+  await page.getByRole("button", { name: "Show 0.4.0" }).click();
+  await expect(page.locator("#viewer-title .v")).toHaveText("0.4.0");
+  const shown = await page.locator("#base-select").inputValue();
+
+  const again = await page.context().newPage();
+  await again.goto(page.url());
+  await expect(again.locator("#viewer-title .v")).toHaveText("0.4.0");
+  await expect(again.locator("#base-select")).toHaveValue(shown);
+  await again.close();
+});

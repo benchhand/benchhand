@@ -28,7 +28,8 @@ import {
   versionOf,
 } from "./record";
 import { isHidden, isSelected, set, state, subscribe } from "./state";
-import { type Look, loadScene, type PaintSpec, partOf, Stage } from "./stage";
+import { show } from "./timeline";
+import { type Look, loadScene, type PaintSpec, partOf, Stage, type View } from "./stage";
 
 let stage: Stage | null = null;
 let rec: RecordModel | null = null;
@@ -136,11 +137,26 @@ function applyLights(view: { scene: THREE.Scene }): void {
   rim.intensity = lights.rim;
 }
 
+/** Paint one view, and say in its canvas's `data-tinted` which parts the compare tints there, as `PN:change`, so the
+ * paint can be read without reading pixels. A part the selection or a hidden flag overrides is not listed. */
+function paintView(v: View, index: number, side: boolean): void {
+  const c = paintColours();
+  const paint = look(index, side);
+  const tinted: string[] = [];
+  v.paint((pn) => {
+    const spec = paint(pn);
+    const kind = changes.get(pn)?.change;
+    if (kind && state.base && state.tab !== "checks" && spec?.color === c[kind]) tinted.push(`${pn}:${kind}`);
+    return spec;
+  });
+  v.renderer.domElement.dataset.tinted = tinted.sort().join(" ");
+}
+
 function repaint(): void {
   const views = stage?.views ?? [];
   const side = state.mode === "side" && views.length > 1;
   for (const v of views) applyLights(v);
-  for (const [i, v] of views.entries()) v.paint(look(i, side));
+  for (const [i, v] of views.entries()) paintView(v, i, side);
   drawLegend();
   refreshLabels();
   drawViewControls();
@@ -369,7 +385,7 @@ function noModel(cur: ServeVersion) {
       copy.viewer.noModelHint(nearest.version),
       h(
         "button.btn",
-        { type: "button", onClick: () => set({ version: nearest.version, base: null }) },
+        { type: "button", onClick: () => show(nearest.version) },
         copy.viewer.noModelNext(nearest.version),
       ),
     ),
@@ -406,17 +422,29 @@ function dropViews(): void {
   stage.views = [];
 }
 
-/** What the model paints from: the compare's changes and the shown version's check results. A compare that didn't
- * load leaves the model unpainted and says so in the viewer (the draw's error state). */
-async function readPaint(cur: ServeVersion, want: ServeVersion | null): Promise<void> {
+/** What the model paints from: the compare's changes, the shown version's part titles and its check results. */
+interface PaintData {
+  changes: Map<string, PartChange>;
+  titles: Map<string, string>;
+  marks: Map<string, "fail" | "warn">;
+}
+const noPaint = (): PaintData => ({ changes: new Map(), titles: new Map(), marks: new Map() });
+
+/** Read what the model paints from, and give it back: nothing is published here, so a read that a newer draw
+ * supersedes leaves the viewer as it was. A compare that didn't load leaves the model unpainted and says so in the
+ * viewer (the draw's error state). */
+async function readPaint(cur: ServeVersion, want: ServeVersion | null): Promise<PaintData> {
   const [changed, parts, checks] = await Promise.all([
     want ? changesBetween(model(), want, cur) : null,
     getParts(cur.version),
     hasModel(cur) ? getChecks(cur.version) : null,
   ]);
-  changes = new Map((changed?.parts ?? []).map((p) => [p.pn, p]));
-  titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
-  marks = resultMarks(checks?.checks.checks ?? [], new Set(titles.keys()));
+  const titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
+  return {
+    changes: new Map((changed?.parts ?? []).map((p) => [p.pn, p])),
+    titles,
+    marks: resultMarks(checks?.checks.checks ?? [], new Set(titles.keys())),
+  };
 }
 
 /** Draw the viewer for the shown version and its compare. GL views rebuild only when one of those changes. */
@@ -433,14 +461,16 @@ export async function drawViewer(force = false): Promise<void> {
   drawn += 1;
   const gen = drawn;
   let paintFailure: string | null = null;
+  let data: PaintData;
   try {
-    await readPaint(cur, want);
+    data = await readPaint(cur, want);
   } catch (err) {
     paintFailure = err instanceof Error ? err.message : String(err);
-    changes = new Map();
-    marks = new Map();
+    data = noPaint();
   }
+  // Only the newest draw publishes what it read, on failure as on success: a superseded one never paints the model.
   if (gen !== drawn) return;
+  ({ changes, titles, marks } = data);
   clearLabels();
   const built = hasModel(cur);
   keepFocus(host(), () =>

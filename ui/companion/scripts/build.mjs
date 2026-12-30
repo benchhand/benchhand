@@ -15,12 +15,18 @@
 //
 // three.js is not a dependency of this package: the repository carries one copy, ui/viewer's, and the build and the
 // type checker (tsconfig.json) both take it from there.
+//
+// The Ajv validators of the serve contracts are not committed either: `task contract-validators` generates them into
+// ui/shared/.validators/, and the build bundles them (scripts/validators.mjs). `task companion` and `task
+// companion-check` run that first.
 
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
+
+import { validatorsEsbuild } from "./validators.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const viewer = path.join(root, "../viewer");
@@ -68,6 +74,7 @@ await build({
   legalComments: "none",
   banner: { js: banner },
   alias: { three: threeDir },
+  plugins: [validatorsEsbuild],
   outfile: path.join(outdir, "app.js"),
   logLevel: "warning",
 });

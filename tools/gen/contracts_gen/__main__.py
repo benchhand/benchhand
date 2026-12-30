@@ -19,8 +19,8 @@ from .generate import drift, generate
 from .history import HistoryError
 from .lint import unexpected
 from .normalise import NormaliseError
-from .sources import CONTRACTS_DIR, REPO_ROOT
-from .validators import ensure_validators
+from .sources import CONTRACTS_DIR, REPO_ROOT, VALIDATORS_OUT
+from .validators import ensure_validators, validators_are_current
 
 
 def _generate(_args: argparse.Namespace) -> int:
@@ -39,7 +39,17 @@ def _check(_args: argparse.Namespace) -> int:
     return 0
 
 
-def _validators(_args: argparse.Namespace) -> int:
+def _validators(args: argparse.Namespace) -> int:
+    if args.check:
+        folder = Path(args.dir) if args.dir else REPO_ROOT / VALIDATORS_OUT
+        if validators_are_current(folder):
+            return 0
+        print(
+            f"contracts: the Ajv validators in {folder} are not those of the contracts as they are now: "
+            "run `task contract-validators`",
+            file=sys.stderr,
+        )
+        return 1
     folder = ensure_validators()
     print(f"contracts: the Ajv validators are current in {folder.relative_to(REPO_ROOT).as_posix()}/")
     return 0
@@ -112,10 +122,17 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("check", help="fail when the generated files differ from a fresh run").set_defaults(
         run=_check
     )
-    commands.add_parser(
+    validators = commands.add_parser(
         "validators",
         help="generate the Ajv validators the tests run into ui/shared/.validators/, unless they are current",
-    ).set_defaults(run=_validators)
+    )
+    validators.add_argument(
+        "--check", action="store_true", help="generate nothing: exit 1 when the validators are not current"
+    )
+    validators.add_argument(
+        "--dir", help="with --check, the folder to check (default: ui/shared/.validators/)"
+    )
+    validators.set_defaults(run=_validators)
     breaking = commands.add_parser(
         "breaking", help="fail on a breaking change without a major x-version bump (a minor one on 0.x)"
     )

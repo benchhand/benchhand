@@ -15,7 +15,7 @@
 import * as THREE from "three";
 import { copy } from "./copy";
 import { h } from "./dom";
-import type { Change, PartChange } from "./record";
+import { type Change, type PartChange, parameterLabel, valueText } from "./record";
 import { isHidden, isSelected, state } from "./state";
 import { type PartMesh, partOf, type View } from "./stage";
 
@@ -90,17 +90,32 @@ let listPad = 4; // px of padding the line list adds when it shows any line
 const expanded = new Set<string>(); // `${pane}:${pn}` opened with +N more
 let lastKey = "";
 
-/** The lines a label shows for one part, in one pane. Side by side shows that version's value alone. */
-function linesFor(p: PartChange): Line[] {
+/** The lines a label shows for one part, in one pane: each changed parameter, then what the compare measured. A
+ * single pane shows `before → after`. Side by side shows that pane's own value alone: the compared version's in
+ * the first pane, the shown version's in the second. */
+function linesFor(p: PartChange, pane: number, side: boolean): Line[] {
+  const params: Line[] = p.parameters.map((x) => {
+    const before = valueText(x.before);
+    const after = valueText(x.after);
+    const name = parameterLabel(x);
+    if (side) return { name, value: pane === 0 ? before : after };
+    return {
+      name,
+      value: x.op === "added" ? after : x.op === "removed" ? before : `${before} ${copy.changes.arrow} ${after}`,
+    };
+  });
   if (!p.lines.length) {
     const name: Record<string, string> = { ...copy.viewer.change, ...copy.changes.change };
     const word = name[p.change];
-    return word ? [{ name: word }] : [];
+    return params.length ? params : word ? [{ name: word }] : [];
   }
-  return p.lines.map((x) => ({
-    name: copy.changes.change[x.kind === "added" ? "added" : "removed"],
-    value: copy.changes.mm3(x.mm3),
-  }));
+  return [
+    ...params,
+    ...p.lines.map((x) => ({
+      name: copy.changes.change[x.kind === "added" ? "added" : "removed"],
+      value: copy.changes.mm3(x.mm3),
+    })),
+  ];
 }
 /** One label line: the parameter name, then its values in tabular figures. */
 const lineEl = (l: Line) =>
@@ -203,7 +218,7 @@ export function setLabels(views: View[], parts: PartChange[], side: boolean): vo
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
       const e = entryEl(
-        { pn: p.pn, change: p.change, lines: linesFor(p), centre: box.getCenter(new THREE.Vector3()), meshes },
+        { pn: p.pn, change: p.change, lines: linesFor(p, i, side), centre: box.getCenter(new THREE.Vector3()), meshes },
         i,
       );
       // A label that was on screen before this rebuild keeps its side, height and anchor point.
