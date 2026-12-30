@@ -1291,7 +1291,7 @@ def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_
     starter.release("held")
     assert returned.wait(WAIT_SECONDS)
     starter.release("shutdown")
-    assert seen["running"], "the close's work ran inside the callback"
+    assert seen["running"], "the provider was gone before the callback returned"
     assert "provider-host-close" in seen["threads"]
     assert wait_until(lambda: not alive(starter.processes[0]), WAIT_SECONDS)
     assert starter.processes[0].wait(0) == 0
