@@ -669,37 +669,19 @@ tasks:
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
         uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not m3_gate and not rc9 and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
-  # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
-  # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
-  # shard count the `changes` job of ci.yml sets. `task test-shards-complete -- SPLITS`.
+  # Fail unless the SPLITS shards of `test-shard` together run exactly the tests `test` runs: every test in one
+  # shard, none in two. A mismatch would mean a test CI never runs. It collects once and computes every shard's split
+  # in that process (tools/ci/shard_coverage.py). CI runs it in the `lint (contracts)` job, for the shard count the
+  # `changes` job of ci.yml sets. `task test-shards-complete -- SPLITS`.
   test-shards-complete:
-    desc: 'Fail unless the shards together collect exactly the full run''s tests: `task test-shards-complete -- SPLITS`.'
+    desc: 'Fail unless the shards together run exactly the full run''s tests: `task test-shards-complete -- SPLITS`.'
     silent: true
     cmds:
       - |
         set -euo pipefail
         set -- {{.CLI_ARGS}}
         [ $# -eq 1 ] || { echo "test-shards-complete takes one argument: task test-shards-complete -- SPLITS" >&2; exit 1; }
-        splits=$1
-        work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
-        trap 'rm -rf "$work"' EXIT
-        # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
-        collect() { uv run pytest --collect-only --randomly-seed=0 "$@" | grep '::' | sort; }
-        collect > "$work/full"
-        : > "$work/union"
-        for group in $(seq 1 "$splits"); do
-            collect --splits "$splits" --group "$group" --splitting-algorithm least_duration --durations-path tests/.test_durations > "$work/shard-$group"
-            cat "$work/shard-$group" >> "$work/union"
-        done
-        sort -o "$work/union" "$work/union"
-        full=$(wc -l < "$work/full" | tr -d " ")
-        union=$(wc -l < "$work/union" | tr -d " ")
-        if [ "$full" -eq 0 ] || ! cmp -s "$work/full" "$work/union"; then
-            echo "shards: $splits shards collect $union test ids (duplicates counted) but the full run collects $full" >&2
-            diff "$work/full" "$work/union" | head -20 >&2 || true
-            exit 1
-        fi
-        echo "shards: $splits shards collect the $full tests of the full run, each once"
+        uv run python tools/ci/shard_coverage.py "$1"
 
   # Refresh the durations `test-shard` splits by, after tests are added or slowed down. A stale file only costs
   # balance between the shards, never a test. The echo ends the file with a newline, which the pre-commit

@@ -48,10 +48,10 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
-# the `test-shard` matrix, and `lint` (one step per check, in three parallel parts) runs beside them. A pull request gets an answer fast and
-# leaves the slower jobs to the queue (bead bhn-3ea2p): eight shards without the `heavy` tests, the fuzz corpus replay only, and
-# no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels`
-# before anything lands. In the queue, a shard stopped
+# the `test-shard` matrix, and `lint` (one step per check, in two parallel parts) runs beside them. A pull request gets an answer fast and
+# leaves the slower jobs to the queue (bead bhn-3ea2p): six shards without the `heavy` tests, the fuzz corpus replay only,
+# no shard coverage check, and `wheels` only when the pull request changes packaging files. The queue adds the check and
+# `wheels` before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and `check` judges the
 # shards, with the retry, for the gate.
 #
@@ -62,7 +62,7 @@ permissions:
 # The shared plan action decides it (the first steps of `changes`). An unlabelled pull
 # request and a merge group run the shards without coverage and the fuzz targets' fixed cases (a pull request: the corpus replay alone), and skip `provider-conformance`.
 # A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
-# `changes` plans the run: one boolean per gated job, the shard count and the heavy tier. `check`, the job the `main`
+# `changes` plans the run: one boolean per gated job, the steps of `lint` it selects, the shard count and the heavy tier. `check`, the job the `main`
 # ruleset requires, runs the shared ci-gate as a step (ci-workflows v3.0.0, docs/ci-gate.md#composite-action): it fails
 # unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
 # exactly when the heavy tier is off. Its `retries` input folds the first run of the shards and their one retry into
@@ -106,12 +106,16 @@ jobs:
       contents: read # the checkout that lists a pull request's changed files
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
-      # The one place that sets the shard count: `test-shard` takes its matrix from here, and the `shards` and `check`
+      # The one place that sets the shard count: `test-shard` takes its matrix from here, and the `lint` and `check`
       # jobs read the count.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
       # `pr` for a pull request (it leaves out the `heavy` tests) or `full`. The shards read it.
       mode: ${{ steps.plan.outputs.mode }}
+      # 'true' where `lint (contracts)` runs these checks: the shard coverage check, veraPDF and the kernel locks.
+      shards: ${{ steps.plan.outputs.shards }}
+      verapdf: ${{ steps.plan.outputs.verapdf }}
+      kernel-lock: ${{ steps.plan.outputs.kernel-lock }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
       # The runners of `celcheck-wheel`: Linux on every event, and macOS too outside a pull request and the queue.
@@ -136,11 +140,11 @@ jobs:
           nightly-changed: ${{ needs.since.outputs.changed }}
       - id: plan
         env:
-          SPLITS: "8"
+          SPLITS: "6"
           # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
           # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
           PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
-          # The files that define how `verapdf` and `kernel-lock` run, so a change to either job plans both (bead
+          # The files that define how `verapdf` and `kernel-lock` run, so a change to either check selects both (bead
           # bhn-6e8x6): this workflow, the Taskfile, the setup action, and the root manifest and lock.
           PR_CHECKS: ^(\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+|pyproject\.toml|uv\.lock)$
           # The inputs of `verapdf`: the drawing fixtures and their test, the Typst templates and the drawing painter that
@@ -166,7 +170,7 @@ jobs:
           # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
           # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
           # (tests/heavy-tests.txt): that is about 1,300 of the 3,500 recorded test-seconds (tests/.test_durations), in
-          # the same eight shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
+          # the same six shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
           # candidate run every test, the heavy ones included. The merge queue and the nightly run test everything on
           # purpose: two pull requests that are each green alone can break one another, and only a full run on the
           # combined tree sees it (#784 with #808, #794 with ADR-0028). No selection by changed package: after the
@@ -175,7 +179,7 @@ jobs:
           mode=full
           # `verapdf` and `kernel-lock` run on a pull request that changes their inputs, and on every merge group: the
           # queue tests the combined tree in full, and a diff against one entry's parent doesn't show what a change
-          # elsewhere in that tree does to their inputs (bead bhn-s0qhw). No other event plans them: a release candidate's
+          # elsewhere in that tree does to their inputs (bead bhn-s0qhw). No other event selects them: a release candidate's
           # `verapdf` job ran them until #1458 removed it, and the heavy tier's `provider-conformance` still runs the same checks
           # there (bead bhn-6e8x6).
           verapdf=false
@@ -251,12 +255,15 @@ jobs:
             exit 1
           fi
           groups=$(seq 1 "$SPLITS" | paste -sd, -)
-          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"celcheck-wheel":true,"verapdf":'"$verapdf"',"kernel-lock":'"$kernel_lock"',"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"provider-unit-tests":'"$provider_unit_tests"',"test-ui":'"$test_ui"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"wheels":'"$wheels"',"celcheck-wheel":true,"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"provider-unit-tests":'"$provider_unit_tests"',"test-ui":'"$test_ui"'}'
           echo "$plan"
           {
             echo "plan=$plan"
             echo "splits=$SPLITS"
             echo "mode=$mode"
+            echo "shards=$full"
+            echo "verapdf=$verapdf"
+            echo "kernel-lock=$kernel_lock"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
             echo "celcheck-os=$celcheck_os"
@@ -267,8 +274,10 @@ jobs:
   # Stays local: the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
-  # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `hygiene`, `package-contents`, `shards`, `wheels`,
-  # `fuzz` and the control jobs, make a run of 16 to 18 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
+  # shorten the run until that fixed part dominates. Six shards in a run, with the two `lint` parts, `hygiene`, `package-contents`, `wheels`,
+  # `fuzz`, `celcheck-wheel`, `test-ui`, `provider-unit-tests` and the control jobs, hold a merge group to 17 jobs against the 20
+  # concurrent jobs of the org (GitHub Free, bead grp-z4o.5). The count is set once, in `changes`: the matrix below, the shard
+  # coverage check in `lint` and `check`'s coverage step all read it.
   # pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`task test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
@@ -281,11 +290,11 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
     runs-on: ubuntu-latest
-    # With coverage (a heavy-tier run), a shard took up to 1133 s on a hosted runner and over 1200 s on the pool
-    # (workflow_dispatch run 50539441264, 2026-12-19), so 30 minutes. Without it, a hosted shard took 650-1133 s in
-    # the merge queue, and merge groups of #742, #730 and #754 were ejected when a shard hit 20 minutes (run
-    # 50582595564), so 35 minutes.
-    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}
+    # With coverage (a heavy-tier run), one of eight shards took up to 1133 s on a hosted runner (workflow_dispatch run
+    # 50539441264, 2026-12-19), about 1500 s for one of six (estimate), so 40 minutes. Without it, one of eight hosted
+    # shards took 650-1133 s in the merge queue, and merge groups of #742, #730 and #754 were ejected when a shard hit 20
+    # minutes (run 50582595564), so 35 minutes.
+    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 40 || 35 }}
     # No fail-fast, in the merge queue too: after a lost runner, fail-fast can cancel another shard during its tests,
     # and `test-retry-plan` never retries a shard stopped during its tests, so fail-fast can prevent a valid retry.
     strategy:
@@ -469,32 +478,11 @@ jobs:
     needs: [changes, test-retry-plan]
     if: ${{ !cancelled() && needs.test-retry-plan.outputs.retry == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}
+    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 40 || 35 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.test-retry-plan.outputs.matrix) }}
     steps: *shard-steps
-
-  # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
-  # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
-  # the job runs beside the shards, so it adds nothing to the run time. It runs outside pull requests
-  # only, on ubuntu-latest.
-  # Stays local, like `wheels` and `provider-conformance`: each runs repository recipes no shared block covers.
-  shards:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).shards }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-      - run: uv sync --all-packages --locked
-      - name: The shards collect the same tests as the full run
-        env:
-          SPLITS: ${{ needs.changes.outputs.splits }}
-        run: task test-shards-complete -- "$SPLITS"
 
   wheels:
     needs: changes
@@ -552,46 +540,6 @@ jobs:
           mise-tools: go
       - name: The wheel builds, installs with benchhand and compiles a provider's and a project's lists
         run: task celcheck-wheel
-
-  # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a pull
-  # request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins (the
-  # plan's VERAPDF filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). A candidate's run has its own
-  # `verapdf` job no longer: #1458 removed it, so no other event plans this one. It downloads veraPDF and a Java runtime, each held to the sha256 of
-  # tools/ci/verapdf-pins.toml, into a folder the task deletes.
-  verapdf:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).verapdf }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-      - run: uv sync --all-packages --locked
-      - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
-        run: task verapdf
-
-  # The kernel locks match their uv.lock files and manifests (`task kernel-lock -- --check`; providers/kernel/README.md),
-  # on a pull request that changes the kernel locks, manifests or pyproject.toml, or a workspace package's
-  # pyproject.toml (the plan's KERNEL_LOCK filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). It is
-  # fast and writes nothing. The heavy tier's `provider-conformance` runs the same check, so no other event plans this
-  # job.
-  kernel-lock:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['kernel-lock'] }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-      - run: uv sync --all-packages --locked
-      - name: CPython 3.12, which the kernel environments' locks name
-        run: uv python install 3.12
-      - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
-        run: task kernel-lock -- --check
 
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
   # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat,
@@ -751,11 +699,12 @@ jobs:
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
-  # run's own commits. Three parts run side by side (matrix `part`), each with the same toolchain, so the longest
+  # run's own commits. Two parts run side by side (matrix `part`), each with the same toolchain, so the longer
   # part, not the sum of all steps, sets the wall time (bead grp-tmu.40.1: one job took 165-235 s, the hooks alone about 60 s):
   # - `hooks`: REUSE, every hook on every file, the secret scan of the commits;
-  # - `contracts`: the pinned downloads, the prose gate, the TypeScript types, the contracts;
-  # - `cel`: the CEL compile tool's tests, build and checks.
+  # - `contracts`: the pinned downloads, the prose gate, the TypeScript types, the contracts, the CEL compile tool's
+  #   tests, build and checks, and the small checks that were jobs of their own (bead grp-z4o.5): the shard coverage
+  #   check, the kernel locks and veraPDF, each run when `changes` selects it.
   # Stays local: lint.yml installs the ui/ and contracts/ packages only for its built-in checks, but the hooks here
   # need them, and the contract and secret checks need the full history on every event.
   lint:
@@ -767,7 +716,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [hooks, contracts, cel]
+        part: [hooks, contracts]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -844,30 +793,57 @@ jobs:
       # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers,
       # the cel-spec gate, and the compile and stale-bundle checks of the shipped rule lists. Its lint is a hook.
       - name: The compile tool's Go tests
-        if: matrix.part == 'cel'
+        if: matrix.part == 'contracts'
         run: task test-go
       - name: The compile tool builds
-        if: matrix.part == 'cel'
+        if: matrix.part == 'contracts'
         run: task cel-tool
       - name: Both checkers of record agree on every standalone expression of the flow
-        if: matrix.part == 'cel'
+        if: matrix.part == 'contracts'
         run: task cel-crosscheck
       - name: The CEL specification's simple tests on both engines, against the baselines
-        if: matrix.part == 'cel'
+        if: matrix.part == 'contracts'
         run: task cel-spec
       - name: Each shipped rule list compiles to its committed bundle, byte for byte
-        if: matrix.part == 'cel'
+        if: matrix.part == 'contracts'
         run: task cel-bundles-recompile
       - name: Each shipped rule list's bundle is current
-        if: matrix.part == 'cel'
+        if: matrix.part == 'contracts'
         run: task cel-bundles-check
+      # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
+      # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run. It runs
+      # outside pull requests only.
+      - name: The shards run the same tests as the full run
+        if: matrix.part == 'contracts' && needs.changes.outputs.shards == 'true'
+        env:
+          SPLITS: ${{ needs.changes.outputs.splits }}
+        run: task test-shards-complete -- "$SPLITS"
+      # The kernel locks match their uv.lock files and manifests (`task kernel-lock -- --check`;
+      # providers/kernel/README.md), on a pull request that changes the kernel locks, manifests or pyproject.toml, or a
+      # workspace package's pyproject.toml (the plan's KERNEL_LOCK filter; bead bhn-6e8x6), and on every merge group
+      # (bead bhn-s0qhw). It is fast and writes nothing. The heavy tier's `provider-conformance` runs the same check,
+      # so no other event selects it here.
+      - name: CPython 3.12, which the kernel environments' locks name
+        if: matrix.part == 'contracts' && needs.changes.outputs.kernel-lock == 'true'
+        run: uv python install 3.12
+      - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
+        if: matrix.part == 'contracts' && needs.changes.outputs.kernel-lock == 'true'
+        run: task kernel-lock -- --check
+      # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a
+      # pull request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins
+      # (the plan's VERAPDF filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). No other event selects
+      # it. It downloads veraPDF and a Java runtime, each held to the sha256 of tools/ci/verapdf-pins.toml, into a
+      # folder the task deletes.
+      - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
+        if: matrix.part == 'contracts' && needs.changes.outputs.verapdf == 'true'
+        run: task verapdf
       # The local dependency audit, folded in from security.yml's own job to save a runner slot (bead bhn-2dwcw). The shared
       # audit passes an advisory scored CVSS 0.0; `task audit` fails on any unwaived finding in uv.lock and both pnpm
       # lockfiles. It runs where security.yml's audit ran (a pull request, the nightly run, on demand), not in a merge
       # group or a release candidate's call. osv.dev can report a new advisory against a dependency that did not change,
       # so on a pull request it reports without failing `check` (docs/tooling.md); the nightly and on-demand runs fail.
       - name: Known vulnerabilities in the locked dependencies
-        if: matrix.part == 'cel' && contains(fromJSON('["pull_request","schedule","workflow_dispatch"]'), github.event_name)
+        if: matrix.part == 'contracts' && contains(fromJSON('["pull_request","schedule","workflow_dispatch"]'), github.event_name)
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: task audit
       # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead
@@ -881,8 +857,19 @@ jobs:
       - name: Secrets in the commits of this pull request or merge group
         if: matrix.part == 'hooks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: task secrets-range -- "$BASE_SHA"
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # `refs/heads/<branch>`; empty in a pull request.
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          # A merge group scans from its merge base with the target branch, not from `merge_group.base_sha`: that is
+          # the queue entry ahead, and a HEADGREEN queue can land that entry's commits on this run's success.
+          if [ "$EVENT" = merge_group ]; then
+            git fetch -q origin "${MERGE_GROUP_BASE_REF:?the merge group names no base ref}"
+            BASE_SHA=$(git merge-base FETCH_HEAD HEAD)
+          fi
+          task secrets-range -- "$BASE_SHA"
       # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
       - name: Action pins match their version comments, and zizmor's online audits
         if: matrix.part == 'hooks' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
@@ -990,7 +977,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, shards, wheels, celcheck-wheel, verapdf, kernel-lock, provider-conformance, provider-dynamics-mujoco-host, provider-unit-tests, fuzz, test-ui]
+    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, wheels, celcheck-wheel, provider-conformance, provider-dynamics-mujoco-host, provider-unit-tests, fuzz, test-ui]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

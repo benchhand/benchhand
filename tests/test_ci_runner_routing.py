@@ -27,11 +27,8 @@ GATED = (
     "hygiene",
     "package-contents",
     "tests",
-    "shards",
     "wheels",
     "celcheck-wheel",
-    "verapdf",
-    "kernel-lock",
     "provider-conformance",
     "provider-dynamics-mujoco-host",
     "provider-unit-tests",
@@ -39,10 +36,7 @@ GATED = (
     "test-ui",
 )
 # Planned only outside pull requests, or on a pull request that changes the files it depends on.
-FULL_ONLY = {"shards", "wheels"}
-# Planned only on a pull request that changes their inputs (bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw);
-# the diff-less runs here change none.
-PR_INPUTS_ONLY = {"verapdf", "kernel-lock"}
+FULL_ONLY = {"wheels"}
 # Planned on a pull request that changes the companion page's inputs (ui/, its toolchain and this workflow), and on every
 # other event: the merge queue, the nightly run and a release candidate run the browser tests whatever changed.
 UI_INPUTS_ON_PR = {"test-ui"}
@@ -58,9 +52,11 @@ PROVIDER_UNIT_TESTS = {"provider-unit-tests"}
 OWN_PROJECT_PROVIDERS = ["flatmat", "solver-calculix", "topopt-scikit", "dynamics-mujoco"]
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
-# The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs make 16 to 18 jobs, so the
-# test matrix stops here (bead grp-tmu.40.1).
-MAX_SHARDS_PER_RUN = 8
+# The org runs 20 jobs at once (GitHub Free) and the merge queue builds two groups at once, so a run's job count is
+# held down: six shards, two lint parts and the other jobs (bead grp-z4o.5).
+MAX_SHARDS_PER_RUN = 6
+# The checks that run as steps of `lint (contracts)`, each with the plan step output that selects it.
+LINT_FOLDED = {"shards": "test-shards-complete", "verapdf": "task verapdf", "kernel-lock": "task kernel-lock"}
 
 
 def plan_step() -> dict[str, Any]:
@@ -178,8 +174,6 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
     for job in GATED:
         if job in HEAVY_ONLY:
             expected = heavy
-        elif job in PR_INPUTS_ONLY:
-            expected = event == "merge_group"
         elif job in PROVIDER_UNIT_TESTS:
             expected = event == "merge_group" and not heavy
         elif job in UI_INPUTS_ON_PR:
@@ -213,8 +207,19 @@ def test_a_pull_request_plans_wheels_only_when_it_changes_a_packaging_file(
     plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
 
     assert plan["wheels"] is wheels
-    # `shards` stays out of a pull request whatever it changes.
-    assert plan["shards"] is False
+
+
+def pr_checks(outputs: dict[str, str]) -> tuple[bool, bool]:
+    """Whether the plan step selects the veraPDF and kernel-lock steps of `lint (contracts)`."""
+    values = {"true": True, "false": False}
+    return values[outputs["verapdf"]], values[outputs["kernel-lock"]]
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_the_shard_check_runs_on_every_event_but_a_pull_request(tmp_path: Path, event: str) -> None:
+    outputs = run_plan(tmp_path, event, "true", changed=("tests/test_a.py",))
+
+    assert outputs["shards"] == ("false" if event == "pull_request" else "true")
 
 
 VERAPDF_ONLY = (True, False)
@@ -269,9 +274,7 @@ NEITHER = (False, False)
 def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends_on(
     tmp_path: Path, changed: tuple[str, ...], planned: tuple[bool, bool]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
-
-    assert (plan["verapdf"], plan["kernel-lock"]) == planned
+    assert pr_checks(run_plan(tmp_path, "pull_request", changed=changed)) == planned
 
 
 @pytest.mark.parametrize(
@@ -286,17 +289,13 @@ def test_a_pull_request_plans_verapdf_and_kernel_lock_for_the_files_each_depends
 def test_a_pull_request_that_renames_an_input_away_plans_the_job_that_depends_on_it(
     tmp_path: Path, renamed: tuple[str, str], planned: tuple[bool, bool]
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "pull_request", renamed=(renamed,))["plan"])
-
-    assert (plan["verapdf"], plan["kernel-lock"]) == planned
+    assert pr_checks(run_plan(tmp_path, "pull_request", renamed=(renamed,))) == planned
 
 
 def test_a_merge_group_plans_verapdf_and_kernel_lock_even_for_a_listable_diff_that_changes_neither_input(
     tmp_path: Path,
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, "merge_group", changed=("docs/a.md",))["plan"])
-
-    assert (plan["verapdf"], plan["kernel-lock"]) == BOTH
+    assert pr_checks(run_plan(tmp_path, "merge_group", changed=("docs/a.md",))) == BOTH
 
 
 @pytest.mark.parametrize(
@@ -518,10 +517,7 @@ def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job
 def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
     tmp_path: Path, event: str
 ) -> None:
-    plan = json.loads(run_plan(tmp_path, event, changed=("tools/ci/verapdf-pins.toml",))["plan"])
-
-    assert plan["verapdf"] is False
-    assert plan["kernel-lock"] is False
+    assert pr_checks(run_plan(tmp_path, event, changed=("tools/ci/verapdf-pins.toml",))) == NEITHER
 
 
 @pytest.mark.parametrize(
@@ -619,10 +615,10 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
 @pytest.mark.parametrize(
     ("heavy", "event", "mode_and_splits", "recipes"),
     [
-        ("true", "pull_request", ("pr", "8"), ["test-shard -- 3 8", "test-fuzz"]),
-        ("false", "pull_request", ("pr", "8"), ["test-shard-pr -- 3 8", "test-fuzz-replay"]),
-        ("false", "pull_request", ("full", "8"), ["test-shard-no-cov -- 3 8", "test-fuzz-replay"]),
-        ("false", "merge_group", ("full", "8"), ["test-shard-no-cov -- 3 8", "test-fuzz-matrix"]),
+        ("true", "pull_request", ("pr", "6"), ["test-shard -- 3 6", "test-fuzz"]),
+        ("false", "pull_request", ("pr", "6"), ["test-shard-pr -- 3 6", "test-fuzz-replay"]),
+        ("false", "pull_request", ("full", "6"), ["test-shard-no-cov -- 3 6", "test-fuzz-replay"]),
+        ("false", "merge_group", ("full", "6"), ["test-shard-no-cov -- 3 6", "test-fuzz-matrix"]),
     ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
@@ -656,10 +652,10 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
 @pytest.mark.parametrize(
     ("event", "expected"),
     [
-        # A pull request runs the default tests without the heavy ones, in the same eight shards.
-        ("pull_request", ("pr", "8")),
-        ("merge_group", ("full", "8")),
-        ("schedule", ("full", "8")),
+        # A pull request runs the default tests without the heavy ones, in the same six shards.
+        ("pull_request", ("pr", "6")),
+        ("merge_group", ("full", "6")),
+        ("schedule", ("full", "6")),
     ],
 )
 def test_a_pull_request_leaves_out_the_heavy_tests_and_every_other_event_runs_them_all(
@@ -673,7 +669,7 @@ def test_a_pull_request_leaves_out_the_heavy_tests_and_every_other_event_runs_th
 def test_a_pull_request_with_the_heavy_label_runs_every_test(tmp_path: Path) -> None:
     outputs = run_plan(tmp_path, "pull_request", "true", ("docs/a.md",))
 
-    assert outputs["splits"] == "8"
+    assert outputs["splits"] == "6"
 
 
 def test_the_shard_count_has_one_source_and_fits_the_jobs_an_org_runs_at_once(tmp_path: Path) -> None:
@@ -690,7 +686,7 @@ def run_scripts(job: dict[str, Any]) -> list[str]:
 
 def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
     # The planner test above checks what the plan emits; this checks what the jobs consume of it. A matrix that is not
-    # the plan's runs fewer shards than `shards` and `check` expect, and the gate cannot tell which entries ran.
+    # the plan's runs fewer shards than `lint` and `check` expect, and the gate cannot tell which entries ran.
     plan = "${{ steps.plan.outputs.%s }}"
     assert JOBS["changes"]["outputs"]["matrix"] == plan % "matrix"
     assert JOBS["changes"]["outputs"]["splits"] == plan % "splits"
@@ -698,7 +694,7 @@ def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
     assert {"changes", "test-shard"} <= set(JOBS["check"]["needs"])
     # The jobs that count the shards read the count from the plan, and pass it on as a variable, not a literal.
     for job, marker in (
-        ("shards", "test-shards-complete"),
+        ("lint", "test-shards-complete"),
         ("check", "coverage combine"),
         ("test-retry-plan", "SPLITS"),
     ):
@@ -712,6 +708,123 @@ def test_the_gate_judges_every_job() -> None:
     assert set(JOBS) - {"since", "check"} <= set(JOBS["check"]["needs"])
     # Each gated job but the shards (the plan's `tests`, judged with their retry) is a job of the same name.
     assert set(GATED) - {"tests"} <= set(JOBS)
+
+
+def lint_step(marker: str) -> dict[str, Any]:
+    (step,) = [step for step in JOBS["lint"]["steps"] if marker in step.get("run", "")]
+    return step
+
+
+def test_the_small_checks_are_steps_of_one_lint_part_and_not_jobs() -> None:
+    assert JOBS["lint"]["strategy"]["matrix"]["part"] == ["hooks", "contracts"]
+    assert not set(LINT_FOLDED) & set(JOBS)
+    assert not set(LINT_FOLDED) & set(JOBS["check"]["needs"])
+    assert not [step for step in JOBS["lint"]["steps"] if "'cel'" in step.get("if", "")]
+    for output, marker in LINT_FOLDED.items():
+        assert JOBS["changes"]["outputs"][output] == f"${{{{ steps.plan.outputs.{output} }}}}"
+        step = lint_step(marker)
+        assert step["if"] == f"matrix.part == 'contracts' && needs.changes.outputs.{output} == 'true'"
+        assert "continue-on-error" not in step
+    python = lint_step("uv python install 3.12")
+    assert python["if"] == lint_step("task kernel-lock")["if"]
+    assert lint_step("task kernel-lock")["run"] == "task kernel-lock -- --check"
+
+
+def test_the_plans_keys_are_the_jobs_the_gate_judges() -> None:
+    # ci-gate fails on a plan key without a job, and on a job without a plan key; `retries` folds the shards and
+    # their retry into `tests`.
+    judged = set(JOBS["check"]["needs"]) - {"changes", "test-shard", "test-retry-plan", "test-retry"}
+
+    assert judged | {"tests"} == set(GATED)
+
+
+def queue_checkout(tmp_path: Path) -> tuple[Path, str, str]:
+    """A merge group's checkout: `main` at its fork point, then the queue entry ahead, then this entry. `main` has
+    moved on since. Returns the checkout, the fork point and the entry ahead (`merge_group.base_sha`)."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(origin)]
+
+    def commit(name: str) -> str:
+        (origin / name).write_text(name, encoding="utf-8")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", name], check=True)
+        return subprocess.run(
+            [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    fork = commit("base")
+    subprocess.run([*git, "checkout", "-q", "-b", "queue"], check=True)
+    ahead = commit("ahead")
+    commit("entry")
+    subprocess.run([*git, "checkout", "-q", "main"], check=True)
+    commit("landed-since")
+    checkout = tmp_path / "checkout"
+    subprocess.run(["git", "clone", "-q", "--branch", "queue", str(origin), str(checkout)], check=True)
+    return checkout, fork, ahead
+
+
+def run_secrets_step(
+    tmp_path: Path, checkout: Path, **values: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run `lint`'s secret scan step in `checkout` with a stub `task`, and return the calls it made."""
+    step = lint_step("task secrets-range")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "task.log"
+    log.write_text("", encoding="utf-8")
+    task = bin_dir / "task"
+    task.write_text('#!/bin/sh\necho "$*" >> "$TASK_LOG"\n', encoding="utf-8")
+    task.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TASK_LOG": str(log), **values}
+    completed = subprocess.run(
+        ["bash", "-e", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True, check=False
+    )
+    return completed, log.read_text(encoding="utf-8").splitlines()
+
+
+def test_the_secret_scan_step_takes_its_refs_from_the_event() -> None:
+    assert lint_step("task secrets-range")["env"] == {
+        "EVENT": "${{ github.event_name }}",
+        "BASE_SHA": "${{ github.event.pull_request.base.sha }}",
+        "MERGE_GROUP_BASE_REF": "${{ github.event.merge_group.base_ref }}",
+    }
+
+
+def test_a_merge_group_scans_for_secrets_from_the_merge_base_not_from_the_entry_ahead(tmp_path: Path) -> None:
+    checkout, fork, ahead = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="merge_group", BASE_SHA="", MERGE_GROUP_BASE_REF="refs/heads/main"
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert calls == [f"secrets-range -- {fork}"]
+    assert fork != ahead
+
+
+@pytest.mark.parametrize("base_ref", ["refs/heads/gone", ""])
+def test_a_merge_group_whose_merge_base_cannot_be_resolved_fails(tmp_path: Path, base_ref: str) -> None:
+    checkout, _, _ = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="merge_group", BASE_SHA="", MERGE_GROUP_BASE_REF=base_ref
+    )
+
+    assert completed.returncode != 0
+    assert calls == []
+
+
+def test_a_pull_request_scans_for_secrets_from_its_base(tmp_path: Path) -> None:
+    checkout, _, ahead = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="pull_request", BASE_SHA=ahead, MERGE_GROUP_BASE_REF=""
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert calls == [f"secrets-range -- {ahead}"]
 
 
 def run_coverage_step(tmp_path: Path, count: str, present: list[int]) -> subprocess.CompletedProcess[str]:
