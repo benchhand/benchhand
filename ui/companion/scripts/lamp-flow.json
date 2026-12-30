@@ -53,10 +53,10 @@
       "phase": "develop",
       "guides": {
         "lead": "guides/parts.md",
-        "cad-part-designer": "guides/parts.md#part-unit",
-        "cad-sourcing-researcher": "guides/parts.md#sourcing-unit",
-        "cad-mech-reviewer": "guides/parts.md#light-review",
-        "cad-dfm-reviewer": "guides/parts.md#light-review"
+        "cad-part-designer": "guides/parts-units.md#part-unit",
+        "cad-sourcing-researcher": "guides/parts-units.md#sourcing-unit",
+        "cad-mech-reviewer": "guides/parts-units.md#light-review",
+        "cad-dfm-reviewer": "guides/parts-units.md#light-review"
       },
       "outputs": []
     },
