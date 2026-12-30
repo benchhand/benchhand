@@ -116,6 +116,7 @@ STORAGE_TABLES = (
     ),
 )
 
+
 @dataclass(frozen=True)
 class _Tables:
     names: tuple[str, ...]
