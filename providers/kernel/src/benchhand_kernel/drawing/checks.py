@@ -41,12 +41,14 @@ from collections.abc import Sequence
 
 from benchhand_kernel.drawing import detail, detail_checks, lint
 from benchhand_kernel.drawing.annotations import (
+    FLAG_REACH_MM,
     RUNOUT,
     Datum,
     Dimension,
     ToleranceFrame,
     centre_id,
     centred,
+    flag_number,
     measured_features,
     stated_tolerance,
 )
@@ -66,6 +68,7 @@ from benchhand_kernel.drawing.extension import (
 )
 from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
+from benchhand_kernel.drawing.frame import feature_of
 from benchhand_kernel.drawing.general import MODEL_NOTE, is_model_note
 from benchhand_kernel.drawing.geometry import (
     JOIN_GAP_MM,
@@ -939,6 +942,65 @@ def _field_findings(sheet: Sheet) -> list[Finding]:
     ]
 
 
+def _expected_flags(sheet: Sheet) -> list[tuple[int, str, str]]:
+    """The flag each record note with a ``reference`` asks for, as its 1-based position, the number the notes list
+    paints it at and the feature it names (a datum label by its feature): from the record, so a flag the model and
+    the painted list both lose is still missed."""
+    record = sheet.record
+    return [
+        (index + 1, flag_number(index), feature_of(note.reference, record))
+        for index, note in enumerate(record.notes or ())
+        if note.reference is not None
+    ]
+
+
+def _flag_painted(sheet: Sheet, owner: str, number: str) -> str | None:
+    """Why the flag isn't one frame holding ``number`` inside it, or None."""
+    frames = _owned(sheet.annotations, owner, Rect, "frame")
+    texts = _owned(sheet.annotations, owner, Text, "note")
+    if [t.text for t in texts] != [number] or len(frames) != 1:
+        return f"the sheet paints no one frame holding {number} for it"
+    if not frames[0].box.grown(ON_GEOMETRY_MM).contains(texts[0].box):
+        return f"its number {number} stands outside its frame"
+    return None
+
+
+def _flag_message(sheet: Sheet, note: int, number: str, feature: str) -> str | None:
+    """Why the record note's flag isn't painted as ruling D4 asks: the number the notes list paints the note at, once,
+    inside one square frame, whose centre stands within ``FLAG_REACH_MM`` of a point of the feature that a view the
+    sheet draws sees."""
+    where = f"note {note}: flag"
+    listed = _texts(sheet, "notes", "note")
+    text = sheet.model.notes[note - 1] if note <= len(sheet.model.notes) else None
+    painted, _, said = listed[note].partition(". ") if note < len(listed) else ("", "", "")
+    if text is None or said != text or painted != number:
+        return f"{where}: the notes list doesn't paint the note as {number}"
+    flag = next((f for f in sheet.model.flags if f.note == note), None)
+    if flag is None or (flag.number, flag.feature) != (number, feature):
+        return f"{where}: the annotation model holds no flag {number} by {feature} for its reference"
+    why = _flag_painted(sheet, flag.owner, number)
+    if why is not None:
+        return f"{where}: {why}"
+    box = _owned(sheet.annotations, flag.owner, Rect, "frame")[0].box
+    at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    near = (
+        (at - sheet.views[view].to_sheet(point)).length() <= FLAG_REACH_MM + 1e-6
+        for view in flag.views
+        if view in sheet.views
+        for point in flag.anchors(view)
+    )
+    if not any(near):
+        return (
+            f"{where}: it stands farther than {FLAG_REACH_MM:g} mm from every point of {feature} a view sees"
+        )
+    return None
+
+
+def _flag_findings(sheet: Sheet) -> list[Finding]:
+    messages = (_flag_message(sheet, *expected) for expected in _expected_flags(sheet))
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
+
+
 def reconcile(sheet: Sheet) -> list[Finding]:
     """Each ``[drawing]`` requirement in the painted list, on its own feature, with its value and its tolerance; the
     findings of each one that isn't."""
@@ -948,6 +1010,7 @@ def reconcile(sheet: Sheet) -> list[Finding]:
         + _datum_findings(sheet)
         + _centre_findings(sheet)
         + _note_findings(sheet)
+        + _flag_findings(sheet)
         + _field_findings(sheet)
     )
 

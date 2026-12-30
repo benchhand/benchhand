@@ -21,6 +21,7 @@ import copy
 import json
 import math
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,7 @@ from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # noqa: E402
-from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
+from benchhand_kernel.drawing.geometry import Box, Point, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.primitives import Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature, PlaneFeature  # noqa: E402
@@ -1028,8 +1029,8 @@ def test_the_base_plate_s_section_holds_its_thicknesses_datum_a_and_the_seat_s_d
 def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(shapes: dict[str, Any]) -> None:
     """Verbatim, neither block is refused for its frame or its views any longer, nor for a general size: a whole bore
     or shaft gets its diameter, and every other one is defined by the 3D model under the sheet's one general note
-    (batch H(a)). What is left: interface sizes no fit states, axis and clocking datums, profiles and a note's
-    reference (Known gaps of docs/phases/m4-15b2-lamp-sheets.md)."""
+    (batch H(a)), and no clocking datum or note's reference either (batches I and J). What is left: interface sizes no
+    fit states, axis datums and profiles (Known gaps of docs/phases/m4-15b2-lamp-sheets.md)."""
     left: dict[str, list[str]] = {}
     for pn in ("LMP-0001", "LMP-0004"):
         with pytest.raises(DrawingRefused) as refusal:
@@ -1041,8 +1042,6 @@ def test_the_reference_blocks_are_refused_only_for_what_the_layer_still_lacks(sh
         "LMP-0001": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
             "has no fit to draw",
-            "datum C: role clocking_feature: the sheet draws plane and axis datums only",
-            "note 3: reference: the sheet paints a note's text only",
         ],
         "LMP-0004": [
             "feature seat: size interface: no fit interface states an ISO 286 class or limits for it, so the sheet "
@@ -1359,3 +1358,246 @@ def test_the_head_s_flute_cut_cap_holds_datum_c_s_axis(shapes: dict[str, Any]) -
     assert [(f.code, f.message) for f in refusal.value.findings] == [
         ("drawing.unsupported", "datum C: role axis: cap has no diameter for its indicator to stand on")
     ]
+
+
+ENGRAVED = BASE_PLATE | {
+    "datum_features": {
+        "A": {"feature": "bed_face", "role": "plane"},
+        "C": {"feature": "mount_slots", "role": "clocking_feature"},
+    },
+    "coordinate_frame": BASE_PLATE["coordinate_frame"] | {"x": {"toward": "C"}},
+    "features": BASE_PLATE["features"]
+    | {"engraving": {"size": "general"}, "mount_slots": {"size": "general"}},
+    "notes": [
+        {"kind": "process", "text": "FDM, printed boss-up with datum face A on the build plate."},
+        {
+            "kind": "general",
+            "text": "Engrave the text LMP in FreeCAD TechDraw Osifont Bold, centred on the stated position.",
+            "reference": "engraving",
+        },
+    ],
+}
+"""``BASE_PLATE`` with the reference block's datum C, the mount slots as a clocking feature that the frame's x is
+toward, and its note on the engraving (bead bhn-hdcaj.36, batches I and J; rulings D3 (b) and D4)."""
+
+
+@pytest.fixture(scope="module")
+def engraved(shapes: dict[str, Any]) -> Sheet:
+    return _compose(shapes, "LMP-0001", ENGRAVED)
+
+
+def _flag(sheet: Sheet, owner: str) -> tuple[list[Any], list[str]]:
+    frames = [p for p in sheet.annotations if p.owner == owner and p.role == "frame"]
+    return frames, [p.text for p in sheet.annotations if isinstance(p, Text) and p.owner == owner]
+
+
+def test_a_clocking_datum_turns_the_frame_and_draws_nothing(engraved: Sheet, base_plate: Sheet) -> None:
+    """Ruling D3 (b): datum C on the mount slots gives the frame's x its sense, as the slots themselves do in
+    ``BASE_PLATE``, so the plan is the same; it is in no frame, and the sheet paints no indicator for it and passes
+    every check, its painted list a valid ``DrawingSheet``."""
+    assert check_sheet(engraved) == []
+    for view in ("plan", "underside"):
+        mine, theirs = engraved.views[view].plan, base_plate.views[view].plan
+        assert (mine.direction, mine.up, mine.right) == (theirs.direction, theirs.up, theirs.right)
+    assert [d.label for d in engraved.model.datums] == ["A"]
+    assert not [p for p in engraved.annotations if p.owner == "datum_C"]
+    DrawingSheet.model_validate(painted_list(engraved))
+
+
+def test_a_note_s_reference_paints_its_number_in_a_flag_by_the_engraving(engraved: Sheet) -> None:
+    """Ruling D4: the engraving note is the notes list's third, after "Dimensions in mm." and the process note, and
+    its flag repeats 3 in one frame in the plan, the only view that sees the engraving's floors, within reach of a
+    floor the plan sees."""
+    (flag,) = engraved.model.flags
+    assert (flag.note, flag.number, flag.feature, flag.views) == (2, "3", "engraving", ("plan",))
+    listed = [p.text for p in engraved.annotations if isinstance(p, Text) and p.owner == "notes"]
+    assert listed[2].startswith("3. Engrave the text LMP")
+    frames, texts = _flag(engraved, "note_flag_2")
+    assert texts == ["3"] and len(frames) == 1
+    witnesses = {tuple(p["point_mm"]) for p in _entry("LMP-0001")["engraving"]["locator"]["patches"]}
+    assert flag.anchors("plan") and set(flag.anchors("plan")) <= witnesses
+    box = frames[0].box
+    at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    plan = engraved.views["plan"]
+    assert min((at - plan.to_sheet(point)).length() for point in flag.anchors("plan")) <= 16.0
+
+
+def _shifted(p: Any, by: Point) -> Any:
+    return replace(p, box=Box(p.box.x0 + by.x, p.box.y0 + by.y, p.box.x1 + by.x, p.box.y1 + by.y))
+
+
+def test_the_reconciliation_holds_the_flag_to_its_note_s_number_and_its_feature(engraved: Sheet) -> None:
+    """A flag with another number, none, its frame moved off its feature, its number moved out of its frame, or the
+    flag lost from both the model and the painted list fails the reconciliation, which reads the flags the record's
+    notes ask for (PR #1615 review r1)."""
+    far = Point(60.0, 0.0)
+    renumbered = [
+        replace(p, text="4") if isinstance(p, Text) and p.owner == "note_flag_2" else p
+        for p in engraved.annotations
+    ]
+    unflagged = [p for p in engraved.annotations if p.owner != "note_flag_2"]
+    moved = [_shifted(p, far) if p.owner == "note_flag_2" else p for p in engraved.annotations]
+    unnumbered = [
+        _shifted(p, far) if isinstance(p, Text) and p.owner == "note_flag_2" else p
+        for p in engraved.annotations
+    ]
+    sheets = {
+        name: replace(engraved, annotations=painted)
+        for name, painted in (
+            ("renumbered", renumbered),
+            ("unflagged", unflagged),
+            ("moved", moved),
+            ("unnumbered", unnumbered),
+        )
+    }
+    sheets["lost"] = replace(engraved, annotations=unflagged, model=replace(engraved.model, flags=()))
+    found = {
+        name: [(f.code, f.message) for f in check_sheet(sheet) if f.message.startswith("note 2: flag")]
+        for name, sheet in sheets.items()
+    }
+    missing = "drawing.characteristic_missing"
+    assert found == {
+        "renumbered": [(missing, "note 2: flag: the sheet paints no one frame holding 3 for it")],
+        "unflagged": [(missing, "note 2: flag: the sheet paints no one frame holding 3 for it")],
+        "moved": [
+            (missing, "note 2: flag: it stands farther than 16 mm from every point of engraving a view sees")
+        ],
+        "unnumbered": [(missing, "note 2: flag: its number 3 stands outside its frame")],
+        "lost": [
+            (missing, "note 2: flag: the annotation model holds no flag 3 by engraving for its reference")
+        ],
+    }
+
+
+PADS_FEATURES: dict[str, Any] = {
+    "bed_face": {"locator": {"patches": [_patch("plane", (0.0, 0.0, 0.0), (0.0, -1.0, 0.0))]}},
+    "plate_top": {"locator": {"patches": [_patch("plane", (55.0, 5.0, 20.0), (0.0, 1.0, 0.0))]}},
+    "plate_end": {"locator": {"patches": [_patch("plane", (60.0, 2.5, 0.0), (1.0, 0.0, 0.0))]}},
+    "pad_tops": {
+        "locator": {
+            "patches": [
+                _patch("plane", (45.0, 8.0, 0.0), (0.0, 1.0, 0.0)),
+                _patch("plane", (-45.0, 8.0, 0.0), (0.0, 1.0, 0.0)),
+            ]
+        }
+    },
+}
+PADS: dict[str, Any] = {
+    "type": "detail",
+    "views": [
+        {"id": "plan", "kind": "orthographic", "normal_to": "plate_top"},
+        {"id": "end", "kind": "orthographic", "normal_to": "plate_end"},
+    ],
+    "dimensions": [{"id": "plate", "operation": "thickness", "features": ["plate_top", "bed_face"]}],
+    "notes": [{"kind": "general", "text": "Mark both pads.", "reference": "pad_tops"}],
+    "edges": BASE_PLATE["edges"],
+    "surface_texture": BASE_PLATE["surface_texture"],
+    "sheet": {"sizes": ["A3"], "scale": "1:1"},
+}
+
+
+def _pads() -> Any:
+    """A 120 x 5 x 50 plate standing in the model's x-z plane, with two 10 mm square pads 3 proud of its +y face at
+    x = ±45 and a 40 mm square pad between them: the box round the two pads' tops is centred on the middle pad, at
+    least 24 mm from either. The plan looks down -y at the pads; the end view sees none of their tops."""
+    plate = bd.Pos(0, 2.5, 0) * bd.Box(120, 5, 50)
+    pads = [bd.Pos(x, 6.5, 0) * bd.Box(10, 3, 10) for x in (-45, 45)]
+    return plate + pads[0] + pads[1] + bd.Pos(0, 6.5, 0) * bd.Box(40, 3, 40)
+
+
+@pytest.fixture(scope="module")
+def pads() -> Sheet:
+    title = Title("LMP-0099", "Pads", "PETG", "As printed", "v0.1.0", "2026-12-28")
+    return compose(_pads(), PADS_FEATURES, Asked(ProjectPartDrawing.model_validate(PADS), DEFAULTS), title)
+
+
+def _pad_reach(sheet: Sheet, at: Point) -> float:
+    plan = sheet.views["plan"]
+    return min((at - plan.to_sheet((x, 8.0, 0.0))).length() for x in (-45.0, 45.0))
+
+
+def test_a_flag_stands_by_a_face_of_its_feature_not_by_the_centre_of_the_box_round_them(pads: Sheet) -> None:
+    """PR #1615 review r1, P0: the note names the two outer pads' tops, whose box's centre is on the middle pad. The
+    flag stands within reach of an outer pad's witness, which the plan sees; one moved onto that centre, on the middle
+    pad, fails the reconciliation."""
+    (frame,), texts = _flag(pads, "note_flag_1")
+    assert texts == ["2"] and pads.model.flags[0].views == ("plan",)
+    at = Point((frame.box.x0 + frame.box.x1) / 2, (frame.box.y0 + frame.box.y1) / 2)
+    assert _pad_reach(pads, at) <= 16.0
+    assert [f for f in check_sheet(pads) if f.message.startswith("note 1")] == []
+    by = pads.views["plan"].to_sheet((0.0, 8.0, 0.0)) - at
+    middle = [_shifted(p, by) if p.owner == "note_flag_1" else p for p in pads.annotations]
+    found = [(f.code, f.message) for f in check_sheet(replace(pads, annotations=middle))]
+    assert [f for f in found if f[1].startswith("note 1")] == [
+        (
+            "drawing.characteristic_missing",
+            "note 1: flag: it stands farther than 16 mm from every point of pad_tops a view sees",
+        )
+    ]
+
+
+CLOCKED_ELSEWHERE = "a clocking_feature datum is coordinate_frame x's toward reference only, with no indicator, so nothing else on the sheet names it"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"geometric_tolerances": [{"id": "flat", "characteristic": "flatness", "features": ["top_face"], "zone_mm": 0.1, "datum_frame": ["C"]}]},
+            f"datum C: geometric_tolerances[flat].datum_frame[0]: {CLOCKED_ELSEWHERE}",
+        ),
+        (
+            {"dimensions": [*ENGRAVED["dimensions"], {"id": "slot_at", "operation": "location", "features": ["top_face"], "datum_frame": ["C"]}]},
+            f"datum C: dimensions[slot_at].datum_frame[0]: {CLOCKED_ELSEWHERE}",
+        ),
+        (
+            {"coordinate_frame": BASE_PLATE["coordinate_frame"]},
+            "datum C: role clocking_feature: coordinate_frame x isn't toward it, and the sheet takes a clocking datum as the x axis's toward reference only",
+        ),
+        (
+            {"coordinate_frame": {k: v for k, v in BASE_PLATE["coordinate_frame"].items() if k != "x"} | {"y": {"toward": "C"}}},
+            f"datum C: coordinate_frame.y.toward: {CLOCKED_ELSEWHERE}",
+        ),
+        (
+            {"notes": [{"kind": "general", "text": "See the slots.", "reference": "C"}]},
+            f"datum C: notes[0].reference: {CLOCKED_ELSEWHERE}",
+        ),
+    ],
+    ids=["frame-cites-it", "dimension-cites-it", "no-axis-toward-it", "y-toward-it", "note-refers-to-it"],
+)  # fmt: skip
+def test_a_clocking_datum_anywhere_but_x_toward_is_refused(
+    shapes: dict[str, Any], change: dict[str, Any], expected: str
+) -> None:
+    """Ruling D3 (b) clocks the frame's x about z: the label C anywhere else, a y toward it included, is refused at
+    intent validation, not drawn (PR #1615 review r1)."""
+    with pytest.raises(DrawingRefused) as refusal:
+        _compose(shapes, "LMP-0001", ENGRAVED | change)
+    assert ("drawing.unsupported", expected) in [(f.code, f.message) for f in refusal.value.findings]
+
+
+def _referring(name: str, **table: Any) -> dict[str, Any]:
+    notes = [{"kind": "general", "text": "See the marking.", "reference": name}]
+    return ENGRAVED | {"notes": notes} | table
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        (
+            _referring("no_such_feature"),
+            ("drawing.feature_unknown", "note 1: reference no_such_feature: no flag can stand by it: feature no_such_feature: features.json names no such feature of the part"),
+        ),
+        (
+            _referring("foot_recesses", views=[BASE_PLATE["views"][0]]),
+            ("drawing.unsupported", "note 1: reference foot_recesses: no view sees a face of it, so no flag can stand by it"),
+        ),
+    ],
+    ids=["unknown-feature", "unseen-feature"],
+)  # fmt: skip
+def test_a_note_s_reference_no_flag_can_stand_by_is_refused(
+    shapes: dict[str, Any], table: dict[str, Any], expected: tuple[str, str]
+) -> None:
+    """The foot recesses are blind bores from the bed, so the plan, from above, sees none of their faces."""
+    with pytest.raises(DrawingRefused) as refusal:
+        _compose(shapes, "LMP-0001", table)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [expected]

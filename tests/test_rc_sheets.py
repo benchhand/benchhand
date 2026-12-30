@@ -62,6 +62,15 @@ def painting(table: dict[str, Any], pn: str = "LMP-0001") -> dict[str, Any]:
             {"kind": "text", "role": "note", "owner": "notes", "text": f"{n + 2}. {note['text']}"}
             for n, note in enumerate(table.get("notes", []))
         ),
+        *(
+            item
+            for n, note in enumerate(table.get("notes", []))
+            if "reference" in note
+            for item in (
+                {"kind": "rect", "role": "frame", "owner": f"note_flag_{n + 1}"},
+                {"kind": "text", "role": "note", "owner": f"note_flag_{n + 1}", "text": str(n + 2)},
+            )
+        ),
         {
             "kind": "text",
             "role": "note",
@@ -98,11 +107,15 @@ def test_taking_out_every_known_item_leaves_the_rest_of_the_block_and_no_referen
     table = block(pn)
     stripped = strip(table, [entry.item for entry in known(pn)])
 
-    removed = {entry.item for entry in known(pn)} - {"note 3"}  # a note's reference goes, its text stays
+    removed = {entry.item for entry in known(pn)}
     assert _items(stripped) == _items(table) - removed - {
         f"feature {e.item.split(' ')[-1]}" for e in known(pn) if e.item.startswith("interface")
     }
-    assert all("reference" not in note for note in stripped.get("notes", []))
+    assert all(
+        "reference" not in note
+        for n, note in enumerate(stripped.get("notes", []), start=1)
+        if f"note {n}" in removed
+    )
     labels = set(stripped.get("datum_features", {}))
     cited = [
         label for each in stripped.get("geometric_tolerances", []) for label in each.get("datum_frame", [])
@@ -188,12 +201,30 @@ def test_a_general_size_needs_its_diameter_or_the_model_note_and_a_missing_view_
     }
 
 
-def test_a_note_s_reference_and_a_profile_intent_are_never_counted_as_painted() -> None:
-    """No check finds either on a painted list yet, so the acceptance holds them unpainted until one does."""
+def test_a_clocking_datum_needs_no_indicator_but_a_plane_datum_does() -> None:
+    """Datum C clocks LMP-0001's frame and has no indicator (ruling D3 (b)); datum A's is its own."""
+    stripped = strip(block("LMP-0001"), [entry.item for entry in known("LMP-0001")])
+    assert stripped["datum_features"]["C"]["role"] == "clocking_feature"
+
+    assert unpainted("LMP-0001", stripped, _lose(painting(stripped), "datum_C")) == []
+    assert unpainted("LMP-0001", stripped, _lose(painting(stripped), "datum_A")) == ["datum A"]
+
+
+def test_a_note_s_reference_is_painted_by_its_flag_and_a_profile_intent_never_is() -> None:
+    """A note's reference counts as painted only with its flag: a frame and the note's number, as the notes list
+    paints it, under `note_flag_<n>` (ruling D4). No check finds a profile on a painted list yet, so the acceptance
+    holds it unpainted until one does."""
     table = block("LMP-0004")
     referenced = {**table, "notes": [{**table["notes"][0], "reference": "cap"}]}
+    flagged = painting(referenced, "LMP-0004")
+    numbered = copy.deepcopy(flagged)
+    for each in numbered["items"]:
+        if each.get("owner") == "note_flag_1" and each.get("kind") == "text":
+            each["text"] = "3"
 
-    assert unpainted("LMP-0004", referenced, painting(referenced, "LMP-0004"))[:1] == ["note 1"]
+    assert "note 1" not in unpainted("LMP-0004", referenced, flagged)
+    assert unpainted("LMP-0004", referenced, _lose(flagged, "note_flag_1"))[:1] == ["note 1"]
+    assert unpainted("LMP-0004", referenced, numbered)[:1] == ["note 1"]
     painted = painting(table, "LMP-0004")
     assert {"feature neck_transition", "feature shade_profile"} <= set(unpainted("LMP-0004", table, painted))
 
@@ -222,8 +253,9 @@ def test_a_finding_names_its_item_and_the_plan_s_refusal_names_its_interface() -
 def test_a_refusal_for_an_item_the_list_doesn_t_hold_or_for_none_is_unlisted() -> None:
     listed = [entry.item for entry in known("LMP-0001")]
 
-    assert unlisted("LMP-0001", ["datum C", "note 3"], listed) == []
+    assert unlisted("LMP-0001", ["tolerance seat_perpendicularity"], listed) == []
     assert unlisted("LMP-0001", ["datum C", "view plan", None], listed) == [
+        "LMP-0001: datum C",
         "LMP-0001: view plan",
         "LMP-0001: a refusal or finding that names no item",
     ]

@@ -67,13 +67,9 @@ class Known:
 _B4 = "bhn-hdcaj.36.2 (batch B4: an axis datum carried by an across diameter in a section view)"
 _C = "bhn-hdcaj.36 batch C (perpendicularity and coaxiality frames)"
 _G = "bhn-hdcaj.36 batch G (feature profiles and a profile_surface frame, D6)"
-_I = "bhn-hdcaj.36 batch I (a clocking datum, D3)"
-_J = "bhn-hdcaj.36 batch J (a note's reference, D4)"
 _IF_006 = "bhn-hdcaj.36.3 (found by batch K): a fit that states only its clearance on a sized plane"
 
 KNOWN_UNSUPPORTED: tuple[Known, ...] = (
-    Known("LMP-0001", "datum C", _I),
-    Known("LMP-0001", "note 3", _J),
     Known("LMP-0001", "tolerance seat_perpendicularity", _C),
     Known("LMP-0004", "interface IF-006 knuckle_seating_face", _IF_006),
     Known("LMP-0004", "feature neck_transition", _G),
@@ -278,10 +274,29 @@ def _feature_painted(pn: str, sheet: Mapping[str, Any], name: str, intent: Mappi
     return model_defined and any(MODEL_NOTE_PREFIX in text for text in _texts(sheet, "note"))
 
 
+def _flagged(sheet: Mapping[str, Any], number: int, text: str) -> bool:
+    """Whether the sheet paints record note `number` (1-based) of `text` with its flag (ruling D4): the notes list
+    paints it as `<n>. <text>`, and `note_flag_<number>` paints a frame and the note text `<n>` alone."""
+    listed = [each for each in _texts(sheet, "note") if each.endswith(f". {text}")]
+    flag = f"note_flag_{number}"
+    numbers = [
+        str(each.get("text"))
+        for each in sheet.get("items", [])
+        if each.get("owner") == flag and each.get("kind") == "text" and each.get("role") == "note"
+    ]
+    return len(listed) == 1 and numbers == [listed[0].partition(". ")[0]] and _owned(sheet, flag, ("frame",))
+
+
+def _datum_painted(sheet: Mapping[str, Any], label: str, datum: Mapping[str, Any]) -> bool:
+    """A datum's indicator (`datum_<label>`). A clocking feature has none: it is the frame's x `toward` reference
+    only (ruling D3 (b)), which the kernel refuses anywhere else, so a sheet that draws with it holds it."""
+    return datum.get("role") == "clocking_feature" or _owned(sheet, f"datum_{label}", ("datum",))
+
+
 def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> list[str]:
     """Each item of `pn`'s `table` that the painted list `sheet` (`drawing/sheet`, as `sheet.json` holds it) doesn't
     paint: a view by its id, a dimension's value and a tolerance's frame by their owners, a datum's indicator
-    (`datum_<label>`), a note's text, a note's reference (no check yet, so always), a feature's size
+    (`_datum_painted`), a note's text, a note's reference by its flag (`_flagged`), a feature's size
     (`_feature_painted`), the edges' note and an open texture's note."""
     views = {str(each.get("id")) for each in sheet.get("views", [])}
     missing = [f"view {each['id']}" for each in table.get("views", []) if each["id"] not in views]
@@ -297,12 +312,14 @@ def unpainted(pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any]) -> li
     ]
     missing += [
         f"datum {label}"
-        for label in table.get("datum_features", {})
-        if not _owned(sheet, f"datum_{label}", ("datum",))
+        for label, datum in table.get("datum_features", {}).items()
+        if not _datum_painted(sheet, label, datum)
     ]
     notes = _texts(sheet, "note")
     for number, note in enumerate(table.get("notes", []), start=1):
-        if not any(text.endswith(note["text"]) for text in notes) or "reference" in note:
+        if not any(text.endswith(note["text"]) for text in notes) or (
+            "reference" in note and not _flagged(sheet, number, note["text"])
+        ):
             missing.append(f"note {number}")
     missing += [
         f"feature {name}"

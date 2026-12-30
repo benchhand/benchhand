@@ -7,8 +7,10 @@
 
 The primitives follow the spike: ISO 129-1 linear dimensions, a diameter on a leader with its ISO 1101 tolerance
 frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators, a frame on a surface on its own
-leader, a runout frame on its own leader to its feature's rim, and centre lines through each feature of size and each arc whose centre a radius locates. The placer puts the annotations in a fixed order: diameters
-with their frames, radii, datums, surface frames, then linear dimensions from the shortest to the longest, so a
+leader, a runout frame on its own leader to its feature's rim, a note's flag (its painted number in a frame, within
+``annotations.FLAG_REACH_MM`` of the feature its ``reference`` names, in a view that sees a face of it; ruling D4), and
+centre lines through each feature of size and each arc whose centre a radius locates. The placer puts the
+annotations in a fixed order: diameters with their frames, radii, datums, surface frames, flags, then linear dimensions from the shortest to the longest, so a
 shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
 first, then the tiers or positions in a fixed order, and keeps the first placement that adds no overlap, no dimension
 line along another, and whose own extension lines or leader pass their checks: a leader of a diameter or a radius
@@ -28,7 +30,14 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Dimension, ToleranceFrame, centred
+from benchhand_kernel.drawing.annotations import (
+    RUNOUT,
+    Annotations,
+    Dimension,
+    NoteFlag,
+    ToleranceFrame,
+    centred,
+)
 from benchhand_kernel.drawing.extension import (
     ON_GEOMETRY_MM,
     centre_owner,
@@ -65,7 +74,7 @@ from benchhand_kernel.drawing.primitives import (
     text_at,
     text_size,
 )
-from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, dot
+from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, dot
 
 TEXT_MM = 3.5  # ISO 3098 lettering of the 0.5 line group
 NARROW_MM, FRAME_LINE_MM = 0.25, 0.35
@@ -125,7 +134,23 @@ class SurfacePlace:
     offset: float  # sheet mm the frame or the datum's label stands off beyond the edge
 
 
-Place = LinearPlace | AlignedPlace | LeaderPlace | SurfacePlace
+@dataclass(frozen=True)
+class FlagPlace:
+    """A note's flag by its feature: its frame centred ``distance`` sheet mm from ``anchor``, a point of the feature
+    the view sees, at ``angle_deg`` anticlockwise from the sheet's +x."""
+
+    view: str
+    angle_deg: float
+    distance: float
+    anchor: Vector
+
+
+FLAG_DISTANCES = (5.0, 7.5, 10.0, 13.0, 16.0)  # never past annotations.FLAG_REACH_MM
+FLAG_ANGLES = (45.0, 135.0, 315.0, 225.0, 0.0, 90.0, 180.0, 270.0)
+MAX_FLAG_ANCHORS = 8  # the seen points of its feature a flag is tried by, per view
+
+
+Place = LinearPlace | AlignedPlace | LeaderPlace | SurfacePlace | FlagPlace
 
 
 @dataclass
@@ -914,7 +939,7 @@ LEADER_OPERATIONS = ("diameter", "radius")
 
 
 def _items(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Item]:
-    """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, then the
+    """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, flags, then the
     linear dimensions from the shortest."""
     on_size = _frames_on_size(annotations, features)
     axis_datums: dict[str, list[str]] = {}
@@ -944,6 +969,7 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     items += [
         _rim_item(f, features[f.feature], views) for f in annotations.frames if f.characteristic in RUNOUT
     ]
+    items += [_flag_item(flag, views) for flag in annotations.flags]
     linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
     return items + [_linear_item(d, features, views) for d in linear]
 
@@ -1005,6 +1031,44 @@ def _datum_item(label: str, feature: PlaneFeature, views: dict[str, View]) -> It
         lambda: _surface_places(feature, views, DATUM_STEMS, False, DATUM_TRIANGLE_HALF),
         draw,
     )
+
+
+def note_flag(flag: NoteFlag, place: FlagPlace, view: View) -> Layout:
+    """A note's flag (ruling D4): the note's painted number in a square frame of ISO 7083's proportions, two
+    lettering heights a side, centred at ``place`` from the point of the feature it stands by."""
+    angle = math.radians(place.angle_deg)
+    at = view.to_sheet(place.anchor) + Point(math.cos(angle), -math.sin(angle)).scaled(place.distance)
+    s = FRAME_HEIGHT_MM
+    tw, th = text_size(flag.number, TEXT_MM)
+    return Layout(
+        [
+            Rect(
+                Box(at.x - s / 2, at.y - s / 2, at.x + s / 2, at.y + s / 2),
+                FRAME_LINE_MM,
+                "frame",
+                flag.owner,
+            ),
+            text_at(flag.number, TEXT_MM, Point(at.x - tw / 2, at.y - th / 2), Tag("note", flag.owner)),
+        ],
+        [],
+        [],
+    )
+
+
+def _flag_item(flag: NoteFlag, views: dict[str, View]) -> Item:
+    def places() -> Iterator[Place]:
+        for view_id in (v for v in flag.views if v in views):
+            anchors = flag.anchors(view_id)[:MAX_FLAG_ANCHORS]
+            for distance in FLAG_DISTANCES:
+                for anchor in anchors:
+                    for angle in FLAG_ANGLES:
+                        yield FlagPlace(view_id, angle, distance, anchor)
+
+    def draw(place: Place, placed: dict[str, View]) -> Layout:
+        assert isinstance(place, FlagPlace)
+        return note_flag(flag, place, placed[place.view])
+
+    return Item(f"note {flag.note}: flag", places, draw)
 
 
 def _surface_item(frame: ToleranceFrame, feature: PlaneFeature, views: dict[str, View]) -> Item:
