@@ -13,7 +13,7 @@ recomputed (:func:`~benchhand_core.release.view.prepare`):
 - a ``view_sha256`` other than the recomputed view's is ``release.stale``, naming the fresh digest;
 - on the MCP surface, a ``view_sha256`` the caller's project and session weren't served whole, every part of it
   retrieved and none of them lossy, is ``release.view_unserved`` (bead ``bhn-06otg``). The caller says so with
-  ``served``; the command line prints the view whole and passes none;
+  ``served``, a :class:`Serving`; the command line prints the view whole and passes none;
 - a waiver that names a pair with a ``fail`` is ``waiver.on_fail`` [C-09], one that names a pair the view doesn't
   list as waivable is ``waiver.not_needed``, and a pair named twice is ``waiver.duplicate``;
 - a failed pair, or a waivable pair no waiver names, is ``release.blocked``: an applicable unknown with no waiver
@@ -37,6 +37,7 @@ approval's commit never matches it."""
 from __future__ import annotations
 
 import datetime
+import enum
 import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -291,21 +292,45 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _served(view: ReleaseView, approval: Approval, served: Callable[[str], bool] | None) -> None:
+class Serving(enum.Enum):
+    """What the caller can say of the gate view a digest names, on the MCP surface."""
+
+    WHOLE = "whole"
+    """The session was served the view whole."""
+    REFIT_DROPPED = "refit_dropped"
+    """The saved result records that a refit dropped findings from the view, so retrieving it again can't serve it."""
+    NOT_WHOLE = "not_whole"
+    """No note of the session being served the view whole: it wasn't, or the session's record of it is gone."""
+
+
+def _served(view: ReleaseView, approval: Approval, served: Callable[[str], Serving] | None) -> None:
     """Refuse a digest the caller wasn't served whole, when ``served`` can say."""
-    if served is None or served(approval.view_sha256):
+    serving = Serving.WHOLE if served is None else served(approval.view_sha256)
+    if serving is Serving.WHOLE:
         return
     message = (
         f"the gate view {approval.view_sha256} of {view.version} wasn't served to this session whole: call "
-        "result.retrieve with each handle until no part is left, show the user the whole view, then approve it. A view "
-        "with a part that names an item no part can hold (envelope.part_unshowable) can't be approved here: the "
-        "command line prints it whole"
+        "result.retrieve with each handle until no part is left, show the user the whole view, then approve it. "
+    )
+    if serving is Serving.REFIT_DROPPED:
+        message += (
+            "The saved result reports that a refit dropped findings, and retrieving it again can't clear that: run "
+            "release.prepare again for a fresh result. "
+        )
+    else:
+        message += (
+            "If every part was retrieved and this is still refused, the view wasn't served whole to this session: "
+            "run release.prepare, then retrieve it again. "
+        )
+    message += (
+        "A view with a part that names an item no part can hold (envelope.part_unshowable) can't be approved here: "
+        "the command line prints it whole"
     )
     raise _refuse(VIEW_UNSERVED, message, view.version)
 
 
 def _approve_locked(
-    store: Store, opened: Opened, approval: Approval, served: Callable[[str], bool] | None
+    store: Store, opened: Opened, approval: Approval, served: Callable[[str], Serving] | None
 ) -> Approved:
     prepared = prepare(opened, approval.version)
     if isinstance(prepared, Finding):
@@ -340,7 +365,7 @@ def _approve_locked(
 
 
 def approve(
-    opened: Opened, approval: Approval, *, served: Callable[[str], bool] | None = None
+    opened: Opened, approval: Approval, *, served: Callable[[str], Serving] | None = None
 ) -> Approved | Finding:
     """Store the user's ``approval`` of a release of ``opened``'s version (the module's rules), or the finding that
     refuses it, with nothing written. ``served``, when given, says whether the caller was served the gate view of a

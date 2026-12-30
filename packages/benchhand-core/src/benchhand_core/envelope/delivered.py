@@ -14,7 +14,11 @@ tool that takes the digest asks it before it writes. It notes what the server se
 
 ``BINDING_FIELDS`` names, by tool, the payload field that holds the digest. The store of the server process owns one
 ``Delivered`` (``ResultStore.delivered``), and a session's digests go when the session ends. Each project and session
-keeps its ``DIGESTS_MAX`` most recent, so the memory stays bounded however long a session runs."""
+keeps its ``DIGESTS_MAX`` most recent, so the memory stays bounded however long a session runs.
+
+A digest also notes when the saved result it came from records that a refit dropped findings (``mark_dropped``): the
+tool that takes the digest can then tell that case from one where the ledger holds no note, which says nothing of what
+was sent."""
 
 from __future__ import annotations
 
@@ -38,13 +42,21 @@ class Delivered:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._served: dict[tuple[Path | None, str], OrderedDict[tuple[str, str], None]] = {}
+        self._served: dict[tuple[Path | None, str], OrderedDict[tuple[str, str], bool]] = {}
 
     def mark(self, context: CallContext, tool: str, digest: str) -> None:
         """Note that the call's project and session were served ``tool``'s result naming ``digest``, whole."""
+        self._note(context, tool, digest, whole=True)
+
+    def mark_dropped(self, context: CallContext, tool: str, digest: str) -> None:
+        """Note that the saved result naming ``digest`` records a refit that dropped findings, so the call's project
+        and session weren't served it whole. A digest already served whole stays so."""
+        self._note(context, tool, digest, whole=False)
+
+    def _note(self, context: CallContext, tool: str, digest: str, *, whole: bool) -> None:
         with self._lock:
             served = self._served.setdefault((context.project_root, context.session_id), OrderedDict())
-            served[tool, digest] = None
+            served[tool, digest] = whole or served.get((tool, digest), False)
             served.move_to_end((tool, digest))
             while len(served) > DIGESTS_MAX:
                 served.popitem(last=False)
@@ -52,7 +64,14 @@ class Delivered:
     def served(self, context: CallContext, tool: str, digest: str) -> bool:
         """Whether the call's project and session were served ``tool``'s result naming ``digest``, whole."""
         with self._lock:
-            return (tool, digest) in self._served.get((context.project_root, context.session_id), ())
+            return self._served.get((context.project_root, context.session_id), {}).get((tool, digest), False)
+
+    def dropped(self, context: CallContext, tool: str, digest: str) -> bool:
+        """Whether the saved result naming ``digest`` was recorded as one a refit dropped findings from, and the
+        call's project and session weren't served it whole since."""
+        with self._lock:
+            held = self._served.get((context.project_root, context.session_id), {})
+            return (tool, digest) in held and not held[tool, digest]
 
     def end_session(self, session_id: str) -> None:
         """Forget what the session was served, in every project."""

@@ -377,7 +377,7 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
     sent = fallback(envelope, truncation, budget, later, left=saved)
     if len(later) > sum(bool(item.after_cut) for item in sent.findings):
         # a finding the chain added is in no part, so nothing of the result was served whole
-        held.mark_lossy(call.context, handle)
+        held.mark_lossy(call.context, handle, dropped=True)
     return sent
 
 
