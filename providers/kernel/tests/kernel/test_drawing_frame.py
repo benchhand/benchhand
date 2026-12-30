@@ -18,6 +18,7 @@ block's frame and views, and only what the layer draws beside them."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 import os
@@ -36,14 +37,16 @@ if SUITE != "build123d":
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.drawing.sheet_schema import DrawingSheet  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
+from benchhand_kernel.drawing import checks  # noqa: E402
 from benchhand_kernel.drawing.annotations import annotations_from_record, named_features  # noqa: E402
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # noqa: E402
-from benchhand_kernel.drawing.geometry import Point, distance_to_segment  # noqa: E402
-from benchhand_kernel.drawing.primitives import Polygon, Text  # noqa: E402
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment  # noqa: E402
+from benchhand_kernel.drawing.layout import _datum_marks  # noqa: E402
+from benchhand_kernel.drawing.primitives import Line, Polygon, Rect, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
@@ -1323,7 +1326,8 @@ def test_the_base_plate_s_datum_b_stands_on_the_seat_s_diameter(shapes: dict[str
 
 # Batch B3: datum C on the cap, whose wall the grip flutes and the neck cut (lead's D13). Batch E's rule holds both of
 # its pieces to one axis line and one radius, and each piece goes once round that line somewhere, so it holds one exact
-# axis. No view of the block sees the cap's own rim, so a diameter for its indicator still can't be placed.
+# axis. Batch B4: no view of the block sees the cap's own rim, so the sheet adds the cap's general diameter (D13(b)) and
+# draws it across the outline in the section, datum C's triangle in line with its dimension line (ISO 5459).
 
 C_HEAD: dict[str, Any] = B_HEAD | {
     "datum_features": B_HEAD["datum_features"] | {"C": {"feature": "cap", "role": "axis"}},
@@ -1334,15 +1338,172 @@ C_HEAD: dict[str, Any] = B_HEAD | {
 reference block has them."""
 
 
-def test_the_head_s_flute_cut_cap_holds_datum_c_s_axis(shapes: dict[str, Any]) -> None:
+@pytest.fixture(scope="module")
+def capped(shapes: dict[str, Any]) -> Sheet:
+    """LMP-0004 with ``C_HEAD``: datum C on the cap's added diameter, across the outline in the section."""
+    return _fitted(shapes, "LMP-0004", C_HEAD)
+
+
+def _datum_c(sheet: Sheet) -> Polygon:
+    (triangle,) = [
+        p for p in sheet.annotations if isinstance(p, Polygon) and p.owner == "datum_C" and p.role == "datum"
+    ]
+    return triangle
+
+
+def _line_of(sheet: Sheet, owner: str, role: str) -> list[Segment]:
+    lines = [p for p in sheet.annotations if isinstance(p, Line)]
+    return [p.segment for p in lines if p.owner == owner and p.role == role]
+
+
+def test_the_head_s_datum_c_stands_in_line_with_the_cap_s_diameter_across_the_section(capped: Sheet) -> None:
     """The cap's two pieces, the neck-cut ring below the groove and the fluted ring above it, each hold a whole circle
-    of the one \u230034 cylinder, and each face turns about its axis line at both ends, so the proof of datum C passes
-    before layout. Its general size gives it no diameter, as on main, so with a table diameter the sheet is refused
-    only where that diameter is placed: the plan's near rim lies under the cap's roll and the underside's under the
-    neck, and an across diameter in the section carries no datum yet (Known gaps)."""
+    of the one ⌀34 cylinder, and each face turns about its axis line at both ends, so the proof of datum C passes
+    before layout (batch B3). No dimension of the table sizes the cap, so the sheet adds its general diameter for the
+    datum (D13(b)). The plan's near rim lies under the cap's roll and the underside's under the neck, so it goes across
+    the outline in the section, on the cap's own wall there, and datum C's triangle stands on one of its extension lines
+    in line with its dimension line, beyond the arrow (batch B4). Datum B keeps its seat's leader, and the sheet passes
+    every check."""
+    assert check_sheet(capped) == []
+    assert "cap_diameter" in capped.model.added and "cap" not in capped.model.model_defined
+    views = {d.id: d.view for d in capped.dimensions}
+    assert (views["cap_diameter"], _painted_values(capped, "cap_diameter")) == ("section_mid", ["\u230034"])
+    assert _painted_values(capped, "datum_C") == ["C"]
+    (dim_line,) = _line_of(capped, "cap_diameter", "dimension")
+    extensions = _line_of(capped, "cap_diameter", "extension")
+    a, b, apex = _datum_c(capped).points
+    assert min(((a + b).scaled(0.5) - end).length() for end in (dim_line.a, dim_line.b)) <= 1e-9
+    assert any(distance_to_segment(a, e) <= 1e-9 and distance_to_segment(b, e) <= 1e-9 for e in extensions)
+    assert _line_of(capped, "cap_diameter", "leader") == []
+    assert _painted_values(capped, "datum_B") == ["B"] and _line_of(capped, "seat_diameter", "leader")
+
+
+def test_the_cap_s_diameter_the_table_states_carries_datum_c_across_the_section(
+    shapes: dict[str, Any],
+) -> None:
+    """A table's own cap diameter, which the sheet doesn't add, goes across the section with datum C the same way."""
     table = C_HEAD | {
         "dimensions": [
             *C_HEAD["dimensions"],
+            {"id": "cap_diameter", "operation": "diameter", "features": ["cap"]},
+        ]
+    }
+    sheet = _fitted(shapes, "LMP-0004", table)
+    assert check_sheet(sheet) == []
+    assert "cap_diameter" not in sheet.model.added
+    assert _painted_values(sheet, "datum_C") == ["C"]
+
+
+def _moved(sheet: Sheet, by: Point) -> Sheet:
+    """``sheet`` with all of datum C's indicator moved ``by``."""
+    return dataclasses.replace(
+        sheet, annotations=[_shifted(p, by) if p.owner == "datum_C" else p for p in sheet.annotations]
+    )
+
+
+def _shifted(p: Any, by: Point) -> Any:
+    if isinstance(p, Polygon):
+        return dataclasses.replace(p, points=tuple(q + by for q in p.points))
+    if isinstance(p, Line):
+        return dataclasses.replace(p, segment=Segment(p.segment.a + by, p.segment.b + by))
+    if isinstance(p, Text | Rect):
+        box = p.box
+        return dataclasses.replace(p, box=Box(box.x0 + by.x, box.y0 + by.y, box.x1 + by.x, box.y1 + by.y))
+    raise AssertionError(type(p))
+
+
+MISSING_C = [("drawing.characteristic_missing", "datum C: the sheet paints no indicator C on cap")]
+
+
+def _redrawn(sheet: Sheet, target: Point, outward: Point) -> Sheet:
+    """``sheet`` with datum C's whole indicator, triangle, stem and frame, drawn again with its base centred on
+    ``target`` and its apex toward ``outward``, as the layout draws one."""
+    kept = [p for p in sheet.annotations if p.owner != "datum_C"]
+    return dataclasses.replace(sheet, annotations=[*kept, *_datum_marks("C", target, outward, 3.0)])
+
+
+def test_datum_c_slid_along_its_extension_line_off_the_dimension_line_is_characteristic_missing(
+    capped: Sheet,
+) -> None:
+    """Slid 1 mm along its extension line toward the cap's wall, the triangle's base still lies on that line, but
+    no longer where the dimension line meets it: it stands in line with no dimension line. So too when only its base
+    slides and its apex stays on the dimension line, a triangle leaning off it."""
+    a, b, apex = _datum_c(capped).points
+    (extension,) = [
+        e
+        for e in _line_of(capped, "cap_diameter", "extension")
+        if distance_to_segment(a, e) <= 1e-9 and distance_to_segment(b, e) <= 1e-9
+    ]
+    by = (extension.a - extension.b).unit()
+    assert all(distance_to_segment(q + by, extension) <= 1e-9 for q in (a, b))
+    found = checks.reconcile(_moved(capped, by))
+    assert [(f.code, f.message) for f in found] == MISSING_C
+    leaning = Polygon((a + by, b + by, apex), True, 0.25, "datum", "datum_C")
+    kept = [leaning if p is _datum_c(capped) else p for p in capped.annotations]
+    found = checks.reconcile(dataclasses.replace(capped, annotations=kept))
+    assert [(f.code, f.message) for f in found] == MISSING_C
+
+
+def test_datum_c_turned_to_stand_inside_the_dimension_line_over_its_arrow_is_characteristic_missing(
+    capped: Sheet,
+) -> None:
+    """The indicator drawn again pointing in along the dimension line, over the arrow, its stem and frame with it: its
+    base stands where it should, but it isn't beyond that end."""
+    a, b, apex = _datum_c(capped).points
+    middle = (a + b).scaled(0.5)
+    found = checks.reconcile(_redrawn(capped, middle, (middle - apex).unit()))
+    assert [(f.code, f.message) for f in found] == MISSING_C
+
+
+def test_a_second_datum_c_triangle_is_characteristic_missing(capped: Sheet) -> None:
+    """A copy of datum C's triangle at the dimension line's other end: each datum drawn is on one dimension line, at
+    one place, so two are none."""
+    (dim_line,) = _line_of(capped, "cap_diameter", "dimension")
+    a, b, apex = _datum_c(capped).points
+    middle = (a + b).scaled(0.5)
+    other = dim_line.a if (middle - dim_line.b).length() <= 1e-9 else dim_line.b
+    by = other - middle
+    copy_ = Polygon((a + by, b + by, other + (other - (apex + by))), True, 0.25, "datum", "datum_C")
+    twice = dataclasses.replace(capped, annotations=[*capped.annotations, copy_])
+    assert [(f.code, f.message) for f in checks.reconcile(twice)] == MISSING_C
+
+
+def test_datum_c_moved_onto_the_seat_s_shoulder_is_characteristic_missing(capped: Sheet) -> None:
+    """Datum C's indicator hung from the seat's diameter's shoulder stands on a diameter, but on the seat's, not on
+    the cap's: a datum drawn is on its own feature only."""
+    (shoulder,) = [s for s in _line_of(capped, "seat_diameter", "leader") if abs(s.a.y - s.b.y) <= 1e-9]
+    at = Point((shoulder.a.x + shoulder.b.x) / 2, shoulder.a.y)
+    found = checks.reconcile(_redrawn(capped, at, Point(0.0, 1.0)))
+    assert [(f.code, f.message) for f in found] == MISSING_C
+
+
+NO_SECTION_HEAD: dict[str, Any] = C_HEAD | {
+    "views": [v for v in C_HEAD["views"] if v["kind"] != "section"],
+    "dimensions": [
+        d for d in C_HEAD["dimensions"] if d["id"] not in {"cap_inner_depth", "insert_floor_thickness"}
+    ],
+}
+"""``C_HEAD`` without its section and the two sizes only the section holds."""
+
+
+def test_datum_c_on_an_added_diameter_no_view_draws_is_unsupported_not_unplaced(
+    shapes: dict[str, Any],
+) -> None:
+    """With no section, no view draws the cap's own rim or its wall on both sides of its axis, so the diameter the
+    sheet adds for datum C can be drawn nowhere: the datum is refused as one with no diameter to stand on, never as
+    an unplaced dimension (lead's D13 revised). A diameter the table states keeps its own refusal."""
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", NO_SECTION_HEAD)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "datum C: role axis: cap has no diameter for its indicator to stand on: no view draws its own rim, and "
+            "no section draws its own wall on both sides of its axis for a diameter across the outline",
+        )
+    ]
+    table = NO_SECTION_HEAD | {
+        "dimensions": [
+            *NO_SECTION_HEAD["dimensions"],
             {"id": "cap_diameter", "operation": "diameter", "features": ["cap"]},
         ]
     }
@@ -1353,9 +1514,4 @@ def test_the_head_s_flute_cut_cap_holds_datum_c_s_axis(shapes: dict[str, Any]) -
             "drawing.layout_unplaced",
             "dimension cap_diameter: no view draws cap's own rim, so no leader can end on it",
         )
-    ]
-    with pytest.raises(DrawingRefused) as refusal:
-        _fitted(shapes, "LMP-0004", C_HEAD)
-    assert [(f.code, f.message) for f in refusal.value.findings] == [
-        ("drawing.unsupported", "datum C: role axis: cap has no diameter for its indicator to stand on")
     ]

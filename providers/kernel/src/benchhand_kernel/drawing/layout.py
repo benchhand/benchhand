@@ -6,7 +6,9 @@
 ``research/drawing-layer/drawing_layer/layout.py``, whose layout hints aren't record data and go).
 
 The primitives follow the spike: ISO 129-1 linear dimensions, a diameter on a leader with its ISO 1101 tolerance
-frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators, a frame on a surface on its own
+frames beneath, a radius on a leader to its arc, ISO 5459 datum feature indicators (an axis datum on its feature's
+diameter: below the shoulder of its leader, or, across the outline in a section, in line with its dimension line
+beyond an arrow), a frame on a surface on its own
 leader, a runout frame on its own leader to its feature's rim, and centre lines through each feature of size and each arc whose centre a radius locates. The placer puts the annotations in a fixed order: diameters
 with their frames, radii, datums, surface frames, then linear dimensions from the shortest to the longest, so a
 shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
@@ -125,7 +127,20 @@ class SurfacePlace:
     offset: float  # sheet mm the frame or the datum's label stands off beyond the edge
 
 
-Place = LinearPlace | AlignedPlace | LeaderPlace | SurfacePlace
+@dataclass(frozen=True)
+class AcrossPlace:
+    """A diameter across the outline in a section that carries its feature's axis datum (ISO 5459): the dimension
+    line's place, and the end of the dimension line, 0 or 1 in sheet order along it, on whose extension line the
+    datum's triangle stands beyond the arrow, in line with the dimension line, its stem ``stem`` sheet mm on."""
+
+    view: str
+    side: str
+    tier: int
+    end: int
+    stem: float
+
+
+Place = LinearPlace | AlignedPlace | LeaderPlace | SurfacePlace | AcrossPlace
 
 
 @dataclass
@@ -298,6 +313,12 @@ def _linear_between(
         None,
     )
     return Layout(prims, [placed], [])
+
+
+def arrows_inside(dimension: Dimension, span: float) -> bool:
+    """Whether a linear dimension ``span`` sheet mm long, square to the sheet, draws its arrows and its value between
+    its extension lines (``_linear_between``): else its arrows stand outside, pointing in."""
+    return span >= 2 * ARROW_LENGTH + 1.0 and text_size(dimension.text, TEXT_MM)[0] <= span
 
 
 def _cell_texts(frame: ToleranceFrame) -> list[str]:
@@ -723,25 +744,63 @@ def _wall_end(side: Sequence[Segment], outward: Point) -> Point:
     return max((p for s in side for p in (s.a, s.b)), key=lambda p: (_dot(p, outward), p.x, p.y))
 
 
-def across_dimension(dimension: Dimension, place: LinearPlace, view: View, feature: AxisFeature) -> Layout:
+def across_dimension(
+    dimension: Dimension,
+    place: LinearPlace | AcrossPlace,
+    view: View,
+    feature: AxisFeature,
+    datums: Sequence[str] = (),
+) -> Layout:
     """A diameter across the outline in a section: extension lines along the axis from the ends of the feature's
-    own wall on its two sides (``wall_sides``), a dimension line across them beyond the view and its value."""
+    own wall on its two sides (``wall_sides``), a dimension line across them beyond the view and its value. At an
+    ``AcrossPlace`` each of ``datums``, the feature's axis datum, stands in line with the dimension line (ISO 5459,
+    ISO 129-1): its triangle's base on the extension line at the place's end, centred where the dimension line meets
+    it, beyond the arrow, its apex and its stem running on along the dimension line, away from the other end."""
     sides = wall_sides(view, feature)
     assert sides is not None  # a place is offered only where the view proves the wall
     outward = OUTWARD[place.side]
     points = [FeaturePoint(_wall_end(side, outward), 0.0, feature.id) for side in sides]
-    return _linear_between(dimension, points, place, view)
+    drawn = _linear_between(dimension, points, LinearPlace(place.view, place.side, place.tier), view)
+    if isinstance(place, AcrossPlace):
+        dim_line = drawn.dimensions[0].dimension_line
+        assert dim_line is not None  # _linear_between paints one
+        ends = (dim_line.segment.a, dim_line.segment.b)
+        target, other = ends[place.end], ends[1 - place.end]
+        for label in datums:
+            drawn.primitives += _datum_marks(label, target, (target - other).unit(), place.stem)
+    return drawn
 
 
-def _across_places(feature: AxisFeature, views: dict[str, View]) -> Iterator[Place]:
+def _across_span(view: View, feature: AxisFeature, outward: Point) -> float:
+    """How far apart, on the sheet, the two ends a diameter across the outline joins lie (``across_dimension``)."""
+    sides = wall_sides(view, feature)
+    assert sides is not None
+    a, b = (_wall_end(side, outward) for side in sides)
+    return abs(_dot(b - a, _along(outward)))
+
+
+def _across_places(
+    dimension: Dimension, feature: AxisFeature, views: dict[str, View], datums: Sequence[str] = ()
+) -> Iterator[Place]:
+    """Each place of a diameter across the outline; with an axis datum, each also with the end and the stem of the
+    datum's indicator, and only where the arrows stand between the extension lines, so the triangle beyond an arrow
+    meets none (``arrows_inside``)."""
     for view in views.values():
         if wall_sides(view, feature) is None:
             continue
         side = sheet_direction(view, feature.direction)
         choices = ("above", "below") if side in {"above", "below"} else ("left", "right")
         for chosen in _sides(view, list(views.values()), choices):
-            for tier in TIERS:
-                yield LinearPlace(view.plan.id, chosen, tier)
+            if not datums:
+                yield from (LinearPlace(view.plan.id, chosen, tier) for tier in TIERS)
+            elif arrows_inside(dimension, _across_span(view, feature, OUTWARD[chosen])):
+                yield from _datum_across_places(view.plan.id, chosen)
+
+
+def _datum_across_places(view: str, side: str) -> Iterator[AcrossPlace]:
+    for tier in TIERS:
+        for stem in DATUM_STEMS:
+            yield from (AcrossPlace(view, side, tier, end, stem) for end in (1, 0))
 
 
 # --- a length of one bore or shaft, between its ends, in a section -----------------------------------------------
@@ -929,7 +988,9 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
         if d.operation == operation and not d.across
     ]
     items += [
-        _across_item(d, features, views) for d in dimensions if d.across and _walled(d, features, views)
+        _across_item(d, features, views, axis_datums)
+        for d in dimensions
+        if d.across and _walled(d, features, views)
     ]
     items += [
         _datum_item(d.label, _plane(features, d.feature), views)
@@ -957,15 +1018,21 @@ def _walled(dimension: Dimension, features: dict[str, Feature], views: dict[str,
     )
 
 
-def _across_item(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> Item:
+def _across_item(
+    dimension: Dimension,
+    features: dict[str, Feature],
+    views: dict[str, View],
+    axis_datums: dict[str, list[str]],
+) -> Item:
     feature = features[dimension.features[0]]
     assert isinstance(feature, AxisFeature)  # _walled
+    datums = axis_datums.get(feature.id, [])
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
-        assert isinstance(place, LinearPlace)
-        return across_dimension(dimension, place, placed[place.view], feature)
+        assert isinstance(place, LinearPlace | AcrossPlace)
+        return across_dimension(dimension, place, placed[place.view], feature, datums)
 
-    return Item(f"dimension {dimension.id}", lambda: _across_places(feature, views), draw)
+    return Item(f"dimension {dimension.id}", lambda: _across_places(dimension, feature, views, datums), draw)
 
 
 def _diameter_item(

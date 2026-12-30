@@ -706,6 +706,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     before its checks run. ``DrawingRefused`` from the stage that refused it."""
     drawing, defaults, fits = asked.drawing, asked.defaults, asked.fits
     _budget(drawing)
+    tabled = {dimension.id for dimension in drawing.dimensions or ()}
     drawing = with_general_sizes(
         shape, features_entry, drawing, {fit.feature for fit in fits}, asked.fit_diameters
     )
@@ -724,7 +725,9 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     centres = resolve_centres(shape, features_entry, centred)
     frame = resolve_frame(drawing, features, centres)
     annotations = replace(
-        annotations_from_record(drawing, features, fits), model_defined=tuple(sorted(model))
+        annotations_from_record(drawing, features, fits),
+        model_defined=tuple(sorted(model)),
+        added=tuple(d.id for d in drawing.dimensions or () if d.id not in tabled),
     )
     prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.frames)
     refuse_floor_gaps(shape, annotations.dimensions, features)

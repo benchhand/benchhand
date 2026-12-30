@@ -30,9 +30,17 @@ from benchhand_kernel.drawing import checks  # noqa: E402
 from benchhand_kernel.drawing.annotations import Dimension  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.extension import EXTENSION_GAP_MM, ON_GEOMETRY_MM, centre_owner  # noqa: E402
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment, runs  # noqa: E402
+from benchhand_kernel.drawing.geometry import (  # noqa: E402
+    Box,
+    Point,
+    Segment,
+    distance_to_line,
+    distance_to_segment,
+    runs,
+)
 from benchhand_kernel.drawing.layout import (  # noqa: E402
     OUTWARD,
+    AcrossPlace,
     LinearPlace,
     _across_places,
     across_dimension,
@@ -349,12 +357,13 @@ def test_one_wall_of_a_bore_too_small_to_tell_its_sides_apart_is_no_diameter_acr
     for sides in ((1.0,), (-1.0, 1.0)):
         view, bore = _section_view(0.04, sides)
         assert wall_sides(view, bore) is None
-        assert list(_across_places(bore, {"top": view})) == []
+        dimension = Dimension("tiny_diameter", "diameter", ("tiny",), 0.08, False, across=True)
+        assert list(_across_places(dimension, bore, {"top": view})) == []
     view, bore = _section_view(0.4, (-1.0, 1.0))
     found = wall_sides(view, bore)
     assert found is not None and all(len(side) == 1 for side in found) and found[0] != found[1]
     dimension = Dimension("tiny_diameter", "diameter", ("tiny",), 0.8, False, across=True)
-    place = next(iter(_across_places(bore, {"top": view})))
+    place = next(iter(_across_places(dimension, bore, {"top": view})))
     assert isinstance(place, LinearPlace)
     painted = across_dimension(dimension, place, view, bore).primitives
     lines = [p for p in painted if isinstance(p, Line) and p.role == "extension"]
@@ -362,6 +371,36 @@ def test_one_wall_of_a_bore_too_small_to_tell_its_sides_apart_is_no_diameter_acr
     origins = {(round(p.segment.a.x, 6), round(p.segment.a.y, 6)) for p in lines}
     tips = {(round(p.points[0].x, 6), round(p.points[0].y, 6)) for p in arrows}
     assert len(origins) == 2 and len(tips) == 2
+
+
+def test_an_axis_datum_across_stands_in_line_with_the_dimension_line_and_needs_its_arrows_between() -> None:
+    """A diameter across the outline that carries its feature's axis datum (batch B4): its triangle's base lies on
+    the extension line at the place's end, centred where the dimension line meets it, and its apex and stem run on
+    along the dimension line beyond that end, outside the arrow. Where the arrows can't stand between the extension
+    lines, a triangle beyond one would lie on that arrow, so the view offers the datum no place; without the datum
+    the same diameter keeps its places."""
+    narrow, bore = _section_view(0.4, (-1.0, 1.0))
+    dimension = Dimension("tiny_diameter", "diameter", ("tiny",), 0.8, False, across=True)
+    assert list(_across_places(dimension, bore, {"top": narrow}, ["C"])) == []
+    assert list(_across_places(dimension, bore, {"top": narrow}))
+    view, bore = _section_view(100.0, (-1.0, 1.0))
+    dimension = Dimension("tiny_diameter", "diameter", ("tiny",), 200.0, False, across=True)
+    places = [p for p in _across_places(dimension, bore, {"top": view}, ["C"]) if isinstance(p, AcrossPlace)]
+    assert places and len(places) == len(list(_across_places(dimension, bore, {"top": view}, ["C"])))
+    assert {p.end for p in places} == {0, 1}
+    for place in places[:2]:
+        painted = across_dimension(dimension, place, view, bore, ["C"]).primitives
+        (dim_line,) = [p.segment for p in painted if isinstance(p, Line) and p.role == "dimension"]
+        extensions = [p.segment for p in painted if isinstance(p, Line) and p.role == "extension"]
+        (triangle,) = [p for p in painted if isinstance(p, Polygon) and p.role == "datum"]
+        a, b, apex = triangle.points
+        end, other = (dim_line.a, dim_line.b)[place.end], (dim_line.a, dim_line.b)[1 - place.end]
+        assert ((a + b).scaled(0.5) - end).length() <= 1e-9
+        assert any(
+            distance_to_segment(a, e) <= 1e-9 and distance_to_segment(b, e) <= 1e-9 for e in extensions
+        )
+        assert distance_to_line(apex, dim_line) <= 1e-9
+        assert (apex - other).length() > (end - other).length()
 
 
 def _retouched(sheet: Sheet, owner: str, change: Any) -> Sheet:
