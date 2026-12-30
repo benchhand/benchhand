@@ -246,11 +246,12 @@ def _save(server: Served) -> str:
 
 
 def _finished(server: Served, job_id: str) -> dict[str, Any]:
-    """The job's handle once it left queued and running, through jobs.status."""
-    deadline = time.monotonic() + WAIT_S
+    """The job's handle once it left queued and running, through jobs.status. It polls to a terminal state and has
+    no time limit of its own: a job that never ends fails the test at pytest-timeout, where a limit here would
+    return a ``running`` handle that a slow machine reads as a failed build."""
     while True:
         handle = _ok(server.call("jobs.status", {"job_id": job_id}))
-        if handle["status"] not in RUNNING or time.monotonic() > deadline:
+        if handle["status"] not in RUNNING:
             return handle
         time.sleep(0.1)
 
