@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from benchhand.cli import main
 from benchhand.cli.app import app as cli_app
+from benchhand.server import serve as serve_module
 
 FIX = "there is no importer, so start a new project in another folder"
 """The opener's fix, which the finding's message carries."""
@@ -146,3 +147,36 @@ def test_a_marker_that_is_no_folder_still_refuses_the_folder(
     assert code == 2, (out, err)
     assert "project.old_layout" in [finding["code"] for finding in json.loads(out)["findings"]]
     assert sorted(path.name for path in project.iterdir()) == before
+
+
+def _never_served(*_args: object, **_kwargs: object) -> int:
+    """Stands in for the server, which ends the process with ``os._exit``: a start that wasn't refused fails here."""
+    raise AssertionError("benchhand mcp started serving a folder that holds the prototype's layout")
+
+
+@pytest.mark.parametrize("marker", ["design", ".benchhand/sealed"])
+@pytest.mark.parametrize("beside", ["benchhand.toml", "nothing"], ids=["mixed layout", "old layout only"])
+def test_benchhand_mcp_with_project_on_the_prototypes_layout_exits_2_with_project_old_layout_before_it_serves(
+    marker: str,
+    beside: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``benchhand mcp --project DIR`` refuses a folder that holds the prototype's layout before it binds or serves:
+    with a v8 ``benchhand.toml`` beside the marker, where it had bound the folder, and without one, where it had said
+    ``cli.project_required`` with no word of the layout or its fix."""
+    prototype = _prototype(tmp_path / "prototype", marker)
+    if beside == "nothing":
+        (prototype / "benchhand.toml").unlink()
+    monkeypatch.setenv("BENCHHAND_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(serve_module, "serve", _never_served)
+    before = _tree(prototype)
+
+    code, out, err = _run(["mcp", "--project", str(prototype)], capsys)
+
+    assert (code, out) == (2, ""), err
+    assert "project.old_layout" in err
+    assert FIX in err
+    assert "cli.project_required" not in err
+    assert _tree(prototype) == before

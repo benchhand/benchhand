@@ -30,7 +30,9 @@ A ``call`` may name a ``"surface"``, ``cli`` for an admin tool, which ``debug`` 
 ``rules.compile``). Edge code sets the surface, never a client value, so the worker is that edge code. A request
 with ``"v8": true`` runs on ``benchhand mcp``'s edge over a v8 project (``build_edge(..., server=True)``), so the
 v8 tools reach the project, its files and its git, as F6, F7 and F8's v8 cells need; without it the edge is the
-debug entry's, whose session binds the prototype's layout alone.
+CLI's one-shot edge. An edge that can't be built, such as the CLI's on a folder that holds the prototype's layout,
+which it refuses with ``project.old_layout`` before it binds, is the reply ``{"edge_failed": {"message": <text>,
+"findings": [...]}}``, never a crash of the worker.
 
 A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "ordering": <ordering>, "stage":
 <bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
@@ -65,7 +67,7 @@ from pathlib import Path
 from typing import Any
 
 import benchhand_core
-from benchhand.cli.edge import Edge, Host, build_edge
+from benchhand.cli.edge import Edge, EdgeFailed, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
@@ -179,7 +181,11 @@ def _reply(request: dict, edges: dict[tuple[Path, bool], Edge], user_config: Pat
     if request["op"] == "rule_list":
         return _rule_list(host, request)
     project = Path(request["project"])
-    edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
+    try:
+        edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
+    except EdgeFailed as failed:
+        findings = [finding.model_dump(mode="json", exclude_none=True) for finding in failed.findings]
+        return {"edge_failed": {"message": str(failed), "findings": findings}}
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}
     arguments = request["arguments"].encode("utf-8")

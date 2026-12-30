@@ -13,6 +13,7 @@ gets the body of its heading in ``tools.md`` as its note (FR-032). A tool that h
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Collection, Iterable, Sequence
 
@@ -21,6 +22,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.guide_schema import GuideTool
 
 from benchhand_core.guide.fragments import FragmentInvalid, GuideReader, section
+from benchhand_core.middleware.registry import v8_tool_names
 
 __all__ = ["listed_tools", "relevant_tools"]
 
@@ -44,12 +46,21 @@ def relevant_tools(
     checks_off: Collection[str],
 ) -> list[GuideTool]:
     """The tools relevant now, each with its note: ``checks``, the fragment's listed tools and the tools of
-    ``next_actions``, each once, without any of ``checks_off``."""
+    ``next_actions``, each once, without any of ``checks_off`` and without a tool an agent can't call on a v8
+    project (``v8_tool_names``), whose note would recommend a tool no call reaches."""
     names = dict.fromkeys([*checks, *listed_tools(fragment), *(action.tool for action in next_actions)])
+    dispatchable = _dispatchable()
+    kept = [name for name in names if name not in checks_off and name in dispatchable]
     try:
-        return [GuideTool(tool=name, note=_note(reader, name)) for name in names if name not in checks_off]
+        return [GuideTool(tool=name, note=_note(reader, name)) for name in kept]
     except pydantic.ValidationError:
         raise FragmentInvalid(_NOTE_SUBJECT, _NOTE_INVALID) from None
+
+
+@functools.cache
+def _dispatchable() -> frozenset[str]:
+    """The installed registry's v8 tools, read once: the registry is the installed package's and doesn't change."""
+    return v8_tool_names()
 
 
 def _note(reader: GuideReader, tool: str) -> str:

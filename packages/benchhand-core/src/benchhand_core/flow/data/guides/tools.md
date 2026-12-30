@@ -24,18 +24,6 @@ Use it to go back to an earlier stage when the work there needs to change, such 
 
 Call it first in a session that has no project. With no arguments it reports the project the session is bound to. To bind the session, pass the absolute path of a folder that holds a project record. If it refuses because the folder holds no project, follow the create action when the response offers one. When it offers none, tell the user that creating a project is not available yet.
 
-## project.questions
-
-Use it at the specify stage to get the project-start questions with their defaults, so that you ask the user each one.
-
-## project.record_profile
-
-Use it after the user has answered the project-start questions, to record the answers in the project's profile. Never fill in an answer for the user.
-
-## project.check_profile
-
-Use it to check that the profile is settled before a build, and when validation reports a missing or unapproved profile.
-
 ## record.list
 
 Use it when you have no tool of your own to list the project folder. It names every file a `version.save` would keep now, in path order, each with the `sha256` of its bytes. It lists a binary asset too, with its digest, though `record.read` gives text only. A file or folder it leaves out, such as a link or one past its size limit, comes with a warning that names it, and `complete` is then false: the list is partial. Then read the files you need with `record.read`, `benchhand.toml` first.
@@ -67,10 +55,6 @@ Use it only when the user asks to go back to a saved version: it replaces the pr
 ## write.replay
 
 Use it when a call gives `write.interrupted`, or a restore stopped with `write.conflict`: it finishes the interrupted write plan, and every benchhand write waits until then. Always pass `direction`. Pass `resume` by default, which finishes the write the interrupted call meant to make. Pass `abort` only when the user asked to go back on that write, or when `resume` is refused: `write.checkout_changed` says git switched branches since, and a `write.conflict` you can't clear names a file an editor changed. Leave `folder` out. On `write.conflict`, tell the user which file it names and ask them to move it aside or make it equal the start or the goal, then call again. `write.result_recorded` means the plan already stored its reply in the other direction, such as the user's abort: call again with the direction its message names, and never try to reverse it.
-
-## record.validate
-
-Use it after you change the record, and before you ask for a gate, to find every error and fix it.
 
 ## record.add_requirement
 

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
+from release_eval.coverage import RETIRED_TARGETS
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
     CORPUS,
@@ -358,6 +359,33 @@ def test_every_target_replays_its_committed_corpus_before_any_target_replays_its
         A_CELL: (1, 0),
         f5_cell: (0, 1),
     }
+
+
+@pytest.mark.parametrize(("target", "case"), [("F2", "F2/part"), ("F3", "F3/decision")])
+def test_a_saved_reproducer_of_a_retired_target_is_named_unreplayed_with_its_reason_never_passed(
+    tmp_path: Path, target: str, case: str
+) -> None:
+    """FR-030: F2 and F3 have no run, so an open finding's reproducer of theirs would go unassessed while the live
+    targets' replay passes. It is named unreplayed, with the retirement's reason, so the replay isn't credited."""
+    committed, open_findings = tmp_path / "corpus", tmp_path / "open"
+    committed.mkdir()
+    _classes_of("f1-open", A_CELL).write(open_findings)
+    retired = CrashClasses()
+    retired.add(Failure("O1", case, target, "P1", {"text": "saved input"}, seed=7, exception_type="E"))
+    retired.write(open_findings)
+    seen: list[Any] = []
+
+    def check(value: Any, index: int) -> Judged:
+        seen.append(value)
+        return judged(index)
+
+    counter = BudgetCounter()
+    runs = [FuzzRun("F1", frozenset({A_CELL}), lambda name: cell_of(counter, name, 25, check))]
+
+    problems = replay_targets(runs, [committed, open_findings])
+
+    assert seen == ["f1-open"]
+    assert problems == {target: {"unreplayed": [case], "retired": RETIRED_TARGETS[target]}}
 
 
 def test_the_cap_passing_during_triage_keeps_the_input_as_found_with_no_rerun(tmp_path: Path) -> None:

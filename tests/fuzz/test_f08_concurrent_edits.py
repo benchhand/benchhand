@@ -16,9 +16,12 @@ named not covered in the round's report (``coverage.uncovered``), and skipped by
 bead, a tool behind a release flag that is off by default names the flag, and a tool in ``UNSEEDED`` says why no seed
 reaches its write.
 
-``project.open``, ``release.approve`` and ``release.compose`` refuse on the prototype's seed before any write. Their
-scripted orderings stay as refusal cases (``REFUSALS``): each keeps the editor's save whole, and none is credited as
-a cell, since no write was raced."""
+The write tools are discovered on that v8 edge (``f08_offered``). A tool the published registry holds but the edge
+hides, one whose descriptor doesn't set ``v8_layout``, is skipped by its retired cell's name. ``release.approve`` and
+``release.compose`` find no open project on a v8 folder that was never opened, before any write. Their scripted
+orderings stay as refusal cases (``REFUSALS``): each keeps the editor's save whole, and none is credited as a cell,
+since no write was raced. On the prototype's seed the CLI's edge refuses the folder itself with
+``project.old_layout`` before it binds or writes anything, so no call there reaches a tool."""
 
 from __future__ import annotations
 
@@ -151,10 +154,6 @@ UNSEEDED = {
         "packages/benchhand-core/tests/project/test_write_plan_editors.py, and over MCP and the CLI in "
         "packages/benchhand/tests/api/test_server_replay.py and test_cli_replay.py"
     ),
-    "project.record_profile": (
-        "the tool is bound (bhn-6bia) but its F8 fixture isn't written: its scripted orderings need one run of the "
-        "fuzz suite to fix the files it writes"
-    ),
 }
 """The write tools whose body is built and whose F8 seed is still owed, with why. Each is skipped by name, never
 dropped: a write tool in neither this map nor ``SEEDS`` fails."""
@@ -170,24 +169,12 @@ def finding_codes(envelope: Mapping[str, Any] | None) -> list[Any] | None:
 
 
 OLD_LAYOUT = "project.old_layout"
-
-
-def old_layout_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    """``project.open`` on the stampable seed, which holds design/, the prototype's layout (C-33): it refuses before
-    it reads git or writes anything, whatever the ordering."""
-    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
-    return (
-        None if got == ("error", [OLD_LAYOUT]) else f"project.open gave {got}, not an error with {OLD_LAYOUT}"
-    )
-
-
 NO_PROJECT = "release.no_project"
 
 
 def no_project_error(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    """``release.approve`` or ``release.compose`` on the stampable seed, which holds design/, the prototype's layout
-    (C-33): it finds no open project, so it ends in ``release.no_project`` before it reads a version or writes
-    anything, whatever the ordering."""
+    """``release.approve`` or ``release.compose`` on a v8 folder that was never opened: it finds no open project, so
+    it ends in ``release.no_project`` before it reads a version or writes anything, whatever the ordering."""
     got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
     return (
         None
@@ -197,40 +184,32 @@ def no_project_error(_value: Any, envelope: Mapping[str, Any] | None) -> str | N
 
 
 REFUSALS = {
-    "project.open": WriteToolSeed(
-        tool="project.open",
-        arguments=seed_arguments("project.open"),
-        save_path="design/requirements.yaml",
-        conflict_codes=frozenset(),
-        intended={ordering: old_layout_refusal for ordering in Ordering},
-    ),
     "release.approve": WriteToolSeed(
         tool="release.approve",
         arguments=seed_arguments("release.approve"),
-        save_path="design/requirements.yaml",
+        save_path="requirements.toml",
         conflict_codes=frozenset(),
         intended={ordering: no_project_error for ordering in Ordering},
     ),
     "release.compose": WriteToolSeed(
         tool="release.compose",
         arguments=seed_arguments("release.compose"),
-        save_path="design/requirements.yaml",
+        save_path="requirements.toml",
         conflict_codes=frozenset(),
         intended={ordering: no_project_error for ordering in Ordering},
     ),
 }
-"""The refusal cases on the prototype's seed, the stampable project, through the debug entry: each refuses before
-it writes, in every ordering, and the editor's save stays whole. None is a cell, and none spends budget.
+"""The refusal cases through the debug entry on ``benchhand mcp``'s edge, on a copy of ``V8_PROJECT``, a v8 folder
+that was never opened: each reaches its tool, refuses before it writes, in every ordering, and the editor's save of
+``requirements.toml`` stays whole. None is a cell, and none spends budget. ``release.approve`` and
+``release.compose`` find no open project there, so each ends in ``release.no_project`` before it reads a version or
+writes anything. The approval of a saved version and its compose run on a v8 project in
+``packages/benchhand-core/tests/release``.
 
-``project.open`` opens the session's bound folder, and the debug entry's own session binds only a folder that holds
-design/, the prototype's layout (C-33): it refuses with ``project.old_layout`` before it reads git or writes
-anything. The concurrent-init rule, one id with a winner and a reuser that reads the winner's id, is the two-session
-cell's, on the v8 project, and the real-git overlapping-init tests'
-(``packages/benchhand-core/tests/project/test_open.py``).
-
-``release.approve`` and ``release.compose`` find no open project in the prototype's layout, so each ends in
-``release.no_project`` before it reads a version or writes anything. The approval of a saved version and its
-compose run on a v8 project in ``packages/benchhand-core/tests/release``."""
+``project.open``'s refusal of the prototype's layout is the CLI edge's now: the edge refuses the folder with
+``project.old_layout`` before it binds (``test_the_cli_edge_refuses_the_prototype_s_layout_before_any_call``). The
+concurrent-init rule, one id with a winner and a reuser that reads the winner's id, is the two-session cell's, on the
+v8 project, and the real-git overlapping-init tests' (``packages/benchhand-core/tests/project/test_open.py``)."""
 EDIT_PATH = "requirements.toml"
 EDIT_START = (V8_PROJECT / EDIT_PATH).read_bytes()
 EDIT_TEXT = EDIT_START + b"# edited by record.edit during the release eval (F8)\n"
@@ -288,7 +267,7 @@ initialising the folder at once while the editor saves its ``requirements.toml``
 judges the editor's save, that a session wrote, and the oracles, not an ordering's result. Its cell is retired
 (``coverage.uncovered``): two inits one after the other meet it as two that overlap."""
 assert not F8_REACHING["two_session"]
-WRITTEN = {"record.edit": [], "project.open": [], "release.approve": [], "release.compose": []}
+WRITTEN = {"record.edit": [], "release.approve": [], "release.compose": []}
 """The files each scripted tool writes through ``write_atomic`` on its seed, which the scripted orderings observe.
 ``record.edit``'s one-path write installs its file by a link, not ``write_atomic``, so none is listed."""
 LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
@@ -309,8 +288,9 @@ def landed_at(tool: str, ordering: Ordering) -> str:
 
 
 @pytest.fixture(scope="session")
-def f08_offered(debug_worker: DebugWorker, stampable_project: Path) -> list[str]:
-    offered = debug_worker.offered(stampable_project, 60.0)
+def f08_offered(v8_worker: DebugWorker, v8_seed_project: Path) -> list[str]:
+    """The tools the debug entry offers on ``benchhand mcp``'s edge over the v8 seed, where F8's cells run."""
+    offered = v8_worker.offered(v8_seed_project, 60.0)
     assert offered is not None, "the debug worker gave no tool list"
     return offered
 
@@ -324,6 +304,7 @@ def skip_or_fail(tool: str, offered: list[str], kind: str) -> None:
     if flag in OFF_FLAGS:
         pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
     if tool not in offered:
+        _skip_hidden(tool, kind)
         pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
     if tool in UNSEEDED:
         pytest.skip(f"{tool}: {UNSEEDED[tool]}")
@@ -331,6 +312,18 @@ def skip_or_fail(tool: str, offered: list[str], kind: str) -> None:
     if case in uncovered():
         pytest.skip(f"{RETIRED_SKIP}{case} is not covered: {uncovered()[case]}")
     pytest.fail(f"the write tool {tool} has no F8 {kind} seed and no reason it needs none")
+
+
+HIDDEN = (
+    "the edge F8 runs on, benchhand mcp's over a v8 project, hides it: its descriptor doesn't set v8_layout"
+)
+
+
+def _skip_hidden(tool: str, kind: str) -> None:
+    """Skip, by its retired cell's name, the cell of a write tool the v8 edge hides: no call there reaches it."""
+    case = f"F8/{tool}/{kind}"
+    if ENTRIES[tool]["descriptor"].get("v8_layout") is not True and case in uncovered():
+        pytest.skip(f"{RETIRED_SKIP}{case} is not covered: {HIDDEN}")
 
 
 def require_seed(tool: str, offered: list[str], seeds: Mapping[str, WriteToolSeed] = SEEDS) -> WriteToolSeed:
@@ -350,8 +343,9 @@ def edit_cell(
 
 
 @pytest.fixture
-def stamp_copies(tmp_path: Path, stampable_project: Path) -> ProjectCopies:
-    return ProjectCopies.plant(tmp_path, stampable_project)
+def unopened_copies(tmp_path: Path) -> ProjectCopies:
+    """A v8 folder that was never opened, which the release tools reach on ``benchhand mcp``'s edge."""
+    return ProjectCopies.plant(tmp_path, V8_PROJECT)
 
 
 @pytest.fixture
@@ -401,11 +395,11 @@ def test_record_edit_with_no_competing_save_commits_its_edit(
 def test_a_refusal_case_keeps_the_save_whole_and_is_no_cell(
     tool: str,
     ordering: Ordering,
-    debug_worker: DebugWorker,
-    stamp_copies: ProjectCopies,
+    v8_worker: DebugWorker,
+    unopened_copies: ProjectCopies,
 ) -> None:
     seed = REFUSALS[tool]
-    cell = edit_cell(f"F8/{tool}/{ordering}", seed, debug_worker, stamp_copies)
+    cell = edit_cell(f"F8/{tool}/{ordering}", seed, v8_worker, unopened_copies)
 
     example = cell.run_example({"ordering": ordering.value}, 1)
 
@@ -414,8 +408,33 @@ def test_a_refusal_case_keeps_the_save_whole_and_is_no_cell(
     assert example.envelope["status"] == "error", example.envelope
     assert example.landed["at"] == landed_at(tool, ordering)
     assert sorted(example.landed["written"]) == WRITTEN[tool]
-    assert example.final == (stamp_copies.seed / seed.save_path).read_bytes() + SAVED_TAIL
+    assert example.final == (unopened_copies.seed / seed.save_path).read_bytes() + SAVED_TAIL
     assert f"F8/{tool}/interleaving" in uncovered()
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("tool", ["project.open", "release.approve", "release.compose"])
+def test_the_cli_edge_refuses_the_prototype_s_layout_before_any_call(
+    tool: str, debug_worker: DebugWorker, stampable_project: Path, tmp_path: Path
+) -> None:
+    """The prototype's seed holds design/ and .benchhand/sealed/: the CLI's edge refuses the folder with the
+    opener's ``project.old_layout`` before it binds, so no write tool is reached and nothing is written."""
+    copies = ProjectCopies.plant(tmp_path, stampable_project)
+    copies.reset()
+    before = _tree(copies.work)
+
+    reply = debug_worker.call(copies.work, tool, json.dumps(seed_arguments(tool)), 60.0)
+
+    refused = (reply.message or {}).get("edge_failed")
+    assert refused is not None, reply
+    assert [finding["code"] for finding in refused["findings"]] == [OLD_LAYOUT]
+    assert "envelope" not in (reply.message or {})
+    assert _tree(copies.work) == before
 
 
 class DropsTheSave:
@@ -519,7 +538,7 @@ def test_a_random_save_that_lands_after_the_call_returned_leaves_the_example_uno
     assert example.judged.results[OracleId.O4].outcome is Outcome.incomplete
 
 
-@pytest.mark.parametrize("check", [old_layout_refusal, no_project_error, edit_result(Ordering.random)])
+@pytest.mark.parametrize("check", [no_project_error, edit_result(Ordering.random)])
 @pytest.mark.parametrize(
     "envelope",
     [

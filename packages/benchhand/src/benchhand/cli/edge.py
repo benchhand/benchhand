@@ -697,11 +697,13 @@ def _folder(given: Path | None, cwd: Path) -> Path | None:
 
 
 def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
-    """The project folder ``benchhand mcp`` binds at start, on the v8 layout: ``given`` (relative to ``cwd``), else
-    ``cwd``, resolved, when its ``benchhand.toml``, with links resolved, is a regular file inside it (spec 014,
-    FR-026, FR-055); else None. The file isn't read."""
+    """The project folder ``benchhand mcp`` binds, on the v8 layout: ``given`` (relative to ``cwd``), else ``cwd``,
+    resolved, when its ``benchhand.toml``, with links resolved, is a regular file inside it (spec 014, FR-026,
+    FR-055) and it holds none of the prototype's layout markers, ``design/`` or ``.benchhand/sealed/``
+    (``old_layout_finding``; M5.7 slice (f2)); else None. So root discovery never binds a mixed-layout folder. The
+    file isn't read."""
     folder = _folder(given, cwd)
-    if folder is None:
+    if folder is None or old_layout_finding(folder) is not None:
         return None
     try:
         marker = (folder / PROJECT_FILE).resolve()
@@ -732,7 +734,8 @@ def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | No
     folder that holds the prototype's layout with the opener's ``project.old_layout`` finding (``_refuse_old_layout``;
     M5.7 slice (f2)). The folder's project state is judged where a command writes it, by the opener's
     ``inspect_project`` (``cel.compile.publish_project_bundle``). The server's is resolved on the v8 layout and may
-    bind later; a ``--project`` folder that isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). Without
+    bind later; a ``--project`` folder that holds the prototype's layout is refused as a one-shot command's is, before
+    any binding, and one that isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). Without
     ``--project`` the server's session starts unbound: the working directory binds only once the client's roots are
     known or unavailable (``benchhand.server.session.RootsDiscovery``), because a client root outranks it."""
     if not server:
@@ -741,6 +744,7 @@ def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | No
         return project, _one_shot_session(project, given, on_v8=project is not None)
     if given is None:
         return None, ServerSession()
+    _refuse_old_layout(given, host.cwd)
     project = resolve_server_project(given, host.cwd)
     if project is None:
         raise EdgeFailed(

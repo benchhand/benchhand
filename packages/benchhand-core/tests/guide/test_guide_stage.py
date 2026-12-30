@@ -44,6 +44,7 @@ from benchhand_core.tools import wiring
 from repo_support import CHECKOUT
 
 from .test_guide_service import (
+    LIVE_CHECK,
     OPEN_GATE,
     STAGE_GUIDES,
     STAGES,
@@ -98,7 +99,7 @@ def test_non_current_stage_has_no_gate_advice() -> None:
     assert result.envelope.next_actions == []
     tools = [tool["tool"] for tool in result.payload["tools"]]
     assert tools == listed_by_fragment(result.payload["steps"])
-    assert "record.validate" not in tools
+    assert LIVE_CHECK not in tools
 
 
 def test_non_current_stage_carries_no_finding_of_the_project() -> None:
@@ -113,7 +114,7 @@ def test_reference_tools_are_the_fragments_listed_tools() -> None:
     live = [tool["tool"] for tool in payload["tools"]]
     listed = [tool["tool"] for tool in reference["tools"]]
     assert listed == ["record.read"]
-    assert live == list(dict.fromkeys(["record.validate", *listed, "flow.advance", "record.read"]))
+    assert live == list(dict.fromkeys([LIVE_CHECK, *listed, "flow.advance", "record.read"]))
 
 
 def test_stage_with_no_project_is_reference_guidance() -> None:
