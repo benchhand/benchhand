@@ -101,6 +101,16 @@ describe("changesBetween", () => {
     expect(got.complete).toBe(false);
   });
 
+  it("lists an unjudged part as not compared even when the body says complete, so the page never says no part changed", async () => {
+    // A body the contract refuses (complete is false exactly when a row is unknown), read here as it stands.
+    compares.set("0.2.0-0.4.0", { ...(body as object), parts: [rows[4]], complete: true } as never);
+    const r = rec();
+    const got = await record.changesBetween(r, at(r, "0.2.0"), at(r, "0.4.0"));
+    expect(got.parts).toEqual([]);
+    expect(got.uncompared).toEqual([{ pn: "A-0005", message: "no geometry" }]);
+    expect(got.complete).toBe(true);
+  });
+
   it("reads a compare asked the other way round as the same compare turned over", async () => {
     compares.set("0.2.0-0.4.0", body);
     const r = rec();
