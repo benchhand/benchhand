@@ -15,7 +15,7 @@ from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.build_facts import build_reader, open_jobs
 from benchhand_core.tools.flow_guide import flow_guide_body
 from benchhand_core.tools.flow_moves import flow_advance_body, flow_loop_back_body
-from benchhand_core.tools.wiring.shared import built_factory, not_built
+from benchhand_core.tools.wiring.shared import built_factory, placeholder
 
 
 def _flow_guide(inputs: RunInputs) -> ToolBody:
@@ -57,6 +57,6 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "flow.advance": _flow_advance,
         "flow.guide": _flow_guide,
         "flow.loop_back": _flow_loop_back,
-        "flow.impact": not_built("flow.impact"),  # STUB(bhn-wn9bm)
+        "flow.impact": placeholder("flow.impact"),  # STUB(bhn-wn9bm)
     }
 )

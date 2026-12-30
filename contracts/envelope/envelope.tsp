@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.1",
+      note: """
+        `envelope/envelope.schema.json` 0.9.1 changes one `@@example` (bead `bhn-ygz0f`). The example's next action named the retired `flow.transition` with `{to: parts, version: v3}`; it now names `flow.advance` with `{op_id, to: parts}`, a `flow/advance` `FlowAdvanceArguments`. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.9.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `envelope/envelope.schema.json` moves from 0.8.0 to 0.9.0.
@@ -60,7 +66,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.dev/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.9.0")
+@extension("x-version", "0.9.1")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -234,8 +240,8 @@ model EnvelopeNextAction {
     findings: #[],
     next_actions: #[
       #{
-        tool: "flow.transition",
-        arguments: #{ to: "parts", version: "v3" },
+        tool: "flow.advance",
+        arguments: #{ op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX", to: "parts" },
         reason: "v3 passed every fast check",
         needs_user: false,
       }

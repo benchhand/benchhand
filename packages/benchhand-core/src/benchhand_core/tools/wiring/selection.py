@@ -10,10 +10,10 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from benchhand_core.middleware.build import BodyFactory
-from benchhand_core.tools.wiring.shared import not_built
+from benchhand_core.tools.wiring.shared import placeholder
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
-        "selection.assess": not_built("selection.assess"),  # STUB(bhn-299p8)
+        "selection.assess": placeholder("selection.assess"),  # STUB(bhn-299p8)
     }
 )

@@ -149,35 +149,28 @@ def test_jobs_start_is_listed_only_behind_its_flag_and_the_other_jobs_tools_are_
 
 
 # Each case goes when its real body lands (the bead named is the one that builds it).
+@pytest.mark.parametrize("surface", list(Surface))
 @pytest.mark.parametrize(
-    ("tool", "bead"),
+    ("tool", "bead", "arguments"),
     [
-        ("flow.impact", "bhn-wn9bm"),
-        ("selection.assess", "bhn-299p8"),
+        ("flow.impact", "bhn-wn9bm", b'{"since_version": "v2"}'),
+        ("selection.assess", "bhn-299p8", b"{}"),
     ],
 )
-def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
-    tool: str, bead: str, tmp_path: Path
+def test_an_unbuilt_tool_is_a_hidden_placeholder_that_no_surface_lists_or_runs(
+    surface: Surface, tool: str, bead: str, arguments: bytes, tmp_path: Path
 ) -> None:
-    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "not_built", (
-        f"{tool} ({bead}) is no longer a stub"
-    )
-    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
-    context = CallContext(
-        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
-    )
-    result = chain.call(tool, json.dumps(STUB_ARGUMENTS.get(tool, {})).encode(), context)
+    """Their descriptors ship, but no body does (M5.7 slice (e) deleted the old ones), so each is bound to the hidden
+    placeholder, the way provider.cli is: the registry neither lists nor dispatches it, so an agent is never offered
+    a tool that can only fail (bead bhn-ygz0f)."""
+    assert tool in SHIPPED_TOOLS
+    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert tool not in registry.view(surface)
+    result = chain.call(tool, arguments, _context(tmp_path, surface))
     assert result.status == EnvelopeStatus.error
-    assert [(f.code, f.message) for f in result.findings] == [("tool.not_built", f"{tool} isn't built yet")]
-    # FR-006: an error whose first finding is infra.* exits 2; a stub must stay at exit 1.
-    assert not result.findings[0].code.startswith("infra.")
-    assert result.next_actions == []
-
-
-STUB_ARGUMENTS = {
-    "flow.impact": {"since_version": "v2"},
-}
-"""The arguments a tool needs beyond an empty object, to pass its input schema."""
+    assert result.payload is None
+    assert [finding.code for finding in result.findings] == [codes.DISPATCH_UNKNOWN_TOOL]
 
 
 def _context(tmp_path: Path, surface: Surface) -> CallContext:

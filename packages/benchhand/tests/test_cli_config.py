@@ -50,7 +50,7 @@ LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
 BYTES = "chain.max_arguments_bytes"
 DEPTH = "chain.max_arguments_depth"
 RESULT_BOUND = "envelope.result_bound_bytes"
-READ_TOOL = "selection.assess"
+READ_TOOL = "machine.list"
 """A shipped read tool, offered on every surface, whose input contract refuses a field it doesn't declare."""
 
 

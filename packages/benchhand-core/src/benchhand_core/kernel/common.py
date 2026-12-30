@@ -104,7 +104,8 @@ class VersionReader(Protocol):
 SEALED_UNREADABLE = "{selector} names no version a tool reads here: the old layout's sealed versions aren't readable since M5.7"
 SEALED_UNREADABLE_ACTION = (
     "Name a staged build as {staged: <job id>}, or move the project to the v8 layout, save a version with "
-    "version.save and name it."
+    "version.save, build the saved version with model.build and name it. model.diff reads only a saved "
+    "version whose build attached whole, so wait for that build to succeed."
 )
 
 

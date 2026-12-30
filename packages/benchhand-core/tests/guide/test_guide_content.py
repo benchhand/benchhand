@@ -1491,6 +1491,13 @@ def test_the_ground_guide_keeps_the_record_to_the_product_and_its_interfaces(
     assert "never ask the user to design or detail a part they don't want designed." in questions
 
 
+@pytest.mark.parametrize("tool", ["selection.assess", "flow.impact"])
+def test_the_tool_notes_give_no_note_to_a_tool_no_surface_offers(tool: str) -> None:
+    """bhn-ygz0f: selection.assess and flow.impact have descriptors but no body, so the registry hides them, and
+    tools.md doesn't tell an agent when to use a tool it can't call."""
+    assert tool not in tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+
+
 def test_the_record_read_note_says_how_to_read_the_whole_record() -> None:
     """bhn-ph5oq F7: `record.read` takes one path, and no tool reads the whole record, so its note says how."""
     note = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["record.read"]

@@ -16,10 +16,10 @@
           "findings": [],
           "next_actions": [
             {
-              "tool": "flow.transition",
+              "tool": "flow.advance",
               "arguments": {
-                "to": "parts",
-                "version": "v3"
+                "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                "to": "parts"
               },
               "reason": "v3 passed every fast check",
               "needs_user": false
@@ -167,10 +167,10 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.transition",
+                "tool": "flow.advance",
                 "arguments": {
-                  "to": "parts",
-                  "version": "v3"
+                  "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                  "to": "parts"
                 },
                 "reason": "v3 passed every fast check",
                 "needs_user": false
@@ -203,10 +203,10 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.transition",
+                "tool": "flow.advance",
                 "arguments": {
-                  "to": "parts",
-                  "version": "v3"
+                  "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                  "to": "parts"
                 },
                 "reason": "v3 passed every fast check",
                 "needs_user": false
@@ -240,10 +240,10 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.transition",
+                "tool": "flow.advance",
                 "arguments": {
-                  "to": "parts",
-                  "version": "v3"
+                  "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                  "to": "parts"
                 },
                 "reason": "v3 passed every fast check",
                 "needs_user": false
