@@ -1,6 +1,11 @@
 # Phase 4: release to someone else, release candidate 10
 
-Status: blocked. The M4 gate, `gate-m4`, fails on `gate-test` at `release.prepare`, and two beads hold it: `bhn-5ecrd` and `bhn-3hgx2` (see [The M4 gate](#the-m4-gate)). Don't cut rc.10 until both land and `gate-m4` passes on the lead's run. The other items of the gate are in [The lead's gate run](#the-leads-gate-run).
+Status: blocked. The M4 gate, `gate-m4`, fails on `gate-test` at `release.prepare`, and two beads hold it (see [The M4 gate](#the-m4-gate)):
+
+- `bhn-5ecrd`, whose D18 rule for press fits a separate lane is building;
+- `bhn-3hgx2`, GHA-0002's knife-edge lip, which waits on the owner's decision.
+
+`gate-m4` isn't marked passing. The other items of the gate are in [The lead's gate run](#the-leads-gate-run).
 
 Written 2026-12-30 against `main` at `3a6652f2d` (#1642), plus the branch of bead `bhn-hdcaj.24` (M4.R).
 
@@ -55,7 +60,7 @@ Each item names its bead and pull request.
 - **`release.prepare` never read the build's drift result.** M4.5 landed before M4.4 and gave `drift_accepted` a fixed `unknown` with `check.not_built`. M4.4 then made every build compute `drift_accepted`, such as `not_applicable` with `drift.first_build`. So every release asked for a drift waiver, even on a first build. Now the release reads the build's own result, as it reads `outputs_present`. A build made before M4.4, which holds no result, still reads `unknown` with `check.not_built` (`release/checks.py`). The regression is in `packages/benchhand-core/tests/release/test_release_checks.py`.
 - **A feature named on a STEP part failed `features_present`.** A STEP import has no model, so no `drawing_features` hook runs for it, and its build writes an empty features document. The check read that document as one that lacks the feature, and gave a `fail`, which no waiver can clear. Now a part with no `model` counts as one whose features can't be looked up, so the check gives `unknown` with `features.unread`. A modelled part whose document lacks a feature still fails (C-09) (`kernel/core_checks.py`). The regression is in `packages/benchhand-core/tests/kernel/test_build_core_checks.py`.
 - **A regionless press fit explains one overlap component, and a crush-rib fit has one per rib** (`bhn-5ecrd`, P1). `gate-test`'s IF-011 and IF-012 are crush-rib press fits. Each rib is an overlap component of its own, and neither fit states a region. `checks/interference.py` lets each regionless fit account for the largest component only, so `no_interference` fails both pairs (11 of 12 and 9 of 10 components are unintended). j-001's sweep fails with `sweep.collision` at 0 deg. The lead ruled on it as D18: a fit that states limits explains each component that lies wholly on its two named surfaces, within the largest interference its limits give. A separate lane is building that rule. Under the same ruling, the private record's IF-011 and IF-012 now carry v36's press-fit limits, with their source, and its `MAPPING.md` records the copy. That is faithful mapping, not a change to the record's design.
-- **`fdm.min_feature` fails GHA-0002 at a sampled 3.3e-6 mm wall** (`bhn-3hgx2`, P1). A wall that thin in a printed ring is implausible. It is more likely a degenerate pair of faces in the STEP, or the sampler reading between faces that touch. A separate lane is taking it.
+- **`fdm.min_feature` fails GHA-0002 at a sampled 3.3e-6 mm wall** (`bhn-3hgx2`, P1). It is real geometry, not a sampling fault: a knife-edge lip runs round the ring at y = 45.7 and 46.7 mm, and 447 of the 8,644 rays measure under the 0.4 mm limit. The owner is deciding whether to fix the ring, swap the part, or cut rc.10 with `gate-m4` failing. Until then the gate's copy keeps GHA-0002 as it is.
 
 ## The M4 gate's release candidate
 
@@ -119,11 +124,18 @@ With the three seam fixes, `drift_accepted` (a first build) and `drawing.sheet` 
 
 Every waivable pair had a stated reason, and no stated reason went unused. The source folder's digests were the same after. Steps 5 to 7 didn't run on `gate-test`. They are the M5.6 journey's steps too, which passed on `sheet-bracket` from this branch's wheels (see [How it was verified](#how-it-was-verified)).
 
-Once `bhn-5ecrd`'s rule lands, IF-011 and IF-012 carry the limits it reads. Once `bhn-3hgx2` lands, the lead runs `gate-m4` again and records the result here.
+IF-011 and IF-012 already carry the limits that `bhn-5ecrd`'s rule reads. Once that rule lands and the owner has decided `bhn-3hgx2`, the lead runs `gate-m4` again and records the result here.
 
 ### The lead's gate run
 
-Results of `task release-gate -- rc/v0.3.0-rc.10` on this branch, from wheels, with `BENCHHAND_GATE_TEST` set; see [How it was verified](#how-it-was-verified).
+`task release-gate -- rc/v0.3.0-rc.10` ran on this branch (commit `86f1ac12e`) from wheels, on 2026-12-30, with `BENCHHAND_GATE_TEST` set. It exited 1. By item:
+
+- **Pass:** the trusted pins, the candidate's configuration, the stub beads, the tag ruleset, `gate-m1`, `gate-m2` and `gate-m3`, `acceptance-rc1` to `rc6`, `rc9` (1 passed, 8 min 38 s), `rc10` (1 passed, 10 min 30 s: both lamp sheets, with `KNOWN_UNSUPPORTED` empty) and the eval smoke (207 passed). Each command's 5 skips are SDK modules skipped at collection, outside the item's own tests.
+- **Fail, `gate-m4`:** the five failed pairs above, on `bhn-5ecrd` and `bhn-3hgx2`.
+- **Fail, the rc.10 beads:** besides this bead and its epic, `bhn-1nxul`, `bhn-9u8s3` and `bhn-qffyw` are open, each another lane's. `bhn-5ecrd` and `bhn-3hgx2` now carry `release:0.3.0` too, so the item counts them.
+- **Fail, the sign-offs:** a linked worktree holds no `tools/release/release-evidence.toml`, which git ignores. Read against the lead's file, rc.1 to rc.8 pass, and rc.9 has no record: the owner hasn't signed rc.9 off yet.
+
+`task release-gate-ci -- rc/v0.3.0-rc.10`, the same day: exit 0. Every item passed: the trusted pins, the candidate, `acceptance-rc1` to `rc6`, `rc9`, `rc10` and the eval smoke.
 
 ## 0.3.0 as it ships at rc.10
 
@@ -136,7 +148,7 @@ Results of `task release-gate -- rc/v0.3.0-rc.10` on this branch, from wheels, w
 
 ## What was left out and why
 
-- **`bhn-5ecrd` and `bhn-3hgx2`**, which block `gate-m4`. Each is a separate lane.
+- **`bhn-5ecrd` and `bhn-3hgx2`**, which block `gate-m4`: the first is a separate lane, and the second waits on the owner.
 - **FreeCAD on this host.** No FreeCAD is installed here, so `cad.document` read `fcstd.freecad_missing`, and `tests/test_acceptance_document.py` skipped. Its real-tool cases run in `freecad-qualification.yml`.
 - **macOS.** `gate-m4` and `rc10` ran on Linux arm64 only. The lead dispatches `macos.yml`.
 - **A browser.** No test opens `viewer.html` in a browser and toggles a part. The recipient test checks that every link is local and present (M4.6's gap).
@@ -161,6 +173,11 @@ From the beads' pull requests, the gaps that still stand. Each bead's own summar
 
 Results of 2026-12-30 on the M4.R branch, on Linux arm64 (no FreeCAD, gmsh, ccx or lib3mf on the host).
 
-- `env BENCHHAND_GATE_TEST=<gate-test> uv run --locked pytest -m m4_gate -p no:cacheprovider`, from this branch's wheels: 1 failed at `release.prepare`, on the five pairs above.
+- `env BENCHHAND_GATE_TEST=<gate-test> uv run --locked pytest -m m4_gate -p no:cacheprovider`, from this branch's wheels, run 3 times: each failed at `release.prepare` on the same five pairs, with no waivable pair left without a reason. The record's digests were the same after each run. Without `BENCHHAND_GATE_TEST`: 1 failed, "not run".
+- `tests/_rc_m4.py`'s whole flow, run once from this branch's wheels on a copy of `sheet-bracket` with a waiver for each waivable pair (a scratch test, not committed): 1 passed. So steps 5 to 7 hold where nothing fails. Compose without approval was `release.not_approved`. Approval without waivers was `release.blocked`, and with a changed digest `release.stale`. Compose warned `release.unsigned`, as this host has no signing key, and composing again was `release.released`. Both verifies and the recipient passed.
 - `uv run --locked pytest -m wheel tests/test_acceptance_journey.py tests/test_acceptance_document.py`, from this branch's wheels: 6 passed, 9 skipped, 1 xfailed. The 6 passed are the `sheet-bracket` journey: open, build, prepare, approve, compose, `version.verify` with `recompose`, the owner's `benchhand verify`, the recipient and the backup. The 9 skipped are the document cases, which need FreeCAD. The xfail is `lamp-fdm-full`, whose fixture M5.6 owns.
 - The seams' regressions fail with each fix reversed and pass with it.
+- The four new or changed tests of the seams, and `tests/test_release_gate.py`, 3 runs in random order: each exit 0.
+- `task test` (`uv run pytest -n auto`): 23,532 passed, 365 skipped, with 3 failures and 4 errors, each of a contract test that runs Node: `contracts/node_modules` and `ui/node_modules` weren't installed in this worktree. With both installed from their lockfiles, `tests/test_jobs_tools_contract.py`, `tests/test_file_hash_contract.py` and `tests/test_serve_contracts.py` pass. Two tests that pinned the old seams moved with them: `test_build_sheets.py`'s lamp case and `test_expected.py`'s list of deferred pairs. The behaviour inventory lists `tests/test_gate_m4.py`.
+- `uv run --locked pyright`: 0 errors.
+- `uvx slopvac lint docs/phases/phase-4.md`: exit 0, 0 errors.

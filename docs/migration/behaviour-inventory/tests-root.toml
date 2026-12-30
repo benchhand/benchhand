@@ -454,6 +454,12 @@ bead = "bhn-ni4ib.27"
 reason = "new v8 test module: the M3 gate's owner scenario, rc.9's build flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
 
 [[module]]
+path = "tests/test_gate_m4.py"
+disposition = "keep"
+bead = "bhn-hdcaj.24"
+reason = "new v8 test module: the M4 gate's owner scenario, M4's release flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
 path = "tests/test_hold_cost.py"
 disposition = "keep"
 bead = "bhn-v5uvu"

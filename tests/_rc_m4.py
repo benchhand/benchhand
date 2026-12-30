@@ -44,7 +44,7 @@ from typing import Any
 
 from _rc_candidate import Candidate, user_of
 from _rc_m2 import assert_contained
-from _rc_m3 import M3Run, Project, _build, _check_job, _machines, consumed_edit
+from _rc_m3 import M3Run, Project, _build, _check_job, _machines
 from _rc_mcp import Served, open_or_init
 from _rc_release import ALL_PASS, PDF_HEAD, benchhand_verify, recipient, verdicts
 
@@ -191,7 +191,7 @@ def run_m4(candidate: Candidate, root: Path, source: Path, stated: Waivers) -> M
     shutil.copytree(source, project, symlinks=False, ignore=shutil.ignore_patterns(".git", ".benchhand"))
     project = project.resolve()
     assert_contained(project)
-    run = M4Run(project, Project.of(project), consumed_edit(project), env, record=Record.of(project))
+    run = M4Run(project, Project.of(project), None, env, record=Record.of(project))
     home = Path(env["HOME"])
     first = Served(candidate.venv, root, home, env)
     try:
