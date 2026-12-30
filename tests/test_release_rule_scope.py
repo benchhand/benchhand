@@ -11,17 +11,22 @@ and its `ignores:` exemption. Those are read from the rule files here, so the ch
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 RULES = Path(__file__).resolve().parents[1] / "rules"
 WORKFLOWS = ".github/workflows/"
-EVERYWHERE = ("release-no-release-write", "release-only-release-yml-uploads-to-pypi", "release-only-release-yml-publishes")
+EVERYWHERE = (
+    "release-no-release-write",
+    "release-only-release-yml-uploads-to-pypi",
+    "release-only-release-yml-publishes",
+)
 RELEASE_YML_ONLY = ("release-only-release-yml-uploads-to-pypi", "release-only-release-yml-publishes")
 
 
-def rule(name: str) -> dict[str, object]:
+def rule(name: str) -> dict[str, Any]:
     return yaml.safe_load((RULES / f"{name}.yml").read_text(encoding="utf-8"))
 
 
