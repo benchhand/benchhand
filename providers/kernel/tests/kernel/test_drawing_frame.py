@@ -1265,3 +1265,71 @@ def test_the_cable_entry_s_depth_between_ends_no_plane_squares_is_unsupported(sh
             "axis at each end, so no one length lies between its ends",
         )
     ]
+
+
+# Batch B2: an axis datum on a part that isn't turned. Neither lamp part turns about one line, so datum B on the seat
+# is proven by the seat alone: a whole bore by its trims, each of its faces about its one axis line.
+
+B_HEAD: dict[str, Any] = D_HEAD | {
+    "datum_features": D_HEAD["datum_features"] | {"B": {"feature": "seat", "role": "axis"}},
+    "coordinate_frame": D_HEAD["coordinate_frame"] | {"origin": {"intersection": ["A", "B"]}},
+    "features": D_HEAD["features"] | {"seat": {"size": "interface"}},
+}
+"""``D_HEAD`` with the block's datum B on the seat, the frame's origin on A and B, and the seat an interface size, so
+the sheet adds its diameter for IF-003's limits and datum B's indicator stands on it."""
+
+
+def test_the_head_s_datum_b_stands_on_the_seat_s_diameter(shapes: dict[str, Any]) -> None:
+    """The head has no turning axis: 107 of its 118 faces don't turn about one line. Its seat's two faces are one
+    whole wall (batch B1) about one axis line, so that line is datum B. Its indicator hangs from the shoulder of the
+    seat's diameter, and the sheet passes every check, batch D's dimensions with it (bead bhn-hdcaj.36, batch B2)."""
+    sheet = _fitted(shapes, "LMP-0004", B_HEAD)
+    assert check_sheet(sheet) == []
+    assert [(d.label, d.feature, d.role) for d in sheet.model.datums] == [
+        ("A", "knuckle_seating_face", "plane"),
+        ("B", "seat", "axis"),
+    ]
+    assert _painted_values(sheet, "seat_diameter") == ["\u23007.77 \u00b10.04"]
+    assert _painted_values(sheet, "datum_B") == ["B"]
+    assert _painted_values(sheet, "counterbore_depth") == ["1 +0.1/0"]
+
+
+B_PLATE: dict[str, Any] = BASE_PLATE | {
+    "datum_features": {
+        "A": {"feature": "bed_face", "role": "plane"},
+        "B": {"feature": "seat", "role": "axis"},
+    },
+    "coordinate_frame": BASE_PLATE["coordinate_frame"] | {"origin": {"intersection": ["A", "B"]}},
+}
+"""``BASE_PLATE`` with the block's datums A and B, and the frame's origin on them."""
+
+
+def test_the_base_plate_s_datum_b_stands_on_the_seat_s_diameter(shapes: dict[str, Any]) -> None:
+    """The base plate has no turning axis either: 46 of its 74 faces don't turn about one line. Its seat is one whole
+    bore, so its axis is datum B, on the seat's diameter, and the sheet passes every check (batch B2)."""
+    sheet = _compose(shapes, "LMP-0001", B_PLATE)
+    assert check_sheet(sheet) == []
+    assert [(d.label, d.role) for d in sheet.model.datums] == [("A", "plane"), ("B", "axis")]
+    assert _painted_values(sheet, "datum_B") == ["B"]
+
+
+def test_an_axis_datum_on_the_head_s_cap_is_unsupported_as_no_flute_cut_wall_holds_one(
+    shapes: dict[str, Any],
+) -> None:
+    """The cap is one shaft (batch E), but the grip flutes and the neck cut its wall, so it is no whole shaft by its
+    trims and holds no exact axis: datum C on it, with a diameter to stand on, is refused before layout."""
+    table = D_HEAD | {
+        "datum_features": D_HEAD["datum_features"] | {"C": {"feature": "cap", "role": "axis"}},
+        "dimensions": [
+            *D_HEAD["dimensions"],
+            {"id": "cap_diameter", "operation": "diameter", "features": ["cap"]},
+        ],
+    }
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", table)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "datum C: role axis: cap isn't the whole wall of a bore or shaft by its face trims, so it holds no axis",
+        )
+    ]

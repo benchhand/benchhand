@@ -726,7 +726,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     annotations = replace(
         annotations_from_record(drawing, features, fits), model_defined=tuple(sorted(model))
     )
-    prove_axis_datums(shape, features_entry, annotations.datums, features)
+    prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.frames)
     refuse_floor_gaps(shape, annotations.dimensions, features)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]

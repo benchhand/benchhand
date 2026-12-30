@@ -40,7 +40,7 @@ from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive  # noqa
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
-from benchhand_kernel.drawing.turning import _datum_message, turning_axis  # noqa: E402
+from benchhand_kernel.drawing.turning import _datum_message, _own_axis_message, turning_axis  # noqa: E402
 
 PROJECT = CHECKOUT / "tests" / "fixtures" / "turned-spindle"
 PN = "SPN-0001"
@@ -275,8 +275,9 @@ def _on_offset_bore(**changes: Any) -> dict[str, Any]:
 def test_datum_a_on_a_parallel_offset_bore_is_unsupported_before_layout(
     spn_0001: Built, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The offset bore is a whole bore, but its axis is no turning axis of the part; nothing the view names can make
-    it one. The faced spindle without it, its datum A on the small bore, is the control."""
+    """The offset bore is a whole bore, but the table's runout frame cites A, and a runout needs the part's turning
+    axis, which the offset bore leaves the part without; nothing the view names can make one. The faced spindle
+    without it, its datum A on the small bore, is the control."""
     faced, offset = _faced_with_offset_bore(spn_0001)
     entry = _entry(spn_0001, offset_bore=OFFSET_BORE)
     with pytest.raises(_Reached):
@@ -289,6 +290,18 @@ def test_datum_a_on_a_parallel_offset_bore_is_unsupported_before_layout(
     assert message.endswith("faces are not of revolution about the axis of its first face of revolution"), (
         message
     )
+
+
+def test_datum_a_on_a_parallel_offset_bore_that_no_runout_cites_reaches_layout(
+    spn_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the runout frame, the offset bore's own whole wall proves its axis, though the part turns about no
+    line (bead bhn-hdcaj.36, batch B2). The frame above, which cites A, still needs the part's turning axis."""
+    _, offset = _faced_with_offset_bore(spn_0001)
+    entry = _entry(spn_0001, offset_bore=OFFSET_BORE)
+    with pytest.raises(_Reached):
+        table = {k: v for k, v in _on_offset_bore().items() if k != "geometric_tolerances"}
+        _composed(offset, entry, table, monkeypatch)
 
 
 def test_a_runout_about_two_parallel_datum_axes_is_unsupported_before_layout(
@@ -470,3 +483,23 @@ def test_a_collapsed_datum_triangle_is_characteristic_missing(sheet: Sheet) -> N
     assert [(f.code, f.message) for f in checks.reconcile(_collapsed(sheet))] == [
         ("drawing.characteristic_missing", "datum A: the sheet paints no indicator A on small_bore")
     ]
+
+
+def test_an_axis_datum_off_a_turned_part_holds_no_axis_when_a_face_drifts_off_its_line() -> None:
+    """Off a turned part, datum A is its feature's own axis line, held to each of its cylinder faces at both ends of
+    the face's length. The second face's axis, from the same point tilted 5e-7 rad, is within ``AXIS_MM`` in
+    direction and at its point but 0.0005 mm off at its far end (batch B2). The feature on its first face alone is
+    the control, and a feature whose wall isn't whole holds no axis however its faces lie."""
+    straight = bd.Solid.make_cylinder(5.0, 1000.0).faces().filter_by(bd.GeomType.CYLINDER)[0]
+    tilted = bd.Solid.make_cylinder(5.0, 1000.0, bd.Plane((0, 0, 0), z_dir=(5e-7, 0, 1)))
+    faces = [straight, tilted.faces().filter_by(bd.GeomType.CYLINDER)[0]]
+    datum = Datum(label="A", feature="bore", role="axis")
+    line = ((0, 0, 0), (0, 0, 1), 5.0, ((0, 0, 0), (0, 0, 1000)))
+    assert _own_axis_message(datum, AxisFeature("bore", *line, faces=(0, 1)), True, faces) == (
+        "datum A: role axis: bore: 1 of its 2 cylinder faces don't turn about its axis line at both ends of their "
+        "extent, so it holds no one exact axis"
+    )
+    assert _own_axis_message(datum, AxisFeature("bore", *line, faces=(0,)), True, faces) is None
+    assert _own_axis_message(datum, AxisFeature("bore", *line, faces=(0,)), False, faces) == (
+        "datum A: role axis: bore isn't the whole wall of a bore or shaft by its face trims, so it holds no axis"
+    )
