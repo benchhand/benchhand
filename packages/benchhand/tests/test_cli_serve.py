@@ -132,8 +132,9 @@ def _project_of(case: str, tmp_path: Path) -> Path:
 
 def _until_exists(path: Path) -> None:
     """Wait for ``path``, which the browser a ``serve --open`` launches makes on its own thread, for at most
-    :data:`WAIT_S`. ``serve`` ends a launcher it started after a wait of its own, so a test that stops ``serve`` before
-    the browser has run can't tell a slow launch from none; the caller's assertion then names what is missing."""
+    :data:`WAIT_S`. ``serve`` stops waiting for the launcher it started after a wait of its own, so a test that stops
+    ``serve`` before the browser has run can't tell a slow launch from none; the caller's assertion then names what is
+    missing."""
     deadline = time.monotonic() + WAIT_S
     while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
