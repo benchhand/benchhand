@@ -77,6 +77,9 @@ at the least bound."""
 LATE_NOTES = 100
 """Warnings a step after the cut adds to a ``release.prepare`` reply: more than the chain's reserve holds at the least
 bound, so the reply is cut again."""
+FEW_LATE_NOTES = 30
+"""Warnings that are too many for the first part of the assembly's view to keep whole, and few enough for its
+fallback to show every one."""
 STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 
 
@@ -312,11 +315,12 @@ def test_a_session_that_wasn_t_served_the_view_isn_t_approved_by_the_digest_anot
 
 
 class LateNotes:
-    """The real policy step, which also adds ``LATE_NOTES`` warnings to each ``release.prepare`` reply, after the cut
+    """The real policy step, which also adds ``count`` warnings to each ``release.prepare`` reply, after the cut
     and before the chain measures the final envelope."""
 
-    def __init__(self, real: Step) -> None:
+    def __init__(self, real: Step, count: int) -> None:
         self.real = real
+        self.count = count
 
     def inbound(self, call: CallState) -> Envelope | None:
         return self.real.inbound(call)
@@ -324,7 +328,7 @@ class LateNotes:
     def outbound(self, call: CallState) -> None:
         self.real.outbound(call)
         if call.descriptor is not None and call.descriptor.name == "release.prepare":
-            for number in range(LATE_NOTES):
+            for number in range(self.count):
                 call.add_finding(
                     RecordFinding.model_validate(
                         {
@@ -341,12 +345,14 @@ class LateNotes:
 
 
 @pytest.fixture
-def late_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+def late_notes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``LATE_NOTES`` warnings on each ``release.prepare`` reply, or the count a test parametrizes."""
+    count = getattr(request, "param", LATE_NOTES)
     real = chain_module._steps_for  # noqa: SLF001 (the one seam a test has to the chain's steps)
 
     def noisy(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
         steps = real(slots, schemas)
-        return steps._replace(policy=LateNotes(steps.policy))
+        return steps._replace(policy=LateNotes(steps.policy, count))
 
     monkeypatch.setattr(chain_module, "_steps_for", noisy)
 
@@ -376,6 +382,7 @@ def test_an_approval_after_a_refit_dropped_chain_findings_is_refused(assembly: B
     assert all(_codes(part) == [] and "lossy" not in part["payload"] for part in parts)
     assert (refused["status"], _codes(refused)) == ("refused", [VIEW_UNSERVED]), refused
     assert "payload" not in refused and _pending(assembly) == before
+    assert "run release.prepare again" in refused["findings"][0]["message"]
 
 
 @pytest.mark.usefixtures("late_notes")
@@ -394,3 +401,26 @@ def test_an_approval_after_a_refit_that_saved_every_chain_finding_is_recorded(si
     assert "truncated" in answer and "chain.result.over_bound" not in _codes(answer)
     assert sum(_late_notes_shown(part) for part in parts) + _late_notes_shown(answer) == LATE_NOTES
     assert (approved["status"], _codes(approved)) == ("ok", []), approved
+
+
+@pytest.mark.parametrize("late_notes", [FEW_LATE_NOTES], indirect=True)
+def test_an_approval_after_a_refit_that_kept_every_chain_finding_is_recorded(
+    assembly: Built, late_notes: None
+) -> None:
+    """The assembly's paged first part is cut again, but the fallback has room for every note the step added, so
+    none is dropped: no part is lossy, and the approval of the digest is recorded."""
+    expected = prepare(assembly.project.open(), assembly.version)
+    assert isinstance(expected, Prepared), expected.message
+    with _server(assembly, MINIMUM_BOUND, session="refit-kept") as server:
+        answer = server.call("release.prepare", {"version": assembly.version})
+        parts = _retrieved(server, answer)
+        approved = server.call(
+            "release.approve", _approval(assembly.version, expected.view_sha256, expected.view)
+        )
+
+    assert answer["status"] == "ok" and "payload" not in answer
+    assert "chain.result.over_bound" in _codes(answer) and _late_notes_shown(answer) == FEW_LATE_NOTES
+    assert parts[0]["payload"]["payload"]["view_sha256"] == expected.view_sha256
+    assert all(_codes(part) == [] and "lossy" not in part["payload"] for part in parts)
+    assert (approved["status"], _codes(approved)) == ("ok", []), approved
+    assert approved["payload"]["approval"]["view_sha256"] == expected.view_sha256

@@ -297,9 +297,11 @@ def _served(view: ReleaseView, approval: Approval, served: Callable[[str], bool]
         return
     message = (
         f"the gate view {approval.view_sha256} of {view.version} wasn't served to this session whole: call "
-        "result.retrieve with each handle until no part is left, show the user the whole view, then approve it. A view "
-        "with a part that names an item no part can hold (envelope.part_unshowable) can't be approved here: the "
-        "command line prints it whole"
+        "result.retrieve with each handle until no part is left, show the user the whole view, then approve it. If "
+        "every part was retrieved and this is still refused, the saved result is lossy: a refit dropped findings, and "
+        "retrieving again can't clear that, so run release.prepare again for a fresh result. A view with a part that "
+        "names an item no part can hold (envelope.part_unshowable) can't be approved here: the command line prints it "
+        "whole"
     )
     raise _refuse(VIEW_UNSERVED, message, view.version)
 
