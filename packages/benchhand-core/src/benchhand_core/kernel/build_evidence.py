@@ -103,6 +103,7 @@ from benchhand_core.kernel.build_stage import STEP_ROLE
 from benchhand_core.kernel.part_key import staged_paths_or_none
 from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
+from benchhand_core.kernel.sheet_stage import TEXTURE_OPEN, sheet_role
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.project.committed import CommittedVersion, committed_version
 from benchhand_core.project.job import SOURCE_DIR
@@ -580,7 +581,7 @@ def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping
         receipt, checks, digest = _check_folder(folder, (job_id, project_id, commit), assembled=assembled)
         if payload is not None:
             _check_states(receipt["parts"], payload)
-        _check_rows(receipt)
+        _check_rows(receipt, _drawn_sheets(checks))
         if receipt["parts"]:
             _source_folder(folder)
             source = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}" / SOURCE_DIR
@@ -714,14 +715,38 @@ def _check_folder(
     return receipt, document, hashlib.sha256(data).hexdigest()
 
 
-def _check_rows(receipt: Mapping[str, Any]) -> None:
-    """The receipt's part rows against its outputs (the module's rules)."""
+def _drawn_sheets(checks: Mapping[str, Any]) -> dict[str, str]:
+    """The sheets a build's ``checks.json`` says it drew and published itself: the sha256 of each ``drawings/<PN>.pdf``
+    by its role, from each ``drawing.sheet`` result that reads ``pass``, or ``unknown`` with
+    ``drawing.texture_open``, and whose report names that part's sheet role and its bytes (``sheet_stage``)."""
+    drawn: dict[str, str] = {}
+    for result in checks.get("checks") or ():
+        if not isinstance(result, Mapping) or result.get("check") != "drawing.sheet":
+            continue
+        if (result.get("status"), result.get("reason")) not in (("pass", None), ("unknown", TEXTURE_OPEN)):
+            continue
+        report = result.get("report")
+        subject = result.get("subject")
+        if (
+            isinstance(report, Mapping)
+            and isinstance(subject, str)
+            and report.get("role") == sheet_role(subject)
+        ):
+            sha256 = report.get("sha256")
+            if isinstance(sha256, str):
+                drawn[sheet_role(subject)] = sha256
+    return drawn
+
+
+def _check_rows(receipt: Mapping[str, Any], drawn: Mapping[str, str] | None = None) -> None:
+    """The receipt's part rows against its outputs (the module's rules). ``drawn`` names the sheets the build drew
+    itself (:func:`_drawn_sheets`), which a reused part's outputs may hold beside its entry's."""
     rows: Sequence[Mapping[str, Any]] = receipt["parts"]
     pns = [row["pn"] for row in rows]
     if len(set(pns)) != len(pns):
         raise _Missing("its receipt lists a part twice")
     entries = _entries(rows)
-    _check_producers(receipt["outputs"], entries)
+    _check_producers(receipt["outputs"], entries, drawn or {})
     for row in entries.values():
         _check_reused(row, receipt["outputs"])
 
@@ -753,15 +778,25 @@ def _entries(rows: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return entries
 
 
-def _check_producers(outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]]) -> None:
-    """No output names an entry but its own reused part's, and every output of a reused part names its entry."""
+def _check_producers(
+    outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]], drawn: Mapping[str, str]
+) -> None:
+    """No output names an entry but its own reused part's, and every output of a reused part names its entry, but
+    the part's sheet when this build drew it: a sheet is never cached (M4.12), so a reused part's sheet is drawn
+    again, and its ``drawings/<PN>.pdf`` names no entry. It is held to the bytes this build's ``drawing.sheet`` says
+    it published (``drawn``), so a sheet left over or planted beside a reused part gets no credit."""
     by_part = {row["pn"]: entry for entry, row in entries.items()}
     for output in outputs:
-        producer, subject = output["producer"], output["subject"]
+        producer, subject, role = output["producer"], output["subject"], output["role"]
         owner = entries.get(producer)
         foreign = producer.startswith(_ENTRY) and (owner is None or owner["pn"] != subject)
-        if foreign or (subject in by_part and producer != by_part[subject]):
-            raise _Missing(f"its output {output['role']} names a producer its part row doesn't give it")
+        sheet = (
+            not producer.startswith(_ENTRY)
+            and role == sheet_role(subject)
+            and drawn.get(role) == output["sha256"]
+        )
+        if foreign or (subject in by_part and producer != by_part[subject] and not sheet):
+            raise _Missing(f"its output {role} names a producer its part row doesn't give it")
 
 
 def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) -> None:

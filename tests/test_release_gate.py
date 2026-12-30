@@ -598,6 +598,18 @@ def test_the_committed_m3_candidate_names_its_owner_scenario_on_gate_test() -> N
     assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m3"]
 
 
+def test_the_committed_m4_candidate_runs_the_lamp_sheets_acceptance_and_still_fails_its_tag() -> None:
+    """rc.10's acceptance is set (bead bhn-hdcaj.36, batch K), pinned like every other, and its tag still fails: rc.10
+    has no phase summary yet."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc10 = next(c for c in gate.candidates(committed) if c.n == 10)
+    assert rc10.acceptance == "acceptance-rc10"
+    command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc10")
+    assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc10"]
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.10")
+    assert (result.status, "rc.10: no phase summary is set yet" in result.evidence) == (FAIL, True)
+
+
 def test_only_the_full_gate_runs_the_owner_scenario_and_its_failure_fails_the_tag() -> None:
     issues = bd([bead("bhn-cut1", "rc.1")])
     not_run = Runner(

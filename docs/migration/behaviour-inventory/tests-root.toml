@@ -43,6 +43,18 @@ bead = "bhn-ni4ib.27"
 reason = "new v8 test module: the M3 gate's rc.9 acceptance, benchhand mcp from the release tooling's installed wheels building a saved copy of lamp-fdm-fea as a job three times, its receipt, checks, print readback, joint sweep and static analysis, with the part cache reusing its parts and missing an edited one"
 
 [[module]]
+path = "tests/test_acceptance_rc10.py"
+disposition = "keep"
+bead = "bhn-hdcaj.36"
+reason = "new v8 test module: the M4 lamp sheets' rc.10 acceptance, benchhand mcp from the release tooling's installed wheels building lamp-fdm-sheets verbatim, with the known unsupported items taken out and once per item, so both reference sheets draw but for the listed items and no listed item is stale"
+
+[[module]]
+path = "tests/test_rc_sheets.py"
+disposition = "keep"
+bead = "bhn-hdcaj.36"
+reason = "new v8 test module: the rc.10 acceptance's judgement of the lamp's sheets on the committed blocks, so an item missing from both the painted list and the known list, or hidden by a cascade, is never credited"
+
+[[module]]
 path = "tests/test_acceptance_journey.py"
 disposition = "keep"
 bead = "M5.6"
