@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildInto, root, scratchDir } from "./site";
@@ -67,15 +68,26 @@ test("a build with validators that are not those of the current contracts fails,
   }
 });
 
-test("the bundle carries the full licence notices of three.js and fflate", async () => {
+test("the bundle carries the full licence notices of three.js, fflate, Ajv and fast-deep-equal", async () => {
   const dir = await scratchDir();
   try {
     await buildInto(dir);
     const bundle = await readFile(path.join(dir, "app.js"), "utf8");
     const banner = bundle.slice(0, bundle.indexOf("*/"));
-    // three.js is ui/viewer's copy, the one the repository carries.
-    for (const folder of ["../viewer/node_modules/three", "node_modules/fflate"]) {
-      const notice = (await readFile(path.join(root, folder, "LICENSE"), "utf8")).trim();
+    // three.js is ui/viewer's copy, the one the repository carries. Ajv is ui/shared's: the generated validators
+    // import its runtime helpers, and ajv/dist/runtime/equal.js pulls in fast-deep-equal, which sits beside Ajv.
+    const ajv = path.join(root, "../shared/node_modules/ajv");
+    const fastDeepEqual = path.dirname(
+      createRequire(path.join(await realpath(ajv), "package.json")).resolve("fast-deep-equal/package.json"),
+    );
+    for (const folder of [
+      path.join(root, "../viewer/node_modules/three"),
+      path.join(root, "node_modules/fflate"),
+      ajv,
+      fastDeepEqual,
+    ]) {
+      const notice = (await readFile(path.join(folder, "LICENSE"), "utf8")).trim();
+      expect(notice).toContain("Permission is hereby granted");
       expect(banner).toContain(notice);
     }
   } finally {

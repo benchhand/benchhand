@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.client
 import re
 import threading
+import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -252,3 +253,40 @@ def test_the_packaged_folder_is_the_built_one() -> None:
     assert not [
         name for name in files if "three@" in name or name.startswith(("node_modules", "fixtures", "api/"))
     ]
+
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+_NOTICE_LINE = re.compile(r"^Copyright (?:\(c\)|\u00a9) (\d{4}(?:-\d{4})?) (.+)$", re.MULTILINE)
+
+
+def _banner() -> str:
+    script = (companion.ROOT / "app.js").read_text(encoding="utf-8")
+    return script[: script.index("*/")]
+
+
+def _reuse_holders() -> set[str]:
+    annotations = tomllib.loads((REPO_ROOT / "REUSE.toml").read_text(encoding="utf-8"))["annotations"]
+    (entry,) = (a for a in annotations if a["path"] == "packages/benchhand-core/src/benchhand_core/companion/app.js")
+    return {holder for holder in entry["SPDX-FileCopyrightText"] if "Sjors Robroek" not in holder}
+
+
+def test_the_script_banner_carries_ajv_s_mit_notice_in_full() -> None:
+    """The generated validators import Ajv's runtime helpers, so Ajv's MIT licence travels with the script."""
+    banner = _banner()
+    assert "Ajv (https://github.com/ajv-validator/ajv)" in banner
+    assert "Copyright (c) 2015-2021 Evgeny Poberezkin" in banner
+    assert "Permission is hereby granted, free of charge, to any person obtaining a copy" in banner
+    assert "fast-deep-equal (https://github.com/epoberezkin/fast-deep-equal)" in banner
+    assert "Copyright (c) 2017 Evgeny Poberezkin" in banner
+
+
+def test_reuse_lists_the_holder_of_every_notice_in_the_script_banner_and_no_other() -> None:
+    """`reuse lint` reads REUSE.toml and the wheel reads the banner: the two hold the same third-party holders."""
+    in_banner = {f"{years} {holder.strip()}" for years, holder in _NOTICE_LINE.findall(_banner())}
+    assert in_banner == {
+        "2010-2026 three.js authors",
+        "2026 Arjun Barrett",
+        "2015-2021 Evgeny Poberezkin",
+        "2017 Evgeny Poberezkin",
+    }
+    assert _reuse_holders() == in_banner
