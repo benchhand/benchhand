@@ -52,6 +52,7 @@ from benchhand_contracts import Envelope
 from pydantic import TypeAdapter
 
 from benchhand_core.config import in_force
+from benchhand_core.envelope.delivered import Delivered
 from benchhand_core.envelope.handle_rows import HandleRows
 from benchhand_core.envelope.limits import ENTRIES
 from benchhand_core.middleware.step import CallContext, JsonObject
@@ -129,6 +130,8 @@ class PartFound:
     cursor: Cursor = field(default_factory=Cursor)
     tool: str | None = None
     """The name of the tool whose result this is, as ``save`` was told, whatever the whole's stamp holds."""
+    lossy: bool = False
+    """A part of the result that was retrieved held a stand-in (``mark_lossy``), so no caller was served it whole."""
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,7 @@ class _Result:
     data: bytes | None
     size: int
     tool: str | None = None
+    lossy: bool = False
     handles: dict[tuple[int, Cursor], str] = field(default_factory=dict)
     """The handle of each part issued, by part number and the cursor the part starts at."""
 
@@ -192,6 +196,8 @@ class ResultStore:
         self._serialise = serialise
         self.rows = HandleRows() if rows is None else rows
         """The ``result_handles`` table the store writes a row to for each result it saves."""
+        self.delivered = Delivered()
+        """The digests each project and session was served whole, which ``end_session`` forgets."""
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}
         self._dropped: OrderedDict[str, tuple[Path | None, str]] = OrderedDict()
@@ -284,6 +290,14 @@ class ResultStore:
             if data is None:
                 session.markers.update(key for key, held in session.results.items() if held is result)
 
+    def mark_lossy(self, context: CallContext, handle: RetrieveHandle) -> None:
+        """Note that a part retrieved of the result ``handle`` names held a stand-in: its ``PartFound`` says lossy
+        from now on. A handle the call doesn't own, or one of no saved result, is left as it is."""
+        with self._lock:
+            entry = self._entries.get(handle)
+            if entry is not None and _owns(entry, context):
+                entry.result.lossy = True
+
     def issue_part(
         self, context: CallContext, handle: RetrieveHandle, part: int, cursor: Cursor | None = None
     ) -> RetrieveHandle | None:
@@ -332,11 +346,13 @@ class ResultStore:
             return len(self._sessions)
 
     def end_session(self, session_id: str) -> None:
-        """End the session: drop its results and markers, so that its handles are expired (FR-040)."""
+        """End the session: drop its results and markers, so that its handles are expired (FR-040), and forget the
+        digests it was served whole."""
         with self._lock:
             session = self._sessions.pop(session_id, _Session())
             for key in list(session.results):
                 self._drop(session, key)
+        self.delivered.end_session(session_id)
 
     def _kept(self, whole: Envelope, serialised: bytes | None) -> bytes | None:
         """The bytes to keep of ``whole``, or None when nothing is kept: it is over the one-result limit or the
@@ -425,6 +441,7 @@ class ResultStore:
             part=entry.part,
             cursor=entry.cursor,
             tool=entry.result.tool,
+            lossy=entry.result.lossy,
         )
 
 

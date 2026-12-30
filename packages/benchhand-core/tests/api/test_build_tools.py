@@ -179,6 +179,8 @@ class Server:
     shipped: Shipped | None = None
     result_bound: int = RESULT_BOUND_BYTES
     """The chain's ``envelope.result_bound_bytes``: the contract's default unless a case asks for another."""
+    session_id: str = "session"
+    """The MCP session every call names: one of its own keeps a case apart from what another was served."""
     service: JobService | None = None
     host: ProviderHost | None = None
     _call: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
@@ -210,7 +212,7 @@ class Server:
         def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
             context = CallContext(
                 project_root=self.folder,
-                session_id="session",
+                session_id=self.session_id,
                 call_id=f"call-{tool}-{new_ulid()}",
                 benchhand_version="0.0.0",
                 surface=Surface.mcp,

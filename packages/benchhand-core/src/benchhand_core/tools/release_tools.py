@@ -7,7 +7,8 @@
 
 ``release.prepare`` returns the gate view and its digest (:func:`~benchhand_core.release.view.prepare`) and writes
 nothing. ``release.approve`` stores the user's approval with the exact ``manifest.json`` bytes
-(:func:`~benchhand_core.release.approve.approve`). ``release.compose`` writes the zip and the release tag
+(:func:`~benchhand_core.release.approve.approve`); on the MCP surface only a digest whose view this session was served
+whole may be approved, else ``release.view_unserved``. ``release.compose`` writes the zip and the release tag
 (:func:`~benchhand_core.release.compose.compose`); a failed signing is ``error`` with ``release.compose`` as the next
 step, and an unsigned tag is ``ok`` with the warning ``release.unsigned``. Each runs at any flow stage: no release check reads the stage or a
 flow condition (design-v8.7 §5 Flow graph, O3). A refusal of the release, such as ``release.stale``,
@@ -18,7 +19,7 @@ payload ``ReleaseComposeStopped``, whose ``publication`` says whether the releas
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -28,8 +29,10 @@ from benchhand_contracts.models.release.compose_schema import ReleaseComposeArgu
 from benchhand_contracts.models.release.prepare_schema import ReleasePrepareArguments
 from benchhand_contracts.models.release.withdraw_schema import ReleaseWithdrawArguments
 
+from benchhand_core.envelope.bounded import process_store
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
+from benchhand_core.middleware.step import Surface
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.write_stop import SYNC_FAILED, WRITE_FAILED, WriteStopped
 from benchhand_core.record.finding import error
@@ -134,6 +137,20 @@ def _approved(approved: Approved) -> dict[str, Any]:
     }
 
 
+def _served_whole(call: CallState) -> Callable[[str], bool] | None:
+    """On the MCP surface, whether the call's project and session were served the gate view of a digest whole, as
+    the chain noted it (``middleware.delivery``); None elsewhere, where the view is printed whole."""
+    if call.context.surface is not Surface.mcp:
+        return None
+    store = call.reply.store if call.reply is not None else None
+    held = process_store() if store is None else store
+
+    def served(digest: str) -> bool:
+        return held.delivered.served(call.context, "release.prepare", digest)
+
+    return served
+
+
 def release_approve_body(session: ProjectSession | None = None) -> ToolBody:
     """The body of ``release.approve``; a session's folder that holds another project or worktree than ``session``
     bound is ``project.stale_open``."""
@@ -153,7 +170,7 @@ def release_approve_body(session: ProjectSession | None = None) -> ToolBody:
             quote=arguments.quote,
             waivers=tuple(arguments.waivers or ()),
         )
-        approved = approve(opened, approval)
+        approved = approve(opened, approval, served=_served_whole(call))
         if isinstance(approved, Finding):
             return _failed([approved], "release.approve")
         return _ok(_approved(approved))

@@ -12,25 +12,35 @@ and with no list its contract marked ``x-bounded``, so the cut had nothing to sh
 ``ok`` and either fits whole with ``MARGIN_BYTES`` to spare, or comes in parts that join to exactly the view
 ``prepare`` computes, whose digest is the ``view_sha256`` every part names. The assembly is built with no machine in
 the user's library, as J04's host has, and its view at the least bound is over the budget, so its paged form is
-what is judged; an approval of the joined view through the chain is then recorded.
+what is judged. An approval of that view through the chain is refused as ``release.view_unserved`` while a part is
+still to retrieve, and recorded once every part was; one of a view with a row no part holds, which the pager names
+with an ``envelope.part_unshowable`` stand-in, is refused after every part was retrieved.
 
-About 4 s: two stand-in builds and their calls. PR-justified: it is the one guard that a gate view reaches the
+About 5 s: two stand-in builds and their calls. PR-justified: it is the one guard that a gate view reaches the
 agent who must show it before an approval (O11), and a view that grows past the bound blocks every release of it."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeSettings
-from benchhand_contracts.models.release.view_schema import ReleaseView
+from benchhand_contracts.models.release.view_schema import ReleasePair, ReleaseView
+from benchhand_core.envelope.bounded import PART_UNSHOWABLE
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
+from benchhand_core.project.open import Opened, handle_site
+from benchhand_core.release import approve as approve_module
+from benchhand_core.release import view as view_module
+from benchhand_core.release.approve import VIEW_UNSERVED
+from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare, view_digest
+from benchhand_core.tools import release_tools
 from git_support import CHECKOUT
 from kernel.test_attach import _attached, _build
 from kernel.test_build_lock import Launching
@@ -51,6 +61,9 @@ MARGIN_BYTES = 1024
 """The room a view sent whole keeps under the budget for a longer version, message or path."""
 MAX_PARTS = 64
 """More parts than any view here needs: a retrieve loop that never ends fails instead."""
+OVERSIZED_COVERS = 5
+"""Pairs of the longest message the contract allows, 4,000 characters, that make one check row larger than any part
+at the least bound."""
 STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 
 
@@ -84,8 +97,10 @@ def single(tmp_path_factory: pytest.TempPathFactory) -> Built:
 
 
 @contextmanager
-def _server(built: Built, bound: int) -> Iterator[Server]:
-    server = Server(built.tmp_path, built.project.folder, built.version, result_bound=bound).start()
+def _server(built: Built, bound: int, session: str = "session") -> Iterator[Server]:
+    server = Server(
+        built.tmp_path, built.project.folder, built.version, result_bound=bound, session_id=session
+    ).start()
     try:
         yield server
     finally:
@@ -106,6 +121,20 @@ def _join(view: dict[str, Any], sliced: dict[str, Any]) -> None:
             assert value == view[key], key
 
 
+def _retrieved(server: Server, answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every part retrieved after the cut ``answer``, in order, until one has no continuation."""
+    parts: list[dict[str, Any]] = []
+    handle = answer["truncated"]["handle"]
+    while len(parts) < MAX_PARTS:
+        part = server.call("result.retrieve", {"handle": handle})
+        assert part["status"] == "ok", part
+        parts.append(part)
+        if "truncated" not in part:
+            return parts
+        handle = part["truncated"]["handle"]
+    raise AssertionError(f"more than {MAX_PARTS} parts")
+
+
 def _served(server: Server, answer: dict[str, Any], budget: int) -> tuple[dict[str, Any], int]:
     """The payload the chain served for the ``release.prepare`` ``answer``, joined from every part, and how many
     parts it took. A whole reply keeps the margin; each part is ok, lossless and names the same digest."""
@@ -114,19 +143,40 @@ def _served(server: Server, answer: dict[str, Any], budget: int) -> tuple[dict[s
     if "truncated" not in answer:
         assert len(to_json(answer)) <= budget - MARGIN_BYTES
         return payload, 1
-    handle = answer["truncated"]["handle"]
-    for parts in range(2, MAX_PARTS):
-        part = server.call("result.retrieve", {"handle": handle})
-        assert (part["status"], _codes(part)) == ("ok", []), part
+    parts = _retrieved(server, answer)
+    for part in parts:
+        assert _codes(part) == [], part
         body = part["payload"]
-        assert ("lossy", body["whole_status"]) not in body.items() and body["whole_status"] == "ok", body
+        assert "lossy" not in body and body["whole_status"] == "ok", body
         sliced = body["payload"]
         assert sliced["view_sha256"] == payload["view_sha256"]
         _join(payload["view"], sliced["view"])
-        if "truncated" not in part:
-            return payload, parts
-        handle = part["truncated"]["handle"]
-    raise AssertionError(f"more than {MAX_PARTS} parts")
+    return payload, len(parts) + 1
+
+
+def _approval(version: str, digest: str, view: ReleaseView) -> dict[str, Any]:
+    """The user's approval of the view ``digest`` names, with a waiver of each of ``view``'s waivable pairs."""
+    waivers = [
+        {"check": each.check, "subject": each.subject, "reason": f"accepted for the prototype: {each.check}"}
+        for each in view.waivable
+    ]
+    return {
+        "version": version,
+        "view_sha256": digest,
+        "by": "Sjors",
+        "channel": "chat",
+        "quote": "Release it with those waivers",
+        "waivers": waivers,
+    }
+
+
+def _pending(built: Built) -> object:
+    """The commit the version's pending release ref names, or None when none is pending."""
+    opened = built.project.open()
+    site = handle_site(opened)
+    assert not isinstance(site, Finding), site
+    found = site.store.repo.references.get(pending_ref(opened.project_id, built.version))
+    return None if found is None else found.target
 
 
 @pytest.mark.parametrize("bound", [RESULT_BOUND_BYTES, MINIMUM_BOUND], ids=["default-bound", "least-bound"])
@@ -149,32 +199,75 @@ def test_the_gate_view_reaches_the_agent_whole_and_names_its_own_digest(
         assert parts > 1
 
 
-def test_an_agent_approves_the_assembly_s_paged_view_by_the_digest_it_was_served(assembly: Built) -> None:
-    with _server(assembly, MINIMUM_BOUND) as server:
+def test_an_agent_approves_the_assembly_s_paged_view_only_once_every_part_was_served(assembly: Built) -> None:
+    """The review's regression: the first part names ``view_sha256``, and with the fixture's complete waivers an
+    approval of it before any part is retrieved is refused and writes nothing; the same approval once every part
+    was served is recorded."""
+    expected = prepare(assembly.project.open(), assembly.version)
+    assert isinstance(expected, Prepared), expected.message
+    with _server(assembly, MINIMUM_BOUND, session="approve-paged") as server:
         answer = server.call("release.prepare", {"version": assembly.version})
+        approval = _approval(assembly.version, answer["payload"]["view_sha256"], expected.view)
+        before = _pending(assembly)
+        early = server.call("release.approve", approval)
+        after_early = _pending(assembly)
         payload, parts = _served(server, answer, MINIMUM_BOUND - CHAIN_RESERVE_BYTES)
-        view = payload["view"]
-        waivers = [
-            {
-                "check": each["check"],
-                "subject": each["subject"],
-                "reason": f"accepted for the prototype: {each['check']}",
-            }
-            for each in view["waivable"]
-        ]
-        approved = server.call(
-            "release.approve",
-            {
-                "version": assembly.version,
-                "view_sha256": payload["view_sha256"],
-                "by": "Sjors",
-                "channel": "chat",
-                "quote": "Release it with those waivers",
-                "waivers": waivers,
-            },
+        approved = server.call("release.approve", approval)
+
+    assert "truncated" in answer and parts > 1
+    assert (early["status"], _codes(early)) == ("refused", [VIEW_UNSERVED]), early
+    assert "payload" not in early and after_early == before
+    assert payload["view_sha256"] == expected.view_sha256
+    assert expected.view.failed == [] and len(expected.view.waivable) > 0
+    assert (approved["status"], _codes(approved)) == ("ok", []), approved
+    assert approved["payload"]["approval"]["view_sha256"] == expected.view_sha256
+
+
+def _oversized(prepared: Prepared) -> Prepared:
+    """``prepared`` with a first check row that covers ``OVERSIZED_COVERS`` pairs of the longest message, larger
+    than any part at the least bound, and the digest of that view."""
+    row = prepared.view.checks[0]
+    pair = ReleasePair.model_validate(
+        {
+            "milestone": "build",
+            "check": "mass_target",
+            "subject": "LMP-0001",
+            "status": "warn",
+            "reasons": [],
+            "message": "m" * 4000,
+        }
+    )
+    big = row.model_copy(update={"covers": [*row.covers, *[pair] * OVERSIZED_COVERS]})
+    view = prepared.view.model_copy(update={"checks": [big, *prepared.view.checks[1:]]})
+    return replace(prepared, view=view, view_sha256=view_digest(view))
+
+
+def test_a_view_with_a_row_no_part_holds_is_served_lossy_and_isn_t_approved_over_mcp(
+    assembly: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row too large for any part is served as an ``envelope.part_unshowable`` stand-in in a lossy part. Every part
+    is retrieved, and the approval of that view's digest is still refused, with nothing written. The row is the
+    assembly's first check row with pairs added, so prepare and approve both see it."""
+    real = view_module.prepare
+
+    def inflated(opened: Opened, version: str) -> Prepared | Any:
+        prepared = real(opened, version)
+        return _oversized(prepared) if isinstance(prepared, Prepared) else prepared
+
+    monkeypatch.setattr(release_tools, "prepare", inflated)
+    monkeypatch.setattr(approve_module, "prepare", inflated)
+    expected = inflated(assembly.project.open(), assembly.version)
+    assert isinstance(expected, Prepared)
+    with _server(assembly, MINIMUM_BOUND, session="approve-lossy") as server:
+        answer = server.call("release.prepare", {"version": assembly.version})
+        parts = _retrieved(server, answer)
+        before = _pending(assembly)
+        refused = server.call(
+            "release.approve", _approval(assembly.version, expected.view_sha256, expected.view)
         )
 
-    assert parts > 1
-    assert view["failed"] == [] and len(view["waivable"]) > 0
-    assert (approved["status"], _codes(approved)) == ("ok", []), approved
-    assert approved["payload"]["approval"]["view_sha256"] == payload["view_sha256"]
+    assert answer["payload"]["view_sha256"] == expected.view_sha256
+    lossy = [part for part in parts if part["payload"].get("lossy")]
+    assert lossy and all(PART_UNSHOWABLE in _codes(part) for part in lossy)
+    assert (refused["status"], _codes(refused)) == ("refused", [VIEW_UNSERVED]), refused
+    assert "payload" not in refused and _pending(assembly) == before

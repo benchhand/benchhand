@@ -16,7 +16,9 @@ telemetry commit, in that order, on the final envelope; a
 warning a commit adds is placed after the cut, carries ``after_cut: true`` on a call that was cut, and the
 envelope is validated once more. After outbound validation and again before telemetry commits, the envelope is
 measured against the run's result bound, and cut again when the steps after the cut made it too large
-(``bounding.refit``), so no result leaves the MCP surface over the bound.
+(``bounding.refit``), so no result leaves the MCP surface over the bound. Last, on the MCP surface, the chain notes
+the digest of a result the final envelope completes whole, such as ``release.prepare``'s ``view_sha256``, for the
+call's project and session (``delivery``), which ``release.approve`` asks before it writes.
 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
@@ -43,7 +45,7 @@ from pydantic import BaseModel
 
 from benchhand_core.config import in_force
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
-from benchhand_core.middleware import bounding, failures
+from benchhand_core.middleware import bounding, delivery, failures
 from benchhand_core.middleware.audit import AuditStep, audit_defaults
 from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
@@ -290,6 +292,7 @@ class Chain:
             call.finding_owners = call.owners_of_findings()
             self._outbound(run)
             self._commit(run)
+            delivery.deliver(call, self._store)
             return _envelope(call).model_copy(deep=True)
 
     def _limits_of(self, context: CallContext) -> SettingsInForce | None:
