@@ -1266,11 +1266,11 @@ def test_residency_a_start_that_raises_after_its_spawn_is_a_named_failure_and_it
         os.killpg(spawned[0].pid, 0)
 
 
-def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_at_once(
+def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_before_the_close_works(
     starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
-    starter, managed = starter_for(resident=True)
+    starter, managed = starter_for(resident=True, hold_shutdown="shutdown")
     lease = managed.lease()
     assert serve(lease, 1).coverage == "pass"
     lease.release()
@@ -1278,18 +1278,20 @@ def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_
     _, params = build(2, hold="held")
     future = connection.call(HookRequest("kernel", "build", params))
     seen: dict[str, Any] = {}
-    closed = threading.Event()
+    returned = threading.Event()
 
     def close_from_the_future(_: Any) -> None:
-        began = time.monotonic()
         managed.close()
-        seen["elapsed"] = time.monotonic() - began
+        # the provider holds its shutdown until the test releases it, after this callback has returned
+        seen["running"] = alive(starter.processes[0])
         seen["threads"] = [thread.name for thread in threading.enumerate()]
-        closed.set()
+        returned.set()
 
     future.add_done_callback(close_from_the_future)
     starter.release("held")
-    assert closed.wait(WAIT_SECONDS)
-    assert seen["elapsed"] < 1.0, f"the callback's close took {seen['elapsed']:.1f} s"
+    assert returned.wait(WAIT_SECONDS)
+    starter.release("shutdown")
+    assert seen["running"], "the close's work ran inside the callback"
     assert "provider-host-close" in seen["threads"]
     assert wait_until(lambda: not alive(starter.processes[0]), WAIT_SECONDS)
+    assert starter.processes[0].wait(0) == 0
