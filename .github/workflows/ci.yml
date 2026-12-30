@@ -148,7 +148,7 @@ jobs:
           # and the provider guide the acceptance tests read; the wheel tests of tests/ with the helpers and fixtures they
           # use; and the files that define how the job runs. tests/test_ci_runner_routing.py fails when a file carrying
           # the `wheel` marker, or a tests/ module one imports, falls outside it.
-          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
+          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|celcheck_install|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
           # The files that define how `verapdf` and `kernel-lock` run, so a change to either check selects both (bead
           # bhn-6e8x6): this workflow, the Taskfile, the setup action, and the root manifest and lock.
           PR_CHECKS: ^(\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+|pyproject\.toml|uv\.lock)$

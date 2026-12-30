@@ -58,6 +58,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: macOS-specific suites
         run: >-
@@ -110,6 +112,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       # The kernel providers' locks name CPython 3.12, which the host finds with `uv python find` (ci.yml's wheels job).
       - name: CPython 3.12, which the kernel providers' environments need

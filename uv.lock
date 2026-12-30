@@ -142,7 +142,7 @@ name = "benchhand"
 version = "0.0.0"
 source = { editable = "packages/benchhand" }
 dependencies = [
-    { name = "benchhand-celcheck", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine in 'x86_64 aarch64' and sys_platform == 'linux')" },
+    { name = "benchhand-celcheck", marker = "(platform_machine == 'arm64' and platform_release >= '22' and sys_platform == 'darwin') or (platform_machine in 'x86_64 aarch64' and sys_platform == 'linux')" },
     { name = "benchhand-core" },
     { name = "benchhand-kernel" },
     { name = "benchhand-sdk" },
@@ -155,7 +155,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "benchhand-celcheck", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine in 'x86_64 aarch64' and sys_platform == 'linux')", editable = "tools/celcheck" },
+    { name = "benchhand-celcheck", marker = "(platform_machine == 'arm64' and platform_release >= '22' and sys_platform == 'darwin') or (platform_machine in 'x86_64 aarch64' and sys_platform == 'linux')", editable = "tools/celcheck" },
     { name = "benchhand-core", editable = "packages/benchhand-core" },
     { name = "benchhand-kernel", editable = "providers/kernel" },
     { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },

@@ -663,6 +663,25 @@ def test_a_celcheck_pin_that_isnt_the_tools_own_version_fails(dist: Path, pin: s
     ]
 
 
+def test_a_direct_reference_to_celcheck_isnt_the_pin(dist: Path) -> None:
+    """``name @ url`` names the project too: a split at the specifier characters alone read it as another project."""
+    requirement = "benchhand-celcheck@ https://example.invalid/tool.whl"
+    own = _with_celcheck(dist, requirement)
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.1.0"
+    ]
+
+
+def test_a_marker_on_a_workspace_pin_fails(dist: Path) -> None:
+    """Only the tool of its own, whose wheel ships on some platforms, may be conditional: benchhand-core is needed
+    everywhere."""
+    requirement = "benchhand-core==0.3.0rc1; sys_platform == 'linux'"
+    _wheel(dist, "benchhand", "0.3.0rc1", [requirement, "pyyaml>=6.0"])
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, {}) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.3.0rc1"
+    ]
+
+
 def test_stamping_leaves_the_celcheck_pin_at_the_tools_own_version() -> None:
     text = PYPROJECT.replace(
         '  "benchhand-core",\n', f'  "benchhand-core",\n  "{CELCHECK_PIN.format("0.1.0")}",\n'

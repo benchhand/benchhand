@@ -112,6 +112,20 @@ def celcheck_wheel(dist: Path) -> Path | None:
     return fits[0] if fits else None
 
 
+def supplied_constraints(dist: Path, target: Path, *, tool_required: bool) -> Path:
+    """A constraints file at `target` that pins each first-party wheel ``host_wheels(dist)`` lists to its file, so an
+    install by name takes every ``benchhand*`` package from the supplied artifacts and no index could stand in for
+    one. Where benchhand depends on the tool (`tool_required`), `dist` must hold exactly one wheel of it for this host:
+    the constraint can't pin a wheel that isn't there, and the install would take the index's copy."""
+    if tool_required:
+        assert celcheck_wheel(dist) is not None, f"{dist} has no {CELCHECK} wheel that fits this host"
+    lines = [
+        f"{parse_wheel_filename(wheel.name)[0]} @ {wheel.resolve().as_uri()}" for wheel in host_wheels(dist)
+    ]
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
+
+
 def host_wheels(dist: Path) -> list[Path]:
     """The wheels of ``dist`` the host installs. A provider built from a folder of its own (release_gate.pypi, kind
     own), benchhand-flatmat among them, runs in an environment the host builds for it, so it stays out of the host's,

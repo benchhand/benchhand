@@ -344,15 +344,18 @@ jobs:
           own="$(python3 -m release_gate pypi-inventory | awk '$2 == "own" { gsub("-", "_", $1); print $1 }')"
           cd dist
           with=()
+          celcheck=0
           for wheel in benchhand_*.whl; do
             if [ "${wheel%%-*}" = benchhand_celcheck ]; then
-              case "${wheel}" in *-manylinux_2_17_x86_64.*) ;; *) continue ;; esac
+              case "${wheel}" in *-manylinux_2_17_x86_64.*) celcheck=$((celcheck + 1)) ;; *) continue ;; esac
             elif grep -qxF "${wheel%%-*}" <<< "${own}"; then
               continue
             fi
             with+=(--with "./${wheel}")
           done
           test "${#with[@]}" -gt 0
+          # Exactly one, or uv would look for the tool on an index, where a copy could stand in for the release's.
+          test "${celcheck}" -eq 1
           uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
           test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
 
