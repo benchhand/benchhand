@@ -731,7 +731,9 @@ def test_a_save_whose_checks_keep_the_check_result_contract_writes_them_as_they_
     version = saved(bracket.save())
 
     repo = pygit2.Repository(str(bracket.root))
-    stored = repo[repo[version.version_commit].peel(pygit2.Tree)[".benchhand/version/checks.json"].id]
+    stored = repo[repo[version.version_commit].peel(pygit2.Tree)[".benchhand/version/checks.json"].id].peel(
+        pygit2.Blob
+    )
     [written] = json.loads(stored.data)
     assert (written["check"], written["measured"]["value"], written["limit"]["upper"]) == ("mass_target", 10.0, 11.0)
 
