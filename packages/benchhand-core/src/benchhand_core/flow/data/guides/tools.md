@@ -120,10 +120,6 @@ Use it before the first build and when a tool fails on the environment. It repor
 
 Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. When the job has ended, read its result.
 
-## selection.assess
-
-Use it at the intent stage on the recorded alternatives, before you recommend a route. It only reports. Run it again when its inputs change.
-
 ## concept.add_variant
 
 Use it to add a variant to the concept scene. Keep at most four live.
@@ -151,10 +147,6 @@ Use it to start one viewer for the scene directory, and give the user its URL. E
 ## preview.stop
 
 Use it to stop the viewer when the gate has passed or the session ends. Tell the user first that the URL is going away.
-
-## flow.impact
-
-Use it after a change, to see which parts, dependents, cases and checks the change makes stale. Run only the stale ones again, and recheck from the earliest stage the change affects.
 
 ## checks.run
 

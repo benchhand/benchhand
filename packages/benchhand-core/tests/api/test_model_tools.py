@@ -575,6 +575,9 @@ def test_a_sealed_label_on_the_old_layout_is_version_unknown_with_its_fix_and_se
     (finding,) = result.findings
     assert "aren't readable since M5.7" in finding.message
     assert finding.action is not None and "{staged: <job id>}" in finding.action
+    # A saved version has no geometry until model.build builds it, and model.diff reads only a whole attached build.
+    assert "build the saved version with model.build" in finding.action
+    assert "model.diff reads only a saved version whose build attached whole" in finding.action
     assert kernel.requests == []
 
 

@@ -531,7 +531,7 @@ def test_output_table_inline_json_that_does_not_parse(
     """Input that doesn't parse as the tool's arguments: spec 011's finding is on stdout as the error envelope,
     located by the argument's pointer, with nothing more on stderr and exit 1."""
     edge = make_edge(["version"])
-    envelope = edge.call("selection.assess", b'{"pad": 1}')
+    envelope = edge.call("machine.list", b'{"pad": 1}')
 
     code, out, err = _print(capsys, envelope, as_json=True)
 
@@ -549,15 +549,12 @@ def test_output_table_arguments_that_are_not_json(
     make_edge: MakeEdge, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     edge = make_edge(["version"])
-    envelope = edge.call("selection.assess", b'{"pad": ')
+    envelope = edge.call("machine.list", b'{"pad": ')
 
     code, out, err = _print(capsys, envelope, as_json=False)
 
     assert (code, err) == (1, "")
-    assert (
-        out
-        == "error chain.validation.argument_not_json selection.assess: The arguments are not valid JSON.\n"
-    )
+    assert out == "error chain.validation.argument_not_json machine.list: The arguments are not valid JSON.\n"
 
 
 def test_output_table_refusal(capsys: pytest.CaptureFixture[str]) -> None:
@@ -603,7 +600,7 @@ def test_seeded_secret_absent_from_a_refused_call(
     edge = make_edge(["version"])
     for arguments in (json.dumps({"pad": SECRET}), json.dumps({"pad": SECRET}) + SECRET):
         envelope = edge.chain.call(
-            "selection.assess", arguments.encode(), replace(edge.context(), surface=surface)
+            "machine.list", arguments.encode(), replace(edge.context(), surface=surface)
         )
         code, out, err = _print(capsys, envelope, as_json=as_json)
         assert code == 1

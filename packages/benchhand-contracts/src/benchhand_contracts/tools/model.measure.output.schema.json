@@ -4,7 +4,7 @@
   "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
-    "version": "0.9.0"
+    "version": "0.9.1"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MeasurePayload",

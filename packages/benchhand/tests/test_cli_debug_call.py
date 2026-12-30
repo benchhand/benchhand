@@ -42,13 +42,12 @@ from test_server_build import (  # noqa: F401 - `_locked`, `served` and `world` 
 )
 
 SECRET = "hunter2-SEEDED-SECRET-9f3a"
-CHECK_TOOL = "selection.assess"
+CHECK_TOOL = "machine.list"
 """A shipped read tool whose body the tests replace; it takes no arguments."""
 SURFACE_NAMES = [
     "env.doctor",
     "flow.advance",
     "flow.guide",
-    "flow.impact",
     "flow.loop_back",
     "jobs.cancel",
     "jobs.result",
@@ -75,7 +74,6 @@ SURFACE_NAMES = [
     "release.withdraw",
     "result.retrieve",
     "sdk.describe",
-    "selection.assess",
     "serve.start",
     "serve.status",
     "serve.stop",
