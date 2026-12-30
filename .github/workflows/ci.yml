@@ -780,7 +780,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf go vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint osv-scanner ast-grep
+          mise-tools: d2 buf go vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint osv-scanner ast-grep github:lycheeverse/lychee
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
