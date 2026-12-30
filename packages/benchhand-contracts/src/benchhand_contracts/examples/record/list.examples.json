@@ -42,7 +42,17 @@
               "path": "requirements.toml",
               "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             }
-          ]
+          ],
+          "complete": true
+        },
+        {
+          "files": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            }
+          ],
+          "complete": false
         }
       ],
       "invalid": [
@@ -50,7 +60,9 @@
           "example": 0,
           "mutation": "remove-property",
           "pointer": "/files",
-          "instance": {}
+          "instance": {
+            "complete": true
+          }
         },
         {
           "example": 0,
@@ -71,6 +83,7 @@
                 "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
               }
             ],
+            "complete": true,
             "x-conformance-unknown": true
           }
         },
@@ -81,7 +94,42 @@
           "instance": {
             "files": {
               "not": "an-array"
-            }
+            },
+            "complete": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/files",
+          "instance": {
+            "complete": false
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "files": [
+              {
+                "path": "benchhand.toml",
+                "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+              }
+            ],
+            "complete": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/files",
+          "instance": {
+            "files": {
+              "not": "an-array"
+            },
+            "complete": false
           }
         }
       ]

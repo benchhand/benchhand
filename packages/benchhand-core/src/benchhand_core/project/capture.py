@@ -43,6 +43,11 @@ bead bhn-gp6tx.4).
   any ref is written. A link is captured as git keeps one, its target; anything else that isn't a regular file
   counts as absent. Nothing is parsed: a file that isn't valid TOML is captured as it is.
 
+- **Read without a save** (:func:`project_files`, :func:`source_inventory`). A read of the live project runs this
+  capture's walk, rules and reads with nothing written and no lock taken: :func:`project_files` the files a loader
+  reads, and :func:`source_inventory` the sha256 of every source file, where it leaves out, and names, a file or a
+  folder below the project folder that a capture would stop at, and stops at its bounds.
+
 A ``benchhand.toml`` that can't be parsed or is a link, here or in H, adds no globs or inputs, so the capture goes
 on with the named paths and the other config's."""
 
@@ -51,6 +56,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import itertools
 import os
 import stat
 import time
@@ -100,12 +106,16 @@ __all__ = [
     "SOURCE_IGNORED",
     "Captured",
     "CapturedFile",
+    "InventoryBounds",
+    "LeftOut",
     "ProjectFiles",
+    "SourceInventory",
     "SourceRules",
     "Widened",
     "capture",
     "glob_matches",
     "project_files",
+    "source_inventory",
     "source_rules",
 ]
 
@@ -184,10 +194,7 @@ class SourceRules:
         return any(_may_match_below(pattern.split("/"), parts) for pattern in patterns)
 
     def may_hold(self, folder: str) -> bool:
-        """Whether any source path can lie below the folder ``folder``, so a walk enters it: never one that is never
-        source (``.git``, ``.benchhand``, ``exports``, junk)."""
-        if _excluded(folder):
-            return False
+        """Whether any source path can lie below the folder ``folder``, so a walk enters it."""
         parts = folder.split("/")
         patterns = (*_NAMED_GLOBS, *self.inputs, *_SOURCE_GLOBS, *self.extra)
         return any(_may_match_below(pattern.split("/"), parts) for pattern in patterns)
@@ -388,7 +395,7 @@ class _Capture:
         return Captured(dict(sorted(files.items())), tuple(_ignored(path) for path in ignored))
 
     def _source(self, rules: tuple[SourceRules, ...]) -> tuple[_Source, _Listing]:
-        listing = _walk(self.repo, self.root, self.prefix, rules)
+        listing = _walk(self._walker(rules), self.root)
         named: set[str] = set()
         matched: set[str] = set()
         for path in listing.files:
@@ -465,6 +472,9 @@ class _Capture:
 
     def _cap(self, path: str) -> int:
         return _cap(path)
+
+    def _walker(self, rules: tuple[SourceRules, ...]) -> _Walker:
+        return _Walker(self.repo, self.prefix, rules)
 
 
 @dataclass(frozen=True)
@@ -602,6 +612,77 @@ def _wanted(path: str, rules: tuple[SourceRules, ...]) -> bool:
     return is_project_file(path) or is_sketch_path(path) or any(path in r.inputs for r in rules)
 
 
+@dataclass(frozen=True)
+class InventoryBounds:
+    """The bounds of one :func:`source_inventory`: the most files it lists, the most bytes it reads to digest them,
+    all files together, and the most folder entries its walk looks at."""
+
+    files: int
+    bytes: int
+    entries: int
+
+
+@dataclass(frozen=True)
+class LeftOut:
+    """A source path an inventory can't list, and why: ``link``, a link, which a save keeps as its target;
+    ``other``, not a regular file; ``too_large``, past ``cap``; ``unreadable``, refused by the operating system for
+    ``detail``; ``linked_folder``, below the link ``detail``; or ``unreadable_folder``, a folder the walk couldn't
+    list for ``detail``, so none of its files is listed."""
+
+    path: str
+    why: str
+    detail: str = ""
+    cap: int = 0
+
+
+@dataclass(frozen=True)
+class SourceInventory:
+    """What a save of the project would capture, read and never staged: ``files``, each regular source file by its
+    project-relative path with the sha256 of its bytes, in path order and at most the bound's files; ``left_out``,
+    each source path or folder it can't list; ``over``, how many more source paths the file bound left out; and
+    whether the walk stopped at its entry bound, or the reads at their byte bound."""
+
+    files: Mapping[str, str]
+    left_out: tuple[LeftOut, ...]
+    over: int
+    entries_stopped: bool
+    bytes_stopped: bool
+
+    @property
+    def complete(self) -> bool:
+        """Whether ``files`` holds every file the save would capture: nothing left out and no bound reached."""
+        return not (self.left_out or self.over or self.entries_stopped or self.bytes_stopped)
+
+
+def source_inventory(
+    repo: pygit2.Repository,
+    folder: Path,
+    project_path: str,
+    widened: Widened,
+    bounds: InventoryBounds,
+) -> SourceInventory | Finding:
+    """The source a capture of the project in ``folder`` would take, by :func:`capture`'s own walk, rules and reads
+    over the trees and named paths of ``widened``, as a named save widens it (``<W>/head``'s tree and H0's, and its
+    ``.gitignore``), with nothing written: no blob, ref or file, and no lock taken. Where a capture
+    stops at a source file or a folder below the project folder that it can't take, the inventory leaves it out,
+    names it in ``left_out`` and goes on. A source file that moves on every attempt is ``save.files_changing``, and a
+    project folder that can't be read ``record.unreadable``, as a capture's."""
+    prefix = "" if project_path == "." else f"{project_path}/"
+    try:
+        with project_root(folder) as root:
+            run = _Inventory(repo, root, prefix, widened, bounds)
+            moved = ""
+            for _ in range(1 + RESTAGES):
+                try:
+                    run.attempt()
+                    return run.inventory()
+                except Moved as changed:
+                    moved = changed.path
+            return _changing(moved)
+    except (LinkedFolder, TooLarge, Unreadable) as refused:
+        return _refusal(refused)
+
+
 def _round_sketches(root: int, path: str) -> list[str]:
     """The sketch paths the round at ``path`` names, read under the TOML cap with no link followed; none for a round
     that isn't a readable TOML file."""
@@ -696,13 +777,12 @@ def _tree_paths(tree: pygit2.Tree, base: str) -> Iterator[str]:
             yield path
 
 
-def _walk(repo: pygit2.Repository, root: int, prefix: str, rules: tuple[SourceRules, ...]) -> _Listing:
-    """Walk below the project folder ``root``, through the descriptor every read uses, so the walk and the reads
-    see one folder. A walk enters no linked folder, nested repository, folder that can hold no source, folder that is
-    never source, or ignored folder that can hold no named path. A link is listed as a file whatever it points
-    to, and never entered. A folder it can't list stops the capture with :class:`Unreadable`, so its files are
-    never taken for deleted."""
-    walker = _Walker(repo, prefix, rules)
+def _walk(walker: _Walker, root: int) -> _Listing:
+    """Walk below the project folder ``root`` with ``walker``, through the descriptor every read uses, so the walk and
+    the reads see one folder. A walk enters no linked folder, nested repository, folder that can hold no source,
+    folder that is never source, or ignored folder that can hold no named path. A link is listed as a file whatever
+    it points to, and never entered. A folder it can't list stops the capture with :class:`Unreadable`, so its files
+    are never taken for deleted."""
     top = _open_folder(root, ".", ".")
     try:
         walker.scan(top, "")
@@ -734,7 +814,7 @@ class _Walker:
         self.listing.entered.add(base.rstrip("/"))
         try:
             with os.scandir(fd) as found:
-                children = list(found)
+                children = self._children(found)
         except OSError as error:
             raise Unreadable(base.rstrip("/") or ".", error) from error
         for child in children:
@@ -750,6 +830,10 @@ class _Walker:
                     self.listing.pruned.add(path)
             else:
                 self.listing.files.append(path)
+
+    def _children(self, found: Iterator[os.DirEntry[str]]) -> list[os.DirEntry[str]]:
+        """The entries of one folder the walk looks at: all of them."""
+        return list(found)
 
     def _enter(self, parent: int, name: str, path: str) -> None:
         fd = _open_folder(parent, name, path)
@@ -849,3 +933,138 @@ def _too_large(path: str, cap: int) -> Finding:
 def _unreadable(path: str, reason: str) -> Finding:
     message = f"{path} can't be read: {reason}; nothing was captured, so none of its files counts as deleted"
     return error("record.unreadable", path, message, subject="source")
+
+
+_UNREAD = Entry("unread", (0, 0, 0, 0, 0, 0))
+"""The entry of a source path an inventory doesn't read: left out, or past a bound."""
+
+
+class _InventoryWalker(_Walker):
+    """A capture's walk that looks at no more than ``room`` folder entries, and leaves out a folder below the project
+    folder that it can't list, where a capture's stops."""
+
+    def __init__(
+        self, repo: pygit2.Repository, prefix: str, rules: tuple[SourceRules, ...], room: int
+    ) -> None:
+        super().__init__(repo, prefix, rules)
+        self.room = room
+        self.stopped = False
+        self.unreadable: dict[str, str] = {}
+
+    def _children(self, found: Iterator[os.DirEntry[str]]) -> list[os.DirEntry[str]]:
+        children = list(itertools.islice(found, self.room + 1))
+        if len(children) > self.room:
+            self.stopped = True
+            children = children[: self.room]
+        self.room -= len(children)
+        return children
+
+    def _enter(self, parent: int, name: str, path: str) -> None:
+        if self.stopped:
+            self.listing.pruned.add(path)
+            return
+        try:
+            super()._enter(parent, name, path)
+        except Unreadable as refused:
+            self.unreadable.setdefault(refused.path, refused.reason)
+            below = f"{path}/"
+            self.listing.entered = {
+                seen for seen in self.listing.entered if seen != path and not seen.startswith(below)
+            }
+            self.listing.pruned.add(path)
+
+
+class _Inventory(_Capture):
+    """:class:`_Capture` that digests each source file it reads and stages no blob, leaves out what it can't take, and
+    stops reading at its bounds. Each attempt starts again."""
+
+    def __init__(
+        self,
+        repo: pygit2.Repository,
+        root: int,
+        prefix: str,
+        widened: Widened,
+        bounds: InventoryBounds,
+    ) -> None:
+        super().__init__(repo, root, prefix, widened.history, widened.also)
+        self.bounds = bounds
+        self.walker = _InventoryWalker(repo, prefix, (), bounds.entries)
+        self._begin()
+
+    def _begin(self) -> None:
+        self.digests: dict[str, str] = {}
+        self.left_out: dict[str, LeftOut] = {}
+        self.unread: set[str] = set()
+        self.over = 0
+        self.total = 0
+        self.bytes_stopped = False
+
+    def attempt(self) -> Captured:
+        self._begin()
+        return super().attempt()
+
+    def inventory(self) -> SourceInventory:
+        """What the last attempt read, in path order: the first files up to the bound, and what it left out."""
+        listed = sorted(self.digests)
+        kept = listed[: self.bounds.files]
+        folders = [
+            LeftOut(path, "unreadable_folder", why) for path, why in sorted(self.walker.unreadable.items())
+        ]
+        return SourceInventory(
+            {path: self.digests[path] for path in kept},
+            (*folders, *(self.left_out[path] for path in sorted(self.left_out))),
+            self.over + len(listed) - len(kept),
+            self.walker.stopped,
+            self.bytes_stopped,
+        )
+
+    def _walker(self, rules: tuple[SourceRules, ...]) -> _Walker:
+        self.walker = _InventoryWalker(self.repo, self.prefix, rules, self.bounds.entries)
+        return self.walker
+
+    def _read(self, path: str) -> Entry | None:
+        """The entry at ``path``, read under its cap and the bytes left of the bound; :data:`_UNREAD` for a path past
+        a bound or one left out. One file past the file bound is read, so a config that sorts after it can't push
+        the first files out (:meth:`inventory` cuts them to the bound)."""
+        if self.bytes_stopped or len(self.digests) > self.bounds.files:
+            self.over += not self.bytes_stopped
+            self.unread.add(path)
+            return _UNREAD
+        cap = self._cap(path)
+        room = self.bounds.bytes - self.total
+        try:
+            return load(self.root, path, min(cap, room))
+        except TooLarge:
+            if room < cap:
+                self.bytes_stopped = True
+                self.unread.add(path)
+                return _UNREAD
+            return self._leave(LeftOut(path, "too_large", cap=cap))
+        except LinkedFolder as linked:
+            return self._leave(LeftOut(path, "linked_folder", linked.path))
+        except Unreadable as refused:
+            return self._leave(LeftOut(path, "unreadable", refused.reason))
+
+    def _leave(self, left: LeftOut) -> Entry:
+        self.left_out[left.path] = left
+        self.unread.add(left.path)
+        return _UNREAD
+
+    def _staged(self, path: str, entry: Entry | None) -> _Staged:
+        if entry is None or entry is _UNREAD:
+            return _Staged(None, None)
+        if not entry.steady:
+            raise Moved(path)
+        if entry.kind != "file":  # a link, which a save keeps as its target, or no regular file
+            self.left_out[path] = LeftOut(path, "link" if entry.kind == "link" else "other")
+            return _Staged(None, entry.stamp)
+        self.total += len(entry.data)
+        self.digests[path] = hashlib.sha256(entry.data).hexdigest()
+        return _Staged(CapturedFile(pygit2.hash(entry.data), FileMode.BLOB), entry.stamp)
+
+    def _recheck(
+        self, rules: tuple[SourceRules, ...], source: _Source, staged: Mapping[str, _Staged], started: int
+    ) -> None:
+        """A capture's recheck of every path the attempt read: one left unread has no stamp to compare."""
+        read = {path: kept for path, kept in staged.items() if path not in self.unread}
+        super()._recheck(rules, source, read, started)

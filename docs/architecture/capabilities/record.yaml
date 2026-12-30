@@ -740,7 +740,7 @@ tools:
     source:
       kind: contract
       ref: contracts/record/list.tsp#recordListTool
-    note: Names every file of the open project's record with the sha256 of its bytes, in path order, so a host with only MCP tools learns what record.read can read; a file record.read couldn't give is named by a warning and left out (bead bhn-gwdn1, from bhn-ph5oq F7).
+    note: Names every file a version.save of the open project would capture, by the save's own walk and rules, with the sha256 of its bytes, in path order, so a host with only MCP tools learns what record.read can read; a binary asset is listed too. A source file it can't digest, such as a link, and a folder it can't list are named by a warning and left out, and complete is true only when nothing was left out and no bound was reached (bead bhn-gwdn1, from bhn-ph5oq F7).
   - name: record.edit
     capability: record-store
     access: write

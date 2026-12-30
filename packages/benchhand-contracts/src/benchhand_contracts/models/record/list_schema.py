@@ -47,7 +47,7 @@ class RecordListedFile(ContractModel):
 
 class RecordListPayload(ContractModel):
     """
-    What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes
+    What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them
     """
 
     model_config = ConfigDict(
@@ -55,3 +55,7 @@ class RecordListPayload(ContractModel):
         populate_by_name=True,
     )
     files: Annotated[list[RecordListedFile], Field(max_length=2000)]
+    complete: bool
+    """
+    True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan
+    """

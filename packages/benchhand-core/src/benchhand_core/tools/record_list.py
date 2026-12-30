@@ -5,25 +5,28 @@
 """The ``record.list`` tool body (bead bhn-gwdn1, from bhn-ph5oq F7): the files of the open project's record, each
 with the sha256 of its bytes, so a host that has only MCP tools learns what ``record.read`` can read.
 
-The record is the project's source as a save keeps it, judged by the capture's own rules
-(:class:`~benchhand_core.project.capture.SourceRules`, taken from the project's ``benchhand.toml``): the named
-project files, the glob matches and the ``[build.inputs]`` files, never ``.git/``, ``.benchhand/``, ``exports/`` or
-junk. The repository's ignore rules aren't applied, so a glob match that a rule hides is listed.
+The record is what a ``version.save`` of the project would capture now, and the list takes it from the save's own
+walk (:func:`~benchhand_core.project.capture.source_inventory`), never a walk of its own: the source rules of the
+live ``benchhand.toml``, of ``<W>/head``'s and of the commit ``HEAD`` names
+(:func:`~benchhand_core.project.version_diff.save_history`), the repository's ignore rules over the glob matches, a
+named path kept whatever they say, each sketch a round names, the ``.gitignore`` a named save writes, and no
+``.git/``, ``.benchhand/``, ``exports/``, nested repository or junk. The walk and every read go through one
+descriptor of the project folder with no link followed, as the save's do. Nothing is written, no blob is staged and
+no lock is taken.
 
-A file is listed with the sha256 of its bytes, streamed so no text decoding or size bound of ``record.read`` applies:
-the digest is what ``record.edit`` takes as ``start`` for a file it edits, and what changes when any file does. Text
-files are the ones ``record.read`` gives; a binary asset is listed but not read. A link, a file that isn't a regular
-file, one past :data:`~benchhand_core.project.capture.SOURCE_CAP_BYTES` (a size no save keeps) or one the system
-won't read is left out with a warning that names it, never silently. The walk follows no link and lists in path order.
-A project with more than :data:`MOST_FILES` such files lists the first, and one that the walk or the bytes hashed stop
-at a bound of the call lists what it reached; ``record.list_capped`` says so. Each listed file is reported through the call's
-``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051). Nothing is written and no lock
-is taken."""
+A file is listed with the sha256 of its bytes, so no text decoding of ``record.read`` applies: the digest is what
+``record.edit`` takes as ``start`` for a file it edits, and what changes when any file does. A binary asset is listed
+but not read. A source file the list can't digest (a link, which a save keeps as its target, a file that isn't a
+regular file, one past the save's limit for it, one the system won't read, one below a link) and a folder the
+walk can't list are left out, each named by a warning. The call lists at most :data:`MOST_FILES` files, the first in
+path order, looks at no more than :data:`MOST_ENTRIES` folder entries and reads no more than :data:`MOST_BYTES`
+bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
+folder was left out, no bound was reached and no interrupted write leaves the folder mid-plan. Each listed file is
+reported through the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051)."""
 
 from __future__ import annotations
 
-import os
-from dataclasses import dataclass, field
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
@@ -35,11 +38,20 @@ from benchhand_contracts.models.record.list_schema import RecordListedFile, Reco
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, stampable
-from benchhand_core.project.capture import SOURCE_CAP_BYTES, SourceRules, source_rules
-from benchhand_core.project.read import Refused, missing_finding, read_bytes, too_large_finding
-from benchhand_core.project.settings import CONFIG_FILE
+from benchhand_core.project.capture import (
+    InventoryBounds,
+    LeftOut,
+    SourceInventory,
+    Widened,
+    source_inventory,
+)
+from benchhand_core.project.open import Opened, handle_site, inspect_project
+from benchhand_core.project.plan import interrupted
+from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.read import too_large_finding
+from benchhand_core.project.version_diff import save_history
+from benchhand_core.project.version_tree import GITIGNORE
 from benchhand_core.record.finding import Severity, error, warning
-from benchhand_core.storage.inside import NotRegularFileError, sha256_regular
 
 __all__ = ["LIST_CAPPED", "MOST_BYTES", "MOST_ENTRIES", "MOST_FILES", "TOOL", "record_list_body"]
 
@@ -48,7 +60,7 @@ LIST_CAPPED = "record.list_capped"
 MOST_FILES: Final = 2000
 """The most files the call lists, which its contract's ``files`` holds: the first in path order."""
 MOST_BYTES: Final = 1024 * 1024 * 1024
-"""The most bytes the call hashes, all files together."""
+"""The most bytes the call reads to digest the files, all of them together."""
 MOST_ENTRIES: Final = 100_000
 """The most folder entries the walk looks at, so a folder of a million files is never walked to its end."""
 _NOT_LISTED = "record.path_refused"
@@ -56,89 +68,33 @@ _UNREADABLE = "record.unreadable"
 _NO_PROJECT = "the call names no project, so there is no record to list"
 
 
-@dataclass
-class _Candidates:
-    """What a walk found: each source path, the links among them, and whether it stopped at its entry bound."""
-
-    paths: list[str] = field(default_factory=list)
-    links: set[str] = field(default_factory=set)
-    stopped: bool = False
-
-
-def _is_source(rules: SourceRules, path: str) -> bool:
-    return rules.named(path) or rules.glob_matched(path)
-
-
-def _walk(top: Path, rules: SourceRules) -> _Candidates:
-    """The source paths below ``top``, no link entered. A folder that can't be listed has no files here, which
-    ``record.read`` of one of its paths would say as ``record.missing``."""
-    found = _Candidates()
-    pending = [""]
-    looked = 0
-    while pending:
-        base = pending.pop()
-        try:
-            with os.scandir(top / base) as scanned:
-                children = list(scanned)
-        except OSError:
-            continue
-        looked += len(children)
-        if looked > MOST_ENTRIES:
-            found.stopped = True
-            break
-        for child in children:
-            path = f"{base}/{child.name}" if base else child.name
-            _visit(child, path, rules, found, pending)
-    found.paths.sort()
-    return found
-
-
-def _visit(
-    child: os.DirEntry[str], path: str, rules: SourceRules, found: _Candidates, pending: list[str]
-) -> None:
-    if child.is_symlink():
-        if _is_source(rules, path):
-            found.paths.append(path)
-            found.links.add(path)
-    elif child.is_dir(follow_symlinks=False):
-        if rules.may_hold(path):
-            pending.append(path)
-    elif _is_source(rules, path):
-        found.paths.append(path)
-
-
-def _rules(root: Path) -> SourceRules:
-    """The source rules of the project's ``benchhand.toml``; none when it can't be read."""
-    data = read_bytes(root, CONFIG_FILE)
-    return source_rules(None if isinstance(data, Refused) else data)
-
-
-def _skipped(finding: Finding) -> Finding:
-    """The refusal ``finding`` of a file left out, as the warning it is here."""
-    return finding.model_copy(update={"severity": Severity.warning})
+def _site(root: Path) -> PlanSite | Finding:
+    """The site of the project open in ``root``, as its repository names it now."""
+    opened = inspect_project(root)
+    return handle_site(opened) if isinstance(opened, Opened) else opened.finding
 
 
 def _left_out(path: str, reason: str) -> Finding:
     return warning(_NOT_LISTED, path, f"{path} {reason}, so it isn't listed")
 
 
-def _hashed(top: Path, path: str, room: int) -> tuple[str, int] | Finding | None:
-    """The sha256 of the regular file ``path`` below ``top`` and its size, the warning that leaves it out, or None
-    when its size passes the ``room`` of bytes left to hash."""
-    file = top / path
-    try:
-        size = file.lstat().st_size
-        if size > SOURCE_CAP_BYTES:
-            return _skipped(too_large_finding(path, SOURCE_CAP_BYTES))
-        if size > room:
-            return None
-        return sha256_regular(file), size
-    except FileNotFoundError:
-        return _skipped(missing_finding(path))
-    except NotRegularFileError:
-        return _left_out(path, "isn't a regular file")
-    except OSError as refusal:
-        return warning(_UNREADABLE, path, f"{path} can't be read: {refusal.strerror or 'refused'}")
+def _unreadable(path: str, what: str, reason: str) -> Finding:
+    return warning(_UNREADABLE, path, f"{path} can't be read: {reason or 'refused'}, so {what} isn't listed")
+
+
+def _named(left: LeftOut) -> Finding:
+    """The warning that names the source path or folder ``left``, which the list leaves out."""
+    if left.why == "too_large":
+        return too_large_finding(left.path, left.cap).model_copy(update={"severity": Severity.warning})
+    if left.why == "unreadable":
+        return _unreadable(left.path, "it", left.detail)
+    if left.why == "unreadable_folder":
+        return _unreadable(left.path, "none of its files", left.detail)
+    if left.why == "linked_folder":
+        return _left_out(left.path, f"lies below {left.detail}, which is a link")
+    if left.why == "link":
+        return _left_out(left.path, "is a link, which a save keeps as its target")
+    return _left_out(left.path, "isn't a regular file")
 
 
 def _listed(path: str, digest: str) -> RecordListedFile | Finding:
@@ -163,36 +119,11 @@ def _reported(call: CallState, entry: RecordListedFile) -> Finding | None:
     return None
 
 
-def _capped(message: str) -> Finding:
-    return warning(LIST_CAPPED, ".", message)
-
-
-def _hash_all(top: Path, found: _Candidates) -> tuple[list[tuple[str, str]], list[Finding], bool]:
-    """Each candidate's digest in path order, the warnings of those left out, and whether the bytes hashed reached
-    their bound."""
-    kept: list[tuple[str, str]] = []
-    findings: list[Finding] = []
-    total = 0
-    for path in found.paths[:MOST_FILES]:
-        if path in found.links:
-            findings.append(_left_out(path, "is a link"))
-            continue
-        hashed = _hashed(top, path, MOST_BYTES - total)
-        if hashed is None:
-            return kept, findings, True
-        if isinstance(hashed, Finding):
-            findings.append(hashed)
-            continue
-        total += hashed[1]
-        kept.append((path, hashed[0]))
-    return kept, findings, False
-
-
-def _entries(call: CallState, kept: list[tuple[str, str]]) -> tuple[list[RecordListedFile], list[Finding]]:
-    """The entries of ``kept``, each reported to the call's stamp, and the warnings of those left out."""
+def _entries(call: CallState, digests: Mapping[str, str]) -> tuple[list[RecordListedFile], list[Finding]]:
+    """The entries of ``digests``, each reported to the call's stamp, and the warnings of those left out."""
     files: list[RecordListedFile] = []
     findings: list[Finding] = []
-    for path, digest in kept:
+    for path, digest in digests.items():
         entry = _listed(path, digest)
         left = entry if isinstance(entry, Finding) else _reported(call, entry)
         if left is not None:
@@ -202,29 +133,46 @@ def _entries(call: CallState, kept: list[tuple[str, str]]) -> tuple[list[RecordL
     return files, findings
 
 
-def _list(call: CallState, root: Path) -> tuple[list[RecordListedFile], list[Finding]]:
-    top = root.resolve()
-    found = _walk(top, _rules(root))
-    kept, findings, bytes_stopped = _hash_all(top, found)
-    files, left_out = _entries(call, kept)
-    return files, [*findings, *left_out, *_bounds(found, bytes_stopped)]
+def _capped(message: str) -> Finding:
+    return warning(LIST_CAPPED, ".", message)
 
 
-def _bounds(found: _Candidates, bytes_stopped: bool) -> list[Finding]:
+def _bounds(found: SourceInventory) -> list[Finding]:
     """The ``record.list_capped`` warnings for each bound the call reached."""
     findings: list[Finding] = []
-    if len(found.paths) > MOST_FILES:
-        left = len(found.paths) - MOST_FILES
-        findings.append(_capped(f"the record holds more than {MOST_FILES:,} files; {left:,} were left out"))
-    if found.stopped:
+    if found.over:
+        findings.append(
+            _capped(f"the record holds more than {MOST_FILES:,} files; {found.over:,} more were left out")
+        )
+    if found.entries_stopped:
         findings.append(
             _capped(f"the walk stopped after {MOST_ENTRIES:,} folder entries, so more files may be left out")
         )
-    if bytes_stopped:
+    if found.bytes_stopped:
         findings.append(
-            _capped(f"the files hashed passed {MOST_BYTES:,} bytes together, so later files are left out")
+            _capped(f"the files read passed {MOST_BYTES:,} bytes together, so later files are left out")
         )
     return findings
+
+
+def _error(finding: Finding) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+
+
+def _list(call: CallState, site: PlanSite) -> Envelope:
+    bounds = InventoryBounds(files=MOST_FILES, bytes=MOST_BYTES, entries=MOST_ENTRIES)
+    widened = Widened((GITIGNORE,), save_history(site))
+    found = source_inventory(site.store.repo, site.folder, site.project_path, widened, bounds)
+    if isinstance(found, Finding):
+        return _error(found)
+    files, unstamped = _entries(call, found.files)
+    pending = interrupted(site)
+    unsettled = [] if pending is None else [pending.model_copy(update={"severity": Severity.warning})]
+    findings = [*(_named(left) for left in found.left_out), *unstamped, *_bounds(found), *unsettled]
+    payload = RecordListPayload(files=files, complete=found.complete and not unstamped and not unsettled)
+    return build(
+        ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json"), findings=findings)
+    )
 
 
 def record_list_body() -> ToolBody:
@@ -235,13 +183,8 @@ def record_list_body() -> ToolBody:
             raise TypeError("record.list runs only on its validated arguments")
         root = call.context.project_root
         if root is None:
-            return build(
-                ResultParts(status=EnvelopeStatus.error, findings=[error(NO_PROJECT, ".", _NO_PROJECT)])
-            )
-        files, findings = _list(call, root)
-        payload = RecordListPayload(files=files)
-        return build(
-            ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json"), findings=findings)
-        )
+            return _error(error(NO_PROJECT, ".", _NO_PROJECT))
+        site = _site(root)
+        return _error(site) if isinstance(site, Finding) else _list(call, site)
 
     return body

@@ -315,7 +315,7 @@ CASES: dict[str, Case] = {
         Call(lambda s: _edit(s, start="0" * 64), "refused", ("write.conflict",)),
     ),
     "record.list": Case(
-        Call(_fixed({}), "ok", present=("files",)),
+        Call(_fixed({}), "ok", present=("files", "complete")),
         _invalid({"path": PART_FILE}),
     ),
     "record.read": Case(

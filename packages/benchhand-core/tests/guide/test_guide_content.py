@@ -1515,7 +1515,8 @@ def test_the_ground_guide_offers_record_list_to_a_host_with_no_tool_to_list_the_
     assert "record.list" in listed_tools(lead)
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
     assert (
-        "names every file of the record, in path order, each with the `sha256` of its bytes"
+        "names every file a `version.save` would keep now, in path order, each with the `sha256` of its bytes"
         in notes["record.list"]
     )
+    assert "`complete` is then false" in notes["record.list"]
     assert "or with `record.list`" in notes["record.read"]

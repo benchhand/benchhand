@@ -9,6 +9,7 @@ direction: right
     label: "RecordListPayload  «type»"
     shape: sql_table
     "files": "RecordListedFile[0..2000]" { constraint: "req" }
+    "complete": "boolean" { constraint: "req" }
   }
   "record_list__RecordListedFile": {
     class: owned

@@ -4,18 +4,22 @@
 
 """The ``record.list`` tool through the shipped registry, wiring and chain (bead bhn-gwdn1, from bhn-ph5oq F7): the
 files of the open project's record, each with the sha256 of its bytes, so a host with only MCP tools learns what
-``record.read`` can read."""
+``record.read`` can read. The files are those a ``version.save`` captures, so the oracle of the source set is a real
+save's version tree; ``complete`` is true only when nothing was left out."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -35,12 +39,24 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.store import new_ulid
 from benchhand_core.tools import record_list, wiring
+from git_support import LAMP_FDM
 from recheck_support import FLAGS_FILE
 
 PROJECT = '[project]\r\ntitle = "Desk lamp"\n# kept as written\n'
 PART = 'pn = "LMP-0001"\ntitle = "Arm"\n'
 CONTRACT_BASE = "https://benchhand.dev/contracts/record/list.schema.json"
+FILES = [
+    "benchhand.toml",
+    "decisions/DR-0001.md",
+    "flow.toml",
+    "parts/LMP-0001/part.toml",
+    "requirements.toml",
+    "spec.md",
+]
+"""The record of the fixture: its own files, and the ``benchhand.toml`` and ``flow.toml`` the open with init wrote."""
 
 
 @dataclass(frozen=True)
@@ -96,11 +112,25 @@ def warned(envelope: Envelope) -> list[tuple[str, str, str]]:
     return [(finding.code, finding.severity.value, finding.path or "") for finding in envelope.findings]
 
 
-@pytest.fixture
-def root(tmp_path: Path) -> Path:
-    """A v8 project with its files, and what the record never holds: git's and benchhand's own state, a release zip,
-    editor junk and a file no save keeps."""
-    project = tmp_path / "project"
+def listed(envelope: Envelope) -> list[str]:
+    return [entry["path"] for entry in shown(envelope)["payload"]["files"]]
+
+
+def on_disk(root: Path, paths: list[str]) -> list[dict[str, str]]:
+    return [{"path": path, "sha256": sha((root / path).read_bytes())} for path in paths]
+
+
+def _opened_copy(source: Path, tmp_path: Path) -> Path:
+    folder = tmp_path / source.name
+    shutil.copytree(source, folder, symlinks=True)
+    return folder.resolve()
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A v8 project opened with init in the repository the open creates, with what the record never holds: benchhand's
+    own state, a release zip, editor junk and a file no save keeps."""
+    project = tmp_path_factory.mktemp("template") / "project"
     (project / "parts/LMP-0001").mkdir(parents=True)
     (project / "decisions").mkdir()
     (project / "benchhand.toml").write_bytes(PROJECT.encode())
@@ -108,15 +138,65 @@ def root(tmp_path: Path) -> Path:
     (project / "spec.md").write_bytes(b"# Lamp\n")
     (project / "parts/LMP-0001/part.toml").write_bytes(PART.encode())
     (project / "decisions/DR-0001.md").write_bytes(b"---\n---\nwhy\n")
-    (project / ".git").mkdir()
-    (project / ".git/config").write_bytes(b"secret\n")
-    (project / ".benchhand").mkdir()
-    (project / ".benchhand/state.json").write_bytes(b"{}\n")
     (project / "exports").mkdir()
     (project / "exports/lamp.zip").write_bytes(b"PK")
     (project / "parts/LMP-0001/.DS_Store").write_bytes(b"junk")
     (project / "notes.txt").write_bytes(b"scratch\n")
+    assert isinstance(open_project(project.resolve(), init=True), Opened)
     return project.resolve()
+
+
+@pytest.fixture
+def root(template: Path, tmp_path: Path) -> Path:
+    """A copy of the opened template, its repository included."""
+    return _opened_copy(template, tmp_path)
+
+
+@pytest.fixture(scope="module")
+def lamp_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of ``lamp-fdm``, which a save takes, opened with init."""
+    folder = tmp_path_factory.mktemp("lamp") / "lamp"
+    shutil.copytree(LAMP_FDM, folder)
+    assert isinstance(open_project(folder.resolve(), init=True), Opened)
+    return folder.resolve()
+
+
+@pytest.fixture
+def lamp(lamp_template: Path, tmp_path: Path) -> Path:
+    return _opened_copy(lamp_template, tmp_path)
+
+
+def saved_source(root: Path) -> dict[str, str]:
+    """The sha256 of each source file of the version a real ``version.save`` of ``root`` makes now, by its path: the
+    version tree but for the files the save writes itself, its manifest under ``.benchhand/`` and its ``.gitignore``."""
+    saved = shown(call(root, {"message": "a save", "op_id": new_ulid()}, "version.save"))
+    assert saved["status"] == "ok", saved
+    repo = pygit2.Repository(str(root))
+    tree = repo.revparse_single(f"{saved['payload']['tag']}^{{commit}}").peel(pygit2.Tree)
+    files: dict[str, str] = {}
+
+    def walk(folder: pygit2.Tree, base: str) -> None:
+        for entry in folder:
+            path = f"{base}{entry.name}"
+            if isinstance(entry, pygit2.Tree):
+                walk(entry, f"{path}/")
+            elif not path.startswith(".benchhand/") and path != ".gitignore":
+                files[path] = sha(repo[entry.id].peel(pygit2.Blob).data)
+
+    walk(tree, "")
+    return files
+
+
+def listed_source(root: Path) -> tuple[dict[str, str], object]:
+    """The files ``record.list`` names, by path, but for the ``.gitignore`` a save rewrites, and its ``complete``."""
+    result = shown(call(root, {}))
+    assert result["status"] == "ok", result
+    files = {
+        entry["path"]: entry["sha256"]
+        for entry in result["payload"]["files"]
+        if entry["path"] != ".gitignore"
+    }
+    return files, result["payload"].get("complete")
 
 
 def test_record_list_has_its_contract_and_a_built_body_in_the_mcp_view() -> None:
@@ -136,27 +216,7 @@ def test_record_list_names_every_file_of_the_record_in_path_order_with_its_sha25
     result = call(root, {})
 
     assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
-    assert shown(result)["payload"] == {
-        "files": [
-            {"path": "benchhand.toml", "sha256": sha(PROJECT)},
-            {"path": "decisions/DR-0001.md", "sha256": sha("---\n---\nwhy\n")},
-            {"path": "parts/LMP-0001/part.toml", "sha256": sha(PART)},
-            {"path": "requirements.toml", "sha256": sha(b"")},
-            {"path": "spec.md", "sha256": sha("# Lamp\n")},
-        ]
-    }
-
-
-def test_record_list_leaves_out_git_benchhand_exports_junk_and_files_no_save_keeps(root: Path) -> None:
-    paths = [entry["path"] for entry in shown(call(root, {}))["payload"]["files"]]
-
-    assert paths == [
-        "benchhand.toml",
-        "decisions/DR-0001.md",
-        "parts/LMP-0001/part.toml",
-        "requirements.toml",
-        "spec.md",
-    ]
+    assert shown(result)["payload"] == {"files": on_disk(root, FILES), "complete": True}
 
 
 def test_every_listed_path_reads_with_record_read_to_the_listed_sha256(root: Path) -> None:
@@ -167,12 +227,48 @@ def test_every_listed_path_reads_with_record_read_to_the_listed_sha256(root: Pat
         assert read["payload"]["sha256"] == entry["sha256"]
 
 
+def test_record_list_names_what_a_save_captures_of_a_real_project(lamp: Path) -> None:
+    listed, complete = listed_source(lamp)
+
+    assert listed == saved_source(lamp)
+    assert complete is True
+
+
+def test_an_ignored_glob_match_is_left_out_and_an_ignored_named_path_kept_as_a_save_does(lamp: Path) -> None:
+    (lamp / "lib").mkdir()
+    (lamp / "lib/helper.py").write_bytes(b"x = 1\n")
+    (lamp / "lib/scratch.py").write_bytes(b"y = 2\n")
+    (lamp / ".gitignore").write_bytes(b"lib/scratch.py\nparts/LMP-0001/part.toml\n")
+
+    listed, complete = listed_source(lamp)
+
+    assert "lib/scratch.py" not in listed
+    assert {"lib/helper.py", "parts/LMP-0001/part.toml"} <= set(listed)
+    assert listed == saved_source(lamp)
+    assert complete is True
+
+
+def test_a_rule_only_the_last_save_holds_still_lists_its_files_with_their_current_digest(lamp: Path) -> None:
+    config = (lamp / "benchhand.toml").read_bytes()
+    (lamp / "benchhand.toml").write_bytes(config + b'\n[source]\nextra = ["jigs/**"]\n')
+    (lamp / "jigs").mkdir()
+    (lamp / "jigs/clamp.step").write_bytes(b"ISO-10303-21; first\n")
+    saved_source(lamp)
+    (lamp / "benchhand.toml").write_bytes(config)
+    (lamp / "jigs/clamp.step").write_bytes(b"ISO-10303-21; edited\n")
+
+    listed, complete = listed_source(lamp)
+
+    assert listed.get("jigs/clamp.step") == sha(b"ISO-10303-21; edited\n")
+    assert listed == saved_source(lamp)
+    assert complete is True
+
+
 def test_record_list_follows_the_source_rules_of_the_projects_config(root: Path) -> None:
-    (root / "benchhand.toml").write_bytes(b'[source]\nextra = ["notes.txt"]\n')
+    with (root / "benchhand.toml").open("ab") as config:
+        config.write(b'\n[source]\nextra = ["notes.txt"]\n')
 
-    paths = [entry["path"] for entry in shown(call(root, {}))["payload"]["files"]]
-
-    assert "notes.txt" in paths
+    assert "notes.txt" in listed(call(root, {}))
 
 
 def test_a_binary_file_of_the_record_is_listed_with_the_digest_of_its_bytes(root: Path) -> None:
@@ -183,48 +279,69 @@ def test_a_binary_file_of_the_record_is_listed_with_the_digest_of_its_bytes(root
     assert {"path": "parts/LMP-0001/model.py", "sha256": sha(b"\xff\xfe not text")} in files
 
 
-def test_a_file_that_cannot_be_digested_is_named_by_a_warning_and_left_out(root: Path) -> None:
+def test_a_file_that_cannot_be_digested_is_named_by_a_warning_and_the_list_is_incomplete(root: Path) -> None:
     (root / "spec.md").unlink()
     (root / "spec.md").symlink_to("requirements.toml")
-    with (root / "assembly.toml").open("wb") as huge:
-        huge.truncate(100 * 1024 * 1024 + 1)
+    with (root / "assembly.toml").open("wb") as huge:  # a project file, which a save reads under 4 MiB
+        huge.truncate(4 * 1024 * 1024 + 1)
 
     result = call(root, {})
 
     assert result.status == EnvelopeStatus.ok
-    assert [entry["path"] for entry in shown(result)["payload"]["files"]] == [
-        "benchhand.toml",
-        "decisions/DR-0001.md",
-        "parts/LMP-0001/part.toml",
-        "requirements.toml",
-    ]
+    assert listed(result) == [path for path in FILES if path != "spec.md"]
+    assert shown(result)["payload"]["complete"] is False
     assert warned(result) == [
         ("record.too_large", "warning", "assembly.toml"),
         ("record.path_refused", "warning", "spec.md"),
     ]
 
 
-def test_a_file_that_is_not_a_regular_file_is_named_by_a_warning_and_left_out(root: Path) -> None:
+def test_a_file_that_is_not_a_regular_file_is_named_by_a_warning_and_the_list_is_incomplete(
+    root: Path,
+) -> None:
     (root / "spec.md").unlink()
     os.mkfifo(root / "spec.md")
 
     result = call(root, {})
 
-    assert "spec.md" not in [entry["path"] for entry in shown(result)["payload"]["files"]]
+    assert "spec.md" not in listed(result)
+    assert shown(result)["payload"]["complete"] is False
     assert warned(result) == [("record.path_refused", "warning", "spec.md")]
 
 
-def test_a_project_past_the_byte_bound_lists_the_files_it_hashed_and_says_so(
+def test_a_folder_the_system_wont_list_is_named_and_the_list_is_incomplete(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(record_list, "MOST_BYTES", len(PROJECT) + len("---\n---\nwhy\n"))
+    (root / "lib").mkdir()
+    (root / "lib/helper.py").write_bytes(b"x = 1\n")
+    lib = os.stat(root / "lib").st_ino
+    scandir = os.scandir
+
+    def refused(target: Any = ".") -> Any:
+        if os.stat(target).st_ino == lib:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return scandir(target)
+
+    monkeypatch.setattr(os, "scandir", refused)
 
     result = call(root, {})
 
-    assert [entry["path"] for entry in shown(result)["payload"]["files"]] == [
-        "benchhand.toml",
-        "decisions/DR-0001.md",
-    ]
+    assert result.status == EnvelopeStatus.ok
+    assert listed(result) == FILES
+    assert warned(result) == [("record.unreadable", "warning", "lib")]
+    assert shown(result)["payload"]["complete"] is False
+
+
+def test_a_project_past_the_byte_bound_lists_the_files_it_read_and_is_incomplete(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = len((root / "benchhand.toml").read_bytes()) + len("---\n---\nwhy\n")
+    monkeypatch.setattr(record_list, "MOST_BYTES", first)
+
+    result = call(root, {})
+
+    assert listed(result) == FILES[:2]
+    assert shown(result)["payload"]["complete"] is False
     assert warned(result) == [("record.list_capped", "warning", ".")]
     assert "bytes together" in result.findings[0].message
 
@@ -235,31 +352,28 @@ def test_a_folder_that_is_a_link_is_never_entered(root: Path, tmp_path: Path) ->
     (outside / "part.toml").write_bytes(b"pn = 'X'\n")
     (root / "parts/LMP-0002").symlink_to(outside)
 
-    result = call(root, {})
-
-    assert "parts/LMP-0002/part.toml" not in [entry["path"] for entry in shown(result)["payload"]["files"]]
+    assert "parts/LMP-0002/part.toml" not in listed(call(root, {}))
 
 
-def test_a_project_past_the_file_bound_lists_the_first_files_and_says_so(
+def test_a_project_past_the_file_bound_lists_the_first_files_and_is_incomplete(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(record_list, "MOST_FILES", 2)
 
     result = call(root, {})
 
-    assert [entry["path"] for entry in shown(result)["payload"]["files"]] == [
-        "benchhand.toml",
-        "decisions/DR-0001.md",
-    ]
+    assert listed(result) == FILES[:2]
+    assert shown(result)["payload"]["complete"] is False
     assert warned(result) == [("record.list_capped", "warning", ".")]
-    assert "3 were left out" in result.findings[0].message
+    assert "4 more were left out" in result.findings[0].message
 
 
-def test_a_walk_past_the_entry_bound_says_so(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_walk_past_the_entry_bound_is_incomplete(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(record_list, "MOST_ENTRIES", 3)
 
     result = call(root, {})
 
+    assert shown(result)["payload"]["complete"] is False
     assert warned(result) == [("record.list_capped", "warning", ".")]
     assert "more files may be left out" in result.findings[0].message
 
@@ -267,13 +381,16 @@ def test_a_walk_past_the_entry_bound_says_so(root: Path, monkeypatch: pytest.Mon
 def test_the_stamp_names_each_listed_file_with_the_digest_of_its_bytes(root: Path) -> None:
     inputs = shown(call(root, {}))["provenance"]["inputs"]
 
-    assert [(item["path"], item["sha256"]) for item in inputs] == [
-        ("benchhand.toml", sha(PROJECT)),
-        ("decisions/DR-0001.md", sha("---\n---\nwhy\n")),
-        ("parts/LMP-0001/part.toml", sha(PART)),
-        ("requirements.toml", sha(b"")),
-        ("spec.md", sha("# Lamp\n")),
-    ]
+    assert [{"path": item["path"], "sha256": item["sha256"]} for item in inputs] == on_disk(root, FILES)
+
+
+def test_a_folder_no_open_recorded_is_an_error_with_no_payload(tmp_path: Path) -> None:
+    (tmp_path / "benchhand.toml").write_bytes(PROJECT.encode())
+
+    result = call(tmp_path.resolve(), {})
+
+    assert result.status == EnvelopeStatus.error
+    assert "payload" not in shown(result)
 
 
 def test_a_call_with_no_project_is_an_error_with_no_payload() -> None:

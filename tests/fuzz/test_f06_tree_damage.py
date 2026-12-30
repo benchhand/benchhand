@@ -93,8 +93,9 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "model.mass_props": NOT_SEALED,
     "model.measure": NOT_SEALED,
     "model.section": ExpectedOutcome("error", ("kernel.version_unknown",)),
-    # record.list names the files a save keeps, which no design/ file or stamp is, so no damage reaches it.
-    "record.list": ExpectedOutcome("ok", ()),
+    # record.list names the files a save of an opened v8 project would keep; the seeded project is the prototype's
+    # layout, which no open records (C-33), so it stops at the inspection before it reads, whatever is damaged.
+    "record.list": ExpectedOutcome("error", ("project.old_layout",)),
     # record.read's seed reads design/product.yaml, so no damage reaches it.
     "record.read": ExpectedOutcome("ok", ()),
     # record.edit's seed names a v8 file, and the seeded project is the prototype's layout, which no open records

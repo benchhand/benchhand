@@ -4,7 +4,7 @@
   "title": "benchhand record.list arguments, provisional",
   "description": "Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "examples": [
@@ -12,11 +12,12 @@
   ],
   "$defs": {
     "RecordListPayload": {
-      "description": "What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes",
+      "description": "What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "files"
+        "files",
+        "complete"
       ],
       "properties": {
         "files": {
@@ -25,6 +26,10 @@
           "items": {
             "$ref": "#/$defs/RecordListedFile"
           }
+        },
+        "complete": {
+          "description": "True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan",
+          "type": "boolean"
         }
       },
       "examples": [
@@ -42,7 +47,17 @@
               "path": "requirements.toml",
               "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             }
-          ]
+          ],
+          "complete": true
+        },
+        {
+          "files": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            }
+          ],
+          "complete": false
         }
       ]
     },

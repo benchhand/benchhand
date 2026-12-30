@@ -6,13 +6,17 @@
  */
 export interface RecordListInput {}
 /**
- * What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes
+ * What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them
  */
 export interface RecordListPayload {
   /**
    * @maxItems 2000
    */
   files: RecordListedFile[];
+  /**
+   * True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan
+   */
+  complete: boolean;
 }
 /**
  * One file of the record: its path relative to the project folder and the sha256 of its bytes, the start a record.edit of it names
