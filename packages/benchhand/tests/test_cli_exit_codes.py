@@ -202,6 +202,11 @@ SWEEP = [
     (["setup"], ["--yes"], REFUSED, "error setup.source_failed"),
     (["setup"], ["--no-such-option"], USAGE, "No such option"),
     (["setup"], ["a"], USAGE, "unexpected extra argument"),
+    # The working directory's benchhand.toml names no project id yet, so `init` writes one and opens the project.
+    (["init"], [], OK, "init: ok"),
+    (["init"], ["--no-such-option"], USAGE, "No such option"),
+    (["init"], ["a", "b"], USAGE, "unexpected extra argument"),
+    (["init"], ["\x00"], USAGE, "embedded null character"),
 ]
 
 

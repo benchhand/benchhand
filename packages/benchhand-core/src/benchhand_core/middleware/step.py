@@ -101,6 +101,12 @@ class CallContext:
     folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own.
     The CLI edge sets it. STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into this
     field; until it does, an MCP call leaves it None."""
+    provisional_root: bool = False
+    """Whether ``project_root`` is a folder the call is still to admit as a project: ``benchhand init``'s, which
+    holds no project until its ``project.open`` call creates one. The call's state then starts with that folder as
+    its ``refused_folder``, so a call rejected before the body opens it, such as one dispatch refuses, writes no audit
+    entry or chain log into it and prunes nothing there; ``project.open``'s body clears it once the open succeeds
+    (bead bhn-hiwen)."""
 
 
 @dataclass(frozen=True)
@@ -502,7 +508,8 @@ class CallState:
     refused_folder: Path | None = None
     """A folder the body refused to open as a project, which ``project.open``'s body sets: the logs zone writes
     nothing into it or below it, so the call's audit entry and chain log go to the user state directory instead
-    (design-v8.7 §5 Open). None for every other call."""
+    (design-v8.7 §5 Open). It starts as the project root, resolved, when the context's root is provisional
+    (``CallContext.provisional_root``), until ``project.open``'s body admits it; None for every other call."""
 
     def job_finaliser(
         self, report: ToolReport | None = None, *, success_report: bool = False
@@ -534,6 +541,9 @@ class CallState:
 
     def __post_init__(self) -> None:
         self.report = ToolReport(self.context)
+        root = self.context.project_root
+        if self.context.provisional_root and root is not None and self.refused_folder is None:
+            self.refused_folder = Path(os.path.realpath(root))
 
 
 class Step(Protocol):

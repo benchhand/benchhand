@@ -545,6 +545,19 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/replay.py#replay
+  - name: init
+    capability: project-session
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/init.py#init
+    phase: 3
+    mcp:
+      - project.open
+    access: write
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/init.py#init
   - name: debug call
     capability: mcp-server
     status: built

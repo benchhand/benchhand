@@ -231,7 +231,7 @@ def test_help_is_what_main_printed_before_the_edge(
     version.parts was built and gave the ``parts`` group (bhn-90es), and again when ``recovered`` was built
     (bhn-gp6tx.2), and again when ``replay`` was built (bhn-y0fx9), and again when ``install`` was built (bhn-dvcjf.9), and again when ``serve`` was built (bhn-dvcjf.10), and
     again when the v8 read-only commands ``diff``, ``versions`` and ``machine`` were built (bhn-i04ke), and again when
-    ``verify`` was built (bhn-hdcaj.7). The early
+    ``verify`` was built (bhn-hdcaj.7), and again when ``init`` was built (bhn-hiwen). The early
     ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
     configuration: here the working directory holds no ``design/`` and the user's file is malformed."""
     for key, value in HELP_ENV.items():

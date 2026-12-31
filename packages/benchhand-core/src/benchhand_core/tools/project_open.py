@@ -179,6 +179,7 @@ def project_open_body(
         if isinstance(held, Envelope):
             return held
         opened, binding = held
+        call.refused_folder = None  # the open admitted its folder, a provisional root included
         _after_open(call, opened, runner, written)
         return _payload(binding, opened, read_only=read_only)
 

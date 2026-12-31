@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``benchhand init [FOLDER]``: create the project in a folder from the CLI (bead bhn-hiwen).
+
+The command runs the tool ``project.open`` with ``init`` through the chain, on ``FOLDER`` or the working directory,
+and prints its envelope through ``print_envelope``, so its result, its refusals and its exit code are those of an
+agent's ``project.open`` call with ``init: true`` (``benchhand_core.tools.project_open``). The run binds that folder
+at start whatever it holds (``edge.INIT_COMMAND``), so the call opens the session's own folder. A folder that holds a
+project already is opened, and nothing new is written but what any open writes.
+
+The open's one confirmation, ``adopt_repository``, is ``--allow-enclosing-repo``: without it, a folder below the root
+of the git repository that holds it is refused with ``git.enclosing_repo``, which names the root, and nothing is
+written; the fix line on stderr names the command that confirms it. The command only parses its arguments."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+from benchhand_contracts import Envelope
+from benchhand_core.project.open import ENCLOSING_REPO
+
+from benchhand.cli.edge import INIT_FOLDER_PARAM, Edge, JsonOption, LimitOption
+from benchhand.cli.output import print_envelope
+
+TOOL = "project.open"
+COMMAND = "init"
+ALLOW_ENCLOSING_REPO = "--allow-enclosing-repo"
+
+
+def _show(envelope: Envelope) -> str:
+    """The project the folder holds: its id and its folder."""
+    payload = envelope.payload
+    if not isinstance(payload, dict) or "project_id" not in payload:
+        return ""
+    return f"project {payload['project_id']} in {payload['root']}\n"
+
+
+def _confirm_hint(envelope: Envelope, folder: Path) -> None:
+    """For a ``git.enclosing_repo`` refusal, the command that confirms the repository, on stderr in both modes: the
+    envelope names the ``project.open`` call, the CLI user runs this. The envelope is printed as built."""
+    if any(finding.code == ENCLOSING_REPO for finding in envelope.findings):
+        command = f"benchhand {COMMAND} {ALLOW_ENCLOSING_REPO} {shlex.quote(str(folder))}"
+        typer.echo(f"  fix: run `{command}` to keep the project's history in that repository", err=True)
+
+
+def init(
+    ctx: typer.Context,
+    folder: Annotated[
+        Path | None,
+        typer.Argument(
+            metavar="FOLDER", help="The folder to create the project in; default: the working directory."
+        ),
+    ] = None,
+    allow_enclosing_repo: Annotated[
+        bool,
+        typer.Option(
+            ALLOW_ENCLOSING_REPO,
+            help="Use the git repository whose root lies above the folder for the project's history.",
+        ),
+    ] = False,
+    limit: LimitOption = None,
+    json_output: JsonOption = False,
+) -> None:
+    """Create a benchhand project in a folder, or open the one it holds.
+
+    It writes benchhand.toml with a new project id and flow.toml with the shipped check lists, and creates a git
+    repository with an unborn main when no repository holds the folder. A folder below the root of a git repository
+    is refused until you confirm that repository with --allow-enclosing-repo."""
+    del limit  # main() reads --limit before the command runs
+    edge = ctx.find_object(Edge)
+    if edge is None:
+        raise typer.Exit(2)
+    edge.check_project_given(folder)
+    root = edge.project_root
+    if root is None:
+        raise typer.BadParameter("the folder can't be resolved", param_hint=INIT_FOLDER_PARAM.upper())
+    arguments: dict[str, Any] = {"folder": str(root), "init": True}
+    if allow_enclosing_repo:
+        arguments["adopt_repository"] = True
+    envelope = edge.call(TOOL, json.dumps(arguments).encode())
+    code = print_envelope(envelope, command=COMMAND, as_json=json_output, home=edge.home, show=_show)
+    _confirm_hint(envelope, root)
+    raise typer.Exit(code)

@@ -201,6 +201,9 @@ ROWS: dict[Words, tuple[Row, ...]] = {
         Row(tool="env.setup", code=1, audit="project"),
     ),
     ("version",): (Row(audit=None),),
+    # bhn-hiwen: `init` in the world's project, which open_project made, opens it again: `project.open` with `init`
+    # writes no new id and nothing but the project's audit entry.
+    ("init",): (Row(tool="project.open", audit="project"),),
     # The doctor's verdict here is `unknown`, exit 1: no FreeCAD is found, and the provider environments aren't built.
     # #1183: `doctor` binds a v8 project, so its provider checks run there and its audit entry goes to the project.
     ("doctor",): (Row(tool="env.doctor", code=1, audit="project"),),
@@ -731,6 +734,7 @@ SETUP_KEYS = ("applied", "plan_sha256", "project_root", "steps", "unavailable")
 JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("setup",): JsonResult("ok", (), SETUP_KEYS),
     ("version",): None,  # prints the version alone: it takes no --json
+    ("init",): JsonResult("ok", (), ("project_id", "read_only", "root", "source")),
     ("doctor",): DOCTOR,
     ("mcp",): None,  # serves stdio: it takes no --json
     ("serve",): None,  # prints its URL and serves HTTP: it takes no --json

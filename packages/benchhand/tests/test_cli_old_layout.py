@@ -24,6 +24,7 @@ FIX = "there is no importer, so start a new project in another folder"
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("setup", "--json"),
     ("doctor", "--json"),
+    ("init", "--json"),
     ("version",),
     ("serve",),
     ("install", "--harness", "claude-code", "--json"),
@@ -92,7 +93,8 @@ CASES = [
     pytest.param(words, place, id=f"{' '.join(words)} ({' in '.join(place)})")
     for words in COMMANDS
     for place in PLACES
-    if not (words == ("version",) and place[1] == "--project")  # version takes no --project
+    # version takes no --project, and init takes its folder as FOLDER
+    if not (words[0] in {"version", "init"} and place[1] == "--project")
 ]
 
 
