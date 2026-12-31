@@ -17,6 +17,9 @@ Each request is one JSON object per line, and each reply one JSON line:
 - ``{"op": "list", "project": <folder>}``: the tool names offered on ``debug``, as ``{"offered": [...]}``;
 - ``{"op": "call", "project": <folder>, "tool": <name>, "arguments": <JSON text>}``: the call's envelope, as
   ``{"envelope": {...}}``; the argument text goes to the chain byte for byte;
+- ``{"op": "forget", "project": <folder>}``: the worker drops its setup for the folder, both the CLI's edge and
+  the v8 one, as ``{"forgotten": <count>}``. The harness asks it when it deletes the folder and plants it again, so
+  the next call builds the setup on the new one rather than keep the journal of the deleted one open;
 - ``{"op": "cel_check", "scope": <scope name>, "expression": <text>}``: ``CelHost.check`` of a standalone expression
   against the scope's slot (F4), as ``{"cel": {"accepted": <bool>, "output_type": ..., "issues": [...]}}``, each issue
   with its code, line, column and message. With an ``"activation"``, an accepted expression is also run by
@@ -118,6 +121,16 @@ def _edge(project: Path, edges: dict[tuple[Path, bool], Edge], user_config: Path
     return edge
 
 
+def _forget(project: Path, edges: dict[tuple[Path, bool], Edge]) -> dict:
+    """Drop the edges built on ``project``, the CLI's and the v8 one."""
+    gone = [key for key in edges if key[0] == project]
+    for key in gone:
+        del edges[key]
+    if gone:
+        gc.collect()
+    return {"forgotten": len(gone)}
+
+
 def _cel_host() -> CelHost:
     """The host over every packaged scope, each by the slot its declaration types."""
     scopes: dict[ScopeSlot, str] = {}
@@ -181,6 +194,8 @@ def _reply(request: dict, edges: dict[tuple[Path, bool], Edge], user_config: Pat
     if request["op"] == "rule_list":
         return _rule_list(host, request)
     project = Path(request["project"])
+    if request["op"] == "forget":
+        return _forget(project, edges)
     try:
         edge = _edge(project, edges, user_config, bool(request.get("v8", False)))
     except EdgeFailed as failed:

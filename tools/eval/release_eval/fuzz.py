@@ -56,6 +56,8 @@ CORPUS = Path(__file__).resolve().parents[3] / "tests" / "fuzz" / "corpus"
 DEBUG_WORKER = Path(__file__).with_name("debug_worker.py")
 MEMORY_CAP_BYTES = 2 << 30
 """The summed memory cap of F1's and F2's worker, a starting value the dry run freezes (FR-028)."""
+FORGET_SECONDS = 30.0
+"""How long the worker has to drop the setup of a project folder (``DebugWorker.close_project``)."""
 STDIO_SHARE = 10
 """One generated example in this many of F1's budget goes over stdio, the rest in process (R2)."""
 SHRINK_STEPS = 200
@@ -112,6 +114,13 @@ class DebugWorker:
         except (json.JSONDecodeError, UnicodeDecodeError):
             message = None
         return WorkerReply(run, message if isinstance(message, dict) else None)
+
+    def close_project(self, project: Path) -> None:
+        """Drop the worker's setup for ``project``: it keeps one per folder, with the journal of the folder it was
+        built on open, so a folder that is deleted and planted again would be served by the journal of the deleted
+        one. A later call on ``project`` builds a new setup. Nothing happens when no worker runs."""
+        if self._child is not None:
+            self.request({"op": "forget", "project": str(project)}, FORGET_SECONDS)
 
     def call(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float, surface: str | None = None

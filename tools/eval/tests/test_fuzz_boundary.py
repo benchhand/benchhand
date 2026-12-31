@@ -50,8 +50,15 @@ def clean_run(stderr: bytes = b"") -> ContainedRun:
     return ContainedRun(None, 0.1, 0, b"", stderr, 0)
 
 
+class NothingHeld:
+    """A caller that keeps nothing for a project folder, so ``close_project`` has nothing to drop."""
+
+    def close_project(self, project: Path) -> None:
+        return None
+
+
 @dataclass
-class ScriptedCaller:
+class ScriptedCaller(NothingHeld):
     """Gives each scripted ``(run, envelope)`` in turn, the last one again once the script runs out."""
 
     replies: list[tuple[ContainedRun, Any]]
@@ -126,7 +133,7 @@ def test_the_o6_twin_is_judged_for_a_crash_and_counts_toward_no_budget(copies: P
 
 
 @dataclass
-class FolderEcho:
+class FolderEcho(NothingHeld):
     """Names the folder it was called on in its envelope, and gives ``extra`` as well when it is not None."""
 
     extra: str | None = None
@@ -145,6 +152,42 @@ def test_o6_ignores_the_folder_the_twin_ran_on(copies: ProjectCopies) -> None:
 
     assert judged.results[OracleId.O6].outcome is Outcome.passed
     assert judged.failure is None or judged.failure.oracle != "O6"
+
+
+@dataclass
+class Recording:
+    """Notes each call and each ``close_project``, in order, by the folder's name."""
+
+    events: list[str] = field(default_factory=list)
+
+    def close_project(self, project: Path) -> None:
+        self.events.append(f"close {project.name}")
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, Any]:
+        self.events.append(f"call {project.name}")
+        return clean_run(), ERROR_ENVELOPE
+
+
+def test_the_caller_drops_its_hold_on_the_twin_before_the_twin_is_planted_again_and_called(
+    copies: ProjectCopies,
+) -> None:
+    caller = Recording()
+
+    call_cell(caller, copies).run({}, ExampleSource.generated)
+
+    assert caller.events == ["close twin", "call work", "call twin"]
+
+
+def test_an_example_that_is_not_sampled_for_o6_leaves_the_twin_alone(copies: ProjectCopies) -> None:
+    caller = Recording()
+    cell = call_cell(caller, copies)
+    cell.generated = 1
+
+    cell.run({}, ExampleSource.generated)
+
+    assert caller.events == ["call work"]
 
 
 def test_o6_still_fails_a_twin_that_differs_beyond_its_folder(copies: ProjectCopies) -> None:
@@ -167,6 +210,53 @@ def test_an_object_the_schema_refuses_needs_argument_invalid_and_a_non_object_ar
     )
     assert refusal([], envelope("chain.validation.argument_invalid")) == (
         "status error with ['chain.validation.argument_invalid'], not the refusal chain.validation.argument_not_json"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"select": {"to": {"face": 12825670031698526}}},
+        {"face": -(2**53)},
+        {"faces": [1, [2, {"n": 2**64}]]},
+        {"name": "a\U0010ffffb"},
+        {"name": "a\ufdd0"},
+        {"a\ufffe": 1},
+    ],
+    ids=["nested-integer", "negative-integer", "deep-integer", "plane-noncharacter", "fdd0", "key"],
+)
+def test_an_object_with_a_value_outside_the_i_json_domain_needs_argument_not_json(
+    value: dict[str, Any],
+) -> None:
+    refusal = schema_refusal("chain.validation.argument_invalid", "chain.validation.argument_not_json")
+
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]})
+        is None
+    )
+    assert refusal(
+        value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]}
+    ) == (
+        "status error with ['chain.validation.argument_invalid'], not the refusal chain.validation.argument_not_json"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"face": 2**53 - 1}, {"face": -(2**53 - 1)}, {"face": True}, {"face": 1.5}, {"name": "caf\u00e9\ufffd"}],
+    ids=["largest", "smallest", "boolean", "float", "ordinary-text"],
+)
+def test_an_object_inside_the_i_json_domain_still_needs_argument_invalid(value: dict[str, Any]) -> None:
+    refusal = schema_refusal("chain.validation.argument_invalid", "chain.validation.argument_not_json")
+
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]})
+        is None
+    )
+    assert refusal(
+        value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]}
+    ) == (
+        "status error with ['chain.validation.argument_not_json'], not the refusal chain.validation.argument_invalid"
     )
 
 
@@ -248,7 +338,7 @@ def test_both_fallback_draws_of_an_unresolvable_schema_run_and_leave_the_cell_in
 
 
 @dataclass
-class TwinCrash:
+class TwinCrash(NothingHeld):
     """Replies with the error envelope, except that the call on the O6 twin copy crashes."""
 
     def call_envelope(
@@ -298,7 +388,7 @@ def test_a_cap_kill_that_the_poll_overshoots_past_the_call_limit_is_still_the_ca
 
 
 @dataclass
-class CutByCap:
+class CutByCap(NothingHeld):
     """A call that outlasts what is left of the cap and is killed there, at its bound."""
 
     deadline: Deadline
@@ -327,7 +417,7 @@ def test_an_example_the_cap_cut_short_is_left_unspent_with_no_draft(
 
 
 @dataclass
-class CrashThenCutTwin:
+class CrashThenCutTwin(NothingHeld):
     """The primary call crashes; the O6 twin call outlasts what is left of the cap and is killed there."""
 
     deadline: Deadline

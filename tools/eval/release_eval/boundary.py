@@ -16,6 +16,7 @@ v8 project's file kinds in process (``tests/fuzz/test_f02_project_files.py``), s
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -54,6 +55,17 @@ class Caller(Protocol):
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]: ...
+
+
+class TwinCaller(Caller, Protocol):
+    """A ``Caller`` that can drop what it holds for a project folder, which O6 deletes and plants again for each
+    sampled example."""
+
+    def close_project(self, project: Path) -> None:
+        """Drop what the caller keeps for ``project``, such as the setup the debug worker built on it or the stdio
+        server serving it, which hold the journal of the folder they were started on open: a call made after the
+        folder is planted again must meet the new folder, not that one."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -147,12 +159,45 @@ def refused_with(*codes: str) -> Intended:
     return lambda _value, envelope: _refusal_problem(envelope, codes)
 
 
-def schema_refusal(object_code: str, not_object_code: str) -> Intended:
-    """An argument set its schema refuses: an object gets ``object_code``, anything else ``not_object_code``, and
-    neither stands in for the other."""
+I_JSON_INTEGER_LIMIT = 2**53 - 1
+"""The largest magnitude of an integer in the I-JSON domain (RFC 7493, 2.2), which spec 011 FR-067 holds a call's
+arguments to."""
+_NONCHARACTER = re.compile(
+    "[\ud800-\udfff\ufdd0-\ufdef"
+    + "".join(chr(plane << 16 | 0xFFFE) + chr(plane << 16 | 0xFFFF) for plane in range(17))
+    + "]"
+)
+"""A lone surrogate or a Unicode noncharacter, which I-JSON excludes from a string (RFC 7493, 2.1)."""
+
+
+def _outside_i_json(value: Any) -> bool:
+    """Whether a value at any depth of ``value`` lies outside the I-JSON domain that spec 011 FR-067 holds a call's
+    arguments to: an integer beyond ±(2^53 - 1), or a string or key with a lone surrogate or a noncharacter.
+    Walked without recursion."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, str):
+            if _NONCHARACTER.search(item):
+                return True
+        elif isinstance(item, int) and not isinstance(item, bool) and abs(item) > I_JSON_INTEGER_LIMIT:
+            return True
+    return False
+
+
+def schema_refusal(object_code: str, not_json_code: str) -> Intended:
+    """An argument set its schema refuses: an object gets ``object_code``, and anything that isn't one, or holds a
+    value outside the I-JSON domain, gets ``not_json_code``, because the chain checks the domain before the
+    schema (spec 011 FR-067), so the one finding it gives is ``not_json_code``. Neither stands in for the other."""
 
     def problem(value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-        return _refusal_problem(envelope, (object_code if isinstance(value, dict) else not_object_code,))
+        is_object = isinstance(value, dict) and not _outside_i_json(value)
+        return _refusal_problem(envelope, (object_code if is_object else not_json_code,))
 
     return problem
 
@@ -213,7 +258,7 @@ class CallCell:
 
     case_id: str
     tool: str
-    caller: Caller
+    caller: TwinCaller
     copies: ProjectCopies
     limit: CallLimit
     intended: Intended
@@ -229,6 +274,7 @@ class CallCell:
         text = json.dumps(value)
         sampled = index % O6_SAMPLE_EVERY == 0
         if sampled:
+            self.caller.close_project(self.copies.twin)
             self.copies.twin_from_work()
         before = tree_snapshot(self.copies.work)
         run, envelope = self.caller.call_envelope(self.copies.work, self.tool, text, self._seconds())
