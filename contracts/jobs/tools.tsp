@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.2",
+      note: """
+        `jobs/tools.schema.json` moves from 0.2.1 to 0.2.2 (bead `bhn-frwtm`). The description of `JobStartInput` says that the 0.3.0 server ships `jobs.start` off and registers no job kind for it, so a call answers `jobs.unknown_kind`, and that its two examples are schema-only. No input or payload changes and no field or constraint changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.1",
       note: """
         `jobs/tools.schema.json` moves from 0.2.0 to 0.2.1 (design-v8.7 §14 M3.7; bead `bhn-ni4ib.8`). The four descriptors are `v8_layout`, so the server that binds a v8 project lists `jobs.status`, `jobs.result` and `jobs.cancel`, and `jobs.start` behind its flag, and they follow a v8 build job. No input or payload changes. Migration note: none.
@@ -106,13 +112,13 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("https://benchhand.dev/contracts/jobs/tools.schema.json")
-@extension("x-version", "0.2.1")
+@extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;
 }
 
-/** The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending */
+/** The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending. The 0.3.0 server ships jobs.start off, and with its flag on it registers no job kind, so every call answers error with jobs.unknown_kind and writes no row. The examples are schema-only: they show a valid shape of the arguments, and no call with them starts a job */
 @extension("x-tool", jobsStartTool)
 @extension("x-tool-payload", Tool.Descriptor.NoPayload)
 model JobStartInput {
@@ -153,6 +159,8 @@ model JobResult {
   result: Record<unknown>;
 }
 
+// The two JobStartInput examples below are schema-only. A `jobs.start` of either, with its flag on, answers `error` with
+// `jobs.unknown_kind`, because the 0.3.0 server registers no kind (tests/test_contract_examples_tools.py runs it).
 @@example(JobIdInput, #{ job_id: "job-01" });
 @@example(
   JobStartInput,

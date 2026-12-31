@@ -1240,7 +1240,11 @@ def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> N
     assert interrupted
     assert all(handle["finishedAt"] is not None for handle in interrupted)
     entries = _job_examples("JobJournalEntry")
-    assert {entry["recoveryAction"] is None for entry in entries} == {True, False}
+    # A model.build parent journals no recovery action, and each captured entry is one (bead bhn-frwtm). A recovery
+    # action is the other value the schema allows: a test-only variant of a captured entry names one.
+    assert {entry["recoveryAction"] is None for entry in entries} == {True}
+    recoverable = {**entries[0], "recoveryAction": {"tool": "model.build", "arguments": {"version": "0.1.0"}}}
+    assert violations(f"{JOB_CONTRACT}#/$defs/JobJournalEntry", recoverable) == []
     assert len(JobSettings.model_fields) == 6
 
 

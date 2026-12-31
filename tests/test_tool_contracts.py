@@ -611,6 +611,9 @@ def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         "an unknown tool": (_entry("error", known=False), True),
         "a pending start": (_entry("pending", job=True), True),
         "a finalised job": (_entry("error", job=True), True),
+        # The captured entry is a failed build, whose final status is error. A job that ended ok has the same fields:
+        # only the status differs.
+        "a finalised job that ended ok": ({**_entry("error", job=True), "status": "ok"}, True),
         "both a tool and unknown_tool": ({**_entry(), "unknown_tool": True}, False),
         "neither a tool nor unknown_tool": (neither, False),
         "a reason code on an ok entry": (

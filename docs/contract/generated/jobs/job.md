@@ -15,21 +15,21 @@ Example:
 
 ```json
 {
-  "jobId": "3f9c1a7b02de",
-  "kind": "collision/sweep",
-  "idempotencyKey": "sweep:LMP-0003:7f1c",
-  "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+  "jobId": "01MB5YRPYTR9BBVJJGK5MQNTR3",
+  "kind": "model/build",
+  "idempotencyKey": null,
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
   "status": "running",
   "progress": {
-    "fraction": 0.4,
-    "message": "pair 12 of 30"
+    "fraction": null,
+    "message": null
   },
   "resultPath": null,
-  "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.log",
   "exitCode": null,
   "error": null,
-  "createdAt": "2026-03-02T09:14:07Z",
-  "startedAt": "2026-03-02T09:14:07Z",
+  "createdAt": "2026-12-31T11:46:34Z",
+  "startedAt": "2026-12-31T11:46:34Z",
   "finishedAt": null
 }
 ```
@@ -38,22 +38,22 @@ Example:
 
 ```json
 {
-  "jobId": "3f9c1a7b02de",
-  "kind": "collision/sweep",
-  "idempotencyKey": "sweep:LMP-0003:7f1c",
-  "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+  "jobId": "01MB5YRPYTR9BBVJJGK5MQNTR3",
+  "kind": "model/build",
+  "idempotencyKey": null,
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
   "status": "succeeded",
   "progress": {
-    "fraction": 1,
-    "message": "30 of 30 pairs"
+    "fraction": null,
+    "message": null
   },
-  "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
-  "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+  "resultPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.output.json",
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.log",
   "exitCode": 0,
   "error": null,
-  "createdAt": "2026-03-02T09:14:07Z",
-  "startedAt": "2026-03-02T09:14:07Z",
-  "finishedAt": "2026-03-02T09:16:41Z"
+  "createdAt": "2026-12-31T11:46:34Z",
+  "startedAt": "2026-12-31T11:46:34Z",
+  "finishedAt": "2026-12-31T11:51:04Z"
 }
 ```
 
@@ -61,22 +61,22 @@ Example:
 
 ```json
 {
-  "jobId": "a81e5c0d77b4",
-  "kind": "fem/solve",
+  "jobId": "01MB5YR2GR41VE8B0R3FB7H9EH",
+  "kind": "model/build",
   "idempotencyKey": null,
-  "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
   "status": "failed",
   "progress": {
     "fraction": null,
     "message": null
   },
   "resultPath": null,
-  "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
-  "exitCode": 3,
-  "error": "the job exited with status 3",
-  "createdAt": "2026-03-02T09:20:00Z",
-  "startedAt": "2026-03-02T09:20:00Z",
-  "finishedAt": "2026-03-02T09:20:12Z"
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YR2GR41VE8B0R3FB7H9EH.log",
+  "exitCode": 1,
+  "error": "the job exited with status 1",
+  "createdAt": "2026-12-31T11:46:13Z",
+  "startedAt": "2026-12-31T11:46:13Z",
+  "finishedAt": "2026-12-31T11:46:15Z"
 }
 ```
 
@@ -84,22 +84,22 @@ Example:
 
 ```json
 {
-  "jobId": "5b07d3e8c912",
-  "kind": "fem/solve",
-  "idempotencyKey": "fem:LMP-0007:2",
-  "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+  "jobId": "01MB5Z4AGDZA86MRZJH6120VRE",
+  "kind": "model/build",
+  "idempotencyKey": null,
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
   "status": "interrupted",
   "progress": {
-    "fraction": 0.25,
-    "message": "case 3 of 12"
+    "fraction": null,
+    "message": null
   },
   "resultPath": null,
-  "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5Z4AGDZA86MRZJH6120VRE.log",
   "exitCode": null,
   "error": "the server that ran the job stopped before it finished",
-  "createdAt": "2026-03-02T10:02:00Z",
-  "startedAt": "2026-03-02T10:02:01Z",
-  "finishedAt": "2026-03-02T10:41:37Z"
+  "createdAt": "2026-12-31T11:52:55Z",
+  "startedAt": "2026-12-31T11:52:55Z",
+  "finishedAt": "2026-12-31T11:53:22Z"
 }
 ```
 
@@ -113,7 +113,7 @@ Constraints: `maxLength: 64`, `pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"`
 
 ### `JobKind`
 
-What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
+What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.
 
 Type: string
 
@@ -135,7 +135,7 @@ Constraints: `maxLength: 128`, `pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"`
 
 ### `OwnToolJobKind`
 
-A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds
+A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds. In 0.3.0 only model/build runs: the shipped server starts no child job, so kernel/build_parts and kernel/build_assemble are reserved names
 
 Type: one of `"model/build"`, `"kernel/build_parts"`, `"kernel/build_assemble"`
 
@@ -289,37 +289,33 @@ Example:
 
 ```json
 {
-  "jobId": "3f9c1a7b02de",
-  "tool": "jobs.start",
-  "kind": "collision/sweep",
+  "jobId": "01MB5YRPYTR9BBVJJGK5MQNTR3",
+  "tool": "model.build",
+  "kind": "model/build",
   "arguments": {
-    "kind": "collision/sweep",
-    "arguments": {
-      "version": "LMP-0003"
-    },
-    "idempotency_key": "sweep:LMP-0003:7f1c"
+    "version": "0.1.0"
   },
-  "idempotencyKey": "sweep:LMP-0003:7f1c",
-  "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+  "idempotencyKey": null,
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
   "status": "succeeded",
   "host": "workstation",
   "owner": {
-    "pid": 4121,
-    "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+    "pid": 3243969,
+    "identity": "4315c36c-669f-4b75-8f81-dff1e46da439:41556910"
   },
   "process": {
-    "pid": 4188,
-    "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
+    "pid": 3243969,
+    "identity": "4315c36c-669f-4b75-8f81-dff1e46da439:41556910"
   },
-  "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
-  "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
-  "resultSha256": "59837fe0c16aa5c04db4ca0cabfd0af6164522fd3187b4725c66474acfd90692",
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.log",
+  "resultPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.result.json",
+  "resultSha256": "e5f04348a832f089c8fb3f61f0a95adbe470183848d64d35e929fa31ef06f002",
   "recoveryAction": null,
   "exitCode": 0,
   "error": null,
-  "createdAt": "2026-03-02T09:14:07Z",
-  "startedAt": "2026-03-02T09:14:07Z",
-  "finishedAt": "2026-03-02T09:16:41Z"
+  "createdAt": "2026-12-31T11:46:34Z",
+  "startedAt": "2026-12-31T11:46:34Z",
+  "finishedAt": "2026-12-31T11:51:04Z"
 }
 ```
 
@@ -327,56 +323,66 @@ Example:
 
 ```json
 {
-  "jobId": "9e41b6a2f0c5",
-  "tool": "kernel.build_parts",
-  "kind": "kernel/build_parts",
+  "jobId": "01MB5YR2GR41VE8B0R3FB7H9EH",
+  "tool": "model.build",
+  "kind": "model/build",
   "arguments": {
-    "parent_job_id": "3f9c1a7b02de",
-    "provider": "kernel-build123d",
-    "params": {
-      "stage": "parts",
-      "parts": [
-        {
-          "pn": "LMP-0003",
-          "model": "/work/lamp/design/parts/LMP-0003/model.py",
-          "kernel": "build123d",
-          "outputs": {
-            "step": "/work/lamp/out/parts/LMP-0003/part.step",
-            "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
-            "record": "/work/lamp/out/parts/LMP-0003/build.json"
-          },
-          "expectedSolids": 1
-        }
-      ],
-      "workers": 1
-    }
+    "version": "0.1.0"
   },
   "idempotencyKey": null,
-  "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-  "status": "succeeded",
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+  "status": "failed",
   "host": "workstation",
   "owner": {
-    "pid": 4121,
-    "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
+    "pid": 3236981,
+    "identity": "4315c36c-669f-4b75-8f81-dff1e46da439:41555632"
   },
   "process": {
-    "pid": 4302,
-    "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48219004"
+    "pid": 3236981,
+    "identity": "4315c36c-669f-4b75-8f81-dff1e46da439:41555632"
   },
-  "logPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
-  "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
-  "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
-  "recoveryAction": {
-    "tool": "model.build",
-    "arguments": {
-      "version": "0.1.0",
-      "idempotency_key": "build:0.1.0:01"
-    }
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YR2GR41VE8B0R3FB7H9EH.log",
+  "resultPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YR2GR41VE8B0R3FB7H9EH.result.json",
+  "resultSha256": "7c470ba628ba82419331d654e229d4003c1add5945740362592fa7faf76ba164",
+  "recoveryAction": null,
+  "exitCode": 1,
+  "error": "the job exited with status 1",
+  "createdAt": "2026-12-31T11:46:13Z",
+  "startedAt": "2026-12-31T11:46:13Z",
+  "finishedAt": "2026-12-31T11:46:15Z"
+}
+```
+
+Example:
+
+```json
+{
+  "jobId": "01MB5Z4AGDZA86MRZJH6120VRE",
+  "tool": "model.build",
+  "kind": "model/build",
+  "arguments": {
+    "version": "0.1.0"
   },
-  "exitCode": 0,
-  "error": null,
-  "createdAt": "2026-03-02T11:30:00Z",
-  "startedAt": "2026-03-02T11:30:00Z",
-  "finishedAt": "2026-03-02T11:31:12Z"
+  "idempotencyKey": null,
+  "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+  "status": "interrupted",
+  "host": "workstation",
+  "owner": {
+    "pid": 3509545,
+    "identity": "4315c36c-669f-4b75-8f81-dff1e46da439:41594107"
+  },
+  "process": {
+    "pid": 3509545,
+    "identity": "4315c36c-669f-4b75-8f81-dff1e46da439:41594107"
+  },
+  "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5Z4AGDZA86MRZJH6120VRE.log",
+  "resultPath": null,
+  "resultSha256": null,
+  "recoveryAction": null,
+  "exitCode": null,
+  "error": "the server that ran the job stopped before it finished",
+  "createdAt": "2026-12-31T11:52:55Z",
+  "startedAt": "2026-12-31T11:52:55Z",
+  "finishedAt": "2026-12-31T11:53:22Z"
 }
 ```

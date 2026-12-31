@@ -24,7 +24,7 @@ class JobStatus(Enum):
 
 class OwnToolJobKind(Enum):
     """
-    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds
+    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds. In 0.3.0 only model/build runs: the shipped server starts no child job, so kernel/build_parts and kernel/build_assemble are reserved names
     """
 
     model_build = "model/build"
@@ -127,7 +127,7 @@ class JobHandle(ContractModel):
     job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./_-]{0,63}$")]
     """
-    What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
+    What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.
     """
     idempotency_key: Annotated[
         Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
@@ -206,7 +206,7 @@ class JobJournalEntry(ContractModel):
     """
     kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./_-]{0,63}$")]
     """
-    What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
+    What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.
     """
     arguments: dict[str, Any]
     """
@@ -304,64 +304,64 @@ class Job(RootModel[JobJournalEntry | JobHandle]):
         Field(
             examples=[
                 {
-                    "jobId": "3f9c1a7b02de",
-                    "kind": "collision/sweep",
-                    "idempotencyKey": "sweep:LMP-0003:7f1c",
-                    "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+                    "jobId": "01MB5YRPYTR9BBVJJGK5MQNTR3",
+                    "kind": "model/build",
+                    "idempotencyKey": None,
+                    "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
                     "status": "running",
-                    "progress": {"fraction": 0.4, "message": "pair 12 of 30"},
+                    "progress": {"fraction": None, "message": None},
                     "resultPath": None,
-                    "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+                    "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.log",
                     "exitCode": None,
                     "error": None,
-                    "createdAt": "2026-03-02T09:14:07Z",
-                    "startedAt": "2026-03-02T09:14:07Z",
+                    "createdAt": "2026-12-31T11:46:34Z",
+                    "startedAt": "2026-12-31T11:46:34Z",
                     "finishedAt": None,
                 },
                 {
-                    "jobId": "3f9c1a7b02de",
-                    "kind": "collision/sweep",
-                    "idempotencyKey": "sweep:LMP-0003:7f1c",
-                    "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+                    "jobId": "01MB5YRPYTR9BBVJJGK5MQNTR3",
+                    "kind": "model/build",
+                    "idempotencyKey": None,
+                    "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
                     "status": "succeeded",
-                    "progress": {"fraction": 1, "message": "30 of 30 pairs"},
-                    "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
-                    "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+                    "progress": {"fraction": None, "message": None},
+                    "resultPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.output.json",
+                    "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YRPYTR9BBVJJGK5MQNTR3.log",
                     "exitCode": 0,
                     "error": None,
-                    "createdAt": "2026-03-02T09:14:07Z",
-                    "startedAt": "2026-03-02T09:14:07Z",
-                    "finishedAt": "2026-03-02T09:16:41Z",
+                    "createdAt": "2026-12-31T11:46:34Z",
+                    "startedAt": "2026-12-31T11:46:34Z",
+                    "finishedAt": "2026-12-31T11:51:04Z",
                 },
                 {
-                    "jobId": "a81e5c0d77b4",
-                    "kind": "fem/solve",
+                    "jobId": "01MB5YR2GR41VE8B0R3FB7H9EH",
+                    "kind": "model/build",
                     "idempotencyKey": None,
-                    "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
+                    "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
                     "status": "failed",
                     "progress": {"fraction": None, "message": None},
                     "resultPath": None,
-                    "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
-                    "exitCode": 3,
-                    "error": "the job exited with status 3",
-                    "createdAt": "2026-03-02T09:20:00Z",
-                    "startedAt": "2026-03-02T09:20:00Z",
-                    "finishedAt": "2026-03-02T09:20:12Z",
+                    "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5YR2GR41VE8B0R3FB7H9EH.log",
+                    "exitCode": 1,
+                    "error": "the job exited with status 1",
+                    "createdAt": "2026-12-31T11:46:13Z",
+                    "startedAt": "2026-12-31T11:46:13Z",
+                    "finishedAt": "2026-12-31T11:46:15Z",
                 },
                 {
-                    "jobId": "5b07d3e8c912",
-                    "kind": "fem/solve",
-                    "idempotencyKey": "fem:LMP-0007:2",
-                    "inputsDigest": "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0",
+                    "jobId": "01MB5Z4AGDZA86MRZJH6120VRE",
+                    "kind": "model/build",
+                    "idempotencyKey": None,
+                    "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
                     "status": "interrupted",
-                    "progress": {"fraction": 0.25, "message": "case 3 of 12"},
+                    "progress": {"fraction": None, "message": None},
                     "resultPath": None,
-                    "logPath": "/work/lamp/.benchhand/logs/jobs/5b07d3e8c912.log",
+                    "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MB5Z4AGDZA86MRZJH6120VRE.log",
                     "exitCode": None,
                     "error": "the server that ran the job stopped before it finished",
-                    "createdAt": "2026-03-02T10:02:00Z",
-                    "startedAt": "2026-03-02T10:02:01Z",
-                    "finishedAt": "2026-03-02T10:41:37Z",
+                    "createdAt": "2026-12-31T11:52:55Z",
+                    "startedAt": "2026-12-31T11:52:55Z",
+                    "finishedAt": "2026-12-31T11:53:22Z",
                 },
             ],
             title="benchhand job",
