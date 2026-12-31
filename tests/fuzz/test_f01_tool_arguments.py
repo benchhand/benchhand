@@ -30,6 +30,7 @@ import dataclasses
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -584,8 +585,9 @@ class StdioHost:
     lane: Lane
     scratch_root: Path
     caller: StdioCaller
-    projects: dict[str, Path] = field(default_factory=dict)
-    """The copy each cell's server serves, by case."""
+    projects: dict[str, tuple[Path, ...]] = field(default_factory=dict)
+    """The copies each cell's servers serve, by case: its working copy, and its twin's, which a sampled example's
+    second call (O6) runs on a server of its own."""
 
     @classmethod
     def start(cls, lane: Lane, scratch_root: Path) -> StdioHost:
@@ -593,12 +595,11 @@ class StdioHost:
 
     def open(self, case: str, copies: ProjectCopies) -> None:
         init_project(self.lane, self.scratch_root, copies)
-        self.projects[case] = copies.work
+        self.projects[case] = (copies.work, copies.twin)
 
     def release(self, case: str) -> None:
-        """End the server of the cell ``case``, which is done with it; a later call of the cell starts a new one."""
-        project = self.projects.pop(case, None)
-        if project is not None:
+        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones."""
+        for project in self.projects.pop(case, ()):
             self.caller.close_project(project)
 
     def close(self) -> None:
@@ -686,6 +687,31 @@ def test_f01_stdio_cell(
     tool: str, kind: str, f01_run: FuzzRun, cell_context: CellContext, stdio_host: StdioHost
 ) -> None:
     spend(f01_run, case_id(tool, kind, "stdio"), cell_context, stdio_host)
+
+
+def servers_under(folder: Path) -> int:
+    """How many ``benchhand mcp`` servers run on a project below ``folder``."""
+    listed = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True, check=True).stdout
+    return sum(f"mcp --project {folder}/" in line for line in listed.splitlines())
+
+
+def test_a_cell_that_is_done_ends_the_servers_of_its_working_copy_and_of_its_twin(
+    stdio_host: StdioHost, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A sampled example's second call (O6) runs on the twin copy, on a server of its own: a round holds some 250 MB
+    for each one that outlives its cell."""
+    case = "F1/version.list/valid/stdio"
+    copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-release"), V8_PROJECT)
+    stdio_host.open(case, copies)
+    copies.twin_from_work()
+    for project in (copies.work, copies.twin):
+        _, envelope = stdio_host.caller.call_envelope(project, "version.list", "{}", 60.0)
+        assert envelope is not None
+    assert servers_under(copies.work.parent) == 2
+
+    stdio_host.release(case)
+
+    assert servers_under(copies.work.parent) == 0
 
 
 # A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
