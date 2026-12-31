@@ -208,6 +208,11 @@ class ContainedRun:
         )
 
 
+def _end_of(start: float, deadline_seconds: float, until: float | None) -> float:
+    """The monotonic time a call that began at ``start`` must end by: ``until`` when an enclosing call sets it."""
+    return start + deadline_seconds if until is None else until
+
+
 class _BoundedStream:
     """One child stream, read on a daemon thread, keeping at most ``bound`` bytes per window, the span between two
     takes. Bytes mode keeps the first ``bound`` bytes; line mode queues each line, and taking a queued line gives
@@ -427,7 +432,7 @@ class ContainedChild:
         checks scratch last."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
-        end = start + deadline_seconds if until is None else until
+        end = _end_of(start, deadline_seconds, until)
         while True:
             # One sample before the first ``done``, so a call that ends at once still had its memory observed.
             breach = watch.breach(time.monotonic(), end)
