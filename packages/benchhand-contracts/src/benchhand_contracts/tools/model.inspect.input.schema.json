@@ -170,6 +170,74 @@
         }
       ]
     },
+    "provider.protocol.KernelStepChosenFeature": {
+      "description": "One feature to write: its kind, and the faces that carry it, 1 to 64 each once, by `face_list`'s index. `lead_in` names those of `faces` that are a bore's entry cones, each written with the patch region `lead_in`, and only a `bore` has them",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/store.features.RecordFeatureKind"
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/provider.protocol.KernelStepFaceIndex"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "lead_in": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/provider.protocol.KernelStepFaceIndex"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "kind",
+        "faces"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "bore",
+          "faces": [
+            6
+          ]
+        }
+      ]
+    },
+    "provider.protocol.KernelStepChosenFeatures": {
+      "description": "1 to 16 features by lower_snake_case id",
+      "type": "object",
+      "propertyNames": {
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/provider.protocol.KernelStepChosenFeature"
+      },
+      "minProperties": 1,
+      "maxProperties": 16,
+      "examples": [
+        {
+          "press_bore": {
+            "kind": "bore",
+            "faces": [
+              6
+            ]
+          },
+          "top_face": {
+            "kind": "plane_face",
+            "faces": [
+              2
+            ]
+          }
+        }
+      ]
+    },
     "provider.protocol.KernelStepDistance": {
       "type": "object",
       "properties": {
@@ -230,6 +298,41 @@
         }
       ]
     },
+    "provider.protocol.KernelStepFaceIndex": {
+      "description": "A B-rep face of the file by its index, counted from 0 as `distance` counts them and as the kernel's checks of a part.toml `[features]` table count the faces of the shape its STEP reads back as",
+      "type": "integer",
+      "minimum": 0
+    },
+    "provider.protocol.KernelStepFaceList": {
+      "description": "Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. The faces are those of the shape a build of the file as an imported part checks its table against: the file's one top-level shape as it reads back once written as STEP. A file that build refuses, one of two top-level shapes say, is refused with `kernel.query_invalid` and the build's reason, and lists no face. A `first` past the last face gives no row",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "face_list"
+        },
+        "first": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "face_list",
+          "first": 0,
+          "limit": 100
+        }
+      ]
+    },
     "provider.protocol.KernelStepFaces": {
       "type": "object",
       "properties": {
@@ -247,8 +350,44 @@
         }
       ]
     },
+    "provider.protocol.KernelStepFeatures": {
+      "description": "Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "features"
+        },
+        "features": {
+          "$ref": "#/$defs/provider.protocol.KernelStepChosenFeatures"
+        }
+      },
+      "required": [
+        "kind",
+        "features"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "features",
+          "features": {
+            "press_bore": {
+              "kind": "bore",
+              "faces": [
+                6
+              ]
+            },
+            "top_face": {
+              "kind": "plane_face",
+              "faces": [
+                2
+              ]
+            }
+          }
+        }
+      ]
+    },
     "provider.protocol.KernelStepSelect": {
-      "description": "What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints",
+      "description": "What a STEP query asks for: the count of the file's faces, its bounds, the distance between two endpoints, a listing of its faces (`face_list`), or a `[features]` table written for faces chosen from that listing (`features`)",
       "oneOf": [
         {
           "$ref": "#/$defs/provider.protocol.KernelStepFaces"
@@ -258,6 +397,12 @@
         },
         {
           "$ref": "#/$defs/provider.protocol.KernelStepDistance"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelStepFaceList"
+        },
+        {
+          "$ref": "#/$defs/provider.protocol.KernelStepFeatures"
         }
       ]
     },
@@ -270,6 +415,14 @@
       "description": "A built version label",
       "type": "string",
       "pattern": "^v[1-9][0-9]*$"
+    },
+    "store.features.RecordFeatureKind": {
+      "description": "The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane",
+      "enum": [
+        "bore",
+        "shaft",
+        "plane_face"
+      ]
     },
     "store.manifest.ManifestSemver": {
       "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",

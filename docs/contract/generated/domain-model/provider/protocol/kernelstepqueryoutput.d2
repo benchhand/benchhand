@@ -34,6 +34,44 @@ direction: right
     shape: sql_table
     "distance_mm": "number" { constraint: "req" }
   }
+  "provider_protocol__KernelStepFaceListValue": {
+    class: owned
+    label: "KernelStepFaceListValue  «type»"
+    shape: sql_table
+    "total_faces": "integer" { constraint: "req" }
+    "first": "integer" { constraint: "req" }
+    "face_list": "KernelStepFaceRow[0..500]" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepFaceRow": {
+    class: owned
+    label: "KernelStepFaceRow  «type»"
+    shape: sql_table
+    "face": "integer" { constraint: "req" }
+    "type": "FeatureSupport" { constraint: "req" }
+    "axis": "KernelStepAxis"
+    "radius_mm": "number"
+    "witness": "KernelStepWitness"
+  }
+  "provider_protocol__KernelStepAxis": {
+    class: owned
+    label: "KernelStepAxis  «type»"
+    shape: sql_table
+    "point_mm": "ProjectVec3" { constraint: "req" }
+    "direction": "ProjectVec3" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepWitness": {
+    class: owned
+    label: "KernelStepWitness  «type»"
+    shape: sql_table
+    "point_mm": "ProjectVec3" { constraint: "req" }
+    "normal": "ProjectVec3" { constraint: "req" }
+  }
+  "provider_protocol__KernelStepFeaturesValue": {
+    class: owned
+    label: "KernelStepFeaturesValue  «type»"
+    shape: sql_table
+    "toml": "string" { constraint: "req" }
+  }
   "provider_protocol__KernelStepQueryOutput": {
     class: owned
     label: "KernelStepQueryOutput  «type»"
@@ -57,7 +95,12 @@ direction: right
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFacesValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepDistanceValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFaceListValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFeaturesValue" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue"."bounds_mm" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepBoundsValue__bounds_mm": "bounds_mm [1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFaceRow"."axis" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepAxis": "axis [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFaceRow"."witness" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepWitness": "witness [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFaceListValue"."face_list" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepFaceRow": "face_list [0..500]" { class: composition }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryOutput"."values" -> "aggregate__provider_protocol__KernelStepQueryOutput"."provider_protocol__KernelStepQueryValues": "values [1]" { class: composition }

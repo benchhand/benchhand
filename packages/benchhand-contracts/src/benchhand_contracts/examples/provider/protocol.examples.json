@@ -9730,6 +9730,241 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepFaceList",
+      "valid": [
+        {
+          "kind": "face_list",
+          "first": 0,
+          "limit": 100
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "first": 0,
+            "limit": 100
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "face_list",
+            "first": 0,
+            "limit": 100,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "first": 0,
+            "limit": 100
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepFeatures",
+      "valid": [
+        {
+          "kind": "features",
+          "features": {
+            "press_bore": {
+              "kind": "bore",
+              "faces": [
+                6
+              ]
+            },
+            "top_face": {
+              "kind": "plane_face",
+              "faces": [
+                2
+              ]
+            }
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "features": {
+              "press_bore": {
+                "kind": "bore",
+                "faces": [
+                  6
+                ]
+              },
+              "top_face": {
+                "kind": "plane_face",
+                "faces": [
+                  2
+                ]
+              }
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "features",
+            "features": {
+              "press_bore": {
+                "kind": "bore",
+                "faces": [
+                  6
+                ]
+              },
+              "top_face": {
+                "kind": "plane_face",
+                "faces": [
+                  2
+                ]
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "features": {
+              "press_bore": {
+                "kind": "bore",
+                "faces": [
+                  6
+                ]
+              },
+              "top_face": {
+                "kind": "plane_face",
+                "faces": [
+                  2
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepChosenFeatures",
+      "valid": [
+        {
+          "press_bore": {
+            "kind": "bore",
+            "faces": [
+              6
+            ]
+          },
+          "top_face": {
+            "kind": "plane_face",
+            "faces": [
+              2
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "press_bore": {
+              "kind": "bore",
+              "faces": [
+                6
+              ]
+            },
+            "top_face": {
+              "kind": "plane_face",
+              "faces": [
+                2
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/press_bore",
+          "instance": {
+            "press_bore": [
+              "not-an-object"
+            ],
+            "top_face": {
+              "kind": "plane_face",
+              "faces": [
+                2
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepChosenFeature",
+      "valid": [
+        {
+          "kind": "bore",
+          "faces": [
+            6
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "faces": [
+              6
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "bore",
+            "faces": [
+              6
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "faces": [
+              6
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelDiffInput",
       "valid": [
         {
@@ -15854,6 +16089,851 @@
           "pointer": "/distance_mm",
           "instance": {
             "distance_mm": "not-a-number"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepFaceListValue",
+      "valid": [
+        {
+          "total_faces": 7,
+          "first": 0,
+          "face_list": [
+            {
+              "face": 0,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  -5,
+                  0,
+                  0
+                ],
+                "normal": [
+                  -1,
+                  0,
+                  0
+                ]
+              }
+            },
+            {
+              "face": 1,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  -10,
+                  0
+                ],
+                "normal": [
+                  0,
+                  -1,
+                  0
+                ]
+              }
+            },
+            {
+              "face": 2,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  4,
+                  15
+                ],
+                "normal": [
+                  0,
+                  0,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 3,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  10,
+                  0
+                ],
+                "normal": [
+                  0,
+                  1,
+                  0
+                ]
+              }
+            },
+            {
+              "face": 4,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  4,
+                  -15
+                ],
+                "normal": [
+                  0,
+                  0,
+                  -1
+                ]
+              }
+            },
+            {
+              "face": 5,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  5,
+                  0,
+                  0
+                ],
+                "normal": [
+                  1,
+                  0,
+                  0
+                ]
+              }
+            },
+            {
+              "face": 6,
+              "type": "cylinder",
+              "axis": {
+                "point_mm": [
+                  0,
+                  0,
+                  15
+                ],
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ]
+              },
+              "radius_mm": 3,
+              "witness": {
+                "point_mm": [
+                  3,
+                  -6.204693213306434e-13,
+                  0
+                ],
+                "normal": [
+                  -1,
+                  2.0637901790036438e-13,
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/total_faces",
+          "instance": {
+            "first": 0,
+            "face_list": [
+              {
+                "face": 0,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    -5,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    -1,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 1,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    -10,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    -1,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 2,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    4,
+                    15
+                  ],
+                  "normal": [
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              },
+              {
+                "face": 3,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    10,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 4,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    4,
+                    -15
+                  ],
+                  "normal": [
+                    0,
+                    0,
+                    -1
+                  ]
+                }
+              },
+              {
+                "face": 5,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    5,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    1,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 6,
+                "type": "cylinder",
+                "axis": {
+                  "point_mm": [
+                    0,
+                    0,
+                    15
+                  ],
+                  "direction": [
+                    0,
+                    0,
+                    -1
+                  ]
+                },
+                "radius_mm": 3,
+                "witness": {
+                  "point_mm": [
+                    3,
+                    -6.204693213306434e-13,
+                    0
+                  ],
+                  "normal": [
+                    -1,
+                    2.0637901790036438e-13,
+                    0
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "total_faces": 7,
+            "first": 0,
+            "face_list": [
+              {
+                "face": 0,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    -5,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    -1,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 1,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    -10,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    -1,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 2,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    4,
+                    15
+                  ],
+                  "normal": [
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              },
+              {
+                "face": 3,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    10,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 4,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    4,
+                    -15
+                  ],
+                  "normal": [
+                    0,
+                    0,
+                    -1
+                  ]
+                }
+              },
+              {
+                "face": 5,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    5,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    1,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 6,
+                "type": "cylinder",
+                "axis": {
+                  "point_mm": [
+                    0,
+                    0,
+                    15
+                  ],
+                  "direction": [
+                    0,
+                    0,
+                    -1
+                  ]
+                },
+                "radius_mm": 3,
+                "witness": {
+                  "point_mm": [
+                    3,
+                    -6.204693213306434e-13,
+                    0
+                  ],
+                  "normal": [
+                    -1,
+                    2.0637901790036438e-13,
+                    0
+                  ]
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/total_faces",
+          "instance": {
+            "total_faces": "not-a-number",
+            "first": 0,
+            "face_list": [
+              {
+                "face": 0,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    -5,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    -1,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 1,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    -10,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    -1,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 2,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    4,
+                    15
+                  ],
+                  "normal": [
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              },
+              {
+                "face": 3,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    10,
+                    0
+                  ],
+                  "normal": [
+                    0,
+                    1,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 4,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    0,
+                    4,
+                    -15
+                  ],
+                  "normal": [
+                    0,
+                    0,
+                    -1
+                  ]
+                }
+              },
+              {
+                "face": 5,
+                "type": "plane",
+                "witness": {
+                  "point_mm": [
+                    5,
+                    0,
+                    0
+                  ],
+                  "normal": [
+                    1,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "face": 6,
+                "type": "cylinder",
+                "axis": {
+                  "point_mm": [
+                    0,
+                    0,
+                    15
+                  ],
+                  "direction": [
+                    0,
+                    0,
+                    -1
+                  ]
+                },
+                "radius_mm": 3,
+                "witness": {
+                  "point_mm": [
+                    3,
+                    -6.204693213306434e-13,
+                    0
+                  ],
+                  "normal": [
+                    -1,
+                    2.0637901790036438e-13,
+                    0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepFaceRow",
+      "valid": [
+        {
+          "face": 6,
+          "type": "cylinder",
+          "axis": {
+            "point_mm": [
+              0,
+              0,
+              15
+            ],
+            "direction": [
+              0,
+              0,
+              -1
+            ]
+          },
+          "radius_mm": 3,
+          "witness": {
+            "point_mm": [
+              3,
+              -6.204693213306434e-13,
+              0
+            ],
+            "normal": [
+              -1,
+              2.0637901790036438e-13,
+              0
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/face",
+          "instance": {
+            "type": "cylinder",
+            "axis": {
+              "point_mm": [
+                0,
+                0,
+                15
+              ],
+              "direction": [
+                0,
+                0,
+                -1
+              ]
+            },
+            "radius_mm": 3,
+            "witness": {
+              "point_mm": [
+                3,
+                -6.204693213306434e-13,
+                0
+              ],
+              "normal": [
+                -1,
+                2.0637901790036438e-13,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "face": 6,
+            "type": "cylinder",
+            "axis": {
+              "point_mm": [
+                0,
+                0,
+                15
+              ],
+              "direction": [
+                0,
+                0,
+                -1
+              ]
+            },
+            "radius_mm": 3,
+            "witness": {
+              "point_mm": [
+                3,
+                -6.204693213306434e-13,
+                0
+              ],
+              "normal": [
+                -1,
+                2.0637901790036438e-13,
+                0
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/face",
+          "instance": {
+            "face": "not-a-number",
+            "type": "cylinder",
+            "axis": {
+              "point_mm": [
+                0,
+                0,
+                15
+              ],
+              "direction": [
+                0,
+                0,
+                -1
+              ]
+            },
+            "radius_mm": 3,
+            "witness": {
+              "point_mm": [
+                3,
+                -6.204693213306434e-13,
+                0
+              ],
+              "normal": [
+                -1,
+                2.0637901790036438e-13,
+                0
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepAxis",
+      "valid": [
+        {
+          "point_mm": [
+            0,
+            0,
+            15
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/point_mm",
+          "instance": {
+            "direction": [
+              0,
+              0,
+              -1
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "point_mm": [
+              0,
+              0,
+              15
+            ],
+            "direction": [
+              0,
+              0,
+              -1
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/point_mm",
+          "instance": {
+            "point_mm": {
+              "not": "an-array"
+            },
+            "direction": [
+              0,
+              0,
+              -1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepWitness",
+      "valid": [
+        {
+          "point_mm": [
+            3,
+            -6.204693213306434e-13,
+            0
+          ],
+          "normal": [
+            -1,
+            2.0637901790036438e-13,
+            0
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/point_mm",
+          "instance": {
+            "normal": [
+              -1,
+              2.0637901790036438e-13,
+              0
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "point_mm": [
+              3,
+              -6.204693213306434e-13,
+              0
+            ],
+            "normal": [
+              -1,
+              2.0637901790036438e-13,
+              0
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/point_mm",
+          "instance": {
+            "point_mm": {
+              "not": "an-array"
+            },
+            "normal": [
+              -1,
+              2.0637901790036438e-13,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelStepFeaturesValue",
+      "valid": [
+        {
+          "toml": "[features.press_bore]\nkind = \"bore\"\n\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [3.0, -6.204693213306434e-13, 0.0]\nnormal = [-1.0, 2.0637901790036438e-13, -0.0]\n\n[features.top_face]\nkind = \"plane_face\"\n\n[[features.top_face.patches]]\nsupport_type = \"plane\"\npoint_mm = [0.0, 4.0, 15.0]\nnormal = [0.0, 0.0, 1.0]\n"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/toml",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "toml": "[features.press_bore]\nkind = \"bore\"\n\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [3.0, -6.204693213306434e-13, 0.0]\nnormal = [-1.0, 2.0637901790036438e-13, -0.0]\n\n[features.top_face]\nkind = \"plane_face\"\n\n[[features.top_face.patches]]\nsupport_type = \"plane\"\npoint_mm = [0.0, 4.0, 15.0]\nnormal = [0.0, 0.0, 1.0]\n",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/toml",
+          "instance": {
+            "toml": 12345
           }
         }
       ]

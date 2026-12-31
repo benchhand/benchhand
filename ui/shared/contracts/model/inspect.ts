@@ -38,10 +38,22 @@ export type InspectPartsPayload = {
     process_checks?: InspectProcessNotApplicable;
   }[];
   /**
-   * The answer to the query's select: the face count, the bounds, or the distance
+   * The answer to the query's select: the face count, the bounds, the distance, the face listing or the written table
    */
-  step?: KernelStepFacesValue | KernelStepBoundsValue | KernelStepDistanceValue;
+  step?:
+    | KernelStepFacesValue
+    | KernelStepBoundsValue
+    | KernelStepDistanceValue
+    | KernelStepFaceListValue
+    | KernelStepFeaturesValue;
 } & InspectPartsPayload1;
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec3 = [number, number, number];
 export type InspectPartsPayload1 = {
   [k: string]: unknown;
 };
@@ -191,6 +203,61 @@ export interface KernelStepDistanceValue {
   distance_mm: number;
 }
 /**
+ * The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order, and fewer when the reply the negotiated `maxMessageBytes` holds takes fewer whole rows, though at least one while any remains. The next page starts at `first` plus the rows given
+ */
+export interface KernelStepFaceListValue {
+  total_faces: number;
+  first: number;
+  /**
+   * @maxItems 500
+   */
+  face_list: KernelStepFaceRow[];
+}
+/**
+ * One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel's bounded search, a few points of the face, found no point that lies on this face alone within 1e-6 mm with that normal: the kernel offers no witness to cite for such a face, and `features` refuses it. Every number is in the coordinates of the STEP file, in mm
+ */
+export interface KernelStepFaceRow {
+  face: number;
+  /**
+   * The surface type of a face, as OCCT names it
+   */
+  type:
+    | "plane"
+    | "cylinder"
+    | "cone"
+    | "sphere"
+    | "torus"
+    | "bezier"
+    | "bspline"
+    | "revolution"
+    | "extrusion"
+    | "offset"
+    | "other";
+  axis?: KernelStepAxis;
+  radius_mm?: number;
+  witness?: KernelStepWitness;
+}
+/**
+ * A line through `point_mm` along the unit vector `direction`
+ */
+export interface KernelStepAxis {
+  point_mm: ProjectVec3;
+  direction: ProjectVec3;
+}
+/**
+ * A point of a face and the face's unit outward normal there, as a `[features]` patch's `point_mm` and `normal`
+ */
+export interface KernelStepWitness {
+  point_mm: ProjectVec3;
+  normal: ProjectVec3;
+}
+/**
+ * The `[features]` table of a part.toml as TOML text: one `[features.<id>]` table for each feature, with its `kind` and one `[[features.<id>.patches]]` for each face, in the order the request gave them. It holds the faces of a STEP the kernel read, and says nothing of any other file
+ */
+export interface KernelStepFeaturesValue {
+  toml: string;
+}
+/**
  * The arguments of model.measure: a version and two references, each a part, a face of a part or a point
  */
 export interface MeasureInput {
@@ -334,9 +401,9 @@ export interface InspectInput1 {
    */
   step?: string;
   /**
-   * What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+   * What a STEP query asks for: the count of the file's faces, its bounds, the distance between two endpoints, a listing of its faces (`face_list`), or a `[features]` table written for faces chosen from that listing (`features`)
    */
-  select?: KernelStepFaces | KernelStepBounds | KernelStepDistance;
+  select?: KernelStepFaces | KernelStepBounds | KernelStepDistance | KernelStepFaceList | KernelStepFeatures;
 }
 export interface KernelStepFaces {
   kind: "faces";
@@ -357,6 +424,49 @@ export interface KernelStepDistance {
 }
 export interface KernelStepFace {
   face: number;
+}
+/**
+ * Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. The faces are those of the shape a build of the file as an imported part checks its table against: the file's one top-level shape as it reads back once written as STEP. A file that build refuses, one of two top-level shapes say, is refused with `kernel.query_invalid` and the build's reason, and lists no face. A `first` past the last face gives no row
+ */
+export interface KernelStepFaceList {
+  kind: "face_list";
+  first?: number;
+  limit?: number;
+}
+/**
+ * Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml
+ */
+export interface KernelStepFeatures {
+  kind: "features";
+  features: KernelStepChosenFeatures;
+}
+/**
+ * 1 to 16 features by lower_snake_case id
+ */
+export interface KernelStepChosenFeatures {
+  [k: string]: KernelStepChosenFeature;
+}
+/**
+ * One feature to write: its kind, and the faces that carry it, 1 to 64 each once, by `face_list`'s index. `lead_in` names those of `faces` that are a bore's entry cones, each written with the patch region `lead_in`, and only a `bore` has them
+ */
+export interface KernelStepChosenFeature {
+  /**
+   * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+   */
+  kind: "bore" | "shaft" | "plane_face";
+  /**
+   * @minItems 1
+   * @maxItems 64
+   *
+   * Items: A B-rep face of the file by its index, counted from 0 as `distance` counts them and as the kernel's checks of a part.toml `[features]` table count the faces of the shape its STEP reads back as
+   */
+  faces: [number, ...number[]];
+  /**
+   * @maxItems 64
+   *
+   * Items: A B-rep face of the file by its index, counted from 0 as `distance` counts them and as the kernel's checks of a part.toml `[features]` table count the faces of the shape its STEP reads back as
+   */
+  lead_in?: number[];
 }
 /**
  * A process with no process checks, and the reason no check applies

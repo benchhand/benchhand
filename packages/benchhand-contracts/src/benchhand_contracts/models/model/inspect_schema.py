@@ -299,28 +299,6 @@ class Part1(ContractModel):
     """
 
 
-class InspectPartsPayload1(ContractModel):
-    """
-    model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["inspect"]
-    parts: Annotated[list[Part1], Field(max_length=5000)]
-    step: (
-        protocol_schema.KernelStepFacesValue
-        | protocol_schema.KernelStepBoundsValue
-        | protocol_schema.KernelStepDistanceValue
-        | None
-    ) = None
-    """
-    The answer to the query's select: the face count, the bounds, or the distance
-    """
-
-
 class Part2(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -338,57 +316,6 @@ class Part2(ContractModel):
     process_checks: InspectProcessNotApplicable | None = None
     """
     Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's
-    """
-
-
-class InspectPartsPayload2(ContractModel):
-    """
-    model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    operation: Literal["inspect"]
-    parts: Annotated[list[Part2] | None, Field(max_length=5000)] = None
-    step: (
-        protocol_schema.KernelStepFacesValue
-        | protocol_schema.KernelStepBoundsValue
-        | protocol_schema.KernelStepDistanceValue
-    )
-    """
-    The answer to the query's select: the face count, the bounds, or the distance
-    """
-
-
-class InspectPayload(
-    RootModel[
-        MeasurePayload
-        | SectionPayload
-        | MassPropsPayload
-        | InterferencePayload
-        | InspectPartsPayload1
-        | InspectPartsPayload2
-    ]
-):
-    root: Annotated[
-        MeasurePayload
-        | SectionPayload
-        | MassPropsPayload
-        | InterferencePayload
-        | InspectPartsPayload1
-        | InspectPartsPayload2,
-        Field(
-            examples=[
-                {"operation": "measure", "distance_mm": 12.5, "method": "exact"},
-                {"operation": "inspect", "step": {"faces": 18}},
-            ],
-            title="Inspect tools' arguments and payloads, provisional",
-        ),
-    ]
-    """
-    Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065)
     """
 
 
@@ -420,11 +347,13 @@ class InspectInput1(ContractModel):
         protocol_schema.KernelStepFaces
         | protocol_schema.KernelStepBounds
         | protocol_schema.KernelStepDistance
+        | protocol_schema.KernelStepFaceList
+        | protocol_schema.KernelStepFeatures
         | None,
         Field(discriminator="kind"),
     ] = None
     """
-    What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+    What a STEP query asks for: the count of the file's faces, its bounds, the distance between two endpoints, a listing of its faces (`face_list`), or a `[features]` table written for faces chosen from that listing (`features`)
     """
 
 
@@ -458,11 +387,13 @@ class InspectInput2(ContractModel):
         protocol_schema.KernelStepFaces
         | protocol_schema.KernelStepBounds
         | protocol_schema.KernelStepDistance
+        | protocol_schema.KernelStepFaceList
+        | protocol_schema.KernelStepFeatures
         | None,
         Field(discriminator="kind"),
     ] = None
     """
-    What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+    What a STEP query asks for: the count of the file's faces, its bounds, the distance between two endpoints, a listing of its faces (`face_list`), or a `[features]` table written for faces chosen from that listing (`features`)
     """
 
 
@@ -482,4 +413,81 @@ class InspectInput(RootModel[InspectInput1 | InspectInput2]):
     ]
     """
     The arguments of model.inspect: a version and the parts to inspect (absent inspects every part), or a STEP file in the project with its select (FR-035). Exactly one of version and step: step needs select, select needs step, and parts needs version
+    """
+
+
+class InspectPartsPayload1(ContractModel):
+    """
+    model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["inspect"]
+    parts: Annotated[list[Part1], Field(max_length=5000)]
+    step: (
+        protocol_schema.KernelStepFacesValue
+        | protocol_schema.KernelStepBoundsValue
+        | protocol_schema.KernelStepDistanceValue
+        | protocol_schema.KernelStepFaceListValue
+        | protocol_schema.KernelStepFeaturesValue
+        | None
+    ) = None
+    """
+    The answer to the query's select: the face count, the bounds, the distance, the face listing or the written table
+    """
+
+
+class InspectPartsPayload2(ContractModel):
+    """
+    model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["inspect"]
+    parts: Annotated[list[Part2] | None, Field(max_length=5000)] = None
+    step: (
+        protocol_schema.KernelStepFacesValue
+        | protocol_schema.KernelStepBoundsValue
+        | protocol_schema.KernelStepDistanceValue
+        | protocol_schema.KernelStepFaceListValue
+        | protocol_schema.KernelStepFeaturesValue
+    )
+    """
+    The answer to the query's select: the face count, the bounds, the distance, the face listing or the written table
+    """
+
+
+class InspectPayload(
+    RootModel[
+        MeasurePayload
+        | SectionPayload
+        | MassPropsPayload
+        | InterferencePayload
+        | InspectPartsPayload1
+        | InspectPartsPayload2
+    ]
+):
+    root: Annotated[
+        MeasurePayload
+        | SectionPayload
+        | MassPropsPayload
+        | InterferencePayload
+        | InspectPartsPayload1
+        | InspectPartsPayload2,
+        Field(
+            examples=[
+                {"operation": "measure", "distance_mm": 12.5, "method": "exact"},
+                {"operation": "inspect", "step": {"faces": 18}},
+            ],
+            title="Inspect tools' arguments and payloads, provisional",
+        ),
+    ]
+    """
+    Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065)
     """
