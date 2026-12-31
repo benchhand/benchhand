@@ -20,6 +20,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.providers.environments.builder as builder_module
+import benchhand_core.providers.environments.runner as runner_module
+import pytest
 from benchhand_contracts import ProviderManifest
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from benchhand_core.providers import (
@@ -138,6 +141,55 @@ BUILT_PROVIDER = FIXTURES / "built_provider.py"
 
 
 WAIT_SECONDS = 60.0
+
+
+@dataclass
+class FrozenClock:
+    """The clock a build's time limit reads, for the builder that makes the deadline and the runner that compares
+    it: it stands at ``now`` and moves only when a test moves it, so no stall of a loaded host can pass a limit."""
+
+    now: float = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def pass_limit(self, limit: float) -> None:
+        """Move the clock one second past ``limit``."""
+        self.now += limit + 1.0
+
+
+def freeze_clock(monkeypatch: pytest.MonkeyPatch) -> FrozenClock:
+    """A ``FrozenClock`` that both the builder's and the runner's ``time`` now are."""
+    clock = FrozenClock()
+    monkeypatch.setattr(builder_module, "time", clock)
+    monkeypatch.setattr(runner_module, "time", clock)
+    return clock
+
+
+@contextmanager
+def limit_passing_once_run(clock: FrozenClock, fake: FakeUv, command: str, limit: float) -> Iterator[None]:
+    """Pass ``limit`` on ``clock`` as soon as ``fake`` has been run as ``command``, so only that tool can be the one
+    the limit stops."""
+
+    over = threading.Event()
+
+    def watch() -> None:
+        if (
+            wait_until(lambda: over.is_set() or command in fake.commands(), WAIT_SECONDS)
+            and not over.is_set()
+        ):
+            clock.pass_limit(limit)
+
+    watcher = threading.Thread(target=watch, daemon=True, name="limit-passing")
+    watcher.start()
+    try:
+        yield
+    finally:
+        over.set()
+        watcher.join(WAIT_SECONDS)
 
 
 def builder_in(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> EnvironmentBuilder:
