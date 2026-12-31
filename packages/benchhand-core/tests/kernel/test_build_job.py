@@ -47,13 +47,14 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
-from benchhand_core.kernel.interference_stage import KernelInterference
-from benchhand_core.kernel.mount_stage import KernelMount
-from benchhand_core.kernel.reach_stage import KernelReach
+from benchhand_core.kernel.interference_stage import KernelInterference, interference_of
+from benchhand_core.kernel.mount_stage import KernelMount, mount_of
+from benchhand_core.kernel.reach_stage import KernelReach, reach_of
 from benchhand_core.kernel.scene import Built, load_scene
-from benchhand_core.kernel.sweep_stage import KernelSweep
+from benchhand_core.kernel.sweep_stage import KernelSweep, sweep_of
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers import ProviderFailure
+from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.record.finding import error
 from benchhand_core.report import ReportRefusedError
 from benchhand_core.viewer import render_viewer, scene_joints, scene_marks
@@ -306,12 +307,16 @@ class FakeKernel:
 
     def sweep(self, out_dir: Path, request: KernelJointSweepInput) -> KernelSweep:
         self.sweeps.append((out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return sweep_of("kernel-build123d", refused)
         if self.swept is not None:
             return self.swept(request)
         return KernelSweep("kernel-build123d", sweep_reply(request))
 
     def mount(self, kernel: KernelName, out_dir: Path, request: KernelMountDistanceInput) -> KernelMount:
         self.mounts.append((kernel, out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return mount_of(f"kernel-{kernel.value}", refused)
         if self.measured is not None:
             return self.measured(request)
         return KernelMount(f"kernel-{kernel.value}", mount_reply(request))
@@ -320,15 +325,31 @@ class FakeKernel:
         self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput
     ) -> KernelInterference:
         self.interferences.append((kernel, out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return interference_of(f"kernel-{kernel.value}", refused)
         if self.interfered is not None:
             return self.interfered(request)
         return KernelInterference(f"kernel-{kernel.value}", interference_reply(request))
 
     def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
         self.reaches.append((kernel, out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return reach_of(f"kernel-{kernel.value}", refused)
         if self.reached is not None:
             return self.reached(request)
         return KernelReach(f"kernel-{kernel.value}", reach_reply(request))
+
+
+def host_refusal(out_dir: Path) -> ProviderFailure | None:
+    """What the real host makes of an inspection reply, which lists no file, once the provider has answered: the
+    failure ``outcome_of`` gives when ``out_dir`` holds a file anyway (``verify_artifacts``), or None. The inspection
+    stubs read it first, so a build that leaves a file in an inspection's ``outDir`` reads ``not_run`` here as it does
+    on the real host (bead bhn-wbvdk: the press fits' features file, which no stub used to see)."""
+    try:
+        verify_artifacts(str(out_dir), [])
+    except ProviderFailure as failure:
+        return failure
+    return None
 
 
 def interference_reply(

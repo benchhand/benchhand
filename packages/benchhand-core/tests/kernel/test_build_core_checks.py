@@ -425,7 +425,8 @@ def test_a_press_fit_is_sent_with_its_features_and_a_file_of_both_parts_entries(
 
     done = _build(project, version, kernel)
 
-    ((_, _, request),) = kernel.interferences
+    ((_, out_dir, request),) = kernel.interferences
+    assert {_outcome(each) for each in _results(done, "no_interference").values()} == {("pass", None)}
     asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
     assert violations(REQUEST, asked) == []
     fits = {f"{each['a']}+{each['b']}": each["fits"] for each in asked["pairs"] if "fits" in each}
@@ -435,7 +436,8 @@ def test_a_press_fit_is_sent_with_its_features_and_a_file_of_both_parts_entries(
         ]
     }
     path = Path(asked["features"]["path"])
-    assert path == done.job.folder / "interference" / "features.json"
+    assert path == done.job.folder / "inspect-inputs" / "interference" / "features.json"
+    assert not path.is_relative_to(out_dir)  # bead bhn-wbvdk: the host refuses a reply whose outDir holds it
     assert hashlib.sha256(path.read_bytes()).hexdigest() == asked["features"]["sha256"]
     document = json.loads(path.read_bytes())
     assert {pn: sorted(entry["features"]) for pn, entry in document["parts"].items()} == {

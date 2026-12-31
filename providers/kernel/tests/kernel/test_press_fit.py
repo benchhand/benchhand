@@ -410,3 +410,113 @@ def test_in_a_sweep_a_collision_beyond_a_pocket_fails_at_nominal(tmp_path: Any) 
 
     assert (low["status"], low["reason"]) == ("fail", "sweep.collision")
     assert low["collision"]["pose"] == 0.0
+
+
+class _RealHost:
+    """The build's interference and sweep kernel over the real host, as ``HostKernel`` asks it: the real provider
+    started from its manifest, one ``kernel/inspect`` call through ``call_hook``, whose outcome verifies the reply's
+    ``outDir`` (``benchhand_core.providers.artifacts``), read by the stages' own ``interference_of`` and ``sweep_of``.
+    It keeps what each ``outDir`` held once its reply was verified."""
+
+    def __init__(self, root: Any) -> None:
+        self.root = root
+        self.left: dict[str, list[str]] = {}
+
+    def _call(self, out_dir: Any, request: Any) -> Any:
+        import sys
+
+        from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+        from benchhand_core.providers.manifests import load_manifest
+        from test_inspect import MANIFESTS, SUITE
+
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+        connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=self.root)
+        assert not isinstance(connection, ProviderFailure), connection
+        try:
+            params = {"projectRoot": str(self.root), "outDir": str(out_dir), "input": asked}
+            outcome = call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
+        finally:
+            connection.close()
+        self.left[out_dir.name] = sorted(str(each.relative_to(out_dir)) for each in out_dir.rglob("*"))
+        return outcome
+
+    def interference(self, kernel: Any, out_dir: Any, request: Any) -> Any:
+        from benchhand_core.kernel.interference_stage import interference_of
+
+        return interference_of(f"kernel-{kernel.value}", self._call(out_dir, request))
+
+    def sweep(self, out_dir: Any, request: Any) -> Any:
+        from benchhand_core.kernel.sweep_stage import sweep_of
+
+        return sweep_of("kernel-build123d", self._call(out_dir, request))
+
+
+def _built(world: World, scene: dict[str, Any]) -> Any:
+    """What the build's interference and sweep stages read of a build that assembled ``scene``: a job directory of
+    the project, each part's verified geometry and its verified features document, and the scene's instances."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import pygit2
+    from benchhand_contracts.models.provider.protocol_schema import KernelName
+    from benchhand_core.kernel.assemble_stage import PartFiles
+    from benchhand_core.project.job import Job
+
+    folder = world.base / ".benchhand" / "tmp" / "job-press"
+    folder.mkdir(parents=True)
+    info = folder.stat()
+    job = Job("job-press", folder, "v1", pygit2.Oid(hex="0" * 40), folder / "source", {}, (info.st_dev, info.st_ino))
+    document = SimpleNamespace(data=Path(scene["features"]["path"]).read_bytes())
+    geometry = {
+        each["pn"]: PartFiles(
+            world.snapshot / f"{each['pn']}.step",
+            each["step"]["sha256"],
+            world.snapshot / f"{each['pn']}.glb",
+            each["glb"]["sha256"],
+        )
+        for each in scene["geometry"]
+    }
+    return SimpleNamespace(
+        assembly="built",
+        scene=SimpleNamespace(instances=scene["instances"]),
+        job=job,
+        geometry=geometry,
+        analysis={pn: (None, document, None) for pn in geometry},
+        kernels={KernelName.build123d},
+        inspected={},
+        served=set(),
+    )
+
+
+def test_the_builds_interference_and_sweep_of_a_press_fit_are_judged_through_the_real_host(tmp_path: Any) -> None:
+    """Bead bhn-wbvdk, a regression of #1653: the build published the press fit's features file inside each
+    request's ``outDir``, so the real host refused every reply with ``provider-output-invalid`` for a file it doesn't
+    list, and each pair and each joint read ``not_run``. The build's own stages send the requests here, through the
+    real host to the real provider: the pair passes with its ribs intended, the sweep passes at nominal and collides
+    sliding off centre, and each ``outDir`` holds nothing the reply doesn't list."""
+    from types import SimpleNamespace
+
+    from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+    from benchhand_core.kernel import build_job
+
+    world = World(tmp_path)
+    scene = _scene(world, _collar([(degrees, SHALLOW, 9.0) for degrees in (0.0, 90.0, 180.0, 270.0)], False))
+    built, host, interfaces = _built(world, scene), _RealHost(world.base), _interfaces()
+    call: Any = SimpleNamespace(cancelled=lambda: False)
+    joint = {"type": "prismatic", "parent": "ring", "child": "collar", "axis": [1.0, 0.0, 0.0]}
+    joints = {"j-001": ProjectJoint.model_validate({**joint, "origin": [0.0] * 3, "nominal": 0.0, "range": [0, 0.5]})}
+
+    interfered = build_job._interference(host, built, call, ["collar+ring"], interfaces)  # noqa: SLF001
+    swept = build_job._sweep(host, built, call, (joints, interfaces))  # noqa: SLF001
+
+    found = (
+        [(each.check, each.subject, each.status.value, each.reason) for each in interfered],
+        sorted((each.subject, each.status.value, each.reason) for each in swept),
+        host.left,
+    )
+    assert found == (
+        [("no_interference", "collar+ring", "pass", None)],
+        [("j-001/high", "fail", "sweep.collision"), ("j-001/low", "pass", None)],
+        {"interference": [], "sweep": []},
+    ), [each.message for each in (*interfered, *swept)]
