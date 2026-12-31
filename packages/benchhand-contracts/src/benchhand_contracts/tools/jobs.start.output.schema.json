@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/jobs.start.output.schema.json",
-  "x-version": "0.4.1",
+  "x-version": "0.4.2",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
-    "version": "0.9.3"
+    "version": "0.9.4"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-    "version": "0.4.1"
+    "version": "0.4.2"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1028,7 +1028,7 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
     },
     "jobs.job.JobKind": {
-      "description": "What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.",
+      "description": "What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.",
       "type": "string",
       "maxLength": 64,
       "pattern": "^[a-z][a-z0-9./_-]{0,63}$"

@@ -29,7 +29,7 @@ BASE = "https://benchhand.dev/contracts"
 REQUEST_ID = f"{BASE}/envelope/retrieve.schema.json"
 PART_ID = f"{REQUEST_ID}#/$defs/RetrievedPart"
 STAMP_ID = f"{BASE}/tool/provenance.schema.json"
-HANDLE = "5d41402abc4b2a76b9719d911017c592"
+HANDLE = "eba87e3dd6a4d2e8fa53a34834c0fcf3"  # the handle of the captured release.prepare reply, the request example
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AJV_VALIDATOR = AJV_VALIDATORS / "envelope" / "retrieve.validate.js"
 
@@ -39,7 +39,13 @@ def _schema() -> dict[str, Any]:
 
 
 def _part(field: str) -> dict[str, Any]:
+    """The first example with ``field``. No published example is lossy or has a verdict, because each one is a part
+    that a live run returned (bead bhn-frwtm), and a live run of the lamp copy shows no stand-in; ``lossy`` is the
+    captured part with the flag that FR-049 allows and the verdict of an ok whole that the schema admits."""
     examples = _schema()["$defs"]["RetrievedPart"]["examples"]
+    if field == "lossy":
+        captured = next(example for example in examples if "payload" in example)
+        return {**copy.deepcopy(captured), "whole_verdict": "fail", "lossy": True}
     return copy.deepcopy(next(example for example in examples if field in example))
 
 
@@ -49,7 +55,7 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 
 def test_retrieve_is_at_0_1_0_provisional() -> None:
     schema = _schema()
-    assert (schema["x-version"], schema["x-status"]) == ("0.2.1", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.2.2", "provisional")
 
 
 def test_the_request_example_validates() -> None:
@@ -322,5 +328,5 @@ def test_the_generated_registry_holds_result_retrieve() -> None:
         # The MCP hints readOnlyHint, destructiveHint, idempotentHint and openWorldHint.
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     }
-    assert entry["input"] == {"id": REQUEST_ID, "version": "0.2.1"}
-    assert entry["payload"] == {"id": PART_ID, "version": "0.2.1"}
+    assert entry["input"] == {"id": REQUEST_ID, "version": "0.2.2"}
+    assert entry["payload"] == {"id": PART_ID, "version": "0.2.2"}

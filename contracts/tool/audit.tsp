@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.2",
+      note: """
+        `tool/audit.schema.json` 0.3.2 changes two `@@example`s (bead `bhn-frwtm`). The pending start and the finalised line of one job named `collision.sweep`, a tool the v8 registry doesn't hold, with a finding code no tool emits. They are the two lines of one `model.build` call now, as `benchhand mcp` wrote them on a copy of `tests/fixtures/lamp-fdm`. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.3.1",
       note: """
         `tool/audit.schema.json` 0.3.1 changes `@@example` values only (bead `bhn-am9yq`; PR #1672 review r1, r2, and the lead's check of fix1). No registry holds `version.seal` since M5.7b: a call to it is an unknown tool, and the examples named it as a known tool and one of them listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3. The `ok` entry is now a `record.read` call, with the access `read`, the stage-gate class `none`, and the input `parts/LMP-0001/part.toml` and contract ids the tool gives, taken from a real audit line of a copy of `tests/fixtures/lamp-fdm`. The refused entry that held a `version.seal` call is a `project.open` call refused with `project.not_found`, as the tool returns it for a folder that holds no project. The `chain.validation.argument_invalid` entry is a `version.save` call, with the access `write` and the stage-gate class `none`, and its status is `error`, as the chain gives it, with no `reason_code`, which only a refused entry carries. No accepted instance changes and no field or constraint changes.
@@ -48,7 +54,7 @@ namespace Tool.Audit;
 /** Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text */
 @summary("benchhand audit entry, provisional")
 @id("https://benchhand.dev/contracts/tool/audit.schema.json")
-@extension("x-version", "0.3.1")
+@extension("x-version", "0.3.2")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -261,34 +267,49 @@ model AuditSettings {
     },
   }
 );
+// The last two entries are the two lines of one real model.build call, on a copy of tests/fixtures/lamp-fdm in a
+// folder with no FreeCAD and no kernel environment: the start returns pending, and the line written when its job
+// ended repeats the call_id and job_id. Each holds the status and codes the call had; neither is invented.
 @@example(
   AuditEntry,
   #{
-    time: "2026-03-02T09:17:11Z",
-    call_id: "c-e2b7740c",
-    tool: "collision.sweep",
-    access: "read",
+    time: "2026-12-31T11:09:52.041Z",
+    call_id: "65bf9d88555743e3900a4ca653ad8c72",
+    tool: "model.build",
+    access: "write",
     stage_gate_class: "none",
-    arguments_sha256: "b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2",
+    arguments_sha256: "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
     status: "pending",
     finding_codes: #[],
-    duration_ms: 31,
-    job_id: "3f9c1a7b02de",
+    duration_ms: 33,
+    job_id: "01MB5WNG0QD6YXHRFQSNYVMQEJ",
   }
 );
 @@example(
   AuditEntry,
   #{
-    time: "2026-03-02T09:19:45Z",
-    call_id: "c-e2b7740c",
-    tool: "collision.sweep",
-    access: "read",
+    time: "2026-12-31T11:09:52.164Z",
+    call_id: "65bf9d88555743e3900a4ca653ad8c72",
+    tool: "model.build",
+    access: "write",
     stage_gate_class: "none",
-    arguments_sha256: "b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2",
-    status: "ok",
-    finding_codes: #["collision.pair.clearance_low"],
-    duration_ms: 154000,
-    job_id: "3f9c1a7b02de",
+    arguments_sha256: "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+    status: "error",
+    finding_codes: #[
+      "build.part_not_built",
+      "build.part_not_built",
+      "build.part_not_built",
+      "build.part_not_built",
+      "build.part_not_built",
+      "build.part_not_built",
+      "chain.job.not_succeeded",
+      "fcstd.freecad_missing",
+      "output.missing",
+      "kernel.reuse_unkeyed",
+      "kernel.reuse_unkeyed"
+    ],
+    duration_ms: 5,
+    job_id: "01MB5WNG0QD6YXHRFQSNYVMQEJ",
   }
 );
 

@@ -201,6 +201,11 @@ disposition = "keep"
 reason = "limits contract and tools; kept (§13 config/)"
 
 [[module]]
+path = "tests/test_contract_examples_tools.py"
+disposition = "keep"
+reason = "new v8 test module: every tool a published contract example names is a tool the shipped registry holds (bhn-frwtm)"
+
+[[module]]
 path = "tests/test_contract_merge.py"
 disposition = "keep"
 reason = "contract tooling (ADR-0017): two parallel contract changes merge with no conflict (bhn-3y56y)"

@@ -37,7 +37,7 @@ The input model must be a contract's root or one of its definitions.
 
 | Field | Meaning |
 |---|---|
-| `name` | Dot-separated segments. Each segment starts with a lowercase letter and holds lowercase letters, digits and underscores, such as `policy.get`. A next action names a tool by it. |
+| `name` | Dot-separated segments. Each segment starts with a lowercase letter and holds lowercase letters, digits and underscores, such as `flow.guide`. A next action names a tool by it. |
 | `title`, `description` | A short title, and what the tool does with its preconditions. The description never says when to use the tool. That is the guide's job. |
 | `access` | `read` changes nothing in the record, the sealed output or the flow state. `write` changes the record, the sealed output, the releases or the flow state. `admin` is a command only the user runs, from the command line, and is never an MCP tool. |
 | `stage_gate_class` | `none`, `seal`, `freeze` or `release`. Only the last three are checked against the stage. A read tool, and a tool that builds or checks, is `none`. |

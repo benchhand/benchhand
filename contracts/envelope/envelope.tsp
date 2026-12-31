@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.4",
+      note: """
+        `envelope/envelope.schema.json` 0.9.4 changes one `@@example` (bead `bhn-frwtm`). The pending example was a `collision/sweep` job, a kind the v8 server doesn't start, whose next action was `jobs.result`. It is the pending reply of `model.build` on a copy of `tests/fixtures/lamp-fdm` now, as `benchhand mcp` returned it: the `model/build` job, and `jobs.status` as the next action. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.9.3",
       note: """
         `envelope/envelope.schema.json` 0.9.3 changes one `@@example` finding (bead `bhn-am9yq`; PR #1672 review r1, r2). The refused-record example carried `record.version_unsupported`, which went with the record store in M5.7 slice f3. It is the error `record.edit` returns for a text that breaks `part.toml`'s contract now, with its `record.schema` findings, in place of a refused record. No accepted instance changes and no field or constraint changes.
@@ -78,7 +84,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.dev/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.9.3")
+@extension("x-version", "0.9.4")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -332,25 +338,25 @@ model EnvelopeNextAction {
     findings: #[],
     next_actions: #[
       #{
-        tool: "jobs.result",
-        arguments: #{ job_id: "3f9c1a7b02de" },
-        reason: "the sweep runs longer than one tool call",
+        tool: "jobs.status",
+        arguments: #{ job_id: "01MB5WNG0QD6YXHRFQSNYVMQEJ" },
+        reason: "the work runs as a job; follow it until it finishes",
         needs_user: false,
       }
     ],
     job: #{
-      jobId: "3f9c1a7b02de",
-      kind: "collision/sweep",
+      jobId: "01MB5WNG0QD6YXHRFQSNYVMQEJ",
+      kind: "model/build",
       idempotencyKey: null,
-      inputsDigest: "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
+      inputsDigest: "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
       status: "running",
-      progress: #{ fraction: 0.4, message: "pair 12 of 30" },
+      progress: #{ fraction: null, message: null },
       resultPath: null,
-      logPath: "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
+      logPath: "/home/user/lamp/.benchhand/logs/jobs/01MB5WNG0QD6YXHRFQSNYVMQEJ.log",
       exitCode: null,
       error: null,
-      createdAt: "2026-11-25T05:08:13Z",
-      startedAt: "2026-11-25T05:08:14Z",
+      createdAt: "2026-12-31T11:09:52Z",
+      startedAt: "2026-12-31T11:09:52Z",
       finishedAt: null,
     },
   }

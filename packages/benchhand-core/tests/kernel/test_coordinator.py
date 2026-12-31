@@ -167,9 +167,9 @@ def test_a_child_start_with_a_wrong_parent_stage_or_provider_is_refused_before_j
         service,
         service.start(
             JobStart(
-                tool="version.seal",
+                tool="release.compose",
                 arguments={},
-                spec=WorkSpec(kind="version/seal", launcher=launcher_of(HeldWork())),
+                spec=WorkSpec(kind="release/compose", launcher=launcher_of(HeldWork())),
                 finaliser=EMPTY_RESULT,
             )
         ).job_id,

@@ -4,7 +4,7 @@
   "title": "benchhand tool registry, provisional",
   "description": "Provisional: every built benchhand tool, as the generator lifts it from the contracts. tools holds one entry per descriptor, sorted by name. just capabilities reads it to see the built tools, and the server registers its MCP tools from it",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -23,13 +23,14 @@
       "tools": [
         {
           "descriptor": {
-            "name": "policy.get",
-            "title": "Read the gate policy",
-            "description": "Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads ask and the rigor standard.",
+            "name": "version.list",
+            "title": "List the saved versions",
+            "description": "Lists the saved versions of the open project, oldest first: each version's name, tag and commit, the version it follows, its message, who asked for it, when it was saved and the bump its save chose, with the reasons. Also names the version the next save follows. A project with more than 10,000 saved versions lists its newest 10,000, with the warning version.list_capped naming how many it left out. A tag that names this project and isn't what a save writes is left out, with a warning naming it. Reads the tags and manifests only, takes no lock, and writes nothing.",
             "access": "read",
             "stage_gate_class": "none",
             "execution_mode": "sync",
             "phase": 3,
+            "v8_layout": true,
             "annotations": {
               "read_only": true,
               "destructive": false,
@@ -38,15 +39,15 @@
             }
           },
           "input": {
-            "id": "https://benchhand.dev/contracts/policy/effective.schema.json#/$defs/PolicyGetInput",
-            "version": "0.1.0"
+            "id": "https://benchhand.dev/contracts/version/list.schema.json",
+            "version": "0.2.0"
           },
           "payload": {
-            "id": "https://benchhand.dev/contracts/policy/effective.schema.json#/$defs/EffectivePolicy",
-            "version": "0.1.0"
+            "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
+            "version": "0.2.0"
           },
-          "input_schema": "policy.get.input.schema.json",
-          "output_schema": "policy.get.output.schema.json"
+          "input_schema": "version.list.input.schema.json",
+          "output_schema": "version.list.output.schema.json"
         }
       ]
     }

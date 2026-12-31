@@ -7,7 +7,7 @@
 export type Job = JobJournalEntry | JobHandle;
 export type JobId = string;
 /**
- * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
+ * What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.
  */
 export type JobKind = string;
 /**
@@ -32,10 +32,9 @@ export type JobText = string;
 export type UtcTimestamp = string;
 export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
- * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
+ * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds. In 0.3.0 only model/build runs: the shipped server starts no child job, so kernel/build_parts and kernel/build_assemble are reserved names
  */
-export type OwnToolJobKind =
-  "version/seal" | "release/package" | "model/build" | "kernel/build_parts" | "kernel/build_assemble";
+export type OwnToolJobKind = "model/build" | "kernel/build_parts" | "kernel/build_assemble";
 /**
  * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
  */

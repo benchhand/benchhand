@@ -981,10 +981,10 @@ _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "IdempotencyKey", "k" * 129, False),
     ("jobs/job", "IdempotencyKey", ".seal", False),
     ("jobs/job", "IdempotencyKey", "seal key", False),
-    # Spec 004 FR-048: only version.seal and release.package start their own kinds, and spec 016 FR-061 adds a
-    # build's parent and child kinds.
-    ("jobs/job", "OwnToolJobKind", "version/seal", True),
-    ("jobs/job", "OwnToolJobKind", "release/package", True),
+    # Spec 004 FR-048: only a tool's own kind starts it, and spec 016 FR-061 adds a build's parent and child kinds.
+    # version/seal and release/package named tools the v8 registry lacks, so 6.0.0 dropped them (bead bhn-frwtm).
+    ("jobs/job", "OwnToolJobKind", "version/seal", False),
+    ("jobs/job", "OwnToolJobKind", "release/package", False),
     ("jobs/job", "OwnToolJobKind", "model/build", True),
     ("jobs/job", "OwnToolJobKind", "kernel/build_parts", True),
     ("jobs/job", "OwnToolJobKind", "kernel/build_assemble", True),
@@ -1226,7 +1226,7 @@ def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> N
     and digest (bhn-5qa). 4.1.0 adds spec 016's three build kinds to OwnToolJobKind and changes none of this."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "5.0.1"
+    assert schema["x-version"] == "6.0.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
     assert "JobRecord" not in defs
     assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])
@@ -1240,7 +1240,11 @@ def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> N
     assert interrupted
     assert all(handle["finishedAt"] is not None for handle in interrupted)
     entries = _job_examples("JobJournalEntry")
-    assert {entry["recoveryAction"] is None for entry in entries} == {True, False}
+    # A model.build parent journals no recovery action, and each captured entry is one (bead bhn-frwtm). A recovery
+    # action is the other value the schema allows: a test-only variant of a captured entry names one.
+    assert {entry["recoveryAction"] is None for entry in entries} == {True}
+    recoverable = {**entries[0], "recoveryAction": {"tool": "model.build", "arguments": {"version": "0.1.0"}}}
+    assert violations(f"{JOB_CONTRACT}#/$defs/JobJournalEntry", recoverable) == []
     assert len(JobSettings.model_fields) == 6
 
 

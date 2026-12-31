@@ -4,7 +4,7 @@
   "title": "benchhand audit entry, provisional",
   "description": "Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text",
   "x-status": "provisional",
-  "x-version": "0.3.1",
+  "x-version": "0.3.2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -295,30 +295,40 @@
       }
     },
     {
-      "time": "2026-03-02T09:17:11Z",
-      "call_id": "c-e2b7740c",
-      "tool": "collision.sweep",
-      "access": "read",
+      "time": "2026-12-31T11:09:52.041Z",
+      "call_id": "65bf9d88555743e3900a4ca653ad8c72",
+      "tool": "model.build",
+      "access": "write",
       "stage_gate_class": "none",
-      "arguments_sha256": "b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2",
+      "arguments_sha256": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
       "status": "pending",
       "finding_codes": [],
-      "duration_ms": 31,
-      "job_id": "3f9c1a7b02de"
+      "duration_ms": 33,
+      "job_id": "01MB5WNG0QD6YXHRFQSNYVMQEJ"
     },
     {
-      "time": "2026-03-02T09:19:45Z",
-      "call_id": "c-e2b7740c",
-      "tool": "collision.sweep",
-      "access": "read",
+      "time": "2026-12-31T11:09:52.164Z",
+      "call_id": "65bf9d88555743e3900a4ca653ad8c72",
+      "tool": "model.build",
+      "access": "write",
       "stage_gate_class": "none",
-      "arguments_sha256": "b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2",
-      "status": "ok",
+      "arguments_sha256": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+      "status": "error",
       "finding_codes": [
-        "collision.pair.clearance_low"
+        "build.part_not_built",
+        "build.part_not_built",
+        "build.part_not_built",
+        "build.part_not_built",
+        "build.part_not_built",
+        "build.part_not_built",
+        "chain.job.not_succeeded",
+        "fcstd.freecad_missing",
+        "output.missing",
+        "kernel.reuse_unkeyed",
+        "kernel.reuse_unkeyed"
       ],
-      "duration_ms": 154000,
-      "job_id": "3f9c1a7b02de"
+      "duration_ms": 5,
+      "job_id": "01MB5WNG0QD6YXHRFQSNYVMQEJ"
     }
   ],
   "$defs": {

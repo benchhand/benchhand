@@ -6,7 +6,7 @@
 R18).
 
 ``model/build`` is the parent build, and ``kernel/build_parts`` and ``kernel/build_assemble`` are its child kinds.
-All three are spec 004 own-tool kinds, members of ``OwnToolJobKind`` as ``version/seal`` is, so ``jobs.start``
+All three are spec 004 own-tool kinds, members of ``OwnToolJobKind``, so ``jobs.start``
 refuses each with ``jobs.kind_requires_own_tool`` before anything is journaled, and ``JobKinds`` registers none of
 them. Each kind's tool is the kind with ``/`` read as ``.``, so a child names its private descriptor.
 

@@ -1011,7 +1011,7 @@ None.
 - `motion.play` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.simulate` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.spot_check` ([motion-analysis](#motion-analysis), catalogue)
-- `motion.sweep` ([motion-analysis](#motion-analysis), catalogue): The envelope contract's pending example is a collision/sweep job (contracts/envelope/envelope.tsp#Envelope).
+- `motion.sweep` ([motion-analysis](#motion-analysis), catalogue): The envelope contract's pending example is a model.build job, and a sweep would answer the same way (contracts/envelope/envelope.tsp#Envelope).
 - `part.import_step` ([step-import](#step-import), study)
 - `parts.search` ([standards-parts-data](#standards-parts-data), study)
 - `parts.show` ([standards-parts-data](#standards-parts-data), study)

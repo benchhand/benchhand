@@ -28,6 +28,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.2",
+      note: """
+        `tool/descriptor.schema.json` 0.4.2 changes two `@@example`s (bead `bhn-frwtm`). The examples named `policy.get` and `policy.set`, which the v8 registry doesn't hold, so an agent that copied one called an unknown tool. They are the descriptors of `version.list` and `config.set` now, as the registry holds them. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.4.1",
       note: """
         `tool/descriptor.schema.json` 0.4.1 changes one `@@example` (bead `bhn-am9yq`; the lead's check of fix1). The descriptor of `version.seal` is the descriptor of `version.save` now, as the registry holds it, because no registry holds `version.seal` since M5.7b. No accepted instance changes and no field or constraint changes.
@@ -52,7 +58,7 @@ namespace Tool.Descriptor;
 /** Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only */
 @summary("benchhand tool descriptor, provisional")
 @id("https://benchhand.dev/contracts/tool/descriptor.schema.json")
-@extension("x-version", "0.4.1")
+@extension("x-version", "0.4.2")
 @extension("x-status", "provisional")
 model ToolDescriptor {
   name: ToolName;
@@ -150,13 +156,14 @@ model NoPayload {}
 @@example(
   ToolDescriptor,
   #{
-    name: "policy.get",
-    title: "Read the gate policy",
-    description: "Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads ask and the rigor standard.",
+    name: "version.list",
+    title: "List the saved versions",
+    description: "Lists the saved versions of the open project, oldest first: each version's name, tag and commit, the version it follows, its message, who asked for it, when it was saved and the bump its save chose, with the reasons. Also names the version the next save follows. A project with more than 10,000 saved versions lists its newest 10,000, with the warning version.list_capped naming how many it left out. A tag that names this project and isn't what a save writes is left out, with a warning naming it. Reads the tags and manifests only, takes no lock, and writes nothing.",
     access: "read",
     stage_gate_class: "none",
     execution_mode: "sync",
     phase: 3,
+    v8_layout: true,
     annotations: #{
       read_only: true,
       destructive: false,
@@ -188,9 +195,9 @@ model NoPayload {}
 @@example(
   ToolDescriptor,
   #{
-    name: "policy.set",
-    title: "Change the gate policy",
-    description: "Sets one gate's mode, the default or the rigor, and records the decision that holds the change. Refuses auto on design_freeze and release.",
+    name: "config.set",
+    title: "Set a limit",
+    description: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range.",
     access: "admin",
     stage_gate_class: "none",
     execution_mode: "sync",
@@ -198,7 +205,7 @@ model NoPayload {}
     annotations: #{
       read_only: false,
       destructive: false,
-      idempotent: false,
+      idempotent: true,
       open_world: false,
     },
   }

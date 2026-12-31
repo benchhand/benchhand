@@ -28,7 +28,7 @@ Types of other contracts, drawn as stubs: [`jobs/job`](job.md).
 
 ### `JobStartInput`
 
-The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending
+The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending. The 0.3.0 server ships jobs.start off, and with its flag on it registers no job kind, so every call answers error with jobs.unknown_kind and writes no row. The examples are schema-only: they show a valid shape of the arguments, and no call with them starts a job
 
 | Field | Type | Required | Description |
 |---|---|---|---|

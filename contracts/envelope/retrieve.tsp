@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.2",
+      note: """
+        `envelope/retrieve.schema.json` 0.2.2 changes one `@@example` and the handle of another (bead `bhn-frwtm`). The part was a `collision.check` result, a tool the v8 registry doesn't hold, and then a slice of the checks of `env.doctor`, whose `checks` carry no `x-bounded` mark, so no retrieval returns such a slice. It is the part `result.retrieve` returned for a `release.prepare` result now, a tool whose view marks its lists `x-bounded`. Its values were captured from a live `benchhand mcp` run on a copy of `tests/fixtures/lamp-fdm` (see the comment above the example). No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.2.1",
       note: """
         `envelope/retrieve.schema.json` 0.2.1 changes one `@@example` (bead `bhn-am9yq`; the lead's check of fix1). The refused part was a `version.seal` call, and no registry holds `version.seal` since M5.7b: a call to it is an unknown tool. The part is a `release.compose` call now, refused with `release.not_approved`, with the guidance, reason, next action and provenance stamp the tool returns. No accepted instance changes and no field or constraint changes.
@@ -53,7 +59,7 @@ const resultRetrieveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart */
 @summary("benchhand retrieve request, provisional")
 @id("https://benchhand.dev/contracts/envelope/retrieve.schema.json")
-@extension("x-version", "0.2.1")
+@extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 @extension("x-tool", resultRetrieveTool)
 @extension("x-tool-payload", RetrievedPart)
@@ -118,18 +124,152 @@ model RetrievedPart {
   metadata_continues?: true;
 }
 
-@@example(RetrieveRequest, #{ handle: "5d41402abc4b2a76b9719d911017c592" });
+// The handle is the one that live `release.prepare` reply carried in `truncated.handle`.
+@@example(RetrieveRequest, #{ handle: "eba87e3dd6a4d2e8fa53a34834c0fcf3" });
 
-// The first example's tool and payload are hypothetical, as in the envelope's examples.
+// The first example is the part that `result.retrieve` returned for a `release.prepare` result cut at the result bound.
+// Its values come from a live `benchhand mcp` run on a copy of tests/fixtures/lamp-fdm (bead `bhn-frwtm`), with
+// `[envelope] result_bound_bytes = 16384` in its `benchhand.toml`: `release.prepare` of the built version 0.1.0 came
+// back cut, with the handle of its cut, and this is the reply of `result.retrieve` for that handle. The payload is the
+// next slice of the saved result, the one that follows the part the first reply showed.
 @@example(
   RetrievedPart,
   #{
-    tool: "collision.check",
+    tool: "release.prepare",
     whole_status: "ok",
-    whole_verdict: "fail",
     part: 2,
-    payload: #{ pairs: 30, interferences: 412 },
-    lossy: true,
+    payload: #{
+      view_sha256: "13bc725121c7148f20f3c82a3414997e22fc79c14fe22b7dd34d26d42855c094",
+      view: #{
+        version: "0.1.0",
+        version_commit: "189439c79068e34a291e62966473e355185d618c",
+        build_commit: "13d66bcd5f2055cdbd1c9ebd888196da00411db5",
+        checks: #[],
+        waivable: #[],
+        failed: #[],
+        payload: #[
+          #{
+            path: "source/benchhand.toml",
+            sha256: "f5388046b91463b28a4a8fa863354b51acb0d04c5fb736b6fb39334ae27ee97c",
+            size: 250,
+          },
+          #{
+            path: "source/flow.toml",
+            sha256: "6291295823d98feefce67526b1643c538611ff0689c734d3dfb52537141515d0",
+            size: 411,
+          },
+          #{
+            path: "source/interfaces.toml",
+            sha256: "dcc06bdb0cc60017eb6836b53efc70cf16241ccd06551422112cf856570571b3",
+            size: 691,
+          },
+          #{
+            path: "source/materials.toml",
+            sha256: "a435faf3770a56d233fddbab2567490a71f1a69f148d7a724455f8cb17282642",
+            size: 484,
+          },
+          #{
+            path: "source/parts/LMP-0001/model.py",
+            sha256: "b3378736568709e9613544c424fd3bd1a53ae609beee27aeddbc8acdd98f6ce2",
+            size: 8467,
+          },
+          #{
+            path: "source/parts/LMP-0001/part.toml",
+            sha256: "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
+            size: 1160,
+          },
+          #{
+            path: "source/parts/LMP-0003/model.py",
+            sha256: "c74520154d99e709a1ff5809bf0388519c4de6b0975c823c73884395133054ec",
+            size: 12085,
+          },
+          #{
+            path: "source/parts/LMP-0003/part.toml",
+            sha256: "7e03a646f6cc76936630c6de5ae6af7ddccede3b3cdf83a0875f7667d3a16771",
+            size: 1029,
+          },
+          #{
+            path: "source/parts/LMP-0004/model.py",
+            sha256: "c26cac284cff3bac086e660cfecc9fdb367e5332462d6c33ac067ec2b50a132e",
+            size: 13314,
+          },
+          #{
+            path: "source/parts/LMP-0004/part.toml",
+            sha256: "a7a3cc83ba346b7a0aac03e1627851c09b3c43ee73744be6076e448d0532149e",
+            size: 1433,
+          },
+          #{
+            path: "source/parts/LMP-0008/model.py",
+            sha256: "f06247e973d7cbc3ac302f7ea0163e86c570601ece8bd34e5bff5764b44ef194",
+            size: 4788,
+          },
+          #{
+            path: "source/parts/LMP-0008/part.toml",
+            sha256: "6c80520fbb76982a44697f126e38f02616f8a1910459c6c7cfb6935bc06de77e",
+            size: 800,
+          },
+          #{
+            path: "source/parts/LMP-0009/model.py",
+            sha256: "35be467bce109ba0e5c99be5611cbcdee4bce5c64d08d523a2e27010b36aafe4",
+            size: 5116,
+          },
+          #{
+            path: "source/parts/LMP-0009/part.toml",
+            sha256: "1b415f7aff2d980741997bd25bffb192c237178a435442ebe844bd44b90ccbe9",
+            size: 886,
+          },
+          #{
+            path: "source/parts/LMP-0010/model.py",
+            sha256: "dd340fd83b6d7c093af8276a0b805b7809e23584d649174fc3e0cbb55e2c5599",
+            size: 4862,
+          },
+          #{
+            path: "source/parts/LMP-0010/part.toml",
+            sha256: "39b6594eb4ca7a9ea9ee2f5c8efaf9b32f82f5c853e265afc99e94fdf2d7611e",
+            size: 1038,
+          },
+          #{
+            path: "source/requirements.toml",
+            sha256: "d116f0450c4e60e79101049b8e0797e58680f12459e91abda73052fe2ac5a308",
+            size: 1740,
+          },
+          #{
+            path: "source/spec.md",
+            sha256: "cab87129d5a54974875302b07ef6ff4d9b34c16982c42fcd9b30096b685691d1",
+            size: 899,
+          },
+          #{
+            path: "step/LMP-0001.step",
+            sha256: "25471311316c5eedee726608c9b7a1b040f7ae33b532f558482973e135f20bd2",
+            size: 231575,
+          },
+          #{
+            path: "step/LMP-0004.step",
+            sha256: "941597e08f7f1d8d1986053a3c6b2895a719daf29b5d446c9b0d3f14b68fdc83",
+            size: 556497,
+          },
+          #{
+            path: "step/product.step",
+            sha256: "a1d649f671f409411425f97f2c186efa1c9421f3c8a3f969dc453ec0176a7212",
+            size: 836544,
+          },
+          #{
+            path: "viewer.html",
+            sha256: "5d89bb9aed593e1f3c49df8e68470bde54bcf06be43c849873048bf50ee109cb",
+            size: 2799850,
+          }
+        ],
+        missing: #[],
+        mates_with: #[
+          #{
+            `interface`: "IF-006",
+            existing: "LMP-0003",
+            part: "LMP-0004",
+            kind: "fit",
+          }
+        ],
+      },
+    },
   }
 );
 @@example(

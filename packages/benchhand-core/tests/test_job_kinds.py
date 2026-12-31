@@ -16,6 +16,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
+import benchhand_contracts
 import pytest
 from benchhand_contracts.models.jobs.job_schema import (
     JobHandle,
@@ -39,6 +40,7 @@ from benchhand_core.jobs import (
     WorkSpec,
 )
 from benchhand_core.jobs.kinds import INHERITED_ENVIRONMENT
+from benchhand_core.tools.wiring.jobs import JOB_KINDS
 from job_support import (
     EMPTY_RESULT,
     rows,
@@ -175,6 +177,41 @@ def test_registering_an_own_tool_kind_raises(kind: OwnToolJobKind, tmp_path: Pat
     with pytest.raises(ValueError, match="own tool"):
         kinds.register(reporting_kind(tmp_path / "seen.json", name=kind.value))
     assert kinds.get(kind.value) is None
+
+
+@pytest.mark.parametrize("kind", ["version/seal", "release/package"])
+def test_a_kind_of_a_retired_tool_is_an_unknown_kind_not_a_next_action_to_an_unknown_tool(
+    service: JobService, project: Path, kind: str
+) -> None:
+    """The v8 registry holds neither version.seal nor release.package, so a refusal that sent the agent to one would
+    send it to a tool the server answers with chain.dispatch.unknown_tool (bead bhn-frwtm)."""
+    with pytest.raises(UnknownKind) as unknown:
+        start(service, JobKinds(), kind, {"version": "v3"})
+    assert unknown.value.code == "jobs.unknown_kind"
+    assert nothing_started(service, project)
+
+
+def _job_start_examples() -> list[dict[str, JsonValue]]:
+    schema = json.loads(
+        (Path(benchhand_contracts.__file__).parent / "schemas" / "jobs" / "tools.schema.json").read_text(
+            "utf-8"
+        )
+    )
+    return schema["$defs"]["JobStartInput"]["examples"]
+
+
+@pytest.mark.parametrize("example", _job_start_examples(), ids=lambda example: str(example["kind"]))
+def test_a_published_jobs_start_example_is_refused_by_the_shipped_wiring_and_starts_nothing(
+    service: JobService, project: Path, example: dict[str, JsonValue]
+) -> None:
+    """The shipped server registers no kind for ``jobs.start`` (bead bhn-frwtm), so the contract's examples of its
+    arguments are schema-only: the wiring's registry answers each with ``jobs.unknown_kind`` and no row is written."""
+    arguments = example["arguments"]
+    assert isinstance(arguments, dict)
+    with pytest.raises(UnknownKind) as unknown:
+        start(service, JOB_KINDS, str(example["kind"]), arguments)
+    assert unknown.value.code == "jobs.unknown_kind"
+    assert nothing_started(service, project)
 
 
 def test_an_unregistered_kind_is_an_unknown_kind(service: JobService, project: Path) -> None:
