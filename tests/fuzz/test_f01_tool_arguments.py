@@ -26,6 +26,7 @@ reproducers, before any cell generates. Each tool's cells share its 30-minute ca
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -598,8 +599,9 @@ class StdioHost:
         self.projects[case] = (copies.work, copies.twin)
 
     def release(self, case: str) -> None:
-        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones."""
-        for project in self.projects.pop(case, ()):
+        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones,
+        which the next ``release`` ends too."""
+        for project in self.projects.get(case, ()):
             self.caller.close_project(project)
 
     def close(self) -> None:
@@ -631,7 +633,11 @@ def build_f01_run(
         return context.cell(case, caller, copies, deadline)
 
     return FuzzRun(
-        "F1", CASE_IDS, make, unavailable=lambda case: unavailable_reason(case, context.debug_view)
+        "F1",
+        CASE_IDS,
+        make,
+        unavailable=lambda case: unavailable_reason(case, context.debug_view),
+        release=stdio.release,
     )
 
 
@@ -712,6 +718,78 @@ def test_a_cell_that_is_done_ends_the_servers_of_its_working_copy_and_of_its_twi
     stdio_host.release(case)
 
     assert servers_under(copies.work.parent) == 0
+
+
+@dataclass
+class OwnStdio:
+    """An F1 run on a stdio host of its own, so the servers it starts are the only ones on its project copies, and
+    ``live``: the servers live on a project's folder after each call, in order."""
+
+    context: CellContext
+    host: StdioHost
+    run: FuzzRun
+    live: list[int]
+
+
+@pytest.fixture
+def own_stdio(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[OwnStdio]:
+    context = dataclasses.replace(request.getfixturevalue("cell_context"), counter=BudgetCounter(), seed=0)
+    host = StdioHost.start(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
+    run = build_f01_run(
+        context,
+        request.getfixturevalue("v8_worker"),
+        request.getfixturevalue("v8_seed_project"),
+        request.getfixturevalue("tmp_path_factory"),
+        host,
+    )
+    live: list[int] = []
+    call = host.caller.call_envelope
+
+    def counted(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        result = call(project, tool, arguments, deadline_seconds)
+        live.append(servers_under(project.parent))
+        return result
+
+    monkeypatch.setattr(host.caller, "call_envelope", counted)
+    yield OwnStdio(context, host, run, live)
+    host.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_spend_ends_the_servers_of_a_stdio_cell_whatever_the_cell_gave(
+    fails: bool, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``spend`` releases the cell's servers when ``finish`` raises as well as when it returns."""
+    case = case_id("version.list", "valid", "stdio")
+    if fails:
+
+        def broken(*_: Any) -> list[Path]:
+            raise RuntimeError("finish failed")
+
+        monkeypatch.setattr(FuzzCell, "finish", broken)
+
+    with pytest.raises(RuntimeError, match="finish failed") if fails else contextlib.nullcontext():
+        spend(own_stdio.run, case, own_stdio.context, own_stdio.host)
+
+    assert own_stdio.live, "the cell never started a server, so the test proves nothing"
+    assert servers_under(own_stdio.host.projects[case][0].parent) == 0
+
+
+def test_a_replay_holds_the_servers_of_one_cell_at_a_time(tmp_path: Path, own_stdio: OwnStdio) -> None:
+    """Replay of the reproducers of two cells, one of them twice, keeps no server of a cell once its reproducer has
+    replayed, as generation does: a round replays the whole corpus, and a server is some 250 MB."""
+    items = [
+        {"case_id": case_id(tool, "valid", "stdio"), "input": {}, "twin": False}
+        for tool in ("version.list", "env.doctor", "version.list")
+    ]
+    (tmp_path / "F1").mkdir()
+    (tmp_path / "F1" / "reproducers.json").write_text(json.dumps({"reproducers": items}), encoding="utf-8")
+
+    problems = replay_targets([own_stdio.run], [tmp_path])
+
+    assert problems == {}
+    assert own_stdio.live == [1, 1, 1]
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0, 0]
 
 
 # A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
