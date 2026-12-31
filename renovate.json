@@ -30,7 +30,7 @@
         "/^tools/celcheck/wheel_smoke\\.py$/"
       ],
       "matchStrings": [
-        "# ci-workflows (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n[^\\n]*\\n\\s+--from \"git\\+https://github\\.com/sjors-agentic/ci-workflows@(?<currentDigest>[0-9a-f]{40})\"",
+        "# ci-workflows (?<currentValue>v\\d+\\.\\d+\\.\\d+): [^\\n]*\\n\\s+run: \\|\\n\\s+set -euo pipefail\\n[^\\n]*\\n\\s+--from \"git\\+https://github\\.com/sjors-agentic/ci-workflows@(?<currentDigest>[0-9a-f]{40})\"",
         "(?:^|\\n)SCANNER_REF = \"(?<currentDigest>[0-9a-f]{40})\"  # (?<currentValue>v\\d+\\.\\d+\\.\\d+)(?:\\n|$)"
       ],
       "depNameTemplate": "sjors-agentic/ci-workflows",
