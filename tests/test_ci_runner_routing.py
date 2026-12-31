@@ -8,6 +8,7 @@ selector (ci-workflows v2.0.0), and heavy jobs that run on the shared plan's `he
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +24,8 @@ import coverage
 import pytest
 import taskfile_support
 import yaml
+from kernel_env.locks import KERNEL_ROOT, SUITES
 from task_support import TaskEnv
-from kernel_env.locks import SUITES
 from test_release_workflows import Expression
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -670,20 +672,56 @@ def provider_conformance_calls(tmp_path: Path) -> list[list[str]]:
     return calls
 
 
-def test_the_provider_conformance_legs_run_every_kernel_test_file_once(tmp_path: Path) -> None:
-    calls = provider_conformance_calls(tmp_path)
+def kernel_test_files(path: Path) -> list[Path]:
+    """The test modules pytest collects from `path`, a file or a folder, by the `python_files` of the kernel suites'
+    pytest config, or pytest's default patterns: each module once, however many patterns match it."""
+    if not path.is_dir():
+        return [path]
+    config = tomllib.loads((KERNEL_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    patterns = config["tool"]["pytest"]["ini_options"].get("python_files", ["test_*.py", "*_test.py"])
+    if isinstance(patterns, str):
+        patterns = patterns.split()
+    return [module for module in path.rglob("*.py") if any(module.match(pattern) for pattern in patterns)]
 
-    # `task kernel-test -- SUITE -- PYTEST_ARGS`: every suite runs, and its legs' paths hold each of its files once.
+
+def check_kernel_test_files_run_once(calls: list[list[str]], root: Path) -> None:
+    """Fail unless the `task kernel-test -- SUITE -- PYTEST_ARGS` calls run every suite, and each test module of its
+    folder under `root` once."""
     ran: dict[str, list[Path]] = {}
     for call in calls:
         if call[:2] == ["task", "kernel-test"]:
-            suite, paths = call[3], [ROOT / argument for argument in call[5:] if not argument.startswith("-")]
+            suite, paths = call[3], [root / argument for argument in call[5:] if not argument.startswith("-")]
             assert paths, f"{suite}: without a path, `kernel_env test` leaves pytest to choose what to run"
             for path in paths:
-                ran.setdefault(suite, []).extend(path.rglob("test_*.py") if path.is_dir() else [path])
+                ran.setdefault(suite, []).extend(kernel_test_files(path))
     assert set(ran) == set(SUITES)
     for name, suite in SUITES.items():
-        assert sorted(ran[name]) == sorted((ROOT / suite.tests).rglob("test_*.py")), name
+        assert sorted(ran[name]) == sorted(kernel_test_files(root / suite.tests)), name
+
+
+@pytest.mark.parametrize(("listed", "passes"), [(0, False), (1, True), (2, False)])
+def test_the_kernel_shard_guard_needs_a_nested_suffix_test_module_listed_once(
+    tmp_path: Path, listed: int, passes: bool
+) -> None:
+    # The first module's name matches both of pytest's patterns, `test_*.py` and `*_test.py`.
+    for suite in SUITES.values():
+        (tmp_path / suite.tests).mkdir(parents=True, exist_ok=True)
+        (tmp_path / suite.tests / "test_first_test.py").touch()
+    nested = f"{SUITES['build123d'].tests}/nested/geometry_test.py"
+    (tmp_path / nested).parent.mkdir()
+    (tmp_path / nested).touch()
+    paths = {name: [suite.tests] for name, suite in SUITES.items()}
+    paths["build123d"] = [f"{SUITES['build123d'].tests}/test_first_test.py", *[nested] * listed]
+    calls = [["task", "kernel-test", "--", name, "--", *listing] for name, listing in paths.items()]
+
+    with contextlib.nullcontext() if passes else pytest.raises(AssertionError):
+        check_kernel_test_files_run_once(calls, tmp_path)
+
+
+def test_the_provider_conformance_legs_run_every_kernel_test_file_once(tmp_path: Path) -> None:
+    calls = provider_conformance_calls(tmp_path)
+
+    check_kernel_test_files_run_once(calls, ROOT)
 
     conformance = [call[3] for call in calls if call[:2] == ["task", "kernel-conformance"]]
     assert sorted(conformance) == sorted(name for name, suite in SUITES.items() if suite.manifest)
