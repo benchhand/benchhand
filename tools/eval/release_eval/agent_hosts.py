@@ -355,15 +355,18 @@ def _codex_parse(stdout: bytes) -> HostTurn:
             final = str(item.get("text") or "")
         elif kind == "item.completed" and item.get("type") == "file_change":
             writes += _codex_writes(item)
-        elif kind == "item.started" and item.get("type") in _CODEX_OWN_ITEMS:
-            own.append(_CODEX_OWN_ITEMS[item["type"]])
-        elif (
-            kind == "item.started"
-            and item.get("type") == "mcp_tool_call"
-            and item.get("server") != SERVER_NAME
-        ):
-            own.append(f"{item.get('server')}.{item.get('tool')}")
+        elif kind == "item.started" and (tool := _codex_own(item)) is not None:
+            own.append(tool)
     return HostTurn(True, session, turns, tuple(own), None, final, tuple(writes))
+
+
+def _codex_own(item: dict[str, Any]) -> str | None:
+    """The tool of Codex's own, or of another server, that a started item calls; None for benchhand's or none."""
+    if item.get("type") in _CODEX_OWN_ITEMS:
+        return _CODEX_OWN_ITEMS[item["type"]]
+    if item.get("type") == "mcp_tool_call" and item.get("server") != SERVER_NAME:
+        return f"{item.get('server')}.{item.get('tool')}"
+    return None
 
 
 def _codex_writes(item: dict[str, Any]) -> list[str | None]:

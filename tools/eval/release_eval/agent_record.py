@@ -249,33 +249,41 @@ def fresh_saves(log: Sequence[Mapping[str, Any]]) -> list[int]:
     return fresh
 
 
+_TREE_KINDS = ("launch", "resume", "host_end", "call")
+
+
+def _named_changes(item: Mapping[str, Any], previous: Any) -> list[Mapping[str, Any] | None]:
+    """The changes a tree entry of the log names: since the ``previous`` tree, when its own tree before differs,
+    and within a call's span; None for a change that isn't named by path."""
+    call = item["kind"] == "call"
+    found: list[Mapping[str, Any] | None] = []
+    if previous is not None and (item["before"] if call else item["tree"]) != previous:
+        authored = item.get("authored")
+        named = (
+            authored.get("changed")
+            if isinstance(authored, dict) and authored.get("since") == previous
+            else None
+        )
+        found.append(named if isinstance(named, dict) else None)
+    if call:
+        found.append(item["changed"] if isinstance(item["changed"], dict) else None)
+    return found
+
+
 def path_written(log: Sequence[Mapping[str, Any]], path: str) -> bool | None:
     """Whether the run wrote ``path``: an editor write of the host names it, or a change the log names, between two
     logged trees or within a call, holds it. None when a change in the log isn't named by path, so whether it
     touched ``path`` isn't known."""
     previous, unobserved = None, False
     for item in log:
-        kind = item["kind"]
-        if kind == "editor" and item.get("file") == path:
+        if item["kind"] == "editor" and item.get("file") == path:
             return True
-        if kind not in ("launch", "resume", "host_end", "call"):
+        if item["kind"] not in _TREE_KINDS:
             continue
-        before, after = (item["before"], item["after"]) if kind == "call" else (item["tree"], item["tree"])
-        if previous is not None and before != previous:
-            authored = item.get("authored")
-            named = (
-                authored.get("changed")
-                if isinstance(authored, dict) and authored.get("since") == previous
-                else None
-            )
-            if not isinstance(named, dict):
+        for changes in _named_changes(item, previous):
+            if changes is None:
                 unobserved = True
-            elif path in named:
+            elif path in changes:
                 return True
-        if kind == "call":
-            if not isinstance(item["changed"], dict):
-                unobserved = True
-            elif path in item["changed"]:
-                return True
-        previous = after
+        previous = item["after"] if item["kind"] == "call" else item["tree"]
     return None if unobserved else False
