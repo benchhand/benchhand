@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from manifest_pins import manifest_pins
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 OCP = {"cadquery": ("cadquery-ocp", "7.9."), "build123d": ("cadquery-ocp-novtk", "8.0.")}
@@ -56,15 +57,18 @@ def test_the_print_readback_oracles_load_on_every_host_but_linux_arm64() -> None
     no Linux arm64 wheel, so the lock leaves the official distribution out there, and build123d's py-lib3mf may give a
     module of the same name with another interface: the readback isn't available. On macOS arm64 and Linux x86-64 the
     official distribution must load, or CI fails."""
-    import trimesh  # noqa: F401 - loading it is the check
+    import trimesh
     from benchhand_kernel import print_readback
 
+    pins = manifest_pins()
+    assert trimesh.__version__ == pins["trimesh"]
     if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
         with pytest.raises(importlib.metadata.PackageNotFoundError):
             importlib.metadata.distribution("lib3mf")
         assert print_readback.oracle_available() is False
         return
+    assert importlib.metadata.version("lib3mf") == pins["lib3mf"]
     import lib3mf
 
-    lib3mf.get_wrapper()
+    assert lib3mf.get_wrapper().GetLibraryVersion() == tuple(int(part) for part in pins["lib3mf"].split("."))
     assert print_readback.oracle_available() is True

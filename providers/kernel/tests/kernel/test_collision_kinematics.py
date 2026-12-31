@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from manifest_pins import manifest_pins
 from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.skipif(
@@ -116,6 +117,21 @@ def _overlaps(one: Any, other: Any) -> list[float]:
     from benchhand_kernel import measure
 
     return [round(each.volume_mm3, 3) for each in measure.overlap_components(one, other)]
+
+
+# The lock [C-26]
+
+
+def test_the_build123d_environment_holds_build123d_python_fcl_and_pin_at_the_manifest_s_pins() -> None:
+    import build123d
+    import pinocchio
+
+    pins = manifest_pins()
+    assert (build123d.__version__, importlib.metadata.version("python-fcl"), pinocchio.__version__) == (
+        pins["build123d"],
+        pins["python-fcl"],
+        pins["pin"],
+    )
 
 
 def test_a_drawing_view_projection_of_the_study_bracket_brk_0001_runs_in_the_lock() -> None:

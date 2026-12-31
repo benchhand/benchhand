@@ -385,16 +385,26 @@ def forbidden_imports(source: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "found"),
     [
-        "import FreeCAD as App",
-        "from benchhand_cad_app_freecad import job_main",
-        "from benchhand_cad_app_freecad.job_main import run",
-        "import importlib\nimportlib.import_module('FreeCAD')",
+        (
+            "import FreeCAD\nimport FreeCAD as App\nimport benchhand_cad_app_freecad.job_main",
+            ["FreeCAD", "FreeCAD", "benchhand_cad_app_freecad.job_main"],
+        ),
+        ("from FreeCAD import Base", ["FreeCAD", "FreeCAD.Base"]),
+        (
+            "from benchhand_cad_app_freecad import job_main\nfrom benchhand_cad_app_freecad.job_main import run",
+            [
+                "benchhand_cad_app_freecad.job_main",
+                "benchhand_cad_app_freecad.job_main",
+                "benchhand_cad_app_freecad.job_main.run",
+            ],
+        ),
+        ("import importlib\nimportlib.import_module('FreeCAD')", ["FreeCAD"]),
     ],
 )
-def test_guard_import_check_catches_freecad_and_job_main(source: str) -> None:
-    assert forbidden_imports(source) != []
+def test_guard_import_check_catches_freecad_and_job_main(source: str, found: list[str]) -> None:
+    assert forbidden_imports(source) == found
 
 
 def test_guard_imports_neither_freecad_nor_job_main() -> None:

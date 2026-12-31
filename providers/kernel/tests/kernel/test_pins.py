@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""bd_warehouse's row audit (spec 016, FR-009; CAD D-10, bead bhn-s63).
+"""The pins of the build123d environment and bd_warehouse's row audit (spec 016, FR-009; CAD D-10, bead bhn-s63).
 
 `task kernel-test -- build123d providers/kernel/tests/kernel/test_pins.py` runs it in the environment built from
 kernel-build123d's lock. bd_warehouse 0.4.0 has two bad hex-nut rows. The audit pins what is wrong today, so a
@@ -12,11 +12,13 @@ check what a part gets from the corrected row. The fragment generators over bd_w
 from __future__ import annotations
 
 import csv
+import importlib.metadata
 import os
 from collections.abc import Iterator
 from importlib import resources
 
 import pytest
+from manifest_pins import manifest_pins
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d",
@@ -44,6 +46,13 @@ def overridden(hex_nut: type, monkeypatch: pytest.MonkeyPatch) -> type:
     monkeypatch.setitem(data, "M3-0.5", {**data["M3-0.5"], "iso4035:m": "1.8", "iso4035:s": "5.5"})
     monkeypatch.setitem(data, "M14-2", {**data["M14-2"], "iso4035:s": "21"})
     return hex_nut
+
+
+def test_the_environment_holds_bd_warehouse_and_bd_materials_at_the_manifest_s_pins() -> None:
+    pins = manifest_pins()
+
+    assert importlib.metadata.version("bd_warehouse") == pins["bd_warehouse"]
+    assert importlib.metadata.version("bd_materials") == pins["bd_materials"]
 
 
 def test_bd_warehouse_0_4_0_keys_the_m3_thin_nut_under_the_wrong_pitch(hex_nut: type) -> None:
