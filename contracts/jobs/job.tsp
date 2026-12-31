@@ -25,6 +25,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "5.0.1",
+      note: """
+        `jobs/job.schema.json` 5.0.1 changes one `@@example` and one description (bead `bhn-am9yq`; the lead's check of fix1). The journal entry of a `version.seal` job is the entry of a `kernel.build_parts` child job now, whose `recoveryAction` is its parent's `model.build` call, as the journal holds it for a build, and the description of `OwnToolJobKind` no longer lists `version.seal` as a tool that starts a job. The member `version/seal` stays. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "5.0.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `jobs/job.schema.json` moves from 4.1.0 to 5.0.0.
@@ -87,7 +93,7 @@ namespace Jobs.Job;
 @summary("benchhand job")
 @id("https://benchhand.dev/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "5.0.0")
+@extension("x-version", "5.0.1")
 union Job {
   JobJournalEntry,
   JobHandle,
@@ -117,7 +123,7 @@ union JobStatus {
 @maxLength(128)
 scalar IdempotencyKey extends string;
 
-/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). */
+/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). */
 union OwnToolJobKind {
   "version/seal",
   "release/package",
@@ -252,7 +258,7 @@ model JobHandle {
 model JobJournalEntry {
   jobId: JobId;
 
-  /** The tool whose call started the job, such as jobs.start or version.seal. */
+  /** The tool whose call started the job, such as jobs.start or model.build. */
   tool: Tool.Descriptor.ToolName;
 
   kind: JobKind;
@@ -416,10 +422,30 @@ model JobJournalEntry {
   JobJournalEntry,
   #{
     jobId: "9e41b6a2f0c5",
-    tool: "version.seal",
-    kind: "version/seal",
-    arguments: #{ idempotency_key: "seal:2026-03-02:01" },
-    idempotencyKey: "seal:2026-03-02:01",
+    tool: "kernel.build_parts",
+    kind: "kernel/build_parts",
+    arguments: #{
+      parent_job_id: "3f9c1a7b02de",
+      provider: "kernel-build123d",
+      params: #{
+        stage: "parts",
+        parts: #[
+          #{
+            pn: "LMP-0003",
+            `model`: "/work/lamp/design/parts/LMP-0003/model.py",
+            kernel: "build123d",
+            outputs: #{
+              step: "/work/lamp/out/parts/LMP-0003/part.step",
+              glb: "/work/lamp/out/parts/LMP-0003/part.glb",
+              record: "/work/lamp/out/parts/LMP-0003/build.json",
+            },
+            expectedSolids: 1,
+          }
+        ],
+        workers: 1,
+      },
+    },
+    idempotencyKey: null,
     inputsDigest: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     status: "succeeded",
     host: "workstation",
@@ -434,7 +460,10 @@ model JobJournalEntry {
     logPath: "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.log",
     resultPath: "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
     resultSha256: "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
-    recoveryAction: #{ tool: "version.parts", arguments: #{ version: "v3" } },
+    recoveryAction: #{
+      tool: "model.build",
+      arguments: #{ version: "0.1.0", idempotency_key: "build:0.1.0:01" },
+    },
     exitCode: 0,
     error: null,
     createdAt: "2026-03-02T11:30:00Z",

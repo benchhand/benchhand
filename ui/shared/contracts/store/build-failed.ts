@@ -134,7 +134,7 @@ export interface BuildFailedLog {
  */
 export interface Finding {
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    *
    * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".

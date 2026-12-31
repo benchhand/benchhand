@@ -5,12 +5,13 @@
       "schema_id": "https://benchhand.dev/contracts/common/finding.schema.json",
       "valid": [
         {
-          "code": "record.version_unsupported",
+          "code": "record.schema",
           "severity": "error",
-          "path": "design/product.yaml",
-          "pointer": "/record_version",
-          "message": "record_version 2 is not supported; this release reads record_version 3",
-          "action": "Use the benchhand release that wrote this record; nothing was changed."
+          "path": "parts/LMP-0004/part.toml",
+          "pointer": "/supply",
+          "line": 2,
+          "column": 1,
+          "message": "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)"
         },
         {
           "code": "bom.unknown_part",
@@ -79,10 +80,11 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
-            "path": "design/product.yaml",
-            "pointer": "/record_version",
-            "message": "record_version 2 is not supported; this release reads record_version 3",
-            "action": "Use the benchhand release that wrote this record; nothing was changed."
+            "path": "parts/LMP-0004/part.toml",
+            "pointer": "/supply",
+            "line": 2,
+            "column": 1,
+            "message": "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)"
           }
         },
         {
@@ -90,12 +92,13 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "code": "record.version_unsupported",
+            "code": "record.schema",
             "severity": "error",
-            "path": "design/product.yaml",
-            "pointer": "/record_version",
-            "message": "record_version 2 is not supported; this release reads record_version 3",
-            "action": "Use the benchhand release that wrote this record; nothing was changed.",
+            "path": "parts/LMP-0004/part.toml",
+            "pointer": "/supply",
+            "line": 2,
+            "column": 1,
+            "message": "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)",
             "x-conformance-unknown": true
           }
         },
@@ -106,10 +109,11 @@
           "instance": {
             "code": 12345,
             "severity": "error",
-            "path": "design/product.yaml",
-            "pointer": "/record_version",
-            "message": "record_version 2 is not supported; this release reads record_version 3",
-            "action": "Use the benchhand release that wrote this record; nothing was changed."
+            "path": "parts/LMP-0004/part.toml",
+            "pointer": "/supply",
+            "line": 2,
+            "column": 1,
+            "message": "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)"
           }
         },
         {

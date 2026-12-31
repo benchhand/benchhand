@@ -12,6 +12,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.0.1",
+      note: """
+        `common/finding.schema.json` 2.0.1 names no finding code that M5.7 slice f3 deleted (bead `bhn-am9yq`; PR #1672 review r1, r2). The description of `FindingCode` and the first `@@example` cited `record.version_unsupported`, which went with the record store. Both cite `record.schema` now, and the example is the finding that loading a part's `part.toml` gives for a `supply` that the contract doesn't allow, at its pointer, line and column, in place of a record whose `record_version` wasn't supported. No accepted instance changes and no field or constraint changes. Migration note: none.
+        """,
+    },
+    #{
       version: "2.0.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `common/finding.schema.json` moves from 1.3.0 to 2.0.0.
@@ -69,7 +75,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("https://benchhand.dev/contracts/common/finding.schema.json")
-@extension("x-version", "2.0.0")
+@extension("x-version", "2.0.1")
 @extension(
   "if",
   #{
@@ -145,7 +151,7 @@ model Finding {
   after_cut?: true;
 }
 
-/** A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported */
+/** A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema */
 @pattern("^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")
 scalar FindingCode extends string;
 
@@ -169,12 +175,13 @@ model FindingArgument {
 @@example(
   Finding,
   #{
-    code: "record.version_unsupported",
+    code: "record.schema",
     severity: "error",
-    path: "design/product.yaml",
-    pointer: "/record_version",
-    message: "record_version 2 is not supported; this release reads record_version 3",
-    action: "Use the benchhand release that wrote this record; nothing was changed.",
+    path: "parts/LMP-0004/part.toml",
+    pointer: "/supply",
+    line: 2,
+    column: 1,
+    message: "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)",
   }
 );
 @@example(

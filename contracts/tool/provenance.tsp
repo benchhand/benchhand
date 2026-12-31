@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.1",
+      note: """
+        `tool/provenance.schema.json` 0.4.1 changes the `@@example` values (bead `bhn-am9yq`; the lead's check of fix1). The first stamp was a `version.seal` stamp with hypothetical contract ids, and no registry holds `version.seal` since M5.7b. It is the stamp of a real `record.read` call now, the one of `tool/audit`'s first example, and the second stamp is a `model.build` stamp that shows an input by named root and the providers' runtime reports. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `tool/provenance.schema.json` (version `0.4.0`) is provisional too, and is a result's provenance stamp (spec 011, FR-048 to FR-052). It names the tool, or marks an unknown tool name with `unknown_tool: true` and no name or hash, with the benchhand version and the tool's input and payload contracts. It holds the arguments digest, each input file's digest by project-relative path or by named root, each provider's name, version and code digest, and the cache flag. It holds no time and no call id, and `inputs[].path` refers to `common/finding`'s `ProjectPath`, the rule of `Finding.path`. Spec 008 places the stamp in the envelope as `provenance` (`envelope/envelope` 0.3.0 introduced the field, and 0.4.0 is the stamp-shape migration), and the stamp moves to `1.0.0` with the descriptor and the registry. No stamp existed before this contract, so the migration note is none. Version `0.2.0` is a breaking change, announced by a minor version before the first release: `tool_sha256` is gone, and the stamp of an unknown tool name holds `unknown_tool: true`, which must be `true`, in its place. The `oneOf` now asks for exactly one of `tool` and `unknown_tool`. The stamp holds neither the name the caller sent nor a hash of it (ADR-0026; spec 011, FR-043 and FR-066). Migration note: a producer sets `unknown_tool: true` in place of `tool_sha256`, and a consumer that read `tool_sha256` reads `unknown_tool`. A stamp that holds `tool_sha256` no longer validates.\n
@@ -48,7 +54,7 @@ namespace Tool.Provenance;
 /** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached */
 @summary("benchhand provenance stamp, provisional")
 @id("https://benchhand.dev/contracts/tool/provenance.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -110,32 +116,61 @@ model ProvenanceProvider {
   runtime?: Common.Runtime.RuntimeReport;
 }
 
-// The contract ids are hypothetical, as in tool/registry's example: spec 24 owns version.seal's contracts.
+// The first example is the stamp of a real record.read call, the one of tool/audit's first example. The second is a
+// model.build stamp that shows the rest of the shape: an input by named root, and providers with their runtime
+// reports. A real build lists the kernel provider that ran, so its providers and its roots are the shape's, not a
+// run's.
 
 @@example(
   ProvenanceStamp,
   #{
-    tool: "version.seal",
+    tool: "record.read",
     benchhand_version: "0.3.0",
     contracts: #{
       input: #{
-        id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-        version: "0.1.0",
+        id: "https://benchhand.dev/contracts/record/read.schema.json",
+        version: "0.5.1",
       },
       payload: #{
-        id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-        version: "0.1.0",
+        id: "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+        version: "0.5.1",
       },
     },
-    arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+    arguments_sha256: "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
     inputs: #[
       #{
-        path: "design/parts/LMP-0001/part.yaml",
-        sha256: "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
+        path: "parts/LMP-0001/part.toml",
+        sha256: "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
+      }
+    ],
+    providers: #[],
+    cached: false,
+  }
+);
+@@example(
+  ProvenanceStamp,
+  #{
+    tool: "model.build",
+    benchhand_version: "0.3.0",
+    contracts: #{
+      input: #{
+        id: "https://benchhand.dev/contracts/model/build.schema.json",
+        version: "0.4.0",
+      },
+      payload: #{
+        id: "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
+        version: "0.4.0",
+      },
+    },
+    arguments_sha256: "3b208d911ab59b2d8b3d6191d94df66b5bfb49ef2d3ac30523d6f14e7fb683cf",
+    inputs: #[
+      #{
+        path: "benchhand.toml",
+        sha256: "f9522ff5df039d19cd60885a88a659d1c5e614c363f1716714b6e2444087bd03",
       },
       #{
-        path: "design/product.yaml",
-        sha256: "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+        path: "parts/LMP-0001/part.toml",
+        sha256: "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
       },
       #{
         root: "user-config",

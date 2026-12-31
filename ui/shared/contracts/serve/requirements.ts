@@ -416,7 +416,7 @@ export interface RequirementsMetFail {
 export interface ServeRequirementUnknown {
   credit: "unknown";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason: string;
   /**
@@ -444,7 +444,7 @@ export interface RequirementsMetUnknown {
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason?: string;
   measured?: CheckResultMeasured;
@@ -489,7 +489,7 @@ export interface RequirementsMetUnknown1 {
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason?: string;
   measured?: CheckResultMeasured;

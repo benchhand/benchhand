@@ -329,7 +329,7 @@ export interface ApprovedResult {
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason?: string;
   message: string;
@@ -420,7 +420,7 @@ export interface ReleasePair {
   /**
    * @maxItems 1000
    *
-   * Items: A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * Items: A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reasons: string[];
   message: string;

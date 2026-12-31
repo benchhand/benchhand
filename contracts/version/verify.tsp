@@ -16,6 +16,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `version/verify.schema.json` 0.3.1 names no finding code that M5.7 slice f3 deleted as current behaviour (bead `bhn-am9yq`; PR #1672 review r1, r2). `version.file_changed`, `version.bytes_absent` and `version.symlink` went with the old layout's re-hash of a sealed version, and the published text still named them. The description of `bundle_verdict` no longer cites `version.bytes_absent` or `version.symlink`, the descriptions of the input and the payload mark the old layout's `version.not_sealed`, `version.label_collision` and `version.seal_incomplete` as historical, and the `@@example` of a failing payload is a v8 one, a `zip` check that fails with the `zip.changed` finding and an `entries` check that is `not_assessed` because the call stops at the hash mismatch before it reads the archive, in place of a bundle that failed with `version.file_changed` beside one that wasn't assessed with `version.bytes_absent`. No accepted instance changes and no field or constraint changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `version/verify.schema.json` moves from 0.2.0 to 0.3.0 (design-v8.7 §5 Verify and Reproduce, §9 Binding; bead `bhn-hdcaj.7`, M4.7). `version.verify` gains its v8 body, so its descriptor sets `v8_layout`. Its arguments take a saved version's semver as `version`, beside a sealed label, and `recompose`, true to compose the release's zip again and compare it with the issued one. On a v8 project the payload is `version`, `version_commit`, `checks`, `zip` when the version has a release tag, `untagged` and `findings`; on the old layout it is `bundles` and `findings`, as before. So `bundles` is no longer required; that a payload holds one set or the other is a tool rule. A payload that holds no `bundles` is new, so the change is breaking ("What counts as breaking"), and a 0.x contract takes a minor bump. Migration note: a consumer of the old layout's payload reads it as before; one of a v8 project reads the new keys.
@@ -44,10 +50,10 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
-/** Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: version.not_sealed on the old layout, verify.version_unknown on a v8 project */
+/** Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: verify.version_unknown on a v8 project (the old layout's version.not_sealed is historical: no tool emits it since M5.7 slice f3) */
 @summary("version.verify arguments, provisional")
 @id("https://benchhand.dev/contracts/version/verify.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension("x-tool", VersionVerifyTool)
 @extension("x-tool-payload", VersionVerifyPayload)
@@ -59,7 +65,7 @@ model VersionVerifyInput {
   recompose?: boolean;
 }
 
-/** What version.verify found. On the old layout: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules. On a v8 project: the version, its commit, each check that applies with its verdict, the release's zip when a release tag names the version, the zips of exports/ that no release tag names, and every finding. That a payload holds the old layout's bundles or the v8 keys version, version_commit, checks and untagged, never both, is a tool rule */
+/** What version.verify found. On the old layout: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, are tool rules, not schema rules (the old layout's version.label_collision and version.seal_incomplete are historical: no tool emits them since M5.7 slice f3). On a v8 project: the version, its commit, each check that applies with its verdict, the release's zip when a release tag names the version, the zips of exports/ that no release tag names, and every finding. That a payload holds the old layout's bundles or the v8 keys version, version_commit, checks and untagged, never both, is a tool rule */
 model VersionVerifyPayload {
   /** The old layout: each bundle verified, at least the version's own */
   @minItems(1)
@@ -138,7 +144,7 @@ model verified_bundle {
   verdict: bundle_verdict;
 }
 
-/** A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link */
+/** A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone, so that binary wasn't assessed; fail, any other finding on the bundle */
 union bundle_verdict {
   "pass",
   "not_assessed",
@@ -195,26 +201,31 @@ union bundle_verdict {
 @@example(
   VersionVerifyPayload,
   #{
-    bundles: #[
-      #{ path: ".benchhand/sealed/versions/v4", verdict: "fail" },
-      #{ path: ".benchhand/sealed/versions/v5", verdict: "not_assessed" }
+    version: "0.1.0",
+    version_commit: "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+    checks: #[
+      #{ check: "manifest", verdict: "pass" },
+      #{ check: "machines", verdict: "pass" },
+      #{ check: "build", verdict: "pass" },
+      #{ check: "reuse", verdict: "pass" },
+      #{ check: "release_tag", verdict: "pass" },
+      #{ check: "zip", verdict: "fail" },
+      #{ check: "entries", verdict: "not_assessed" }
     ],
+    zip: #{
+      name: "lamp-fdm-v0.1.0-54d17ce0.zip",
+      sha256: "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+      present: true,
+    },
+    untagged: #[],
     findings: #[
       #{
-        code: "version.file_changed",
+        code: "zip.changed",
         severity: "error",
-        subject: ".benchhand/sealed/versions/v4",
-        path: ".benchhand/sealed/versions/v4/build/metrics.json",
-        message: "build/metrics.json changed after it was sealed.",
-        action: "Restore the bundle from a copy or a Git checkout.",
-      },
-      #{
-        code: "version.bytes_absent",
-        severity: "info",
-        subject: ".benchhand/sealed/versions/v5",
-        path: ".benchhand/sealed/versions/v5/build/arm.step",
-        message: "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
-        action: "Fetch the binaries, or build the version again.",
+        subject: "0.1.0",
+        path: "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+        message: "The zip in exports/ isn't the bytes of the release tag's zip_sha256.",
+        action: "Restore the zip from the copy that was issued, or compose the release again.",
       }
     ],
   }

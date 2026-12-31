@@ -37,7 +37,7 @@ ENVELOPE_EXAMPLES = json.loads(
     (files("benchhand_contracts") / "examples" / "envelope" / "envelope.examples.json").read_text()
 )["cases"][0]["valid"]
 ERROR_ENVELOPE = next(example for example in ENVELOPE_EXAMPLES if example["status"] == "error")
-"""The published error envelope: one ``record.version_unsupported`` finding."""
+"""The published error envelope: the ``record.schema`` findings of a text that breaks its file's contract."""
 ERROR_CODE = ERROR_ENVELOPE["findings"][0]["code"]
 CRASH = (
     b"Traceback (most recent call last):\n  File \"/x/benchhand_core/a.py\", line 1, in f\nKeyError: 'k'\n"

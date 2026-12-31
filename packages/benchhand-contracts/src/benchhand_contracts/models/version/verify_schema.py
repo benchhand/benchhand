@@ -12,7 +12,7 @@ from ..common import finding_schema
 
 class VersionVerifyInput(ContractModel):
     """
-    Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: version.not_sealed on the old layout, verify.version_unknown on a v8 project
+    Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: verify.version_unknown on a v8 project (the old layout's version.not_sealed is historical: no tool emits it since M5.7 slice f3)
     """
 
     model_config = ConfigDict(
@@ -72,7 +72,7 @@ class Recomposed(Enum):
 
 class BundleVerdict(Enum):
     """
-    A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link
+    A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone, so that binary wasn't assessed; fail, any other finding on the bundle
     """
 
     pass_ = "pass"
@@ -134,7 +134,7 @@ class VerifiedBundle(ContractModel):
 
 class VersionVerifyPayload(ContractModel):
     """
-    What version.verify found. On the old layout: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules. On a v8 project: the version, its commit, each check that applies with its verdict, the release's zip when a release tag names the version, the zips of exports/ that no release tag names, and every finding. That a payload holds the old layout's bundles or the v8 keys version, version_commit, checks and untagged, never both, is a tool rule
+    What version.verify found. On the old layout: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, are tool rules, not schema rules (the old layout's version.label_collision and version.seal_incomplete are historical: no tool emits them since M5.7 slice f3). On a v8 project: the version, its commit, each check that applies with its verdict, the release's zip when a release tag names the version, the zips of exports/ that no release tag names, and every finding. That a payload holds the old layout's bundles or the v8 keys version, version_commit, checks and untagged, never both, is a tool rule
     """
 
     model_config = ConfigDict(

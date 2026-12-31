@@ -31,6 +31,7 @@ from benchhand_core.middleware import (
     JsonObject,
     Surface,
     ToolRegistry,
+    build_chain,
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
@@ -40,6 +41,8 @@ from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_D
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
 from .conftest import assert_findings_match_contract, encoded, tool_descriptor, write_registry
+from .test_audit_step import entries_in
+from .test_build import SHIPPED_FLAGS, Inputs
 
 SEED = "seed-9d4e"
 ADMIN = "policy.set"
@@ -366,6 +369,25 @@ def test_an_unknown_name_is_marked_unknown_in_the_audit_and_the_stamp_and_never_
     assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(None, True)]
     assert [(stamp.tool, stamp.unknown_tool) for stamp in recorder.stamps] == [(None, True)]
     assert name not in result.model_dump_json()
+
+
+def test_version_seal_is_an_unknown_tool_of_the_shipped_registry_and_its_audit_entry_names_no_tool(
+    tmp_path: Path,
+) -> None:
+    """The retired ``version.seal`` is no refusal of a stage gate: dispatch answers it as it does any unknown
+    name, with an error before a step or a body runs, so the audit entry has no tool and no reason code."""
+    _registry, shipped = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+
+    result = shipped.call("version.seal", encoded({}), context(Surface.mcp, tmp_path))
+
+    assert (result.status, codes_of(result)) == (EnvelopeStatus.error, [findings.DISPATCH_UNKNOWN_TOOL])
+    [entry] = entries_in(tmp_path / ".benchhand" / "logs" / "audit")
+    assert entry["status"] == "error"
+    assert entry["unknown_tool"] is True
+    assert "tool" not in entry
+    assert "reason_code" not in entry
+    assert entry["finding_codes"] == [findings.DISPATCH_UNKNOWN_TOOL]
+    assert "version.seal" not in json.dumps(entry)
 
 
 def test_arguments_one_byte_over_the_bound_are_refused_before_validation(registry: ToolRegistry) -> None:

@@ -24,7 +24,7 @@ class JobStatus(Enum):
 
 class OwnToolJobKind(Enum):
     """
-    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
+    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
     """
 
     version_seal = "version/seal"
@@ -204,7 +204,7 @@ class JobJournalEntry(ContractModel):
     job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     tool: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
     """
-    The tool whose call started the job, such as jobs.start or version.seal.
+    The tool whose call started the job, such as jobs.start or model.build.
     """
     kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./_-]{0,63}$")]
     """
