@@ -1,112 +1,114 @@
 ---
 title: Evidence
-description: How checks leave evidence in the record.
+description: How check results become the evidence of a version, and how a requirement is credited from them.
 sidebar:
   order: 2
 ---
 
-## What evidence is
+The evidence of a version is its check results.
+benchhand records no separate evidence file, ledger or assessment: a requirement is credited only by the results of checks that ran on a build of that version.
 
-Before any check runs, benchhand works out from the record which checks the design needs.
-Each one is an **obligation**, with:
+## Check results
 
-- its check family;
-- the subject it is about: a part, an interface, an assembly operation or the product;
-- its evidence level;
-- the earliest stage at which it is due;
-- its basis, such as the route, interface or requirement it derives from.
+Each check gives one [check result](/reference/contracts/process/check-result/) for each subject it ran on, such as a part number, a pair of occurrences or a joint.
+A result has:
 
-Evidence is what settles an obligation.
-It comes from three sources only:
+- `milestone`: `save`, `build` or `release`;
+- `check` and `subject`;
+- `status`: `pass`, `fail`, `warn`, `unknown` or `not_applicable`;
+- `reason`, the code that says why, which a `not_applicable` result always has;
+- `basis`, where a limit came from: `calibrated`, `machine` or `generic`;
+- `measured`, the quantity, value and unit a check established, and `limit`, the bound it compared them with.
 
-- **the record itself**, for facts the record states;
-- **the sealed check bundles** of the version, under `.benchhand/sealed/checks/<V>/<S>/`, one for each check producer;
-- **the accepted evidence ledger**, [`design/manufacturing/evidence.yaml`](/reference/contracts/record/manufacturing-evidence/).
+The results are kept in two places:
 
-A check producer writes its bundle for one version.
-Its [`result.json`](/reference/contracts/record/manufacturing-check-result/) lists the obligations it was asked to cover, one outcome for each, its findings, and the fingerprints of the inputs it read.
-A producer can't shrink its scope by leaving an obligation out: an obligation without an outcome makes the bundle incomplete.
+- **The save checks**, `schema`, `references` and `assembly_lint`, run at `version.save`, which returns them. The version holds them in `.benchhand/version/checks.json`.
+- **The build checks** run in the build job, and the build holds them in its own `checks.json`. The agent reads a finished build with `jobs.result`. Only an `attach.outcome` of `attached` means that job attached a new build to the version; `kept` means an earlier build of the version is still the one in place.
 
-A ledger entry records evidence that no check bundle holds, such as a physical test.
-It names its method, the criterion and its source, and the configuration it applies to, and it cites its artifacts or a sealed bundle.
-A physically validated entry also records the specimen, the protocol, the instrument and its calibration, the results, the date, who approved it, and what the result covers.
+The [checks contract](/reference/contracts/store/checks/) gives the file's shape.
 
-## Evidence levels
+## The expected set
 
-Evidence has five levels, and they are independent facets, not a ladder:
+Before it dispatches anything, a build works out every (check, subject) pair that applies to the version, whatever `flow.toml`'s lists say:
 
-| Level | What it shows |
+- a pair that ran gets its result;
+- a pair that the `[build]` list leaves out is never credited. It usually reads `unknown` with `check.excluded`, but a pair that the registry declares inapplicable still reads `not_applicable` with its reason, and a `fail` stays a `fail`;
+- a pair with no result reads `unknown` with `check.not_run`, or with `check.not_built` for an expected check that this benchhand doesn't build yet;
+- a pair with two results is a `fail`.
+
+Only a pair that the registry declares inapplicable, with its reason, can read `not_applicable`.
+A check that returns `not_applicable` for any other pair reads `unknown`.
+A summary over passes and unknowns is never a pass.
+Read the status and reason that the build returns for each pair rather than inferring them, or a waiver, from `flow.toml`.
+
+## What counts
+
+| Status | Counts as |
 |---|---|
-| `cad_valid` | The geometry is valid and reads back. |
-| `geometrically_manufacturable` | The geometry can be made with the chosen process. |
-| `process_planned` | The route and its operations are planned. |
-| `simulation_supported` | An analysis supports the design. |
-| `physically_validated` | A physical test supports the design. |
+| `pass` | evidence that the check's criterion holds for that subject |
+| `fail` | evidence that it doesn't. A failed check is a fact about the design, and no waiver clears it. It doesn't by itself stop the build from being attached: only an `attach.outcome` of `attached` says this job attached a new build |
+| `warn`, `unknown` | no evidence. The release can go ahead only with a waiver for that pair |
+| `not_applicable` | nothing to show, with the reason. It needs no waiver |
 
-A requirement or a part can hold evidence at several levels at once, and a pass at one level says nothing about another.
+A waiver turns an unknown into *waived*, never into a pass or a measurement.
+[Process checks](/concepts/manufacturing/process-checks/#unknown-is-not-a-pass) lists the common reasons a process check reads unknown.
 
-## Evidence assessment
+## How a requirement is credited
 
-benchhand assesses the evidence of one built version at a time.
-The [evidence assessment](/reference/contracts/record/evidence-assessment/) gives:
+A requirement in `requirements.toml` says what a check measures, the bound, and which results verify it:
 
-- **a status for every obligation**, with the sources that decided it and the reasons;
-- **facets**: for each requirement, part, interface, assembly operation and the product, the worst status of each evidence level over its obligations, or `not_required` where none applies;
-- **the findings** about the evidence, and the critical findings of the checks that no disposition settles;
-- **whether it is complete**: a partial or refused check bundle makes it incomplete;
-- **the acceptance**: the inventory of every file the evidence relies on, with its SHA-256, and the digest of that inventory, `evidence_sha256`, which the freeze records. When the inventory can't be formed, for example because a file is missing, the acceptance is refused with the reason.
+```toml
+[REQ-001]
+text = "The head weighs at most 50 g"
+priority = "must"
+quantity = "mass"
+limit = { max = 50, unit = "g" }
+verified_by = [{ check = "mass_target", subject = "LMP-0004" }]
+```
 
-An obligation's status is one of these:
+The [requirements contract](/reference/contracts/project/requirements/) lists the fields.
+`status = "met"` is your own statement, and the report shows it as asserted. Only the check results credit a requirement.
 
-| Status | Meaning |
-|---|---|
-| `pass` | The evidence meets the criterion. |
-| `fail` | The evidence doesn't meet the criterion. |
-| `waived` | An approved, scoped waiver covers it. It stays waived and never becomes a pass. |
-| `not_applicable` | The obligation doesn't apply, and the record says why. |
-| `not_assessed` | The check didn't assess it: its calibration is off, or no capability profile exists for it. |
-| `stale` | The evidence was for inputs that have changed since. |
-| `planned` | Evidence is planned but doesn't exist yet. |
-| `unknown` | Nothing covers it, for example because no provider implements the check. |
+Each check declares the quantity it establishes:
 
-`unknown`, `planned` and an untested obligation never count as a pass.
-`stale` evidence counts as nothing.
+| Check | Quantity | Kind |
+|---|---|---|
+| `mass_target` | `mass` | scalar |
+| `fea.strength` | `safety_factor` | scalar, failure only |
+| `fea.stiffness` | `displacement` | scalar |
+| `joint_sweep` | `travel` | scalar |
+| `motion.hold` | `drift` | scalar |
+| `no_interference` | `interference` | predicate |
+| `fdm.fits_build_volume` | `print_volume` | predicate |
 
-## Staleness
+A scalar check reports a measured value, which the requirement's `limit` bounds.
+`fea.strength` is never `pass`, because it reads no stress inside its excluded zones. Its `fail` shows that a region fails, and it never credits a requirement.
+A predicate check's own pass is the criterion.
+Checks such as `readback`, `drawing.sheet` and the `sheet.*` checks establish no quantity, so a requirement can't be verified by them.
 
-Evidence records a fingerprint of each input it relied on, such as the material, the process, the geometry, the interface or the load.
-When one of those fingerprints changes, the evidence is stale until an impact assessment carries it forward.
+At release, `requirements_met` judges each `must` requirement on the build's results alone:
 
-A check outcome is stale when its inputs changed after the version was built.
-When benchhand can't compare the built record with the current one, no pass, fail or not-applicable outcome of a check counts, and a finding says why.
+- **Measured, met** (`pass`): `verified_by` isn't empty, every pair is `pass` and establishes the requirement's `quantity`, and for a scalar every measured value lies within the limit.
+- **Measured, not met** (`fail`, `requirement.not_met`): a pair fails, or a measured value lies outside the limit. A 60 g head that passes its own 60 g mass target still fails a requirement of at most 50 g.
+- **Unknown**, in each of these cases:
+  - the requirement has no `quantity`, or one that no check establishes;
+  - `verified_by` is empty, or names a check that doesn't establish the quantity;
+  - a scalar has no `limit`, or its limit is in a unit of another dimension;
+  - a `min` on a value that its check reports only as an upper bound, `requirement.bound_one_sided`. The nominal solid mass of a part printed below 100 % infill is such a bound;
+  - a pair is `unknown` or `warn`, or has no result.
 
-## Obligations that don't apply
+The value and the limit are compared exactly, in the dimension's canonical unit.
+A project with no `must` requirement gets one `not_applicable` result, with `requirement.no_must`.
 
-Some obligations don't apply to a part, and the record says so instead of skipping them.
-They are `not_applicable`, with the reason:
+The save check `references` reads the same bindings earlier, when you save: a pair whose check doesn't establish the quantity, a scalar with no limit, or a unit of another dimension shows there first.
 
-- **Existing parts**, the customer's equipment that the product fits to, are never ordered or made, so they have no purchase, route, process, form or manufacture obligations. Their interface, clearance, sweep and access obligations stay.
-- **Placed parts** make no joint of their own, so they get no retention or edge-distance obligation.
-- **A part with nothing to freeze**, such as a customer envelope without a datasheet, has its frozen specification recorded as `not_applicable` with the reason, and its gate can still pass. What is known about the part, measured or stated by the customer, is still recorded.
+## Facts the record states
 
-## Assembly steps and joint evidence
+Some facts aren't measured by any check:
 
-Each step of an assembly in [`design/assembly.yaml`](/reference/contracts/record/assembly/) has one of 13 kinds: `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`.
+- **Bought parts** are orderable by a `manufacturer` with its `mpn`, or by a `designation` that names a commodity item. `supplier` is optional metadata and sources nothing on its own: a part with only a `supplier` fails `references` with `part.sourcing_missing`, which blocks the release. A part with neither states `sourcing`: `status = "to_drawing"` orders it against its own `[drawing]` table, and `status = "unresolved"` with a `reason` says it can't be ordered yet. The `references` save check reads an unresolved part as `unknown` with `part.sourcing_unresolved`, so the release needs a waiver for it.
+- **Existing parts**, the equipment the product fits to, are never made or bought. They default to the occurrence role `context`, stay out of the product's STEP, GLB and BOM, and are still in the scene that interference and sweeps run on.
+- **A declared mass**, `[mass]` in `part.toml` with its value and source, is what the motion checks use for that part instead of one calculated from the geometry.
 
-- **`place`** installs a part, or a sub-build, without a joint: a sleeve, a ring, washers, a collar held by a pinch screw, a harness held by ties. Its order, access and interference are checked as for any step.
-- **`retained_by`** names what holds a placed part: one or more later joining steps in the same build, or an open fact with its reason. A placed part that is delivered, with the role `product`, must have it.
-- **The retaining joint** keeps its full evidence rules, and its evidence covers the parts it holds. When that joint changes, the evidence of the placed parts goes stale too.
-- **`bench`** opens a sub-build and names its base, and the steps of that unit carry its `sub_build` key.
-- **`hold`** records a wait in a fixture: its duration, the fixture, the orientation and an optional cure, with figures from a datasheet.
-
-Any step may carry `instructions`, a list of text that only the build guide and the assembly sheets read.
-Existing equipment may be the `part` of a `place` or a `disassemble` step only; it is present from the start and is never a base.
-
-## Test coupons
-
-Some joint evidence can only come from a physical test, such as an insert's pull-out, a screw's torque, or the push-out of a bonded magnet, a snap or a retaining ring.
-
-- benchhand proposes test coupons from the verification rows that need a physical test, and adds them to the calibration print job. They come from the same printer, material and settings as the parts.
-- A result records the method and the instrument, the measured values and their uncertainty, the test conditions (temperature, wet or dry, conditioning time), and the print job and material lot.
-- A result passes only the conditions it was tested under. A requirement at -10 °C wet and at +40 °C needs a coupon conditioned to each case, and a room-temperature result leaves those cases provisional, as the gate packet says.
-- A result you measure yourself has the source kind `user_measured`, with the uncertainty of your instrument. A kitchen scale is coarse, and the margin check uses its uncertainty.
+A physical test, such as an insert's pull-out, has no check in 0.3.0, so no requirement can be credited by one, and it has no pair to waive. `release.approve` refuses a waiver for a pair that `release.prepare` doesn't list, with `waiver.not_needed`.
+Record the result in a decision. When `release.prepare`'s `waivable` lists the requirement's own `requirements_met` pair, waive that pair and cite the decision in the reason.

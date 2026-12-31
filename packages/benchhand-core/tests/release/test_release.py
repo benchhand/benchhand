@@ -271,6 +271,21 @@ def test_a_waiver_that_names_a_failing_pair_is_refused_with_waiver_on_fail(tmp_p
     assert _refs(project) == {}
 
 
+def test_a_waiver_for_a_pair_the_view_doesn_t_list_is_refused_with_waiver_not_needed(
+    lamp: tuple[World, str],
+) -> None:
+    """A physical test has no check, so a waiver naming the pair it would have covered names nothing the view lists
+    as waivable and approves nothing."""
+    project, version = lamp
+    prepared = _prepared(project, version)
+    invented = ReleaseWaiver(check="insert.pull_out", subject="LMP-0004", reason="pulled 200 N on the bench")
+
+    found = approve(project.open(), _approval(prepared, waivers=[*_waivers(prepared), invented]))
+
+    assert _code(found) == "waiver.not_needed"
+    assert _refs(project) == {}
+
+
 _OWN_FLOW = """
 [[stages]]
 id = "concept"

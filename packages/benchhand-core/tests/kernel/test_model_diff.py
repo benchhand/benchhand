@@ -214,6 +214,18 @@ def test_a_saved_version_with_no_attached_build_is_refused_and_nothing_is_sent(l
     assert link.requests == []
 
 
+def test_a_legacy_sealed_label_is_refused_on_a_v8_project_and_nothing_is_sent(lamp: World) -> None:
+    """``v1`` is a sealed version of the old layout: the schema still takes it, but a v8 project holds saved
+    versions alone, so no side resolves and the provider is never asked."""
+    link = Link()
+
+    found = _diff(lamp, link, "v1", "0.1.1")
+
+    assert found.status is EnvelopeStatus.error
+    assert [(each.code, each.subject) for each in found.findings] == [("build.version_unknown", "v1")]
+    assert link.requests == []
+
+
 def test_the_working_tree_is_a_version_diff_side_and_never_a_model_diff_one() -> None:
     """``@working`` names the files as they are now to version.diff; model.diff compares built geometry, so its
     arguments refuse it and no diff runs."""

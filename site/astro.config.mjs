@@ -146,7 +146,6 @@ export default defineConfig({
             { label: "Tutorials", items: [{ autogenerate: { directory: "guides/tutorials" } }] },
             "guides/migration",
             "guides/writing-cel-rules",
-            "guides/testing-rules",
             "guides/installing-providers",
             "guides/writing-a-provider",
             "guides/troubleshooting",

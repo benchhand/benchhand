@@ -44,7 +44,7 @@ A build of some parts, a cancelled build and an attach that stopped carry no `at
 
 - `version.list` lists the saved versions, oldest first.
 - `version.diff` compares the files of two versions, or of a version and `@working`, the files as they are now, entity by entity.
-- `model.diff` compares the geometry of two versions part by part. Each side is a saved version with a kept build, a sealed version or a staged build by its job id, never `@working`.
+- `model.diff` compares the geometry of two versions part by part. Each side is a saved version with a whole attached build, such as `0.1.0`, never `@working`. A staged build or a legacy sealed label such as `v1` is refused.
 - `version.restore` puts the project's files back as a version holds them. It first keeps a copy of each file it changes, so nothing in the folder is lost.
 - `version.delete` deletes a version's tag and its kept build, and keeps a tombstone so no later save takes the name. A released version can't be deleted.
 - `version.verify` checks a version against what its save and build recorded: its manifest against its tree, its machine snapshots, its kept build, and, once it is released, its release tag and zip.

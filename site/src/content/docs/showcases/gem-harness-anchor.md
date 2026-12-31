@@ -183,14 +183,16 @@ They also needed local rules, such as solid regions round the heat-set inserts, 
 
 The material strengths in the profiles come from 100 % infill test coupons, and the mass checks assume solid parts. So a part printed at 20 % infill is weaker and lighter than the checks assume.
 
-What we take from it: the record should hold a recommended infill, walls and layers for each part, with local modifiers and a reason. Analysis should derate the strength for that infill, or report it as not assessed, and never pass it silently. The release should show the settings, because the 3MF format can't carry them. benchhand doesn't do this yet either.
+What we took from it, at the time of the prototype: the record should hold a recommended infill, walls and layers for each part, with local modifiers and a reason, and analysis should never pass a strength silently.
+In 0.3.0, `[hints.fdm]` in `part.toml` holds `walls` and `infill_pct` beside the layer height. `mass_target` reports a part's nominal mass as an upper bound below 100 % infill. `fea.strength` models a homogeneous solid and is never a pass. What remains is the local modifiers, such as solid regions round inserts, and a strength derated for the infill.
 
 ### The 3MF came out as one object
 
 The print plate above has eight parts. The 3MF file that the prototype wrote for it opened as one merged mesh, and FreeCAD showed a single body. A slicer couldn't treat the parts as separate objects.
 The prototype's writer put a whole plate into one object with one build item. The project shipped a STEP file of the plate next to the 3MF as a workaround.
 
-What we take from it: the 3MF writer should write one named object for each part, with its own material, and one build item for each copy, with its position. A plate of three parts in two materials should read back as three objects with the right names and colours. The rewrite's release packaging is to write it this way.
+What we took from it, at the time of the prototype: the 3MF writer should write one named object for each part and one build item for each, with its position.
+0.3.0's plate writer does this: `print/plates/<machine>-<n>.3mf` holds one object per part, named for it, and one build item each, and each plate is read back. A plate's objects carry no colour.
 
 ## About the files on this page
 
