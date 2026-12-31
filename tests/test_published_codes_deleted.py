@@ -23,23 +23,28 @@ DELETED_CODES = (
 
 
 def _published_schemas() -> dict[str, str]:
+    """Each published schema's text by its path under ``schemas/``, so two ``verify.schema.json`` stay apart."""
     root = resources.files("benchhand_contracts") / "schemas"
     found: dict[str, str] = {}
-    stack = [root]
+    stack = [(root, "")]
     while stack:
-        folder = stack.pop()
+        folder, prefix = stack.pop()
         for entry in folder.iterdir():
             if entry.is_dir():
-                stack.append(entry)
+                stack.append((entry, f"{prefix}{entry.name}/"))
             elif entry.name.endswith(".schema.json"):
-                found[entry.name] = entry.read_text(encoding="utf-8")
+                found[f"{prefix}{entry.name}"] = entry.read_text(encoding="utf-8")
     return found
 
 
 def test_the_published_schemas_are_found() -> None:
-    assert {"finding.schema.json", "envelope.schema.json", "audit.schema.json", "verify.schema.json"} <= set(
-        _published_schemas()
-    )
+    assert {
+        "common/finding.schema.json",
+        "envelope/envelope.schema.json",
+        "tool/audit.schema.json",
+        "version/verify.schema.json",
+        "recheck/verify.schema.json",
+    } <= set(_published_schemas())
 
 
 @pytest.mark.parametrize("code", DELETED_CODES)
