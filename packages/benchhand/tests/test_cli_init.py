@@ -10,6 +10,7 @@ Before this command a run of one command bound no folder that held no project, s
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -163,3 +164,39 @@ def test_init_then_setup_and_doctor_run_on_the_new_project(
     assert (doctor["status"], doctor["provenance"]["tool"]) == ("ok", "env.doctor")
     assert "cli.project_required" not in _codes(doctor)
     assert doctor_code in {0, 1}  # the verdict depends on the host's tools
+
+
+def _audit_entries(folder: Path) -> list[dict[str, Any]]:
+    """Every audit entry under ``folder``, from each ``*.jsonl`` file below it."""
+    return [
+        json.loads(line)
+        for path in sorted(folder.rglob("*.jsonl"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+
+
+def test_init_rejected_before_the_open_prunes_and_writes_nothing_in_the_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call dispatch rejects never runs the opener, so the folder holds no project: the audit entry goes to the user
+    state directory, and the folder's expired audit file stays (PR #1688 review r1, P0)."""
+    folder = tmp_path / "lamp"
+    old = folder / ".benchhand" / "logs" / "audit" / "2000-01-01.jsonl"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b'{"tool": "an old entry"}\n')
+    os.utime(old, (946684800, 946684800))  # 2000-01-01, past any retention
+    state = tmp_path / "state"
+    monkeypatch.setenv("BENCHHAND_STATE_DIR", str(state))
+    before = _files(folder)
+    limits = ["--limit", "chain.max_arguments_bytes=1", "--limit", "audit.retention_days=1"]
+
+    code, envelope, _ = _run(["init", str(folder), *limits, "--json"], capsys)
+
+    assert (code, envelope["status"], _codes(envelope)) == (
+        1,
+        "error",
+        ["chain.validation.arguments_too_large"],
+    )
+    assert _files(folder) == before
+    assert [entry["tool"] for entry in _audit_entries(state)] == ["project.open"]

@@ -123,6 +123,7 @@ def test_call_context_keeps_the_fields_spec_011_fixes() -> None:
         "package_roots",
         "provider_roots",
         "state_dir",
+        "provisional_root",
     ]
 
 

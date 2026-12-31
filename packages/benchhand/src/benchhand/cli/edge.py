@@ -425,6 +425,10 @@ class Edge:
     working_directory: Path | None = None
     """For ``benchhand mcp`` started with no ``--project``, the working directory, which binds once the client's
     roots are known or unavailable and no root holds a record (spec 014, FR-026); None otherwise."""
+    provisional_root: bool = False
+    """Whether ``project_root`` is ``benchhand init``'s folder, which holds no project until its ``project.open``
+    call admits it: each call's context says so (``CallContext.provisional_root``), so a call rejected before the open
+    writes nothing into that folder (bead bhn-hiwen)."""
 
     def close(self) -> None:
         """End what the run still holds: every serve the run started, the server's job thread and later provider host,
@@ -519,6 +523,7 @@ class Edge:
             package_roots=self.package_roots,
             provider_roots=self.provider_roots(tool, authority),
             state_dir=self.state_dir,
+            provisional_root=self.provisional_root,
         )
 
     def call(self, tool_name: str, raw_arguments: bytes, *, surface: Surface = Surface.cli) -> Envelope:
@@ -879,6 +884,7 @@ def build_edge(
         project_marker=PROJECT_FILE,
         runtime=runtime,
         bound_limits=bound_limits,
+        provisional_root=tuple(command) == INIT_COMMAND,
         **_server_fields(server, given, host),
     )
     if server and runtime is not None:
