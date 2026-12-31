@@ -10,10 +10,12 @@ kernel wrote or in one a caller wrote from a listed witness, passes a build's va
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import math
 import os
 import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +63,18 @@ class Study:
         self.sha = hashlib.sha256(self.path.read_bytes()).hexdigest()
         self.runs = 0
         self._rows: list[dict[str, Any]] | None = None
+        self._stack = contextlib.ExitStack()
+        self._host: Any = None
+
+    @property
+    def host(self) -> Any:
+        """One provider for all of this study's requests, started on the first."""
+        if self._host is None:
+            self._host = self._stack.enter_context(provider(self.project, self.scratch))
+        return self._host
+
+    def close(self) -> None:
+        self._stack.close()
 
     def query(self, select: dict[str, Any]) -> Result:
         self.runs += 1
@@ -69,8 +83,7 @@ class Study:
             "step": {"path": str(self.path), "sha256": self.sha},
             "select": select,
         }
-        with provider(self.project, self.scratch) as host:
-            return host.inspect(self.project / f"out-{self.runs}", request)
+        return self.host.inspect(self.project / f"out-{self.runs}", request)
 
     def values(self, select: dict[str, Any]) -> dict[str, Any]:
         output = self.query(select).result["output"]
@@ -125,14 +138,27 @@ class Study:
             "sources": {"root": str(self.project), "files": {f"parts/{PN}/part.step": self.sha}},
             "recordFeatures": table,
         }
-        with provider(self.project, self.scratch) as host:
-            ((row,),) = (host.build(out, [request], 1).parts,)
+        ((row,),) = (self.host.build(out, [request], 1).parts,)
         return row
 
 
 @pytest.fixture
-def tube(tmp_path: Path) -> Study:
-    return Study(tmp_path, _tube())
+def studies(tmp_path: Path) -> Iterator[Callable[[Any], Study]]:
+    """Makes the study of a shape below ``tmp_path``, and stops its provider when the test ends."""
+    made: list[Study] = []
+
+    def make(shape: Any) -> Study:
+        made.append(Study(tmp_path, shape))
+        return made[-1]
+
+    yield make
+    for each in made:
+        each.close()
+
+
+@pytest.fixture
+def tube(studies: Callable[[Any], Study]) -> Study:
+    return studies(_tube())
 
 
 def _written(tube: Study, features: dict[str, Any]) -> dict[str, Any]:
@@ -227,8 +253,10 @@ def test_the_witness_a_table_cites_is_the_one_the_listing_gives(tube: Study) -> 
     ]
 
 
-def test_a_bores_lead_in_cone_is_written_with_its_region_and_validates(tmp_path: Path) -> None:
-    chamfered = Study(tmp_path, _tube(chamfer=True))
+def test_a_bores_lead_in_cone_is_written_with_its_region_and_validates(
+    studies: Callable[[Any], Study],
+) -> None:
+    chamfered = studies(_tube(chamfer=True))
     bore, cone = chamfered.face("cylinder", 5.0), chamfered.face("cone")
     table = _written(chamfered, {"bore": {"kind": "bore", "faces": [bore, cone], "lead_in": [cone]}})
     assert [(patch["support_type"], patch.get("region")) for patch in table["bore"]["patches"]] == [
@@ -238,8 +266,8 @@ def test_a_bores_lead_in_cone_is_written_with_its_region_and_validates(tmp_path:
     assert chamfered.build(table)["status"] == "pass"
 
 
-def test_the_listing_gives_a_cone_its_axis_and_a_radius(tmp_path: Path) -> None:
-    chamfered = Study(tmp_path, _tube(chamfer=True))
+def test_the_listing_gives_a_cone_its_axis_and_a_radius(studies: Callable[[Any], Study]) -> None:
+    chamfered = studies(_tube(chamfer=True))
     (cone,) = [row for row in chamfered.rows() if row["type"] == "cone"]
     assert abs(cone["axis"]["direction"][2]) == pytest.approx(1.0)
     assert cone["radius_mm"] > 0.0
@@ -261,8 +289,10 @@ def _touching_boxes() -> Any:
     return whole
 
 
-def test_a_face_with_no_point_on_it_alone_has_no_witness_and_is_refused_when_chosen(tmp_path: Path) -> None:
-    stacked = Study(tmp_path, _touching_boxes())
+def test_a_face_with_no_point_on_it_alone_has_no_witness_and_is_refused_when_chosen(
+    studies: Callable[[Any], Study],
+) -> None:
+    stacked = studies(_touching_boxes())
     rows = stacked.rows()
     bare = [row["face"] for row in rows if "witness" not in row]
     assert len(rows) == 12
