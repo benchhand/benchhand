@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
+from release_eval.agent_tasks import PORTING_BEAD, load_tasks
 from release_eval.budget import BudgetCounter, UncoveredCellError
 from release_eval.cli import main
 from release_eval.coverage import RETIRED_TARGETS, not_covered, uncovered
@@ -27,6 +28,7 @@ from release_eval.report import (
     write_report,
 )
 from release_eval.results import result_line
+from release_eval.round import CHECKOUT, write_plan
 from round_support import CELLS, FUZZ_CASE, SCOPE, SIMPLE_CASE, Round, a_failure
 
 
@@ -35,10 +37,30 @@ def statuses(report: object) -> dict[str, str]:
 
 
 def test_a_round_with_every_condition_held_is_clean(tmp_path: Path) -> None:
-    report = build_report(Round(tmp_path).write().folder)
+    """Once no required agent task waits on its port, a round with every condition held is clean."""
+    report = build_report(Round(tmp_path).write().folder, porting={})
 
     assert report.verdict.state == "clean"
     assert dict(report.verdict.conditions) == dict.fromkeys(CONDITIONS, True)
+
+
+def test_a_round_with_the_required_agent_tasks_unported_names_each_and_is_never_clean(tmp_path: Path) -> None:
+    """A01, A03, A09 and A11 are required and have no v8 port yet (D20): a frozen round with every other case
+    passing, and with a line that claims a pass for one of them, names each required but not covered and isn't
+    clean."""
+    runnable = dict.fromkeys((task.id for task in load_tasks()), "pass")
+    fixture = Round(tmp_path, agents={**runnable, "A11": "pass"}).write()
+    write_plan(fixture.folder, CHECKOUT)
+
+    report = build_report(fixture.folder)
+
+    uncovered = {case.id: case.status for case in report.cases if case.status == "not-covered"}
+    assert uncovered == dict.fromkeys(["A01", "A03", "A09", "A11"], "not-covered")
+    assert report.verdict.state == "not-clean"
+    assert [name for name, held in report.verdict.conditions.items() if not held] == ["agent_tasks"]
+    body = dict(report.sections)["Plan"]
+    for task in ("A01", "A03", "A09", "A11"):
+        assert f"- Agent task {task} required but not covered (porting: {PORTING_BEAD}): " in body
 
 
 def test_a_result_with_another_manifest_digest_is_rejected_and_its_case_stays_unrun(tmp_path: Path) -> None:
@@ -287,7 +309,7 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
         ],
         digest,
     )
-    fixture.lines("agent-plan/plan.jsonl", [{"case": "A01", "kind": "agent"}], None)
+    fixture.lines("agent-plan/plan.jsonl", [{"case": "A06", "kind": "agent"}], None)
     failure = a_failure(
         oracle="O2", exception_type=None, finding_code="timeout", case_id="F1[b]", target="F1"
     )
@@ -300,8 +322,9 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
         "F1[a]": "pass",
         "F1[b]": "incomplete",
         "F1[c]": "unrun",
-        "A01": "unrun",
+        "A06": "unrun",
         FUZZ_CASE: "unrun",
+        **dict.fromkeys(["A01", "A03", "A09", "A11"], "not-covered"),
     }
     assert report.verdict.state == "incomplete"
     assert [(f["oracle"], f["class"]) for f in report.findings] == [("O2", failure.crash_class.digest)]
@@ -832,7 +855,7 @@ def test_a_p2_closed_without_its_regression_test_keeps_blocking(tmp_path: Path) 
 def test_a_p2_closed_with_its_regression_test_no_longer_blocks(tmp_path: Path) -> None:
     earlier = an_earlier_round(tmp_path, "P2", status="closed", regression_test="tests/x.py::test_y")
 
-    report = build_report(Round(tmp_path).write().folder, [earlier.folder])
+    report = build_report(Round(tmp_path).write().folder, [earlier.folder], porting={})
 
     assert report.findings == []
     assert report.verdict.state == "clean"

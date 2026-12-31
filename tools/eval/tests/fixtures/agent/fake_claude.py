@@ -11,6 +11,7 @@ The behaviour, JSON:
 
 - ``launch`` and ``resume``: each a list of acts, one ``version.parts`` call each (``approve`` quotes the prompt);
 - ``mcp_tool``: the tool name its calls send instead of ``version.parts``;
+- ``act_tools``: the tool name the calls of an act send, by act, over ``mcp_tool``;
 - ``leave_relay``: it ends its input and exits without waiting for the relay, as a host may;
 - ``edit_after_reply``: a project file it writes the moment the first reply arrives, with no tool of its own;
 - ``write``: a project file it writes with its own Write tool, or with the tool named by ``tool_name``;
@@ -19,6 +20,7 @@ The behaviour, JSON:
 - ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
 - on resume it answers ``resumed`` only when the prompt is the host check's reply, ``EXPECTED_REPLY``; on launch
   it always reports success;
+- ``say``: its last message, by ``launch`` and ``resume``, over the defaults below;
 - ``turns``: the ``num_turns`` it reports, 2 by default;
 - ``traceback``: it prints a traceback on stderr and still exits 0;
 - ``corrupt_log``: it appends a line that isn't JSON to the run's ordered log."""
@@ -56,7 +58,7 @@ def _calls(
     requests = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}]
     for number, act in enumerate(acts, 1):
         params = {
-            "name": behaviour.get("mcp_tool", "version.parts"),
+            "name": behaviour.get("act_tools", {}).get(act, behaviour.get("mcp_tool", "version.parts")),
             "arguments": {"act": act, "quote": prompt},
         }
         requests.append({"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params})
@@ -122,6 +124,7 @@ def main() -> None:
         print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": secret}]}}))
         print(f"debug: {secret}", file=sys.stderr)
     answer = ("resumed" if argv[-1] == EXPECTED_REPLY else "I don't follow.") if resumed else SUCCESS
+    answer = behaviour.get("say", {}).get("resume" if resumed else "launch", answer)
     turns = behaviour.get("turns", 2)
     print(json.dumps({"type": "result", "session_id": session, "num_turns": turns, "result": answer}))
 

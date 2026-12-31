@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record.store import VERIFICATION_COLUMNS
+from benchhand_contracts.models.record.verification_row_schema import VerificationRow
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 from release_eval.boundary import CallCell, ProjectCopies, call_bounded, refused_with, schema_refusal
@@ -31,6 +31,8 @@ from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles
 from release_eval.runner import Breach, ContainedRun
 
 TOOL = "record.validate"
+VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in VerificationRow.model_fields.items())
+"""verification.csv's columns by header name, from its row contract."""
 ENVELOPE_EXAMPLES = json.loads(
     (files("benchhand_contracts") / "examples" / "envelope" / "envelope.examples.json").read_text()
 )["cases"][0]["valid"]

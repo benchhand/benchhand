@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from release_eval.agent_tasks import RETIRED_TASKS
+from release_eval.agent_tasks import PORTING_BEAD, PORTING_TASKS, RETIRED_TASKS
 from release_eval.cli import main
 from release_eval.install import CHECKOUT, CommandFailedError, Installation
 from release_eval.report import build_report
@@ -83,7 +83,7 @@ def test_a_document_without_a_scope_or_with_an_empty_one_is_refused(tmp_path: Pa
 
 CATALOGUE = {
     "record-store": CapabilityFacts(
-        ("record.read",), ("packages/benchhand-core/src/benchhand_core/record/store.py",)
+        ("record.read",), ("packages/benchhand-core/src/benchhand_core/project/store.py",)
     ),
     "job-service": CapabilityFacts(("jobs.start", "jobs.status"), ()),
     "model-build": CapabilityFacts(("model.build",), ()),
@@ -93,7 +93,7 @@ CATALOGUE = {
 
 
 def installed(tools: dict | None = None, flags: dict | None = None, files: set | None = None) -> Installed:
-    present = files if files is not None else {"packages/benchhand-core/src/benchhand_core/record/store.py"}
+    present = files if files is not None else {"packages/benchhand-core/src/benchhand_core/project/store.py"}
     return Installed(
         tools
         if tools is not None
@@ -321,8 +321,15 @@ def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(tmp_
 
     planned = [json.loads(line) for line in (tmp_path / "agent-plan" / "plan.jsonl").read_text().splitlines()]
 
-    assert [item["case"] for item in planned] == [
-        f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in RETIRED_TASKS
+    runnable = [item["case"] for item in planned if "porting" not in item]
+    assert runnable == [
+        f"A{number:02d}"
+        for number in range(1, 14)
+        if f"A{number:02d}" not in RETIRED_TASKS and f"A{number:02d}" not in PORTING_TASKS
+    ]
+    assert [item for item in planned if "porting" in item] == [
+        {"case": task, "kind": "agent", "required": True, "porting": PORTING_BEAD}
+        for task in ("A01", "A03", "A09", "A11")
     ]
     assert {item["kind"] for item in planned} == {"agent"}
 
@@ -388,7 +395,7 @@ def test_the_catalogue_of_the_tree_gives_each_capability_its_tools_and_evidence(
 
 
 def a_harness(root: Path, task_ids: Sequence[str]) -> Path:
-    """A harness worktree with its own agent tasks, ``task_ids``, each a copy of the checkout's A01 under another
+    """A harness worktree with its own agent tasks, ``task_ids``, each a copy of the checkout's A06 under another
     id, and a stub agent suite: ``python -m release_eval`` writes the file it ran from and the tasks beside it."""
     package = root / "tools" / "eval" / "release_eval"
     package.mkdir(parents=True)
@@ -401,9 +408,9 @@ def a_harness(root: Path, task_ids: Sequence[str]) -> Path:
     )
     tasks = root / "tools" / "eval" / "agent" / "tasks"
     tasks.mkdir(parents=True)
-    original = (CHECKOUT / "tools" / "eval" / "agent" / "tasks" / "A01.yaml").read_text()
+    original = (CHECKOUT / "tools" / "eval" / "agent" / "tasks" / "A06.yaml").read_text()
     for task_id in task_ids:
-        (tasks / f"{task_id}.yaml").write_text(original.replace("\nid: A01\n", f"\nid: {task_id}\n"))
+        (tasks / f"{task_id}.yaml").write_text(original.replace("\nid: A06\n", f"\nid: {task_id}\n"))
     return root
 
 
@@ -429,7 +436,7 @@ def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_alone(tmp_path: 
     write_plan(tmp_path / "round", harness)
 
     planned = (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
-    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91"]
+    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91", *sorted(PORTING_TASKS)]
 
 
 def test_the_simple_step_runs_the_simple_suite_from_the_worktree_on_the_candidates_interpreter(

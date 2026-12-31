@@ -225,7 +225,7 @@ class Relay:
         after = tree_snapshot(self._project)
         changed = {path: [before.get(path), after.get(path)] for path in sorted(changed_paths(before, after))}
         approvals = {
-            path: approval_digest(self._project / path)
+            path: approval_digest(self._project, path)
             for path in changed
             if path.startswith(DECISIONS_PREFIX)
         }
