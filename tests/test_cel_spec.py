@@ -12,7 +12,6 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -20,6 +19,7 @@ import taskfile_support
 from benchhand_core.cel import host
 from cel_spec import engines, gate
 from cel_spec.cli import main
+from celcheck_support import shared_celcheck
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "spec-simple"
@@ -35,18 +35,7 @@ needs_go = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mise
 
 @pytest.fixture(scope="module")
 def tool(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    binary = tmp_path_factory.mktemp("celcheck-bin") / "benchhand-celcheck"
-    built = subprocess.run(
-        ["go", "build", "-o", str(binary), "."],
-        cwd=REPO_ROOT / "tools" / "celcheck",
-        env={**os.environ, "GOTOOLCHAIN": "local"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=600,
-    )
-    assert built.returncode == 0, built.stderr
-    return binary
+    return shared_celcheck(tmp_path_factory)
 
 
 @pytest.fixture
