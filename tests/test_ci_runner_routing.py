@@ -25,6 +25,8 @@ from test_release_workflows import Expression
 ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
+MACOS = yaml.safe_load((ROOT / ".github" / "workflows" / "macos.yml").read_text(encoding="utf-8"))
+ORACLES = yaml.safe_load((ROOT / ".github" / "workflows" / "print-oracles.yml").read_text(encoding="utf-8"))
 
 # The jobs the gate checks, each with its plan key.
 GATED = (
@@ -39,6 +41,7 @@ GATED = (
     "provider-unit-tests",
     "fuzz",
     "test-ui",
+    "macos",
 )
 # Planned on a pull request that changes the companion page's inputs (ui/, its toolchain and this workflow), and on every
 # other event: the merge queue, the nightly run and a release candidate run the browser tests whatever changed.
@@ -53,6 +56,8 @@ HEAVY_ONLY = {"provider-conformance", "provider-dynamics-mujoco-host"}
 PROVIDER_UNIT_TESTS = {"provider-unit-tests"}
 # The providers with a uv project of their own, in the order the plan lists them.
 OWN_PROJECT_PROVIDERS = ["flatmat", "solver-calculix", "topopt-scikit", "dynamics-mujoco"]
+# Planned only on a heavy-tier run outside a pull request and the merge queue: no macOS job is on a critical path.
+MACOS_ONLY = {"macos"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
 # The org runs 20 jobs at once (GitHub Free), shared by the merge queue's builds and the pull requests, and each shard is
@@ -112,6 +117,7 @@ def plan_env(tmp_path: Path, event: str, heavy: str) -> tuple[dict[str, str], Pa
         "EVENT": event,
         "HEAVY": heavy,
         "HEAVY_REASON": "a test",
+        "MACOS_CHANGED": "",
         "GITHUB_OUTPUT": str(output),
         "RUNNER_TEMP": str(tmp_path),
     }
@@ -179,6 +185,8 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
     for job in GATED:
         if job in HEAVY_ONLY:
             expected = heavy
+        elif job in MACOS_ONLY:
+            expected = heavy and event not in ("pull_request", "merge_group")
         elif job in PROVIDER_UNIT_TESTS:
             expected = event == "merge_group" and not heavy
         elif job in UI_INPUTS_ON_PR:
@@ -703,6 +711,100 @@ def test_the_celcheck_wheel_job_runs_its_task_on_the_plans_runners_and_publishes
     assert "permissions" not in job
 
 
+@pytest.mark.parametrize(
+    ("event", "heavy", "macos_changed", "macos"),
+    [
+        ("pull_request", "false", "", False),
+        # The `ci:heavy` label turns the heavy tier on for a pull request; it starts no macOS runner.
+        ("pull_request", "true", "", False),
+        ("merge_group", "false", "", False),
+        ("merge_group", "true", "", False),
+        ("schedule", "true", "true", True),
+        # A read that reports nothing runs macOS.
+        ("schedule", "true", "", True),
+        # `main` is unchanged: the Linux heavy tier still reruns after its own interval, macOS does not.
+        ("schedule", "true", "false", False),
+        ("schedule", "false", "false", False),
+        # release.yml takes a candidate's evidence from a dispatch run; a `workflow_call` run is a push.
+        ("workflow_dispatch", "true", "", True),
+        ("push", "true", "", True),
+    ],
+)
+def test_macos_runs_on_a_dispatch_a_candidate_and_a_nightly_of_a_changed_main_only(
+    tmp_path: Path, event: str, heavy: str, macos_changed: str, macos: bool
+) -> None:
+    env, output = plan_env(tmp_path, event, heavy)
+    completed = run_step({**env, "MACOS_CHANGED": macos_changed}, merge_commit(tmp_path, ("docs/a.md",)))
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    planned = json.loads(outputs["plan"])["macos"]
+    condition = JOBS["macos"]["if"].replace("fromJSON(needs.changes.outputs.plan).macos", "plan.macos")
+    context = {"needs.changes.result": "success", "plan.macos": "true" if planned else ""}
+
+    assert (
+        bool(Expression(expression_body(condition), ModeledContext(context), {"cancelled()": False}).value())
+        is macos
+    )
+    assert json.loads(outputs["celcheck-os"]) == ["ubuntu-latest", *(["macos-latest"] if macos else [])]
+
+
+def test_the_macos_job_runs_every_job_of_the_macos_workflow_which_starts_on_no_event_of_its_own() -> None:
+    # A dispatch of ci.yml is the release gate's evidence: its conclusion must depend on every macOS leg.
+    assert JOBS["macos"]["uses"] == "./.github/workflows/macos.yml"
+    assert set(MACOS[True]) == {"workflow_call", "workflow_dispatch"}
+    for name, job in MACOS["jobs"].items():
+        assert "if" not in job and "continue-on-error" not in job, name
+    # A called workflow sees its caller's event and ref, so only the run id keeps two runs out of one group,
+    # where the newer pending run would cancel the older one.
+    assert "github.run_id" in MACOS["concurrency"]["group"]
+
+
+@pytest.mark.parametrize("workflow", [CI, ORACLES], ids=["ci", "print-oracles"])
+def test_the_macos_change_check_runs_on_the_nightly_alone_and_skips_any_unchanged_main(
+    workflow: dict[str, Any],
+) -> None:
+    job = workflow["jobs"]["since-macos"]
+    runs = [event for event in EVENTS if raw_value(job["if"], {"github.event_name": event})]
+
+    assert runs == ["schedule"]
+    # The shared default reruns an unchanged head after some hours; 0 never does.
+    assert job["with"] == {"max-age-hours": 0}
+
+
+def test_the_plan_reads_the_macos_change_check() -> None:
+    assert "since-macos" in JOBS["changes"]["needs"]
+    assert plan_step()["env"]["MACOS_CHANGED"] == "${{ needs.since-macos.outputs.changed }}"
+
+
+@pytest.mark.parametrize(
+    ("changed", "platforms"),
+    [
+        # A dispatch skips the change check, and a failed read reports nothing: both run every platform.
+        ("", ["linux-aarch64", "macos-arm64"]),
+        ("true", ["linux-aarch64", "macos-arm64"]),
+        ("false", ["linux-aarch64"]),
+    ],
+)
+def test_the_print_oracles_leave_macos_out_of_a_nightly_of_an_unchanged_main(
+    changed: str, platforms: list[str]
+) -> None:
+    job = ORACLES["jobs"]["oracles"]
+    listed = (
+        expression_body(job["strategy"]["matrix"]["platform"]).removeprefix("fromJSON(").removesuffix(")")
+    )
+    matrix = json.loads(
+        str(raw_value("${{ " + listed + " }}", {"needs.since-macos.outputs.changed": changed}))
+    )
+
+    assert matrix == platforms
+    assert [raw_value(job["runs-on"], {"matrix.platform": platform}) for platform in matrix] == [
+        {"linux-aarch64": "ubuntu-24.04-arm", "macos-arm64": "macos-latest"}[platform]
+        for platform in platforms
+    ]
+    assert job["needs"] == "since-macos"
+    assert job["if"] == "${{ !cancelled() }}"
+
+
 @pytest.mark.parametrize("heavy", ["false", ""])
 def test_a_release_candidates_run_fails_without_the_heavy_tier(tmp_path: Path, heavy: str) -> None:
     # Only a workflow_call caller runs ci.yml on a push, and none does since #1458; the plan still refuses one
@@ -968,8 +1070,8 @@ def test_the_shard_matrix_and_every_shard_count_are_the_plans() -> None:
 
 
 def test_the_gate_judges_every_job() -> None:
-    # `since` only feeds `changes`. A job missing from `check`'s needs would never fail the required check.
-    assert set(JOBS) - {"since", "check"} <= set(JOBS["check"]["needs"])
+    # `since` and `since-macos` only feed `changes`. A job missing from `check`'s needs would never fail the required check.
+    assert set(JOBS) - {"since", "since-macos", "check"} <= set(JOBS["check"]["needs"])
     # Each gated job but the shards (the plan's `tests`, judged with their retry) is a job of the same name.
     assert set(GATED) - {"tests"} <= set(JOBS)
 

@@ -17,7 +17,8 @@ name: print-oracles
 # It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
 # on the nightly run and on a dispatch, never on a pull request, a merge-queue entry or a candidate tag:
 # hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23: macOS runs nightly and on
-# release only, as macos.yml does). The release workflows run no tests (owner, 2026-12-28), so a tag no longer starts it.
+# release only). The release workflows run no tests (owner, 2026-12-28), so a tag no longer starts it. A nightly run of
+# an unchanged `main` leaves out the macOS leg (`since-macos`); the Linux arm64 leg runs every night.
 # A regression in the readback's oracles shows up in the next nightly run. On Linux x86-64, ci.yml's heavy tier runs the
 # readback suite (a dispatch, the `ci:heavy` label and the nightly run).
 on:
@@ -34,18 +35,27 @@ permissions:
   contents: read
 
 jobs:
+  # Nightly only: whether `main` moved since the last successful scheduled run, whatever that run's age.
+  since-macos:
+    if: ${{ github.event_name == 'schedule' }}
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+    permissions:
+      contents: read
+      actions: read
+    with:
+      max-age-hours: 0
+
   oracles:
     name: print oracles (${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
+    needs: since-macos
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.platform == 'macos-arm64' && 'macos-latest' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-aarch64
-            runner: ubuntu-24.04-arm
-          - platform: macos-arm64
-            runner: macos-latest
+        # A dispatch skips `since-macos`, so it runs both, as does a nightly whose change check read nothing.
+        platform: ${{ fromJSON(needs.since-macos.outputs.changed == 'false' && '["linux-aarch64"]' || '["linux-aarch64","macos-arm64"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

@@ -29,20 +29,18 @@ name: macos
 # its unit tests use a stand-in hdiutil and behave the same on Linux. The M4.1 report suite is not here: Typst runs with
 # its embedded fonts only and system fonts off (report/__init__.py), so its bytes don't depend on the host's fonts.
 #
-# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
-# on the nightly run (the slot of ci.yml's heavy tier) and on a dispatch, never on a pull request, a merge-queue entry
-# or a candidate tag: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
-# macOS moves to nightly and release only; it was path-filtered on pull requests and always run in the queue before,
-# beads bhn-yeg9o and bhn-dc90p). The release workflows run no tests (owner, 2026-12-28), so a tag no longer starts it. A
-# push to `main` doesn't run it either. A regression on the macOS paths shows up in the next nightly run.
+# It runs only when called or dispatched. ci.yml calls it (its `macos` job) on a dispatch, a release candidate's call
+# and the nightly run of a changed `main`, and its `check` needs it: release.yml publishes a candidate only with a green
+# dispatch run of ci.yml at its commit, so a candidate needs these jobs green at that commit. No pull request (the
+# `ci:heavy` label included), merge group or push to `main` runs it: hosted macOS capacity is scarce, and waiting for it
+# held up landing. A dispatch of this workflow runs the jobs alone.
 on:
-  schedule:
-    - cron: "17 3 * * *"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  # One group per ref and event; nothing is cancelled.
-  group: macos-${{ github.event_name }}-${{ github.ref }}
+  # One group per run, so no run waits for or replaces another: a called run sees its caller's event and ref.
+  group: macos-${{ github.run_id }}
   cancel-in-progress: false
 
 permissions:
@@ -121,7 +119,7 @@ jobs:
       - name: rc.9 acceptance from installed wheels
         run: uv run pytest --timeout=0 -m rc9 -p no:cacheprovider -rA
       # M5.6's journey (docs/phases/m5-6-journey.md, bead bhn-dvcjf.6) must pass on macOS and Linux. It has no
-      # OS-specific code; ci.yml's wheels job runs it on Linux, and this nightly runs it on macOS. Once the setup
+      # OS-specific code; ci.yml's wheels job runs it on Linux, and this job runs it on macOS. Once the setup
       # steps above have passed it runs even after a failed rc.9 acceptance, so one failure doesn't hide the other.
       - name: M5.6 journey from installed wheels
         if: ${{ !cancelled() && steps.journey_ready.outcome == 'success' }}
