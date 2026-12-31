@@ -87,7 +87,7 @@ def test_a_made_part_loads_with_its_typed_values(project: Path) -> None:
 
     part = load_part(project, "LMP-0004").model
 
-    assert part is not None
+    assert isinstance(part, PartFile)
     assert (part.title, part.supply.value, part.process, part.mass_target_g) == (
         "Lamp head housing",
         "make",
@@ -103,6 +103,8 @@ def test_v4_s_process_table_is_unrepresentable_and_names_its_line_and_column(pro
 
     assert (loaded.document, loaded.model) == (None, None)
     assert shape(loaded) == [("save.invalid", "parts/LMP-0004/part.toml", None, 7, 13)]
+    (found,) = loaded.findings
+    assert isinstance(found, Finding)
 
 
 def test_a_file_that_breaks_its_contract_keeps_its_document_and_names_each_failure(project: Path) -> None:
@@ -326,15 +328,3 @@ def test_a_second_toml_delimiter_in_the_body_is_body(project: Path) -> None:
 
     assert loaded.findings == ()
     assert loaded.body == "text\n+++\nmore\n"
-
-
-def test_the_part_model_is_the_generated_one(project: Path) -> None:
-    place(project, "part-fdm.toml", "parts/LMP-0004/part.toml")
-
-    assert isinstance(load_part(project, "LMP-0004").model, PartFile)
-
-
-def test_findings_are_contract_findings() -> None:
-    loaded = judge("part.toml", "title = [", load.PART)
-
-    assert all(isinstance(each, Finding) for each in loaded.findings)
