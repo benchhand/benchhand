@@ -39,7 +39,7 @@ outputs = ["requirements.toml", "interfaces.toml"]
 id = "concept"
 title = "Concept"
 phase = "design"
-guides = { lead = "guides/concept.md", cad-concept-designer = "guides/concept.md#variant-unit" }
+guides = { lead = "guides/concept.md#concept", cad-concept-designer = "guides/concept.md#variant-unit" }
 outputs = []
 
 [[stages]]
@@ -60,28 +60,28 @@ outputs = []
 id = "detail"
 title = "Detail"
 phase = "develop"
-guides = { lead = "guides/detail.md", cad-part-designer = "guides/detail.md#detail-unit" }
+guides = { lead = "guides/detail.md#detail", cad-part-designer = "guides/detail.md#detail-unit" }
 outputs = []
 
 [[stages]]
 id = "bom"
 title = "BOM"
 phase = "develop"
-guides = { lead = "guides/bom.md", cad-clerk = "guides/bom.md#clerk-chore" }
+guides = { lead = "guides/bom.md#bill-of-materials", cad-clerk = "guides/bom.md#clerk-chore" }
 outputs = []
 
 [[stages]]
 id = "analysis"
 title = "Analysis"
 phase = "develop"
-guides = { lead = "guides/analysis.md", cad-analyst = "guides/analysis.md#analysis-case" }
+guides = { lead = "guides/analysis.md#analysis", cad-analyst = "guides/analysis.md#analysis-case" }
 outputs = []
 
 [[stages]]
 id = "critique"
 title = "Critique"
 phase = "develop"
-guides = { lead = "guides/critique.md", cad-mech-reviewer = "guides/critique.md#mechanical-review", cad-dfm-reviewer = "guides/critique.md#dfm-review" }
+guides = { lead = "guides/critique.md#critique", cad-mech-reviewer = "guides/critique.md#mechanical-review", cad-dfm-reviewer = "guides/critique.md#dfm-review" }
 outputs = []
 
 [[stages]]

@@ -269,6 +269,33 @@ def lead_fragment(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> s
     return text if not anchor else section(text, anchor) or ""
 
 
+def test_every_line_of_a_stage_guide_is_served_to_some_role(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """Giving each role its own section drops no rule: what the lead doesn't get, another role does. A heading
+    line, the file's REUSE header and the intro of a file that no lead fragment names are no rule."""
+    files = {reference.partition("#")[0] for reference in shipped_guides[stage].values()}
+    lead_files = {shipped_guides[stage]["lead"].partition("#")[0]}
+    served: list[str] = []
+    for reference in shipped_guides[stage].values():
+        path, _, anchor = reference.partition("#")
+        text = (SHIPPED / path).read_text(encoding="utf-8")
+        served += text.splitlines() if not anchor else (section(text, anchor) or "").splitlines()
+    unserved: list[str] = []
+    for path in sorted(files):
+        text = (SHIPPED / path).read_text(encoding="utf-8")
+        marks = headings(text)
+        skipped = {mark.line for mark in marks} | set(range(1, text.splitlines().index("-->") + 2))
+        if path not in lead_files:
+            skipped |= set(range(marks[0].line, marks[1].line))
+        unserved += [
+            line
+            for number, line in enumerate(text.splitlines(), start=1)
+            if line.strip() and number not in skipped and line not in served
+        ]
+    assert unserved == []
+
+
 # --- fragment resolution (FR-021) ------------------------------------------------------------------------------------
 
 
@@ -281,8 +308,8 @@ def test_missing_anchor_fails(tmp_path: Path, shipped_guides: dict[str, dict[str
     shutil.copytree(SHIPPED / "guides", copy / "guides")
     concept = copy / "guides" / "concept.md"
     text = concept.read_text(encoding="utf-8")
-    assert "## Variant unit" in text
-    concept.write_text(text.replace("## Variant unit", "## Variant worker"), encoding="utf-8")
+    assert "\n# Variant unit\n" in text
+    concept.write_text(text.replace("\n# Variant unit\n", "\n# Variant worker\n"), encoding="utf-8")
     problems = resolution_problems(copy, shipped_guides, ["concept"])
     assert len(problems) == 1
     assert "variant-unit" in problems[0]
@@ -863,7 +890,7 @@ def test_a_fragment_without_its_own_tools_list_fails(
     shutil.copytree(SHIPPED / "guides", copy / "guides")
     concept = copy / "guides" / "concept.md"
     text = concept.read_text(encoding="utf-8")
-    unit_tools = "\n### Tools\n\n- `record.read`\n"
+    unit_tools = "\n## Tools\n\n- `record.read`\n"
     assert unit_tools in text
     concept.write_text(text.replace(unit_tools, ""), encoding="utf-8")
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))

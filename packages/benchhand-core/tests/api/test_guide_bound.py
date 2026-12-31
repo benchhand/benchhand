@@ -35,6 +35,8 @@ BUDGET_BYTES = RESULT_BOUND_BYTES - CHAIN_RESERVE_BYTES
 """What the chain sends whole on the ``mcp`` surface: the bound less the chain's reserve."""
 MARGIN_BYTES = 1024
 """The room each guide keeps under the budget for the parts of a reply that grow with the record."""
+CLEAR_OF_BOUND_BYTES = RESULT_BOUND_BYTES // 10
+"""No reply comes within a tenth of the result bound of it (bead ``bhn-x0197``)."""
 
 
 def _stages() -> list[tuple[str, list[str]]]:
@@ -72,7 +74,30 @@ def _misfit(stage: str, role: str, answer: dict[str, Any]) -> str | None:
         return f"{stage}/{role}: not the live guide of the stage: {sorted(payload)}"
     if size > BUDGET_BYTES - MARGIN_BYTES:
         return f"{stage}/{role}: {size} bytes, over {BUDGET_BYTES} less {MARGIN_BYTES}"
+    if size > RESULT_BOUND_BYTES - CLEAR_OF_BOUND_BYTES:
+        return f"{stage}/{role}: {size} bytes, within {CLEAR_OF_BOUND_BYTES} of the bound {RESULT_BOUND_BYTES}"
     return None
+
+
+def _own_text(answer: dict[str, Any]) -> str:
+    """The steps of a guide reply, which is the section its role fetched."""
+    return str(answer["payload"]["steps"])
+
+
+def test_a_lead_reply_carries_no_other_role_s_section_and_each_role_gets_its_own(server: Server) -> None:
+    settings = (server.folder / "benchhand.toml").read_text(encoding="utf-8")
+    stray: list[str] = []
+    sectioned = 0
+    for stage, roles in _stages():
+        _at(server, settings, stage)
+        lead = _own_text(server.call("flow.guide", {"role": "lead"}))
+        for role in roles[1:]:
+            own = _own_text(server.call("flow.guide", {"role": role}))
+            if own != lead and own in lead:
+                stray.append(f"{stage}: the lead's reply holds {role}'s section")
+            sectioned += own != lead
+    assert stray == []
+    assert sectioned == 10
 
 
 def test_every_shipped_stage_s_live_guide_fits_the_bound_with_room_for_each_role(server: Server) -> None:
