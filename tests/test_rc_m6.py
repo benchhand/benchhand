@@ -7,8 +7,9 @@ checks are held without the owner's private record (review r1 of #1716):
 
 - step 1 binds the read API's bodies to the run: a versions list whose builds are swapped, a compare of another pair
   or build, and the checks of the earlier build each fail it, though each body is valid (`step1_problems`);
-- step 2 reads each sheet and field picture from the job directory against its receipt row, and wants a finite drift
-  of its joint's unit for every held joint the record declares (`step2_problems`);
+- step 2 reads each sheet and field picture from the job directory against its receipt row, and takes its motion
+  evidence from `lamp-fdm-motion`'s build: a finite drift in deg, read `unknown` with `motion.mass_estimated`, never
+  a pass (`step2_problems`; owner's decision on O-M6R-1, 2026-12-31);
 - a release stopped at `release.prepare` calls no `release.approve` and applies no waiver: the matching ones are only
   proposed (`_released`, `step3_problems`)."""
 
@@ -168,46 +169,43 @@ ASSEMBLY = """
 [joint.j-001]
 type = "revolute"
 
-[joint.j-002]
-type = "prismatic"
-
 [[operation]]
 id = "s-1"
 tool_access = { tool = "GHA-0120" }
-
-[[motion_case]]
-id = "hold"
-held = ["j-001", "j-002"]
 """
 SHEET, PICTURE = "drawings/LMP-0004.pdf", "analysis/LMP-0004/drop.png"
+SUBJECT = "head-reach/j-003"
 
 
-def held(joint: str, value: object, unit: str) -> dict[str, Any]:
+def held(
+    value: object = 7.5e-14, unit: str = "deg", status: str = "unknown", reason: str | None = None
+) -> dict[str, Any]:
+    """`lamp-fdm-motion`'s `motion.hold` row: its measured drift, and the `unknown` with `motion.mass_estimated` that a
+    drift of an estimated mass reads."""
     measured = {"quantity": "drift", "value": value, "unit": unit}
-    return {"check": "motion.hold", "subject": f"hold/{joint}", "status": "unknown", "measured": measured}
+    row = {"check": "motion.hold", "subject": SUBJECT, "status": status, "measured": measured}
+    return row | {"reason": reason or "motion.mass_estimated"}
 
 
-def built(tmp_path: Path, holds: list[dict[str, Any]]) -> M6Run:
-    """A run of a record with a drawn part with a load case, a step with a tool_access and a motion case holding a
-    revolute and a prismatic joint, whose build gives each, and whose release stopped at `release.prepare`."""
+def built(tmp_path: Path, hold: dict[str, Any] | None = None) -> M6Run:
+    """A run of a record with a drawn part with a load case and a step with a tool_access, whose build gives each,
+    whose release stopped at `release.prepare`, and with `lamp-fdm-motion`'s build giving `hold` or, with None, no
+    `motion.hold`."""
     run = m6_run(record(tmp_path / "project", {"LMP-0004": DRAWN}, ASSEMBLY))
     rows = [
         {"check": "drawing.sheet", "subject": "LMP-0004", "status": "pass"},
         {"check": "assembly.tool_reach", "subject": "s-1", "status": "pass"},
-        *holds,
     ]
     run.builds = {"A": build(tmp_path / "job", LATER, rows, {SHEET: PDF, PICTURE: PNG})}
+    run.motion = build(tmp_path / "motion", LATER, [] if hold is None else [hold])
     run.release_error = "release pairs that fail, which no waiver can clear: ['no_interference a+b: overlap']"
     return run
 
 
-BOTH = [held("j-001", 0.01, "deg"), held("j-002", 0.02, "mm")]
-
-
-def test_step2_credits_files_with_their_receipts_bytes_and_a_drift_for_each_held_joint(
+def test_step2_credits_files_with_their_receipts_bytes_and_lamp_fdm_motions_unknown_drift(
     tmp_path: Path,
 ) -> None:
-    assert step2_problems(built(tmp_path, BOTH)) == []
+    assert step2_problems(built(tmp_path, held())) == []
 
 
 @pytest.mark.parametrize("role", [SHEET, PICTURE], ids=["sheet", "picture"])
@@ -215,7 +213,7 @@ def test_step2_refuses_an_artifact_the_receipt_lists_and_the_job_directory_lacks
     tmp_path: Path, role: str
 ) -> None:
     """Step 3 stops at `release.prepare` here, as on gate-test, so M4's check of the receipt's files never runs."""
-    run = built(tmp_path, BOTH)
+    run = built(tmp_path, held())
     (run.builds["A"].folder / role).unlink()
 
     problems = step2_problems(run)
@@ -224,7 +222,7 @@ def test_step2_refuses_an_artifact_the_receipt_lists_and_the_job_directory_lacks
 
 
 def test_step2_refuses_an_artifact_whose_bytes_arent_the_receipts(tmp_path: Path) -> None:
-    run = built(tmp_path, BOTH)
+    run = built(tmp_path, held())
     (run.builds["A"].folder / SHEET).write_bytes(PDF.replace(b"sheet", b"other"))
 
     problems = step2_problems(run)
@@ -233,21 +231,49 @@ def test_step2_refuses_an_artifact_whose_bytes_arent_the_receipts(tmp_path: Path
 
 
 @pytest.mark.parametrize(
-    ("holds", "joint"),
+    "hold",
     [
-        ([held("j-001", 0.01, "deg")], "j-002"),
-        ([held("j-001", 0.01, "deg"), held("j-002", True, "mm")], "j-002"),
-        ([held("j-001", 0.01, "mm"), held("j-002", 0.02, "mm")], "j-001"),
-        ([held("j-001", float("nan"), "deg"), held("j-002", 0.02, "mm")], "j-001"),
+        None,
+        held(value=None),
+        held(value="0.01"),
+        held(value=True),
+        held(value=float("nan")),
+        held(value=float("inf")),
+        held(unit="mm"),
     ],
-    ids=["one result for two held joints", "a boolean drift", "another unit", "not finite"],
+    ids=["no result", "no value", "a string", "a boolean", "not finite", "infinite", "another unit"],
 )
-def test_step2_refuses_a_held_joint_without_a_finite_drift_of_its_unit(
-    tmp_path: Path, holds: list[dict[str, Any]], joint: str
+def test_step2_refuses_lamp_fdm_motion_without_a_finite_drift_in_deg(
+    tmp_path: Path, hold: dict[str, Any] | None
 ) -> None:
-    problems = step2_problems(built(tmp_path, holds))
+    problems = step2_problems(built(tmp_path, hold))
 
-    assert len(problems) == 1 and f"motion.hold hold/{joint} measured" in problems[0], problems
+    assert problems and all(f"motion.hold {SUBJECT}" in p for p in problems), problems
+    assert any("not a finite drift in deg" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [held(status="pass"), held(status="fail"), held(reason="motion.timeout")],
+    ids=["a pass", "a fail", "another reason"],
+)
+def test_step2_records_the_mass_estimated_unknown_honestly_and_credits_no_other_reading(
+    tmp_path: Path, hold: dict[str, Any]
+) -> None:
+    problems = step2_problems(built(tmp_path, hold))
+
+    assert len(problems) == 1 and "not unknown motion.mass_estimated" in problems[0], problems
+
+
+def test_step2_refuses_a_motion_build_that_didnt_happen(tmp_path: Path) -> None:
+    run = built(tmp_path, held())
+    run.motion, run.motion_error = None, "the build of lamp-fdm-motion didn't end within 3600 s"
+
+    problems = step2_problems(run)
+
+    assert problems == [
+        "step 2: lamp-fdm-motion gave no build: the build of lamp-fdm-motion didn't end within 3600 s"
+    ]
 
 
 # Step 3

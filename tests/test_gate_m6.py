@@ -6,7 +6,7 @@
 release tooling's wheels, installed outside this checkout, run M6's gate flow (tests/_rc_m6.py) on a copy of
 `gate-test`, the owner's test project, extended by hand in M6.R with one `[drawing]` table, one `tool_access` step and
 one load case, each mapped in its `MAPPING.md`: `serve` and the companion on two saved versions, a build's sheet,
-tool reach, FEA picture and motion result, and a waived release with its bed layouts and `okh.toml`, verified.
+tool reach and FEA picture, `lamp-fdm-motion`'s motion result from the same wheels, and a waived release with its bed layouts and `okh.toml`, verified.
 
 `gate-test` is private: its records and geometry are never committed. The lead names its folder in
 BENCHHAND_GATE_TEST when running the gate. Without it the test fails as "not run", never skips and never passes;

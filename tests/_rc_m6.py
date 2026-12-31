@@ -4,7 +4,9 @@
 
 """M6's gate flow through an installed `benchhand mcp` (design-v8.8-m6 §14, "The M6 gate (rc.12)"; M6.R, bead
 bhn-bn3w.9.26), which the M6 gate (tests/test_gate_m6.py) runs on a copy of the owner's gate-test record, extended by
-hand in M6.R with one `[drawing]` table, one `tool_access` step and one load case.
+hand in M6.R with one `[drawing]` table, one `tool_access` step and one load case. Its motion evidence is the public
+`lamp-fdm-motion`'s, built from the same wheels (owner's decision on O-M6R-1, 2026-12-31): `gate-test` has no joint
+that holds a pose under load, so its step 2 asks no motion result of the record.
 
 It is M4's flow (tests/_rc_m4.py) with a second saved version and the three steps of the M6 gate before step 4, the
 owner's look:
@@ -20,10 +22,11 @@ owner's look:
    are the phase summary's, not this module's: the companion's own Playwright suite holds its layout (M6.2d).
 2. **A build gives** the sheet `drawings/<PN>.pdf` with `drawing.sheet` `pass` for each made part with a `[drawing]`
    table; an answer of the kernel, `pass` or `fail`, for `assembly.tool_reach` on each step with a `tool_access`; the
-   picture `analysis/<PN>/<case>.png` for each load case; and `motion.hold` with a finite measured `drift` in its
-   joint's unit for each joint the record's `[[motion_case]]` tables hold. Each sheet and picture must be a file of
-   its kind in the job directory with the receipt's size and sha256, whatever step 3 gives. A record with none of a
-   kind gives no credit for it: `step2_problems` names it.
+   picture `analysis/<PN>/<case>.png` for each load case. Each sheet and picture must be a file of its kind in the
+   job directory with the receipt's size and sha256, whatever step 3 gives. A record with none of a kind gives no
+   credit for it: `step2_problems` names it. Beside them, the build of a copy of `lamp-fdm-motion` gives `motion.hold`
+   on `head-reach/j-003` with a finite measured `drift` in `deg`, and reads `unknown` with `motion.mass_estimated`,
+   as M6.9b's masses are estimated: the step records that `unknown`, never a `pass`.
 3. **A waived release** of 0.1.1, the latest version, which `benchhand verify` verifies: M4's release flow and recipient (`check_m4`), plus `print/plates/` holding one 3MF and
    one STEP per bed, as the build's own plates are, `okh.toml` in the zip, and `benchhand verify` passing.
 
@@ -48,29 +51,33 @@ from urllib.parse import quote
 
 from _rc_candidate import Candidate, user_of
 from _rc_m2 import assert_contained
-from _rc_m3 import Build, Project, _append, _build, _machines
+from _rc_m3 import Build, M3Run, Project, _append, _build, _machines
 from _rc_m4 import GIT_IDENTITY, M4Run, Record, Waivers, _released, check_m4
 from _rc_mcp import Served, open_or_init
 from _rc_release import benchhand_verify, open_viewer, recipient
+from _rc_wheels import ROOT
 from benchhand_contracts import violations
 
 SERVE = "https://benchhand.dev/contracts/serve/"
 HTTP_S = 120.0
 COMPANION_TITLE = b"benchhand \xc2\xb7 companion"
 PLATES = "print/plates/"
+MOTION_FIXTURE = ROOT / "tests" / "fixtures" / "lamp-fdm-motion"
+MOTION_SUBJECT = "head-reach/j-003"
+"""The subject of `lamp-fdm-motion`'s `motion.hold`: its one motion case, `head-reach`, holds the head tilt `j-003`."""
+MOTION_REASON = "motion.mass_estimated"
+"""Why that result reads `unknown`: the head's mass is its solid volume times its density, so the drift is
+information and earns no pass (M6.9b)."""
 
 
 @dataclass(frozen=True)
 class Additions:
     """What M6.R added to the record by hand, read from the copy before the flow: the made parts with a `[drawing]`
-    table, the steps with a `tool_access`, the load cases as `<PN>/<case>`, the motion cases, and each held joint of
-    each motion case as `<case>/<joint>`, the subject of its `motion.hold`."""
+    table, the steps with a `tool_access` and the load cases as `<PN>/<case>`."""
 
     drawn: list[str]
     reached: list[str]
     load_cases: list[str]
-    motion_cases: list[str]
-    held: list[str] = field(default_factory=list)
 
     @classmethod
     def of(cls, project: Path) -> Additions:
@@ -80,25 +87,24 @@ class Additions:
         }
         assembly_file = project / "assembly.toml"
         assembly = tomllib.loads(assembly_file.read_text(encoding="utf-8")) if assembly_file.is_file() else {}
-        cases = assembly.get("motion_case", [])
         return cls(
             [pn for pn, part in parts.items() if part.get("supply") == "make" and "drawing" in part],
             [str(op["id"]) for op in assembly.get("operation", []) if op.get("tool_access")],
             [f"{pn}/{case['id']}" for pn, part in parts.items() for case in part.get("load_case", [])],
-            [str(case["id"]) for case in cases],
-            [f"{case['id']}/{joint}" for case in cases for joint in case.get("held", [])],
         )
 
 
 @dataclass
 class M6Run(M4Run):
-    """M4's replies, with M6's: the record's additions, the URL `serve.start` gave, each route's status and body, and
-    the release's error when `release.prepare` refused it."""
+    """M4's replies, with M6's: the record's additions, the URL `serve.start` gave, each route's status and body, the
+    release's error when `release.prepare` refused it, and the build of `lamp-fdm-motion`, or why it gave none."""
 
     additions: Additions | None = None
     url: str = ""
     routes: dict[str, tuple[int, Any]] = field(default_factory=dict)
     release_error: str | None = None
+    motion: Build | None = None
+    motion_error: str = "it wasn't built"
 
 
 def _get(url: str, path: str) -> tuple[int, dict[str, str], bytes]:
@@ -143,6 +149,35 @@ def _served(served: Served, run: M6Run) -> None:
         run.replies["serve.stop"] = served.call("serve.stop", {})
 
 
+def run_motion(candidate: Candidate, root: Path, env: Mapping[str, str]) -> Build:
+    """`lamp-fdm-motion`, the public record whose build gives `motion.hold`, copied under `root` beside the gate's
+    project, initialised, given its printer, saved and built through the installed `benchhand mcp` with `env`, the
+    gate's own caches and home: the build of its one version."""
+    project = root / MOTION_FIXTURE.name
+    shutil.copytree(
+        MOTION_FIXTURE, project, symlinks=False, ignore=shutil.ignore_patterns(".git", ".benchhand")
+    )
+    project = project.resolve()
+    assert_contained(project)
+    run = M3Run(project, Project.of(project), None, dict(env))
+    home = Path(env["HOME"])
+    first = Served(candidate.venv, root, home, env)
+    try:
+        open_or_init(first, project)
+        _machines(first, run)
+        first.close()
+    finally:
+        first.kill()
+    command = [str(candidate.venv / "bin" / "benchhand"), "mcp", "--project", str(project)]
+    served = Served(candidate.venv, project, home, env, command=command)
+    try:
+        _build(served, run, "motion")
+        served.close()
+    finally:
+        served.kill()
+    return run.builds["motion"]
+
+
 def run_m6(
     candidate: Candidate, root: Path, source: Path, stated: Waivers, extra: Mapping[str, str] | None = None
 ) -> M6Run:
@@ -185,6 +220,10 @@ def run_m6(
     finally:
         served.kill()
         (root / "replies.json").write_text(json.dumps(run.replies, indent=1), encoding="utf-8")
+    try:
+        run.motion = run_motion(candidate, root, env)
+    except AssertionError as refused:
+        run.motion_error = str(refused)
     if run.release_error is None:
         run.owner = benchhand_verify(candidate, project, env)
         run.recipient = recipient(project / run.payload("compose")["zip"], root)
@@ -198,8 +237,8 @@ SAVED = ("earlier", "A")
 """The run's two saved versions, oldest first, by build name."""
 STATUSES = ("pass", "fail", "warn", "unknown", "not_applicable")
 DRIFT = "drift"
-DRIFT_UNITS = {"revolute": "deg", "prismatic": "mm"}
-"""The unit of a held joint's drift by its joint type, as `project/assembly`'s `ProjectMotionCase` states it."""
+MOTION_UNIT = "deg"
+"""The unit of a revolute joint's drift, as `project/assembly`'s `ProjectMotionCase` states it; `j-003` is one."""
 MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 """More than any sheet or field picture a build writes: a larger file is refused unread."""
 MAGIC = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n"}
@@ -337,30 +376,40 @@ def artifact(build: Build, role: str) -> str | None:
     return None if data.startswith(magic) else f"{role} isn't a {Path(role).suffix} file"
 
 
-def drift(run: M6Run, build: Build, subject: str) -> str | None:
-    """Why `motion.hold` on the held joint `subject` has no measured drift: no result, a measured value that isn't a
-    finite number, or another quantity or unit than its joint type's (`DRIFT_UNITS`). None when it has one."""
-    joint = subject.split("/", 1)[1]
-    unit = DRIFT_UNITS.get(run.facts.joints.get(joint, ""))
-    measured = _result(build, "motion.hold", subject).get("measured") or {}
+def motion_problems(run: M6Run) -> list[str]:
+    """Why `lamp-fdm-motion`'s build isn't step 2's motion evidence: it gave no build, its `motion.hold` on
+    `head-reach/j-003` has no measured `drift` that is a finite number in `deg`, or it doesn't read `unknown` with
+    `motion.mass_estimated`, which a `pass` or another reason would misstate."""
+    if run.motion is None:
+        return [f"step 2: lamp-fdm-motion gave no build: {run.motion_error}"]
+    result = _result(run.motion, "motion.hold", MOTION_SUBJECT)
+    measured = result.get("measured") or {}
     value = measured.get("value")
     finite = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
-    if finite and unit is not None and (measured.get("quantity"), measured.get("unit")) == (DRIFT, unit):
-        return None
-    return f"motion.hold {subject} measured {measured or 'nothing'}, not a finite {DRIFT} in {unit}"
+    problems = []
+    if not finite or (measured.get("quantity"), measured.get("unit")) != (DRIFT, MOTION_UNIT):
+        problems.append(
+            f"step 2: lamp-fdm-motion's motion.hold {MOTION_SUBJECT} measured {measured or 'nothing'}, "
+            f"not a finite {DRIFT} in {MOTION_UNIT}"
+        )
+    if (result.get("status"), result.get("reason")) != ("unknown", MOTION_REASON):
+        problems.append(
+            f"step 2: lamp-fdm-motion's motion.hold {MOTION_SUBJECT} is {_said(result)}, "
+            f"not unknown {MOTION_REASON}"
+        )
+    return problems
 
 
 def step2_problems(run: M6Run) -> list[str]:
     """What build A lacks of step 2: each kind the record declares none of, a sheet not drawn or not in the job
-    directory with the receipt's bytes, a tool reach the kernel didn't answer, a load case's picture not in it, and a
-    held joint of a motion case with no finite drift of its unit."""
+    directory with the receipt's bytes, a tool reach the kernel didn't answer, a load case's picture not in it, and
+    what `motion_problems` finds of `lamp-fdm-motion`'s build."""
     assert run.additions is not None
     added, build = run.additions, run.builds["A"]
     kinds = {
         "made part with a [drawing] table": added.drawn,
         "step with a tool_access": added.reached,
         "[[load_case]]": added.load_cases,
-        "held joint of a [[motion_case]]": added.held,
     }
     problems = [
         f"step 2: the record declares no {kind}, so the build gives nothing to credit"
@@ -382,8 +431,7 @@ def step2_problems(run: M6Run) -> list[str]:
         if missing := artifact(build, f"analysis/{case}.png"):
             stiffness = _result(build, "fea.stiffness", case)
             problems.append(f"step 2: {missing}; fea.stiffness {case} is {_said(stiffness)}")
-    problems += [f"step 2: {why}" for subject in added.held if (why := drift(run, build, subject))]
-    return problems
+    return problems + motion_problems(run)
 
 
 def step3_problems(run: M6Run, stated: Waivers) -> list[str]:

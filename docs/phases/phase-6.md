@@ -1,13 +1,13 @@
 # Phase 6: see it, draw it fully, print it right, analyse further, release candidate 12
 
-Status: **waiting for the owner (step 4), with `gate-m6` failing.** On `gate-test` the M6 gate fails at step 2 and step 3 on both Linux hosts, for reasons the open beads and one owner question below name. No check is waived to hide them, and nothing here is recorded as passing that didn't pass. See [The result on gate-test](#the-result-on-gate-test).
+Status: **waiting for the owner (step 4), with `gate-m6` failing.** On `gate-test` the M6 gate fails at step 2 and step 3 on both Linux hosts, for reasons the open beads below name. No check is waived to hide them, and nothing here is recorded as passing that didn't pass. See [The result on gate-test](#the-result-on-gate-test).
 
 - **Step 1, serve and the companion: passes** on Linux arm64 and Linux x86-64.
-- **Step 2, the build: fails.** The tool reach passes and the FEA picture is in the build. The sheet isn't drawn: 17 refusals of the drawing layer, one of them multi-sheet (bhn-ap1t7). The record has no motion case, so it gives no motion result (owner question O-M6R-1).
+- **Step 2, the build: fails.** The tool reach passes and the FEA picture is in the build. The sheet isn't drawn: 17 refusals of the drawing layer, one of them multi-sheet (bhn-ap1t7). Its motion evidence is `lamp-fdm-motion`'s, which the gate accepts (owner decision on O-M6R-1, 2026-12-31).
 - **Step 3, the waived release: fails** at `release.prepare`. Four pairs fail, which no waiver can clear: IF-011's press fit, the j-001 sweep, and GHA-0002's ribs under the wall limit, all waiting on bhn-gaqnh and bhn-3hgx2. The unwaived sheet blocks the approval too.
 - **macOS arm64: not run.** No macOS host is available here, and owner decision D22 keeps macOS out of the RC gates. The commands are in [macOS run, owed](#macos-run-owed).
 
-The bed layouts, `okh.toml` and `benchhand verify` pass on a waived release of the public `lamp-fdm` from the same wheels, and `motion.hold` gives a measured drift on `lamp-fdm-motion`. It is evidence for the features on public records, and it earns the gate on the owner's record no credit. See [The same wheels on the public fixtures](#the-same-wheels-on-the-public-fixtures).
+The bed layouts, `okh.toml` and `benchhand verify` pass on a waived release of the public `lamp-fdm` from the same wheels, and `motion.hold` gives a measured drift on `lamp-fdm-motion`. The plates, `okh.toml` and verify are evidence for the features on public records, and earn the gate on the owner's record no credit. The motion result is the gate's step 2 motion evidence, by the owner's decision on O-M6R-1. See [The same wheels on the public fixtures](#the-same-wheels-on-the-public-fixtures).
 
 Written 2026-12-31 against `main` at `0c4d0bb92` (#1694), plus the branch of bead `bhn-bn3w.9.26` (M6.R). The scope of 0.3.0 freezes at this gate (design-v8.8-m6): nothing is added after rc.12, and rc.13 takes fixes only.
 
@@ -79,14 +79,14 @@ The private record stays as it was. The additions are in a copy, mapped in that 
   `flow.toml` gains `assembly.tool_reach`, `assembly_order` and `assembly_operations`.
 - **A load case.** REQ-002's axial pull of 90 N at the hinge pin, on GHA-0002: held at the bearing seat, loaded at the crush-rib tips of its lug bores. The source states no FEA load case, so the case is new, derived from the requirement's criteria. The material gains a Young's modulus from the data sheet the record already cites. **Its Poisson's ratio of 0.35 is an assumption**, with no source, as `lamp-fdm-fea` assumes it. No strength is stated: that is the owner's figure for the part as printed.
 - **`[features]` tables** (project/part 0.8.0, #1694), so a STEP import names the faces a fit or a load case is on. Four are #1694's hand-written tables, from its evidence: `bearing_journal`, `bore`, `outer_diameter` and `bearing_seat`. One is new: `lug_rib_tip`, the six rib tips of the lug bores, written with a scratch face list and held to its faces by the kernel.
-- **Not added: a motion case.** The design's three additions don't include one, and the ring's only moving joint, j-001, turns freely by design (REQ-009), so it has no pose to hold.
+- **Not added: a motion case.** The design's three additions don't include one, and the ring's only moving joint, j-001, turns freely by design (REQ-009), so it has no pose to hold. The owner decided on 2026-12-31 that `lamp-fdm-motion`'s result stands in for it (see [the motion evidence](#the-motion-evidence)).
 
 ### What `gate-m6` runs
 
 `tests/_rc_m6.py` asserts on payloads, finding codes and files, and lists every step's problems together:
 
 1. **See it.** The flow saves and builds 0.1.0, edits `spec.md`, and saves and builds 0.1.1. `serve.start` gives a loopback URL. `/` is the companion. `/api/project`, `/api/versions`, `/api/diff/0.1.0-0.1.1`, `/api/checks/0.1.1` and `/api/flow` answer 200 with bodies that validate against `contracts/serve/`. Each body that names a version is this run's: the versions list holds exactly the two saves, each with its version commit, the build its job attached and that build's counts; the compare's `a` and `b` are those saves and builds; and the checks are 0.1.1's attached build's, row by row. The compare is complete with a known answer for every made part, and the flow has its stages. `serve.stop` stops it.
-2. **A build gives** `drawing.sheet` `pass` and `drawings/<PN>.pdf` for each made part with a `[drawing]` table. It gives an answer of the kernel, `pass` or `fail`, for `assembly.tool_reach` on each step with a `tool_access`. It gives `analysis/<PN>/<case>.png` for each load case. Each sheet and picture is read from the job directory, a PDF or PNG with its receipt row's size and sha256, whether or not step 3 gets that far. And `motion.hold` gives a finite `drift` in its joint's unit, degrees or mm, for every joint each motion case of the record holds. A record with none of a kind gets no credit for it.
+2. **A build gives** `drawing.sheet` `pass` and `drawings/<PN>.pdf` for each made part with a `[drawing]` table. It gives an answer of the kernel, `pass` or `fail`, for `assembly.tool_reach` on each step with a `tool_access`. It gives `analysis/<PN>/<case>.png` for each load case. Each sheet and picture is read from the job directory, a PDF or PNG with its receipt row's size and sha256, whether or not step 3 gets that far. A record with none of a kind gets no credit for it. The record's own motion isn't checked; the motion evidence is the build of a copy of the public `lamp-fdm-motion`, from the same wheels, whose `motion.hold` on `head-reach/j-003` gives a finite numeric `drift` in `deg` and reads `unknown` with `motion.mass_estimated`. The step records that `unknown`, never a `pass`. A missing or non-numeric result, another unit, or any other status or reason fails it.
 3. **A waived release** of 0.1.1, the latest version, which the owner's `benchhand verify` verifies. It runs M4's whole flow and recipient (`check_m4`), and the zip holds each of the build's beds as one 3MF and one STEP, and `okh.toml`. A release that `release.prepare` refuses calls no `release.approve`, so it applies no waiver: the waivers that matched their pairs stay proposals, and the failure names them.
 
 ### Waivers
@@ -119,7 +119,7 @@ Review r1 of #1716 found that the first runs' checker could credit steps 1 and 2
   - `profile = "controlled_model"` on 8: no `profile_surface` frame controls them, and the sheet draws a model-defined profile only under one (2 of these also have a dimension that names them);
   - `presentation = "general_note"` on 2: the sheet draws `auto` only (M6.4a's gap);
   - `multi_sheet = true`: the sheet draws one sheet (bhn-ap1t7, after 0.3.0).
-- **Motion: no result.** The record holds no motion case, so no joint to hold, and the build gives no `motion.hold` (owner question O-M6R-1 below).
+- **Motion: accepted from `lamp-fdm-motion`.** The record holds no motion case, and the gate asks none of it (owner decision on O-M6R-1, below). Step 2's motion evidence is the `lamp-fdm-motion` build of the same run: `motion.hold` `head-reach/j-003`, drift 7.503e-14 deg, `unknown` with `motion.mass_estimated`. It is recorded as `unknown`, not as a pass.
 
 **Step 3 fails** at `release.prepare`, before any approval: no `release.approve` was called, so no waiver was applied. Four pairs fail, which no waiver can clear:
 
@@ -129,7 +129,7 @@ Review r1 of #1716 found that the first runs' checker could credit steps 1 and 2
 
 The unwaived `drawing.sheet` is listed too: no proposed waiver names it. Every other waivable pair matched a proposed waiver its evidence bears out, and every proposed waiver matched a pair: 28 on Linux arm64 and 27 on Linux x86-64, where the push tube's `fdm.print_readback` passes. They are the 5 `requirements_met` pairs; `fdm.enclosure`, `fdm.material_supported`, `fdm.nozzle_layer` and `fdm.temperatures` on each of the three made parts; `fdm.print_readback` on the parts the host's waiver names; `fdm.min_feature` `wall.sampled` on GHA-0001 and the push tube; `assembly_order` on `s-bearing` and `s-ring`; `drawing.limit_source`; `fea.stiffness` and `fea.strength` on the load case; and `features_present`. None was applied. The owner hasn't approved them, and the decision is pending until a run reaches `release.approve`. IF-012 passes (`no_interference` `collar+bearing`), as #1694 found. Steps 4 to 7 of the M4 flow, the owner's `benchhand verify` and the recipient didn't run on `gate-test`.
 
-**Owner question O-M6R-1.** The gate's step 2 asks for the motion result, and `gate-test` has no motion case and no joint that holds a pose under load. Choose: (a) accept `lamp-fdm-motion`'s result from the same wheels as step 2's motion evidence, and drop motion from `gate-m6`'s record checks; (b) add a motion case to the record. A free ring has nothing to hold, so (b) needs a joint the owner names. Until then `gate-m6` fails on it.
+**Owner decision on O-M6R-1 (2026-12-31).** The owner accepted `lamp-fdm-motion`'s result from the same wheels as step 2's motion evidence, and dropped motion from `gate-m6`'s checks on the owner's record. Option (b), a motion case on `gate-test`, isn't taken. After the change `gate-m6` ran again on the private copy on fleet (Linux arm64): step 1 passes, and step 2's only failure is the sheet, `drawing.sheet` `GHA-0002` `unknown` with `drawing.unsupported` (the tool reach, the FEA picture and the motion evidence pass). Step 3 fails at `release.prepare` on the same four pairs as above. The gate as a whole still fails.
 
 ### macOS run, owed
 
@@ -155,7 +155,7 @@ Then take the six pictures at 1440 and 375 wide from `benchhand serve` in the ga
 Each ran from the same wheels as the fleet's gate run, on Linux arm64, outside the checkout, through `benchhand mcp`. The waivers on `lamp-fdm` are M6.R's, named in the approval as an evidence run's, not the owner's.
 
 - **`lamp-fdm`, steps 1 and 3.** 0.1.0 and 0.1.1 saved and built. `serve.start`, every route above at 200, a complete compare with every part unchanged, and `serve.stop`. `release.prepare` of 0.1.1: no failed pair, 20 waivable pairs, approved with a waiver for each, and composed. The zip holds `print/plates/h2d-1.3mf`, `print/plates/h2d-1.step` and `okh.toml`. `okh.toml` says that it is a partial export and lists the OKH fields the record lacks. **`benchhand verify --json` exited 0, `ok`**: `manifest`, `machines`, `build`, `reuse`, `release_tag`, `zip` and `entries` pass. The tag is unsigned, as this host has no signing key.
-- **`lamp-fdm-motion`, step 2's motion.** `motion.hold` `head-reach/j-003` has a measured drift of 7.5e-14 deg against REQ-008's limit of 1 deg. It reads `unknown` with `motion.mass_estimated`: LMP-0004's mass is only its solid volume times its density, so the drift is information and earns no pass (M6.9b). That is what O29 (c) gives on a record without a declared mass.
+- <a id="the-motion-evidence"></a>**`lamp-fdm-motion`, step 2's motion.** `motion.hold` `head-reach/j-003` has a measured drift of 7.5e-14 deg against REQ-008's limit of 1 deg. It reads `unknown` with `motion.mass_estimated`: LMP-0004's mass is only its solid volume times its density, so the drift is information and earns no pass (M6.9b). That is what O29 (c) gives on a record without a declared mass. `gate-m6` now builds this fixture from the same wheels in its own run and checks this result, by the owner's decision on O-M6R-1 (2026-12-31).
 
 The companion on that `lamp-fdm` copy, from `benchhand serve` of the installed wheel, Chromium, light theme:
 
@@ -188,9 +188,8 @@ Review r1 of #1716 found three ways the gate's own checker could credit a step i
 
 From this gate:
 
-- **`gate-m6` fails** on `gate-test`: the sheet, the motion case, and IF-011, j-001 and GHA-0002's ribs. bhn-gaqnh (rc.12) fixes IF-011 and j-001, and bhn-3hgx2 waits on its rib rule.
+- **`gate-m6` fails** on `gate-test`: the sheet, and IF-011, j-001 and GHA-0002's ribs. bhn-gaqnh (rc.12) fixes IF-011 and j-001, and bhn-3hgx2 waits on its rib rule.
 - **The sheet layer's refusals of the source's ring block**, grouped by cause: `profile_tolerance_mm` (6 features), a `controlled_model` profile without a `profile_surface` frame (8), `general_note` presentation (2), and `multi_sheet` (1, bhn-ap1t7, after 0.3.0). The first three are bhn-3w8cg, bhn-m5pef and bhn-xpml3, after 0.3.0. They are rc.12 gaps of M6.4's "every dimension a part needs can be stated on its sheet".
-- **No motion case on `gate-test`** (O-M6R-1).
 - **The load case doesn't converge** at five levels, and its Poisson's ratio is assumed.
 - **The reach of the push tube** is a new figure, 7 mm, and the placing step cites no interface, where the source cites IF-012.
 - **macOS arm64 not run** (D22).
@@ -225,7 +224,7 @@ Runs of 2026-12-31, on `main` at `0c4d0bb92` with this branch:
 - The reruns with review r1's fixed checker, on the same private copies: `env BENCHHAND_GATE_TEST=<extended copy> uv run --locked pytest tests/test_gate_m6.py -m m6_gate -p no:cacheprovider -rA`, with wheels built from the fixed tree, on Linux arm64 (10 min 40 s) and Linux x86-64 (7 min 46 s). Each exited 1 with the problems above and printed that the record's 19 files were unchanged. The transcripts are `private/m6r-evidence/gate-m6-fix1-*.log`.
 - `tests/test_rc_m6.py`: 16 cases. 14 fail on `044c84de`'s `_rc_m4.py` and `_rc_m6.py`: 11 because the old checker finds no problem, 1 because it applies the matched waiver, and 2 because it keeps no proposed waivers apart from applied ones. The two baselines pass on both.
 - The companion's pictures, by a scratch Playwright script against `benchhand serve` of the installed wheel in each run's project folder: those of `lamp-fdm` are in `docs/phases/phase-6/`, and those of `gate-test` are private.
-- The `lamp-fdm` and `lamp-fdm-motion` runs above, by a scratch driver of `tests/_rc_m6.py`'s steps, judged by the first checker. They weren't rerun with the fixed one.
+- The `lamp-fdm` run above, by a scratch driver of `tests/_rc_m6.py`'s steps, judged by the first checker. It wasn't rerun with the fixed one. `lamp-fdm-motion` is built by the gate itself now, and its result was read from the gate's own run.
 - `tests/test_rc_m4.py`: the three new regressions fail without the fixes (the joined view's test at import, the round-off test on the raw comparison) and pass with them.
 - `tests/test_release_gate.py` and `tests/test_behaviour_inventory.py`: pass.
 - `uv run --locked pyright` over the changed test modules: 0 errors.
