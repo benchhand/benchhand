@@ -628,6 +628,9 @@ class FuzzRun:
     unavailable: Callable[[str], str | None] | None = None
     """Why a cell can't run in this session, None when it can: the rule that generation skips the cell by, so a
     reproducer for such a cell is never replayed as a clean pass."""
+    release: Callable[[str], None] | None = None
+    """Ends what the cell ``case`` holds, called after each reproducer of the cell replays, whatever it gave, as
+    generation does when the cell is done. A later reproducer of the cell makes what it needs again."""
     stopped: list[Reproducer] = field(default_factory=list, init=False)
     """The reproducers left unreplayed because the target had stopped."""
     unreplayable: dict[str, str] = field(default_factory=dict, init=False)
@@ -685,6 +688,9 @@ class FuzzRun:
             except TargetStopped:
                 self.stopped.append(item)
                 continue
+            finally:
+                if self.release is not None:
+                    self.release(item.case_id)
             replayed.append(item)
         return replayed
 

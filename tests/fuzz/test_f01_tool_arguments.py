@@ -26,6 +26,7 @@ reproducers, before any cell generates. Each tool's cells share its 30-minute ca
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -53,7 +54,7 @@ from release_eval.boundary import (
     schema_refusal,
 )
 from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSource, target_budget
-from release_eval.crash_class import CrashClasses, Failure
+from release_eval.crash_class import CrashClasses, Failure, traceback_frames
 from release_eval.fuzz import (
     CORPUS,
     MEMORY_CAP_BYTES,
@@ -70,6 +71,7 @@ from release_eval.fuzz import (
     invalid_variants,
     replay_roots,
     replay_targets,
+    write_finding_draft,
     write_gap_report,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
@@ -599,8 +601,9 @@ class StdioHost:
         self.projects[case] = (copies.work, copies.twin)
 
     def release(self, case: str) -> None:
-        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones."""
-        for project in self.projects.pop(case, ()):
+        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones,
+        which the next ``release`` ends too."""
+        for project in self.projects.get(case, ()):
             self.caller.close_project(project)
 
     def close(self) -> None:
@@ -632,7 +635,11 @@ def build_f01_run(
         return context.cell(case, caller, copies, deadline)
 
     return FuzzRun(
-        "F1", CASE_IDS, make, unavailable=lambda case: unavailable_reason(case, context.debug_view)
+        "F1",
+        CASE_IDS,
+        make,
+        unavailable=lambda case: unavailable_reason(case, context.debug_view),
+        release=stdio.release,
     )
 
 
@@ -713,6 +720,183 @@ def test_a_cell_that_is_done_ends_the_servers_of_its_working_copy_and_of_its_twi
     stdio_host.release(case)
 
     assert servers_under(copies.work.parent) == 0
+
+
+@dataclass
+class OwnStdio:
+    """An F1 run on a stdio host of its own, so the servers it starts are the only ones on its project copies, and
+    ``live``: the servers live on the session's project copies after each call, in order."""
+
+    context: CellContext
+    host: StdioHost
+    run: FuzzRun
+    live: list[int]
+
+
+@pytest.fixture
+def own_stdio(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[OwnStdio]:
+    # A folder of this test's own: what a cell finds is written there, never into the round the session runs under.
+    round_dir = request.getfixturevalue("tmp_path") / "own-round"
+    context = dataclasses.replace(
+        request.getfixturevalue("cell_context"), counter=BudgetCounter(), seed=0, round_dir=round_dir
+    )
+    host = StdioHost.start(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
+    run = build_f01_run(
+        context,
+        request.getfixturevalue("v8_worker"),
+        request.getfixturevalue("v8_seed_project"),
+        request.getfixturevalue("tmp_path_factory"),
+        host,
+    )
+    live: list[int] = []
+    call = host.caller.call_envelope
+    base = request.getfixturevalue("tmp_path_factory").getbasetemp()
+    others = servers_under(base)
+
+    def counted(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        result = call(project, tool, arguments, deadline_seconds)
+        live.append(servers_under(base) - others)
+        return result
+
+    monkeypatch.setattr(host.caller, "call_envelope", counted)
+    yield OwnStdio(context, host, run, live)
+    host.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_spend_ends_the_servers_of_a_stdio_cell_whatever_the_cell_gave(
+    fails: bool, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``spend`` releases the cell's servers when ``finish`` raises as well as when it returns."""
+    case = case_id("version.list", "valid", "stdio")
+    if fails:
+
+        def broken(*_: Any) -> list[Path]:
+            raise RuntimeError("finish failed")
+
+        monkeypatch.setattr(FuzzCell, "finish", broken)
+
+    with pytest.raises(RuntimeError, match="finish failed") if fails else contextlib.nullcontext():
+        spend(own_stdio.run, case, own_stdio.context, own_stdio.host)
+
+    assert own_stdio.live, "the cell never started a server, so the test proves nothing"
+    assert servers_under(own_stdio.host.projects[case][0].parent) == 0
+
+
+def write_reproducers(root: Path, twin: bool) -> None:
+    """The reproducers of two stdio cells under ``root``, one of them twice, each with the O6 twin call or none."""
+    items = [
+        {"case_id": case_id(tool, "valid", "stdio"), "input": {}, "twin": twin}
+        for tool in ("version.list", "env.doctor", "version.list")
+    ]
+    (root / "F1").mkdir()
+    (root / "F1" / "reproducers.json").write_text(json.dumps({"reproducers": items}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("twin", "live"), [(False, [1, 1, 1]), (True, [1, 2, 1, 2, 1, 2])])
+def test_a_replay_holds_the_servers_of_one_cell_at_a_time(
+    twin: bool, live: list[int], tmp_path: Path, own_stdio: OwnStdio
+) -> None:
+    """Replay of the reproducers of two cells, one of them twice, keeps no server of a cell once its reproducer has
+    replayed, as generation does: a round replays the whole corpus, and a server is some 250 MB. A reproducer with
+    the O6 twin call runs a second server, on the twin copy, and the next cell finds both ended."""
+    write_reproducers(tmp_path, twin)
+
+    problems = replay_targets([own_stdio.run], [tmp_path])
+
+    assert problems == {}
+    assert own_stdio.live == live
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0, 0]
+
+
+class ReplayBroke(Exception):
+    pass
+
+
+def test_a_replay_that_raises_mid_cell_ends_the_servers_it_opened(
+    tmp_path: Path, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The twin call of a reproducer raises once the work copy's server and the twin's both run: the replay ends
+    both before the error leaves, not at the session's teardown."""
+    write_reproducers(tmp_path, twin=True)
+    counted = own_stdio.host.caller.call_envelope
+
+    def raising(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        result = counted(project, tool, arguments, deadline_seconds)
+        if len(own_stdio.live) == 2:
+            raise ReplayBroke
+        return result
+
+    monkeypatch.setattr(own_stdio.host.caller, "call_envelope", raising)
+    with pytest.raises(ReplayBroke):
+        replay_targets([own_stdio.run], [tmp_path])
+
+    assert own_stdio.live == [1, 2], "the replay never held both servers, so the test proves nothing"
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0]
+
+
+STDIO_TRACEBACK = (
+    b"Traceback (most recent call last):\n"
+    b'  File "/candidate/benchhand_core/tools/version_list.py", line 7, in list_versions\n'
+    b"KeyError: 'versions'\n"
+)
+STDIO_CELL = case_id("version.list", "valid", "stdio")
+
+
+@pytest.fixture
+def named_round(tmp_path: Path, cell_context: CellContext) -> Iterator[Path]:
+    """The folder the session's round writes to, as ``BENCHHAND_EVAL_ROUND_DIR`` names one, already holding the
+    reproducer and the finding draft of one crash of ``STDIO_CELL``, found at seed 123. A test that wants its
+    ``own_stdio`` to inherit it asks for this fixture first."""
+    crash = Failure(
+        "O1",
+        STDIO_CELL,
+        "F1",
+        "P1",
+        {"original": True},
+        seed=123,
+        exception_type="KeyError",
+        frames=tuple(traceback_frames(STDIO_TRACEBACK.decode())),
+    )
+    classes = CrashClasses()
+    classes.add(crash)
+    folder = tmp_path / "named-round"
+    (reproducer,) = classes.write(folder / "corpus")
+    write_finding_draft(folder, reproducer, STDIO_CELL, "the round's own detail")
+    session_round = cell_context.round_dir
+    object.__setattr__(cell_context, "round_dir", folder)  # frozen; put back below
+    yield folder
+    object.__setattr__(cell_context, "round_dir", session_round)
+
+
+def test_a_stdio_cell_of_a_test_writes_what_it_finds_to_the_test_s_scratch_not_to_the_round(
+    named_round: Path, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same crash class at seed 0 as the round found at seed 123, through the real ``spend``: the round's
+    reproducer and draft keep their bytes, and the seed-0 ones land under the test's own folder."""
+    original = {path: path.read_bytes() for path in sorted(named_round.rglob("*")) if path.is_file()}
+    assert len(original) == 2
+    counted = own_stdio.host.caller.call_envelope
+
+    def crashing(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        run, envelope = counted(project, tool, arguments, deadline_seconds)
+        return dataclasses.replace(run, stderr=STDIO_TRACEBACK, returncode=1), envelope
+
+    monkeypatch.setattr(own_stdio.host.caller, "call_envelope", crashing)
+    with pytest.raises(AssertionError, match="failures, written to"):
+        spend(own_stdio.run, STDIO_CELL, own_stdio.context, own_stdio.host)
+
+    assert {path: path.read_bytes() for path in sorted(named_round.rglob("*")) if path.is_file()} == original
+    scratch = own_stdio.context.round_dir
+    assert scratch != named_round
+    names = {path.relative_to(named_round).as_posix() for path in original}
+    written = {
+        path.relative_to(scratch).as_posix(): json.loads(path.read_text()) for path in scratch.rglob("*.json")
+    }
+    assert set(written) == names
+    assert {document["reproducers"][0]["seed"] for name, document in written.items() if "corpus" in name} == {
+        0
+    }
 
 
 # A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
