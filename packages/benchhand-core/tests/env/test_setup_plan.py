@@ -15,6 +15,8 @@ from __future__ import annotations
 import dataclasses
 import errno
 import hashlib
+import json
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -841,6 +843,67 @@ def test_environment_step_plans_and_builds_a_missing_environment(
     assert live.warmer.state("beta").availability == "ready"
     assert planner.plan(machine.root).result.steps == []
     live.host.close()
+
+
+def host_pythons(tmp_path: Path, fake_uv: FakeUv, *versions: str) -> dict[str, str]:
+    """A host whose uv has one CPython for each of ``versions``, each a link to the test's interpreter under its own
+    folder, so a test sees which one a command named."""
+    found = {}
+    for version in versions:
+        link = tmp_path / f"python-{version}" / "bin" / "python"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(sys.executable)
+        found[version] = str(link)
+    fake_uv.set(FAKE_UV_PYTHONS=json.dumps(found))
+    return found
+
+
+def test_environment_step_builds_with_the_newest_supported_cpython_when_uv_has_a_newer_one(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """On a fresh home uv's pick for ``>=3.12`` is its newest CPython, 3.15, which has no wheels for some providers
+    (bhn-k2jkn): setup asks for the supported range and builds with 3.14."""
+    found = host_pythons(tmp_path, fake_uv, "3.13.9", "3.14.2", "3.15.0")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    planner = SetupPlanner([environment_source(live)], machine.home)
+
+    applied = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+    live.host.close()
+
+    assert states(applied) == {"provider.environment.beta": "done"}
+    called = [call["arguments"] for call in fake_uv.arguments()]
+    (find,) = (words for words in called if words[:2] == ["python", "find"])
+    (venv,) = (words for words in called if words[0] == "venv")
+    assert find[-1] == ">=3.12,<3.15"
+    assert venv[venv.index("--python") + 1] == found["3.14.2"]
+
+
+def test_environment_step_refuses_a_host_with_no_supported_cpython_and_says_how_to_get_one(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """A host that has only 3.15 and can't download another gets no environment: the step fails with the finding of
+    the failed build, whose fix names the install command for the supported range, and builds nothing."""
+    host_pythons(tmp_path, fake_uv, "3.15.0")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    planner = SetupPlanner([environment_source(live)], machine.home)
+
+    applied = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+    live.host.close()
+
+    assert states(applied) == {"provider.environment.beta": "failed"}
+    assert (
+        applied.result.steps[0].fix
+        == "Run `uv python install '>=3.12,<3.15'`, then run benchhand setup again."
+    )
+    (finding,) = applied.findings
+    assert (finding.code, finding.subject) == (
+        "infra.provider.environment_failed",
+        "provider.environment.beta",
+    )
+    failure = live.warmer.state("beta").failure
+    assert failure is not None
+    assert failure.message.startswith("no supported CPython (3.12 to 3.14) satisfies '>=3.12,<3.15'")
+    assert "venv" not in fake_uv.commands()
 
 
 def test_environment_step_plans_nothing_for_a_freecad_provider_the_warm_up_cant_build(

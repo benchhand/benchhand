@@ -134,6 +134,10 @@ PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
 UV_NO_INTERPRETER = 2
 """The status of ``uv python find`` when no installed interpreter matches."""
+SUPPORTED_PYTHON = ">=3.12,<3.15"
+"""The CPythons benchhand supports, 3.12 to 3.14 (the install page's platform table). Every provider environment is
+built with one: uv's own pick is the newest, and a CPython newer than the table has no wheels for some providers'
+packages (bhn-k2jkn)."""
 PYTHON_INSTALL_LOCK = "python-install.lock"
 """The lock under ``<cache>/envs`` that one ``uv python install`` at a time holds, across builds and servers."""
 GET_UV = "install uv with its official installer or your system's package manager"
@@ -529,7 +533,9 @@ class EnvironmentBuilder:
         """The key, the resolved set and the interpreter of ``request``."""
         _refuse_aliases(request.files)
         sources = self.sources()  # before any lookup: a found folder is never credited under another source
-        interpreter = self._interpreter(request.requires_python, call, envs, install=install_python)
+        interpreter = self._interpreter(
+            supported_python(request.requires_python), call, envs, install=install_python
+        )
         version, platform = self._probe(interpreter, call, envs)
         text = (
             request.lock
@@ -778,16 +784,27 @@ class EnvironmentBuilder:
                 raise EnvironmentBuildFailure(str(failure), state=state) from None
 
 
+def supported_python(requires_python: str) -> str:
+    """The interpreter request of a provider that declares ``requires_python``: that, within ``SUPPORTED_PYTHON``,
+    so uv never picks a CPython outside the supported range. A provider that declares none gets the range itself."""
+    declared = [each.strip() for each in requires_python.split(",") if each.strip()]
+    kept = dict.fromkeys([*declared, *SUPPORTED_PYTHON.split(",")])  # in order, each bound once
+    return ",".join(kept)
+
+
 def _no_python(requires_python: str, output: bytes, call: _Call, *, tried: bool) -> EnvironmentBuildFailure:
-    """No installed interpreter matches, and uv couldn't install one when it ``tried``: a failed build whose message
-    names the command that installs one, with the end of the install's output."""
+    """No installed interpreter in the supported range matches the provider, and uv couldn't install one when it
+    ``tried``: a failed build whose message names the command that installs one, with the end of the install's
+    output, and whose fix is that command."""
     install = shlex.join(["uv", "python", "install", requires_python])
     why = " and uv couldn't install one" if tried else ""
     return EnvironmentBuildFailure(
-        f"no installed Python satisfies {requires_python!r}{why}: run `{install}`, then start the provider again",
+        f"no supported CPython (3.12 to 3.14) satisfies {requires_python!r}{why}: run `{install}`, then start the "
+        "provider again",
         state="finished",
         output=output,
         tail_bytes=call.tail_bytes,
+        fix=f"Run `{install}`",
     )
 
 
