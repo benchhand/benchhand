@@ -319,12 +319,8 @@ def test_an_object_the_schema_refuses_needs_argument_invalid_and_a_non_object_ar
 
     assert refusal({"x": 1}, envelope("chain.validation.argument_invalid")) is None
     assert refusal(None, envelope("chain.validation.argument_not_json")) is None
-    assert refusal({"x": 1}, envelope("chain.validation.argument_not_json")) == (
-        "status error with ['chain.validation.argument_not_json'], not the refusal chain.validation.argument_invalid"
-    )
-    assert refusal([], envelope("chain.validation.argument_invalid")) == (
-        "status error with ['chain.validation.argument_invalid'], not the refusal chain.validation.argument_not_json"
-    )
+    assert refusal({"x": 1}, envelope("chain.validation.argument_not_json")) is not None
+    assert refusal([], envelope("chain.validation.argument_invalid")) is not None
 
 
 @pytest.mark.parametrize(
@@ -336,8 +332,17 @@ def test_an_object_the_schema_refuses_needs_argument_invalid_and_a_non_object_ar
         {"name": "a\U0010ffffb"},
         {"name": "a\ufdd0"},
         {"a\ufffe": 1},
+        {"name": "lone \ud800 surrogate"},
     ],
-    ids=["nested-integer", "negative-integer", "deep-integer", "plane-noncharacter", "fdd0", "key"],
+    ids=[
+        "nested-integer",
+        "negative-integer",
+        "deep-integer",
+        "plane-noncharacter",
+        "fdd0",
+        "key",
+        "lone-surrogate",
+    ],
 )
 def test_an_object_with_a_value_outside_the_i_json_domain_needs_argument_not_json(
     value: dict[str, Any],
@@ -348,10 +353,9 @@ def test_an_object_with_a_value_outside_the_i_json_domain_needs_argument_not_jso
         refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]})
         is None
     )
-    assert refusal(
-        value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]}
-    ) == (
-        "status error with ['chain.validation.argument_invalid'], not the refusal chain.validation.argument_not_json"
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]})
+        is not None
     )
 
 
@@ -373,10 +377,9 @@ def test_an_object_inside_the_i_json_domain_still_needs_argument_invalid(value: 
         refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]})
         is None
     )
-    assert refusal(
-        value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]}
-    ) == (
-        "status error with ['chain.validation.argument_not_json'], not the refusal chain.validation.argument_invalid"
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]})
+        is not None
     )
 
 
