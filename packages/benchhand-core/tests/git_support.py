@@ -25,6 +25,7 @@ from repo_support import CHECKOUT
 LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 """M1.5's hand-authored lamp project, whose benchhand.toml holds no project id."""
 
+GIT_TIMEOUT = 60
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 _REDIRECTS = (
     "GIT_DIR",
@@ -73,9 +74,13 @@ def plain_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def git(folder: Path, *args: str) -> str:
-    """Run git in ``folder`` and give its output; a failure raises."""
+    """Run git in ``folder`` and give its output; a failure, or a call over ``GIT_TIMEOUT`` seconds, raises."""
     done = subprocess.run(
-        ["git", "-C", str(folder), *_IDENTITY, *args], capture_output=True, text=True, check=True
+        ["git", "-C", str(folder), *_IDENTITY, *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=GIT_TIMEOUT,
     )
     return done.stdout.strip()
 

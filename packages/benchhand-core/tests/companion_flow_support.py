@@ -6,23 +6,56 @@
 
 ``ui/companion/scripts/lamp-flow.json`` is the real ``GET /api/flow`` of a lamp-fdm copy at ``specify`` whose
 requirements.toml is emptied. ``test_companion_fixtures.py`` compares it with a fresh capture; ``task companion-flow``
-(``python -m companion_flow_support``) rewrites it from one and regenerates ``fixtures/lamp/api/flow.json``."""
+(``python -m companion_flow_support``) rewrites it from one, and ``fixtures/lamp/api/flow.json`` with it: nothing
+else is written, each file is replaced atomically, and the scratch project's git is isolated from the caller's."""
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
+import os
+import subprocess
 import tempfile
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
+from benchhand_core.project.system_git import CONFIG_PREFIX, REPOSITORY_OVERRIDES
 from project.save_support import world
 from repo_support import CHECKOUT
 
 REGENERATE = "task companion-flow"
 SOURCE = CHECKOUT / "ui" / "companion" / "scripts" / "lamp-flow.json"
+FIXTURE = CHECKOUT / "ui" / "companion" / "fixtures" / "lamp" / "api" / "flow.json"
+MAX_BODY = 1_000_000
+"""The most bytes of the flow body read; the real one is about 4 KB."""
+FORMAT_TIMEOUT = 120
+"""Seconds the formatter gets."""
+
+
+@contextlib.contextmanager
+def isolated_git() -> Iterator[None]:
+    """Git as the scratch project runs it: no variable that points at another repository (the repository's own
+    override list), no inherited ``GIT_CONFIG*``, no user or system configuration, no hooks. A caller's ``GIT_INDEX_FILE`` never reaches the scratch ``git add``. The environment is restored."""
+    before = dict(os.environ)
+    for name in list(os.environ):
+        if name in REPOSITORY_OVERRIDES or name.startswith(CONFIG_PREFIX):
+            del os.environ[name]
+    settings = (("core.hooksPath", os.devnull), ("maintenance.auto", "false"), ("gc.auto", "0"))
+    os.environ.update(
+        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT=str(len(settings))
+    )
+    for index, (key, value) in enumerate(settings):
+        os.environ[f"GIT_CONFIG_KEY_{index}"] = key
+        os.environ[f"GIT_CONFIG_VALUE_{index}"] = value
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
 
 
 def capture_lamp_flow(tmp_path: Path) -> tuple[int, Any]:
@@ -42,7 +75,10 @@ def capture_lamp_flow(tmp_path: Path) -> tuple[int, Any]:
         )
         connection.request("GET", "/api/flow")
         response = connection.getresponse()
-        body = json.loads(response.read())
+        raw = response.read(MAX_BODY + 1)
+        if len(raw) > MAX_BODY:
+            raise SystemExit(f"GET /api/flow wrote more than {MAX_BODY} bytes")
+        body = json.loads(raw)
         connection.close()
     finally:
         host.stop()
@@ -50,13 +86,56 @@ def capture_lamp_flow(tmp_path: Path) -> tuple[int, Any]:
     return response.status, body
 
 
-def main() -> None:
-    """Write the captured body to ``lamp-flow.json``, two-space indented with a final newline."""
-    with tempfile.TemporaryDirectory() as scratch:
+def _replace(path: Path, text: str) -> None:
+    """Write ``text`` beside ``path`` and move it over ``path``, so a kill leaves the old file or the new one."""
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+    ) as staged:
+        staged.write(text)
+    try:
+        Path(staged.name).replace(path)
+    finally:
+        Path(staged.name).unlink(missing_ok=True)
+
+
+def _formatted(body: Any) -> str:
+    """The source file's text: ``body`` indented and run through biome, with a final newline."""
+    result = subprocess.run(
+        [
+            "pnpm",
+            "--dir",
+            str(CHECKOUT / "ui"),
+            "exec",
+            "biome",
+            "format",
+            "--stdin-file-path=lamp-flow.json",
+        ],
+        input=json.dumps(body, indent=2, ensure_ascii=False) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=FORMAT_TIMEOUT,
+    )
+    return result.stdout
+
+
+def refresh(source: Path = SOURCE, fixture: Path = FIXTURE) -> None:
+    """Capture the flow and replace ``source`` and ``fixture``, and nothing else; both are formatted first."""
+    with tempfile.TemporaryDirectory() as scratch, isolated_git():
         status, body = capture_lamp_flow(Path(scratch))
     if status != 200:  # noqa: PLR2004
-        raise SystemExit(f"GET /api/flow answered {status}; {SOURCE} is unchanged")
-    SOURCE.write_text(json.dumps(body, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        raise SystemExit(f"GET /api/flow answered {status}; {source} is unchanged")
+    text = _formatted(body)
+    fixture_text = json.dumps(body, indent=2, ensure_ascii=False) + "\n"
+    if source.read_text(encoding="utf-8") != text:
+        _replace(source, text)
+    if fixture.read_text(encoding="utf-8") != fixture_text:
+        _replace(fixture, fixture_text)
+
+
+def main() -> None:
+    """``task companion-flow``."""
+    refresh()
 
 
 if __name__ == "__main__":

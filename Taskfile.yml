@@ -583,11 +583,9 @@ tasks:
       - pnpm --dir ui --filter @benchhand/companion run build
 
   companion-flow:
-    desc: Regenerate the lamp's flow fixture (ui/companion/scripts/lamp-flow.json) from the host's GET /api/flow, then the companion fixtures.
+    desc: Regenerate the lamp's flow fixture (ui/companion/scripts/lamp-flow.json) and ui/companion/fixtures/lamp/api/flow.json from the host's GET /api/flow.
     cmds:
       - PYTHONPATH=packages/benchhand-core/tests uv run --all-packages python -m companion_flow_support
-      - pnpm --dir ui exec biome format --write companion/scripts/lamp-flow.json
-      - pnpm --dir ui --filter @benchhand/companion run fixtures
 
   companion-check:
     desc: Fail when the committed companion bundle differs from a fresh build.
