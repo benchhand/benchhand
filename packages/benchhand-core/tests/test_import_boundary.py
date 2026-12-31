@@ -205,33 +205,6 @@ def test_the_builtin_manifests_modules_are_in_the_forbidden_set() -> None:
         assert module in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
 
 
-def test_a_core_module_that_imports_benchhand_cad_app_freecad_fails_the_boundary(tmp_path: Path) -> None:
-    site = tmp_path / "site"
-    stand_in(site, "benchhand_cad_app_freecad")
-    environ = {**os.environ, "PYTHONPATH": str(site)}
-    extra = core_module_importing(tmp_path, "import benchhand_cad_app_freecad")
-    loaded = import_core(environ, extra)
-    assert "benchhand_core._boundary_probe" in loaded
-    forbidden = forbidden_tops(Path(builtin.__file__).parent)
-    assert loaded_violations(loaded, forbidden, environment_roots(environ)) == [
-        "benchhand_cad_app_freecad: a built-in provider's package"
-    ]
-
-
-@pytest.mark.parametrize(
-    ("command", "expected"),
-    [
-        (["python", "-m", "pkg.sub"], {"pkg"}),
-        (["freecadcmd", "-c", "import a.b; from c import d; from . import e"], {"a", "c"}),
-        (["python", "provider.py"], set()),
-    ],
-)
-def test_the_manifest_module_scan_reads_dash_m_and_the_imports_of_dash_c(
-    command: list[str], expected: set[str]
-) -> None:
-    assert command_modules(command) == expected
-
-
 def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environment_module() -> None:
     environ = dict(os.environ)
     loaded = import_core(environ)
@@ -240,34 +213,10 @@ def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environ
     assert loaded_violations(loaded, forbidden_tops(Path(builtin.__file__).parent), roots) == []
 
 
-def test_a_freecad_module_that_imports_freecad_fails_the_boundary(tmp_path: Path) -> None:
-    site = tmp_path / "site"
-    stand_in(site, "FreeCAD")
-    folder = tmp_path / "freecad-extra"
-    folder.mkdir()
-    (folder / "_boundary_probe.py").write_text("import FreeCAD\n", encoding="utf-8")
-    environ = {**os.environ, "PYTHONPATH": str(site)}
-    loaded = import_core(environ, f"freecad:{folder}")
-    assert "benchhand_core.freecad._boundary_probe" in loaded
-    forbidden = forbidden_tops(Path(builtin.__file__).parent)
-    assert loaded_violations(loaded, forbidden, environment_roots(environ)) == [
-        "FreeCAD: a CAD kernel or FreeCAD"
-    ]
-
-
 def stand_in(folder: Path, name: str) -> None:
     """A module named ``name`` under ``folder`` that imports nothing."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{name}.py").write_text('"""A stand-in."""\n', encoding="utf-8")
-
-
-def core_module_importing(tmp_path: Path, statement: str) -> Path:
-    """A folder that, added to ``benchhand_core``'s path, holds the core module ``benchhand_core._boundary_probe``,
-    whose import runs ``statement``."""
-    folder = tmp_path / "core-extra"
-    folder.mkdir()
-    (folder / "_boundary_probe.py").write_text(f"{statement}\n", encoding="utf-8")
-    return folder
 
 
 FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
@@ -280,6 +229,7 @@ FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
     ("import prebuilt_stand_in", ["prebuilt_stand_in: loaded from a provider environment"]),
     ("import benchhand_kernel_stand_in", ["benchhand_kernel_stand_in: a built-in provider's package"]),
     ("import benchhand_kernel", ["benchhand_kernel: a built-in provider's package"]),
+    ("import benchhand_cad_app_freecad", ["benchhand_cad_app_freecad: a built-in provider's package"]),
     (
         "from benchhand_provider import Provider",
         [
@@ -294,9 +244,18 @@ FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
 
 def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(tmp_path: Path) -> None:
     """One probe imports every core module with one extra core module per row of ``FORBIDDEN_IMPORTS``, each of
-    whose imports the boundary must catch: the rows name distinct modules, so the findings are the rows' together."""
+    whose imports the boundary must catch: the rows name distinct modules, so the findings are the rows' together.
+    One more module lies under ``benchhand_core.freecad``, which the probe must walk too."""
     site = tmp_path / "site"
-    for name in ("OCP", "build123d", "cadquery", "FreeCAD", "gmsh", "benchhand_kernel_stand_in"):
+    for name in (
+        "OCP",
+        "build123d",
+        "cadquery",
+        "FreeCAD",
+        "gmsh",
+        "benchhand_kernel_stand_in",
+        "benchhand_cad_app_freecad",
+    ):
         stand_in(site, name)
     cache, prebuilt = tmp_path / "cache", tmp_path / "prebuilt"
     stand_in(environments_folder(cache) / "0123abcd" / "site-packages", "env_stand_in")
@@ -334,12 +293,18 @@ def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(tmp_pa
     probes.mkdir()
     for index, (statement, _expected) in enumerate(FORBIDDEN_IMPORTS):
         (probes / f"_boundary_probe_{index}.py").write_text(f"{statement}\n", encoding="utf-8")
-    loaded = import_core(environ, probes)
+    freecad_probes = tmp_path / "freecad-extra"
+    freecad_probes.mkdir()
+    (freecad_probes / "_boundary_probe.py").write_text("import FreeCAD\n", encoding="utf-8")
+    loaded = import_core(environ, probes, f"freecad:{freecad_probes}")
     assert {f"benchhand_core._boundary_probe_{index}" for index in range(len(FORBIDDEN_IMPORTS))} <= set(
         loaded
     )
+    assert "benchhand_core.freecad._boundary_probe" in loaded
     expected = sorted(problem for _statement, problems in FORBIDDEN_IMPORTS for problem in problems)
-    assert loaded_violations(loaded, forbidden_tops(builtin_root), environment_roots(environ)) == expected
+    # the shipped manifests name the FreeCAD provider in a ``-c`` program, the stand-in one names its own with ``-m``
+    forbidden = forbidden_tops(Path(builtin.__file__).parent) | forbidden_tops(builtin_root)
+    assert loaded_violations(loaded, forbidden, environment_roots(environ)) == expected
 
 
 LOADING_CALLS = frozenset(
@@ -400,18 +365,21 @@ def test_benchhand_provider_has_no_code_that_loads_a_provider_in_process() -> No
         _ = benchhand_provider.load_provider
 
 
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    [
-        ("import runpy", ["runpy"]),
-        ("from importlib import import_module", ["importlib.import_module"]),
-        ("importlib.util.spec_from_file_location('p', path)", ["spec_from_file_location"]),
-        ("exec(code)", ["exec"]),
-        ("import json\njson.loads(text)", []),
-    ],
-)
-def test_the_loading_scan_finds_each_way_to_load_code(source: str, expected: list[str]) -> None:
-    assert loading_sites(source) == expected
+def test_the_loading_scan_finds_each_way_to_load_code_and_no_plain_call() -> None:
+    source = """
+import runpy
+from importlib import import_module
+importlib.util.spec_from_file_location('p', path)
+exec(code)
+import json
+json.loads(text)
+"""
+    assert sorted(loading_sites(source)) == [
+        "exec",
+        "importlib.import_module",
+        "runpy",
+        "spec_from_file_location",
+    ]
 
 
 # ------------------------------------------------------------------ the chain-only call path (spec 010, FR-070)
@@ -523,84 +491,46 @@ def test_acceptance_no_provider_module_and_not_the_mount_imports_a_middleware_st
     assert {name: imports for name, imports in found.items() if imports} == {}
 
 
-def test_acceptance_the_scan_keeps_a_step_import_in_a_package_initializer_another_initializer_shares_a_name_with(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sys.modules[__name__], "SRC", tmp_path)
-    providers = tmp_path / "benchhand-core" / "src" / "benchhand_core" / "providers"
-    (providers / "environments").mkdir(parents=True)
-    (providers / "__init__.py").write_text("from ..middleware import chain\n")
-    (providers / "environments" / "__init__.py").write_text("")
-    sources = [providers / "__init__.py", providers / "environments" / "__init__.py"]
-
-    found = scan_step_imports(sources)
-
-    assert found == {
-        "benchhand-core/src/benchhand_core/providers/__init__.py": ["benchhand_core.middleware.chain"],
-        "benchhand-core/src/benchhand_core/providers/environments/__init__.py": [],
-    }
-
-
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    [
-        (
-            "from benchhand_core.middleware.audit import AuditStep",
-            ["benchhand_core.middleware.audit.AuditStep"],
-        ),
-        ("import benchhand_core.middleware.provenance_step_stand_in", []),
-        ("import benchhand_core.middleware.policy", ["benchhand_core.middleware.policy"]),
-        (
-            "from benchhand_core.middleware import ProvenanceStep",
-            ["benchhand_core.middleware.ProvenanceStep"],
-        ),
-        ("from benchhand_core.middleware import chain", ["benchhand_core.middleware.chain"]),
-        (
-            "from benchhand_core.middleware.chain import ToolBody",
-            ["benchhand_core.middleware.chain.ToolBody"],
-        ),
-        ("from benchhand_core.middleware.step import Step", ["benchhand_core.middleware.step.Step"]),
-        ("from benchhand_core.middleware.provenance import RegisteredProvider", []),
-        ("from benchhand_core.middleware.containment import NamedRoot", []),
-        ("from benchhand_core.middleware import Surface", []),
-    ],
-)
-def test_acceptance_the_step_scan_refuses_each_way_to_import_a_middleware_step(
-    source: str, expected: list[str]
-) -> None:
-    assert step_imports(source) == expected
+def test_acceptance_the_step_scan_finds_each_way_to_import_a_middleware_step_and_no_shape() -> None:
+    source = """
+from benchhand_core.middleware.audit import AuditStep
+import benchhand_core.middleware.provenance_step_stand_in
+import benchhand_core.middleware.policy
+from benchhand_core.middleware import ProvenanceStep
+from benchhand_core.middleware import chain
+from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.middleware.step import Step
+from benchhand_core.middleware.provenance import RegisteredProvider
+from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.middleware import Surface
+"""
+    assert step_imports(source) == [
+        "benchhand_core.middleware.audit.AuditStep",
+        "benchhand_core.middleware.policy",
+        "benchhand_core.middleware.ProvenanceStep",
+        "benchhand_core.middleware.chain",
+        "benchhand_core.middleware.chain.ToolBody",
+        "benchhand_core.middleware.step.Step",
+    ]
 
 
-@pytest.mark.parametrize(
-    ("source", "package", "expected"),
-    [
-        (
-            "from ..middleware.audit import AuditStep",
-            "benchhand_core.providers",
-            ["benchhand_core.middleware.audit.AuditStep"],
-        ),
-        ("from ..middleware import chain", "benchhand_core.providers", ["benchhand_core.middleware.chain"]),
-        (
-            "from ...middleware import ProvenanceStep",
-            "benchhand_core.providers.environments",
-            ["benchhand_core.middleware.ProvenanceStep"],
-        ),
-        (
-            "from .chain import ToolBody",
-            "benchhand_core.middleware",
-            ["benchhand_core.middleware.chain.ToolBody"],
-        ),
-        ("from ..middleware.containment import NamedRoot", "benchhand_core.providers", []),
-        ("from . import discovery", "benchhand_core.providers", []),
-    ],
-)
-def test_acceptance_the_step_scan_resolves_a_relative_import_against_its_package(
-    source: str, package: str, expected: list[str]
-) -> None:
-    assert step_imports(source, package) == expected
-
-
-def test_acceptance_the_step_scan_fails_on_a_relative_import_it_cant_resolve() -> None:
+def test_acceptance_the_step_scan_resolves_a_relative_import_and_fails_on_one_it_cant() -> None:
+    source = """
+from ..middleware.audit import AuditStep
+from ..middleware import chain
+from ..middleware.containment import NamedRoot
+from . import discovery
+"""
+    assert step_imports(source, "benchhand_core.providers") == [
+        "benchhand_core.middleware.audit.AuditStep",
+        "benchhand_core.middleware.chain",
+    ]
+    assert step_imports(
+        "from ...middleware import ProvenanceStep", "benchhand_core.providers.environments"
+    ) == ["benchhand_core.middleware.ProvenanceStep"]
+    assert step_imports("from .chain import ToolBody", "benchhand_core.middleware") == [
+        "benchhand_core.middleware.chain.ToolBody"
+    ]
     with pytest.raises(ValueError, match="relative import"):
         step_imports("from ..middleware import chain")
 

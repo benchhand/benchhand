@@ -211,8 +211,6 @@ packages/benchhand-core/tests/test_codes.py::test_no_code_position_of_the_packag
 packages/benchhand-core/tests/test_codes.py::test_the_module_prints_the_registry_and_the_unregistered_codes_as_json  # 15.7 s slowest of 1 case
 packages/benchhand-core/tests/test_codes.py::test_the_package_uses_no_code_the_registry_lacks  # 8.3 s slowest of 1 case
 packages/benchhand-core/tests/test_import_boundary.py::test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary  # 1.8 s slowest of 1 case
-packages/benchhand-core/tests/test_import_boundary.py::test_a_core_module_that_imports_benchhand_cad_app_freecad_fails_the_boundary  # 1.6 s slowest of 1 case
-packages/benchhand-core/tests/test_import_boundary.py::test_a_freecad_module_that_imports_freecad_fails_the_boundary  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/test_import_boundary.py::test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environment_module  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/test_job_interrupted.py::test_an_interrupted_job_is_never_finalised  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/test_job_process.py::test_a_kill_during_the_start_read_never_lets_the_start_read_a_reused_descriptor  # 2.0 s slowest of 1 case

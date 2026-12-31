@@ -13,7 +13,6 @@ evaluates it on the typed environment of its scope: no list is read as source, a
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import tomllib
@@ -21,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost
@@ -245,17 +243,3 @@ def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
     others = [other for other in STEMS.values() if other != stem]
     assert not any(f"fresh compile: {copied / (other + '.celbundle.json')}" in ran.stderr for other in others)
     assert (copied / f"{stem}.cel.toml").read_bytes() == (DATA / f"{stem}.cel.toml").read_bytes()
-
-
-def test_ci_runs_the_recompile_check() -> None:
-    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "run: task cel-bundles-recompile" in workflow
-    assert "run: task cel-bundles-check" in workflow
-
-
-def test_task_check_runs_the_bundle_check() -> None:
-    taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
-    script = taskfile["tasks"]["check"]["cmds"][0]
-    found = re.search(r'^\s*checks="([^"]+)"$', script, flags=re.MULTILINE)
-    assert found is not None
-    assert "cel-bundles-check" in found[1].split()

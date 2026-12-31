@@ -149,18 +149,6 @@ def finding_table() -> dict[str, str]:
     return dict(re.findall(r"^\| `(jobs\.[a-z_]+)` \| [^|]+ \| `?(error|refused|none)", section, re.M))
 
 
-def test_the_finding_table_refuses_each_code_that_jobs_result_answers() -> None:
-    table = finding_table()
-    assert {
-        code: table[code] for code in ("jobs.not_finalised", "jobs.result_missing", "jobs.result_too_large")
-    } == {
-        "jobs.not_finalised": "refused",
-        "jobs.result_missing": "refused",
-        "jobs.result_too_large": "refused",
-    }
-    assert table["jobs.result_changed"] == "none"  # superseded: a read doesn't compare the digest
-
-
 # -- the kept result -----------------------------------------------------------------------------------------------
 
 

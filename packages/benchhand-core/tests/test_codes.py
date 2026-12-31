@@ -12,6 +12,7 @@ import json
 import subprocess
 import sys
 import textwrap
+from collections.abc import Mapping
 from pathlib import Path
 
 import benchhand_core
@@ -21,6 +22,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelRefusalCod
 from benchhand_core import codes
 from benchhand_core.providers.diagnostics import HOST_DIAGNOSTICS, finding_code
 from benchhand_provider import contract
+from pydantic import ValidationError
 from repo_support import CHECKOUT
 
 PACKAGE = Path(benchhand_core.__file__).parent
@@ -39,11 +41,15 @@ def package_codes(package_emissions: list[codes.Emission]) -> frozenset[str]:
     return frozenset(found.code for found in package_emissions if found.code is not None)
 
 
-@pytest.mark.parametrize("code", sorted(codes.CODES))
-def test_every_registered_code_is_a_finding_code_of_the_contract(code: str) -> None:
-    finding = Finding.model_validate({"code": code, "severity": "info", "message": "m", "subject": "s"})
-    assert finding.code == code
-    assert codes.CODES[code].strip() == codes.CODES[code] != ""
+def test_every_registered_code_is_a_finding_code_of_the_contract() -> None:
+    refused = []
+    for code in sorted(codes.CODES):
+        try:
+            Finding.model_validate({"code": code, "severity": "info", "message": "m", "subject": "s"})
+        except ValidationError:
+            refused.append(code)
+    assert refused == []
+    assert [code for code, summary in codes.CODES.items() if summary.strip() != summary or not summary] == []
 
 
 def test_each_area_module_holds_its_codes_in_name_order() -> None:
@@ -117,243 +123,195 @@ def test_a_code_listed_as_unemitted_has_no_emission_site(package_codes: frozense
     assert codes.UNEMITTED <= set(codes.CODES)
 
 
-def _write(root: Path, name: str, source: str) -> None:
-    (root / name).write_text(textwrap.dedent(source), encoding="utf-8")
+# One planted module for each rule of the scan, checked by one run over all of them.
+
+# Modules that use a code in some code position. ``PACKAGE`` stands for the planted package's name.
+FOUND = {
+    "__init__.py": "",
+    "as_code.py": """
+    class Refusal(Exception):
+        code = "newarea.refused"
+
+    def fail(path):
+        raise RecordError(path, "no", code="other.failed")
+        raise RecordError(path, "no", code="NotACode")
+""",
+    "tool_name.py": """
+    def refuse(path):
+        return error(code="flow.guide", path=path)
+
+    def other(path):
+        return error("flow.yaml", path, "m")
+""",
+    "computed.py": """
+    TABLE = {"a": "migrate.a_skipped"}
+
+    def f(operation, path):
+        yield error(f"migrate.{operation}_skipped", path, "m")
+        yield error("migrate." + operation, path, "m")
+        yield error(TABLE[operation], path, "m")
+        yield error(codes_of(operation), path, "m")
+        for code in ("migrate.x", "migrate.y"):
+            yield error(code, path, "m")
+        yield Finding(code=f"x.{operation}")
+""",
+    "doctor.py": """
+    FIXED = "doctor.fixed.probe_timeout"
+
+    def f(outcome, name, value):
+        code = "doctor.a.probe_timeout" if outcome else "doctor.a.probe_output"
+        yield DoctorFact(name="code", value=code)
+        yield DoctorFact(name="code", value=FIXED)
+        yield DoctorFact("code", "doctor.positional.probe_output")
+        yield DoctorFact(name="code", value=f"doctor.{outcome}.probe_timeout")
+        yield DoctorFact(name="version", value="doctor.not_a_code.here")
+        yield DoctorFact(name=name, value=value)
+""",
+    "assigned.py": """
+    def literal(path, blocks):
+        code = "area.blocked" if blocks else "area.passed"
+        return error(code, path, "m")
+
+    def computed(path, table):
+        code = table.get(path)
+        return error(code, path, "m")
+""",
+    "findings.py": """
+    NOT_FOUND = "area.not_found"
+    TOOL = "area.tool"
+""",
+    "imported.py": """
+    from PACKAGE import findings as codes
+    from PACKAGE.findings import NOT_FOUND
+    from dataclasses import dataclass
+
+    LOCAL = "area.local"
+
+    @dataclass
+    class Problem:
+        code: str
+        text: str
+
+    class Layer:
+        def finding(self, code, severity):
+            return code
+
+        def refuse(self, code: str = "area.default"):
+            return code
+
+    def emit(layer, exit_code):
+        layer.finding(NOT_FOUND, "error")
+        layer.finding(codes.TOOL, "error")
+        Problem(LOCAL, "m")
+        return {"code": "area.in_a_dict", "n": exit_code}
+
+    def ended(code: int):
+        return finish(code)
+""",
+    "helpers.py": """
+    def refused(path, code):
+        return error(code, path, "m")
+""",
+    "other.py": """
+    def refused(code, path):
+        return error(code, path, "m")
+
+    def use(path):
+        return refused("area.first", path)
+""",
+    "takes_helper.py": """
+    from PACKAGE.helpers import refused
+
+    def use(path):
+        return refused(path, "area.second")
+""",
+    "derived.py": """
+    PROVIDER_SLOW = "provider-slow"
+
+    def finding_code(name, *, infra):
+        return name
+
+    def host_failure(diagnostic, message):
+        return Failure(diagnostic, finding_code(diagnostic, infra=True), message)
+
+    def provider_failure(name, message):
+        return Failure(name, finding_code(name, infra=False), message)
+
+    def fail(data, flag):
+        host_failure(PROVIDER_SLOW, "m")
+        provider_failure("hook-gone", "m")
+        provider_failure(data["code"], "m")
+        provider_failure(f"x-{flag}", "m")
+""",
+}
+
+# Modules whose strings are in no code position, or that pass on a code set elsewhere.
+IGNORED = {
+    "strings.py": """
+    FILE = "flow.yaml"
+    LIMIT = "record.link_files"
+    OTHER_FAMILY = "assembly.access"
+    MESSAGE = "the decision.duplicate code names this"
+    TOOLS = ("flow.guide", "newarea.tool")
+
+    def ok(path):
+        return error("decision.duplicate", path, "two files")
+""",
+    "forwarded.py": """
+    def forward(code, path, problem, item, other):
+        yield error(code, path, "m")
+        yield error(problem.code, path, "m")
+        yield error(item["code"], path, "m")
+        yield error(getattr(other, "code", None), path, "m")
+        yield error(None, path, "m")
+""",
+}
 
 
-def test_a_code_used_but_not_registered_is_found(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        def undo(path):
-            return error("migrate.undo_skipped", path, "the undo was skipped")
-        """,
-    )
-    assert codes.unregistered(tmp_path) == ["migrate.undo_skipped"]
+def _write(root: Path, sources: Mapping[str, str]) -> None:
+    for name, source in sources.items():
+        (root / name).write_text(textwrap.dedent(source).replace("PACKAGE", root.name), encoding="utf-8")
 
 
-def test_a_code_passed_as_code_or_set_as_code_is_found_in_any_family(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        class Refusal(Exception):
-            code = "newarea.refused"
-
-        def fail(path):
-            raise RecordError(path, "no", code="other.failed")
-            raise RecordError(path, "no", code="NotACode")
-        """,
-    )
-    assert codes.unregistered(tmp_path) == ["NotACode", "newarea.refused", "other.failed"]
-
-
-def test_a_registered_code_and_a_string_in_no_code_position_are_not_found(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        FILE = "flow.yaml"
-        LIMIT = "record.link_files"
-        OTHER_FAMILY = "assembly.access"
-        MESSAGE = "the decision.duplicate code names this"
-        TOOLS = ("flow.guide", "newarea.tool")
-
-        def ok(path):
-            return error("decision.duplicate", path, "two files")
-        """,
-    )
-    assert codes.unregistered(tmp_path) == []
-    assert codes.computed(tmp_path) == []
-
-
-def test_a_name_that_is_no_code_stays_a_code_in_a_code_position(tmp_path: Path) -> None:
-    """Nothing exempts a string in a code position: `flow.guide` is a tool name, and a finding that passes it as its
-    code has to register it, or to name a code."""
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        def refuse(path):
-            return error(code="flow.guide", path=path)
-
-        def other(path):
-            return error("flow.yaml", path, "m")
-        """,
-    )
-    assert codes.unregistered(tmp_path) == ["flow.guide", "flow.yaml"]
-
-
-def test_a_computed_code_is_refused_with_its_file_and_line(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        TABLE = {"a": "migrate.a_skipped"}
-
-        def f(operation, path):
-            yield error(f"migrate.{operation}_skipped", path, "m")
-            yield error("migrate." + operation, path, "m")
-            yield error(TABLE[operation], path, "m")
-            yield error(codes_of(operation), path, "m")
-            for code in ("migrate.x", "migrate.y"):
-                yield error(code, path, "m")
-            yield Finding(code=f"x.{operation}")
-        """,
-    )
-    assert codes.computed(tmp_path) == [f"emitter.py:{line}" for line in (5, 6, 7, 8, 10, 11)]
-
-
-def test_a_doctor_fact_named_code_holds_a_code_in_its_value(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        FIXED = "doctor.fixed.probe_timeout"
-
-        def f(outcome, name, value):
-            code = "doctor.a.probe_timeout" if outcome else "doctor.a.probe_output"
-            yield DoctorFact(name="code", value=code)
-            yield DoctorFact(name="code", value=FIXED)
-            yield DoctorFact("code", "doctor.positional.probe_output")
-            yield DoctorFact(name="code", value=f"doctor.{outcome}.probe_timeout")
-            yield DoctorFact(name="version", value="doctor.not_a_code.here")
-            yield DoctorFact(name=name, value=value)
-        """,
-    )
+def test_the_scan_finds_each_code_and_each_computed_value_in_a_code_position(tmp_path: Path) -> None:
+    """A string in a code position is a code, a tool name such as ``flow.guide`` too: a code is found through
+    constants, imports, methods, defaults, the module that defines the function, a ``DoctorFact`` named ``code``,
+    the function's own assignments and the name ``finding_code`` derives it from."""
+    _write(tmp_path, FOUND)
     assert codes.unregistered(tmp_path) == [
+        "NotACode",
+        "area.blocked",
+        "area.default",
+        "area.first",
+        "area.in_a_dict",
+        "area.local",
+        "area.not_found",
+        "area.passed",
+        "area.second",
+        "area.tool",
         "doctor.a.probe_output",
         "doctor.a.probe_timeout",
         "doctor.fixed.probe_timeout",
         "doctor.positional.probe_output",
+        "flow.guide",
+        "flow.yaml",
+        "infra.provider.slow",
+        "newarea.refused",
+        "other.failed",
+        "provider.hook_gone",
     ]
-    assert codes.computed(tmp_path) == ["emitter.py:9"]
+    assert codes.computed(tmp_path) == [
+        "assigned.py:8",
+        *(f"computed.py:{line}" for line in (5, 6, 7, 8, 10, 11)),
+        "derived.py:17",
+        "doctor.py:9",
+    ]
 
 
-def test_a_code_the_function_assigns_is_checked_at_its_assignments(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        def literal(path, blocks):
-            code = "area.blocked" if blocks else "area.passed"
-            return error(code, path, "m")
-
-        def computed(path, table):
-            code = table.get(path)
-            return error(code, path, "m")
-        """,
-    )
-    assert codes.computed(tmp_path) == ["emitter.py:8"]
-    assert codes.unregistered(tmp_path) == ["area.blocked", "area.passed"]
-
-
-def test_a_code_that_passes_on_a_code_set_elsewhere_adds_none(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        def forward(code, path, problem, item, other):
-            yield error(code, path, "m")
-            yield error(problem.code, path, "m")
-            yield error(item["code"], path, "m")
-            yield error(getattr(other, "code", None), path, "m")
-            yield error(None, path, "m")
-        """,
-    )
-    assert codes.computed(tmp_path) == []
+def test_the_scan_takes_no_code_from_other_strings_or_from_a_code_passed_on(tmp_path: Path) -> None:
+    _write(tmp_path, IGNORED)
     assert codes.unregistered(tmp_path) == []
-
-
-def test_a_code_is_found_through_constants_imports_methods_and_defaults(tmp_path: Path) -> None:
-    name = tmp_path.name
-    _write(tmp_path, "__init__.py", "")
-    _write(
-        tmp_path,
-        "findings.py",
-        """
-        NOT_FOUND = "area.not_found"
-        TOOL = "area.tool"
-        """,
-    )
-    _write(
-        tmp_path,
-        "emitter.py",
-        f"""
-        from {name} import findings as codes
-        from {name}.findings import NOT_FOUND
-        from dataclasses import dataclass
-
-        LOCAL = "area.local"
-
-        @dataclass
-        class Problem:
-            code: str
-            text: str
-
-        class Layer:
-            def finding(self, code, severity):
-                return code
-
-            def refuse(self, code: str = "area.default"):
-                return code
-
-        def emit(layer, exit_code):
-            layer.finding(NOT_FOUND, "error")
-            layer.finding(codes.TOOL, "error")
-            Problem(LOCAL, "m")
-            return {{"code": "area.in_a_dict", "n": exit_code}}
-
-        def ended(code: int):
-            return finish(code)
-        """,
-    )
     assert codes.computed(tmp_path) == []
-    assert codes.unregistered(tmp_path) == [
-        "area.default",
-        "area.in_a_dict",
-        "area.local",
-        "area.not_found",
-        "area.tool",
-    ]
-
-
-def test_a_function_takes_its_code_where_the_module_that_defines_it_puts_it(tmp_path: Path) -> None:
-    """Two modules define `refused`, one with the code first and one with it second; a call counts by the one its
-    module defines or imports."""
-    name = tmp_path.name
-    _write(tmp_path, "__init__.py", "")
-    _write(
-        tmp_path,
-        "helpers.py",
-        """
-        def refused(path, code):
-            return error(code, path, "m")
-        """,
-    )
-    _write(
-        tmp_path,
-        "other.py",
-        """
-        def refused(code, path):
-            return error(code, path, "m")
-
-        def use(path):
-            return refused("area.first", path)
-        """,
-    )
-    _write(
-        tmp_path,
-        "emitter.py",
-        f"""
-        from {name}.helpers import refused
-
-        def use(path):
-            return refused(path, "area.second")
-        """,
-    )
-    assert codes.unregistered(tmp_path) == ["area.first", "area.second"]
 
 
 def test_the_registry_holds_each_code_the_provider_host_derives_from_a_protocol_name() -> None:
@@ -373,42 +331,16 @@ def test_the_provider_host_emits_derived_codes_the_registry_holds(package_codes:
     assert "invalid-request" not in used
 
 
-def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "emitter.py",
-        """
-        PROVIDER_SLOW = "provider-slow"
-
-        def finding_code(name, *, infra):
-            return name
-
-        def host_failure(diagnostic, message):
-            return Failure(diagnostic, finding_code(diagnostic, infra=True), message)
-
-        def provider_failure(name, message):
-            return Failure(name, finding_code(name, infra=False), message)
-
-        def fail(data, flag):
-            host_failure(PROVIDER_SLOW, "m")
-            provider_failure("hook-gone", "m")
-            provider_failure(data["code"], "m")
-            provider_failure(f"x-{flag}", "m")
-        """,
-    )
-    assert codes.unregistered(tmp_path) == ["infra.provider.slow", "provider.hook_gone"]
-    assert codes.computed(tmp_path) == ["emitter.py:17"]
-
-
 def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     _write(
         tmp_path,
-        "emitter.py",
-        """
+        {
+            "emitter.py": """
         def f(operation, path):
             yield error("migrate.undo_skipped", path, "m")
             yield error(f"migrate.{operation}_skipped", path, "m")
-        """,
+        """
+        },
     )
     run = subprocess.run(
         [sys.executable, "-m", "benchhand_core.codes", "--source", str(tmp_path)],
