@@ -8,6 +8,9 @@ sidebar:
 benchhand is an MCP server.
 Your agent host starts it from its MCP configuration, so registering benchhand with the host is the whole install.
 
+To have your agent do the install, paste the prompt on [Install with an agent](/getting-started/agent-install/) into a fresh session.
+The steps below are for doing it by hand.
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/), which fetches and runs benchhand.
