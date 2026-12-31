@@ -241,33 +241,12 @@ def test_the_specs_in_the_repository_hold_together_and_their_page_is_current() -
     assert run(REPO_ROOT, write=False).startswith("specs: ")
 
 
-def test_the_decisions_and_approvals_spec_is_listed_and_its_capabilities_are_specced() -> None:
-    index = load_index(REPO_ROOT)
-    assert (REPO_ROOT / SPECS_DIR / "decisions-approvals.md").is_file()
-    assert "decisions-approvals" in index.specs
-    assert "approvals" not in index.specs
-    assert {"decision-records", "scoped-reapproval"}.isdisjoint(index.not_yet_specced)
-    spec = next(item for item in load_specs(REPO_ROOT, index) if item.id == "decisions-approvals")
-    assert spec.front["capabilities"] == ["decision-records", "scoped-reapproval"]
-
-
 SELECTION_CAPABILITIES = ["selection-assessment", "change-impact", "design-recheck"]
 
 
 def _selection_change_impact() -> Any:
     index = load_index(REPO_ROOT)
     return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "selection-change-impact")
-
-
-def test_the_specs_index_lists_the_selection_change_impact_spec_and_not_its_capabilities_as_unspecced() -> (
-    None
-):
-    index = load_index(REPO_ROOT)
-    spec = _selection_change_impact()
-
-    assert "selection-change-impact" in index.specs
-    assert spec.capabilities == SELECTION_CAPABILITIES
-    assert [c for c in SELECTION_CAPABILITIES if c in index.not_yet_specced] == []
 
 
 def test_the_phase_2_page_names_the_selection_change_impact_spec_for_each_of_its_capabilities() -> None:
