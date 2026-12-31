@@ -37,7 +37,9 @@ KEPT = [
 def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_each_valid_against_the_schema() -> None:
     tasks = load_tasks()
 
-    assert [task.id for task in tasks] == KEPT
+    assert sorted(RETIRED_TASKS) == ["A02", "A04", "A05", "A08", "A10", "A12"]
+    assert not PORTING_TASKS
+    assert [task.id for task in tasks] == KEPT == ["A01", "A03", "A06", "A07", "A09", "A11", "A13"]
 
 
 def test_a_reply_s_title_pattern_that_doesn_t_compile_is_refused() -> None:
@@ -98,6 +100,10 @@ def test_a_prompt_naming_a_tool_as_written_or_as_a_host_shows_it_is_caught() -> 
     assert named_tools("Run flow.impact on the base.", tool_ids) == ["flow.impact"]
     assert named_tools("Call recheck_stamp, then commit.", tool_ids) == ["recheck.stamp"]
     assert named_tools("What is the impact of a wider base?", tool_ids) == []
+
+
+def test_each_task_starts_at_40_turns_and_10_minutes() -> None:
+    assert {(task.turns, task.seconds) for task in load_tasks()} == {(40, 600)}
 
 
 def test_a_task_takes_its_turn_and_time_caps_from_its_budget() -> None:

@@ -59,22 +59,6 @@ func loadExtensionFiles(t *testing.T) map[string]extensionFile {
 	return files
 }
 
-func evaluate(e *cel.Env, expression string) (any, error) {
-	ast, issues := e.Compile(expression)
-	if issues.Err() != nil {
-		return nil, issues.Err()
-	}
-	program, err := e.Program(ast)
-	if err != nil {
-		return nil, err
-	}
-	out, _, err := program.Eval(cel.NoVars())
-	if err != nil {
-		return nil, err
-	}
-	return out.Value(), nil
-}
-
 // caseFailure says why a case fails in the environment: it doesn't check through the tool's own check, or it
 // doesn't evaluate to true. It is empty for a case that does both.
 func caseFailure(verified *profile.Verified, built *cel.Env, c extensionCase) string {

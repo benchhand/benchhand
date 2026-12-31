@@ -343,6 +343,7 @@ def _row(name: str, verdict: str) -> list[dict[str, str]]:
     "envelope",
     [
         _verified(checks=_row("zip", "fail"), verdict="fail"),  # a corrupted zip: ok envelope, failed row
+        _verified(checks=_row("zip", "fail")),  # only the zip row failed: the verdict still says pass
         _verified(checks=_row("entries", "not_assessed")),
         _verified(checks=[row for row in _verified()["payload"]["checks"] if row["check"] != "release_tag"]),
         _verified(checks=_row("release_tag", "fail")),
@@ -353,6 +354,7 @@ def _row(name: str, verdict: str) -> list[dict[str, str]]:
     ],
     ids=[
         "corrupt-zip",
+        "failed-zip-row",
         "unassessed-entries",
         "no-release-tag-row",
         "failed-tag",
