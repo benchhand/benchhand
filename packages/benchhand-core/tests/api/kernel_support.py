@@ -28,7 +28,6 @@ from benchhand_core.kernel.versions import Declaration, PartFiles, Preflight, Re
 from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
-from benchhand_core.storage.hashing import snapshot as record_snapshot
 
 PARTS = ("LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004")
 VOLUMES = {"LMP-0001": 1000.0, "LMP-0002": 2000.0, "LMP-0003": 3000.0, "LMP-0004": 4000.0}
@@ -349,7 +348,6 @@ __all__ = [
     "fixed_reader",
     "mesh_bytes",
     "package_of",
-    "record_snapshot",
     "resolved_version",
     "step_bytes",
     "tree_digest",

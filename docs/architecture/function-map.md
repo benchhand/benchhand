@@ -38,7 +38,7 @@ Partly ported:
 - `skills/cad-record/scripts/assembly_data.py`: Ported: the occurrence inventory and placements, and the validator's use of `joint_tree` (two parents and a cycle as `assembly.joint_tree`, a self joint as `assembly.joint_reference`). Left out: the drawing item resolver (`drawing_item`) for the drawing tools, and the motion tools' ordered joint tree, both Phase 4.
 - `skills/cad-record/scripts/assembly_operations.py`: Ported: the normalizer, the sequence, the order checks and the access plan (spec 006 B3). Left out here: check_joints, whose port is record/evidence/joints.py (Phase 2).
 - `skills/cad-record/scripts/schema_registry.py`: Ported: the document and `$ref` validators over the published schemas. Left out: the validator with one extra keyword (`keyword_validator`), which reads the x-plausible value warnings; no phase names those warnings.
-- `skills/cad-record/layout.json`: Ported: the record document paths, the OS and tool junk the reader skips, the sealed history migrate leaves alone, and reading the version and check layout with its seal manifests. Left out: publishing versions and bundles, the cache locations, the layout findings and the full layout API (Phase 2); the release package (Phase 4); the git storage rules setup writes (Phase 3).
+- `skills/cad-record/layout.json`: Ported: the record document paths and the OS and tool junk the reader skips. The version and check layout with its seal manifests went with the old storage in M5.7 slice (f) (bead bhn-dvcjf.7.2), and so did the sealed history: a v8 version is a git commit (ADR-0032). Left out: the cache locations, the layout findings and the full layout API (Phase 2); the release package (Phase 4); the git storage rules setup writes (Phase 3).
 
 Phase open:
 

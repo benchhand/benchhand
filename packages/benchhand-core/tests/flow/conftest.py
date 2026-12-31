@@ -7,8 +7,6 @@ bundles (spec 001, research R6)."""
 
 from __future__ import annotations
 
-import copy
-import functools
 import os
 import re
 import shutil
@@ -18,10 +16,8 @@ from pathlib import Path
 import pytest
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
-from benchhand_core.record.formats import parse_yaml
 from record_support import convert
 from repo_support import CHECKOUT
-from store_support import patch_store
 
 REPOSITORY = CHECKOUT
 PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
@@ -83,28 +79,6 @@ def hybrid_folder(tmp_path: Path) -> Path:
     shutil.copytree(PROTOTYPE_FLOW, folder)
     shutil.copyfile(HYBRID_FLOW, folder / "flow.yaml")
     return folder
-
-
-@functools.lru_cache(maxsize=4096)
-def _parsed(text: str) -> object:
-    return parse_yaml(text)
-
-
-def parse_each_text_once_cached(text: str, *, line_offset: int = 0) -> object:
-    """The record store's YAML parse, kept per text for the process. One flow call reads the whole lamp-arm
-    record about ten times over, and the pure-Python bounded loader spent 80% of the next-action matrix (bead
-    bhn-w8ck5) parsing the same few hundred texts again. The first parse of a text is the production one, so a
-    text the bounds refuse raises each time (an exception is never cached); a hit returns a fresh copy, so no
-    caller sees another's edits. The parser's own cases sit in tests/record, outside this fixture."""
-    if line_offset:
-        return parse_yaml(text, line_offset=line_offset)
-    return copy.deepcopy(_parsed(text))
-
-
-@pytest.fixture(autouse=True)
-def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every flow test reads the record through `parse_each_text_once_cached`."""
-    patch_store(monkeypatch, "parse_yaml", parse_each_text_once_cached)
 
 
 _TEMPLATE: dict[str, Path] = {}

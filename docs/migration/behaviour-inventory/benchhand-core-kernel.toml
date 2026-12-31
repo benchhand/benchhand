@@ -9,186 +9,37 @@ bead = "M3.7"
 reason = "build job kinds through the real job service and chain stay"
 
 [[module]]
-path = "packages/benchhand-core/tests/kernel/test_staging.py"
-disposition = "retire"
-reason = "the staged build writer is replaced by the job directory (M3.1)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_process.py"
-disposition = "port"
-bead = "M3.7"
-reason = "new v8 test module, which writes its provider manifests with api/provider_discovery/support.py: the FDM process plugin's checks in model.build, bound to the version's machine snapshot and materials (design-v8.7 M3.7e)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_sheet_process.py"
-disposition = "port"
-bead = "M3.7"
-reason = "new v8 test module, which writes its provider manifests through test_build_process.py's kernel stand-in: the sheet plugin's two cad-app/unfold rounds on sheet-flatmat in a build, its cut files and its checks, bound to the bytes the build published (M4.16a, bhn-hdcaj.37)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_infill.py"
-disposition = "port"
-bead = "M3.7"
-reason = "new v8 test module, which writes its provider manifests through test_build_process.py's kernel stand-in: the infill suggestion of an FDM part in print/hints.json and the report, never in checks.json (design-v8.8 M6.5c)"
-
-[[module]]
 path = "packages/benchhand-core/tests/kernel/test_built_version.py"
 disposition = "port"
 bead = "M3.7"
 reason = "the model.* tools read a saved version from its build's job directory and the version commit's tree, not the working tree (C-27)"
 
 [[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_lock.py"
-disposition = "port"
-bead = "M3.7"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: the env/lock.txt a build writes from the environments its dispatched processes were launched in and the keys its reused parts are bound to (M4.3a, bhn-ne7t2)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_attach.py"
-disposition = "port"
-bead = "M4.3"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a build of every part attached as builds/<V> or recorded under build-failed/<V>/<ulid>, its large outputs under <C>/large/, and each crash point of the attach (M4.3, bhn-hdcaj.3)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_imported.py"
-disposition = "port"
-bead = "bhn-jathi"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: a version whose parts are imported STEP files, all of them or mixed with modelled ones, is built from each STEP as the saved version lists it, attached with its STEP, print and product outputs, reused only while its STEP holds, and passes no check its kernel didn't measure (design-v8.7 §§2, 9; bhn-jathi)"
-
-[[module]]
-path = "packages/benchhand-core/tests/preview/test_preview_host.py"
-disposition = "port"
-bead = "M5.10"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: benchhand serve lists and serves only kept builds that verify on every request, from loopback, read-only (M5.10, bhn-dvcjf.10)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_images.py"
-disposition = "port"
-bead = "M6.8"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: an FEA field picture of each load case planned only once verified, cached with its solve, shown in the report and the receipt, and never published or credited when it is not a decodable PNG (M6.8b, bhn-bn3w.9.23)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release.py"
-disposition = "port"
-bead = "M4.5"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: release.prepare's gate view and digest, and release.approve's waivers, stored approval and pending ref, with open reporting release.interrupted (M4.5, bhn-hdcaj.5)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release_evidence.py"
-disposition = "port"
-bead = "M4.5"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: the release gate judges every measured value, counts only build results with the worst duplicate, clears credit on exclusion and plans each part's process outputs (M4.5, bhn-hdcaj.5)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_guide.py"
-disposition = "port"
-bead = "M4.10"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: the build guide report/assembly.html planned only for a project with operations, published with the report and refused at attach when it is lost (M4.10, bhn-hdcaj.10)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_plates.py"
-disposition = "port"
-bead = "bhn-bn3w.9.18"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: the print plates a build lays out, plans and publishes as print/plates/<machine>-<n>.3mf and .step, their readback in each part's fdm.print_readback, output.missing for a plate lost before the measurement, the same plates from a second build of reused parts, and the plates in a waived release (M6.6a, bhn-bn3w.9.18)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_sheets.py"
-disposition = "port"
-bead = "M4.12"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_lock.py, kernel/test_build_process.py and api/kernel_support.py: the part sheets a build plans, draws and paints as drawings/<PN>.pdf, and the drawing.sheet result of each (M4.12, bhn-hdcaj.12)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_build_sheet_fits.py"
-disposition = "port"
-bead = "M4.15"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_sheets.py, kernel/test_build_lock.py and api/kernel_support.py: the fits a build sends with each sheet, the open texture's drawing.sheet result, drawing.limit_source per drawn stated limit, and their waivers at release.prepare (M4.15, bhn-hdcaj.15)"
-
-[[module]]
-path = "packages/benchhand-core/tests/kernel/test_drift.py"
-disposition = "port"
-bead = "M4.4"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: drift_accepted against the last kept build, unknown for a missing, blank or unbound environment lock, a lost STEP and invalid geometry (M4.4, bhn-hdcaj.4)"
-
-[[module]]
 path = "packages/benchhand-core/tests/kernel/test_model_diff.py"
 disposition = "port"
 bead = "M4.4"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_build_process.py and api/kernel_support.py: model.diff from builds/<V>, with part coverage held to the pinned manifest, staged selectors refused and only exact unchanged pairs credited (M4.4, bhn-hdcaj.4)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_backup.py"
-disposition = "port"
-bead = "M5.6"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a backup by design-v8.7 §1's rule holding a released large output and a recovered file, restored into a clean folder, passes benchhand verify; one without <C>/large/ fails it; one taken after a restore killed at installed(spec.md) finishes there either way and keeps the edit (M5.6, bhn-dvcjf.6, C-35)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release_compose.py"
-disposition = "port"
-bead = "M4.6"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: release.compose writes the deterministic zip a recipient extracts with every entry and link, the same entries and manifest from a second clone or with the cache gone, release.missing_output naming a removed large output, and a large output composed in a linked worktree (M4.6, bhn-hdcaj.6)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release_sheet.py"
-disposition = "port"
-bead = "M4.16"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a waived sheet-bracket release holds cut/BRK-0001.dxf and cut/BRK-0001.bends.json with the build's digests and the report's flat size, only manifest.json holds the waivers, two approvals with other waiver reasons give the same report.pdf, and bend.k_missing unwaived is release.blocked (M4.16, bhn-hdcaj.16)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release_tag.py"
-disposition = "port"
-bead = "M4.6"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: each row of the release kill table killed and reopened, an older zip left untagged, a zip name holding other bytes left as it is, and a signing git past its bound leaving the pending release for a signed rerun (M4.6, bhn-hdcaj.6)"
+reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: model.diff from builds/<V>, with part coverage held to the pinned manifest, staged selectors refused and only exact unchanged pairs credited (M4.4, bhn-hdcaj.4)"
 
 [[module]]
 path = "packages/benchhand-core/tests/release/test_version_verify_release.py"
 disposition = "port"
 bead = "M4.7"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: version.verify of a released lamp, a tampered manifest, machine snapshot and output each caught, a release tag on a foreign build, a zip that isn't its zip_sha256, no deflate on a plain verify, recompose equal and encoder_differs, the untagged older zip, and reused part keys recomputed after eviction and a prune (M4.7, bhn-hdcaj.7)"
+reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: version.verify of a released lamp, a tampered manifest, machine snapshot and output each caught, a release tag on a foreign build, a zip that isn't its zip_sha256, no deflate on a plain verify, recompose equal and encoder_differs, the untagged older zip, and reused part keys recomputed after eviction and a prune (M4.7, bhn-hdcaj.7)"
 
 [[module]]
 path = "packages/benchhand-core/tests/preview/test_serve_compare.py"
 disposition = "port"
 bead = "M6.1"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_attach.py: serve's compare route over two kept builds, LMP-0004 changed by the exact partition and every other part unchanged by hash, unknown with diff.budget_exceeded under no budget and with diff.no_geometry for a build with no STEP, and a cache whose deletion changes nothing else (M6.1b, bhn-bn3w.9.2)"
-
-[[module]]
-path = "packages/benchhand-core/tests/preview/test_serve_events.py"
-disposition = "port"
-bead = "M6.1"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_attach.py: serve's event stream, a save and a build as events of contracts/serve/events, 503 past 8 clients, resync for a Last-Event-ID the ring no longer holds, and the jobs journal's three files unchanged by its reads (M6.1c, bhn-bn3w.9.3)"
-
-[[module]]
-path = "packages/benchhand-core/tests/preview/test_serve_api.py"
-disposition = "port"
-bead = "M6.1"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: the serve read API, one body per route of contracts/serve, read-only, answering while the project lock is held, with requirements following the release check list (M6.1a, bhn-bn3w.9.1)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_mates_with.py"
-disposition = "port"
-bead = "M4.23"
-reason = "new v8 test module: the lamp release manifest lists the interface between its existing part and a product part, a project with no existing part has an empty mates_with, and an added interface is a new entry in the next release and its view (M4.23, bhn-hdcaj.23)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release_okh.py"
-disposition = "port"
-bead = "M6.6b"
-reason = "new v8 test module: the okh.toml of a waived lamp release validates against the store/okh contract with no HUMAN-OWNED string and says in itself that it is a partial export that lacks repo, license, licensor and function (version.verify still passes it), an untitled root project with only a maker gets no name and no organization, a link or oversized benchhand.toml is refused, its release_date is the approval's date after a later day's compose and the bytes stored with the approval are the zip's, and a pending okh.toml its manifest doesn't derive isn't composed (M6.6b, bhn-bn3w.9.19; the port of test_release.py:672-702)"
-
-[[module]]
-path = "packages/benchhand-core/tests/release/test_release_delete.py"
-disposition = "port"
-bead = "M5.3"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: a delete racing a release approval ends with exactly one of them done, a pending release is delete.pending until release.withdraw or release.compose, and a released version is delete.released (M5.3, bhn-dvcjf.3)"
+reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: serve's compare route over two kept builds, LMP-0004 changed by the exact partition and every other part unchanged by hash, unknown with diff.budget_exceeded under no budget and with diff.no_geometry for a build with no STEP, and a cache whose deletion changes nothing else (M6.1b, bhn-bn3w.9.2)"
 
 [[module]]
 path = "packages/benchhand-core/tests/release/test_release_faults.py"
 disposition = "port"
 bead = "M5.5"
-reason = "new v8 test module, which reaches storage.staging through api/kernel_support.py: an ENOSPC or EIO before the release tag is published false and a rerun tags the release, and one after it is published true and the open leaves nothing pending; ports KT/storage/test_atomic.py:90-134 and KT/storage/test_publication.py:358-389 (bhn-dvcjf.5)"
+reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: an ENOSPC or EIO before the release tag is published false and a rerun tags the release, and one after it is published true and the open leaves nothing pending; ports KT/storage/test_atomic.py:90-134 and KT/storage/test_publication.py:358-389 (bhn-dvcjf.5)"
 
 [[module]]
 path = "packages/benchhand-core/tests/kernel/test_work_folder.py"
 disposition = "port"
 bead = "M4.4"
-reason = "new v8 test module, which reaches storage.staging through kernel/test_built_version.py: the five inspections, model.export and model.diff refuse a link or a file at .benchhand, its work folder or its kernel folder with kernel.work_refused before a scratch folder is made or the provider is sent a request (M4.4, bhn-qzg9g)"
+reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: the five inspections, model.export and model.diff refuse a link or a file at .benchhand, its work folder or its kernel folder with kernel.work_refused before a scratch folder is made or the provider is sent a request (M4.4, bhn-qzg9g)"

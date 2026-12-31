@@ -7,8 +7,7 @@
 A call of the system `git` binary that goes through `run_system_git` runs as an argument list with no shell,
 through the probe runner (`env/probe.py`), so it has a time limit and an output cap, and its process group is
 ended afterwards. The caller names both bounds, because they differ by call: `git --version` takes seconds and
-`git gc` takes minutes. The legacy callers of `storage/git.py` and `storage/ignores.py` still run git themselves
-and move onto this runner as their splits land.
+`git gc` takes minutes.
 
 A call on a repository is pinned to the one the store opened: it runs `git -C <workdir> --git-dir=<git_dir>
 --work-tree=<workdir> <args>`, so git never looks for a repository, and a nested checkout whose metadata has

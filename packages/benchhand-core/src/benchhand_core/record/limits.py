@@ -6,8 +6,9 @@
 research R21), a field of the ``assembly`` table in ``benchhand.toml``, spec 007's quote length (FR-040;
 research R16), a field of the ``record`` table, and spec 007's job threshold of ``evidence.assess`` (FR-044;
 research R16), the two fields of the ``evidence`` table. The record's read bounds are fixed constants in
-``record/formats.py`` and ``record/store.py`` (ADR-0026), not settings. The one setting of a record file's size is
-the owner's ``record.yaml_max_bytes`` (decision of 2026-12-14): the most bytes of one record YAML file the host parses.
+``record/formats.py`` (ADR-0026), not settings. The one setting of a record file's size is the owner's
+``record.yaml_max_bytes`` (decision of 2026-12-14): the most bytes of one record YAML file the host parses. The record
+store that read it went in M5.7 slice (f), so no v8 read applies it; the wiring still puts it in force.
 
 Each entry's default and minimum come from its generated field in ``config/benchhand``. Each ceiling is derived
 (ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for a nesting depth. Each layer overrides the

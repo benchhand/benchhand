@@ -54,8 +54,8 @@ reason = "provider discovery and execution authority stay; the stamp assertions 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_provider_jobs.py"
 disposition = "port"
-bead = "M5.7f"
-reason = "provider-backed jobs through the job service stay; the journal moves to jobs.sqlite (M3.7) and the stamp assertions go"
+bead = "M5.7a"
+reason = "provider-backed jobs through the job service stay; the journal moved to jobs.sqlite (M3.7), and the stamp assertions go with the provenance stamp"
 
 [[module]]
 path = "packages/benchhand-core/tests/api/test_provider_residency.py"

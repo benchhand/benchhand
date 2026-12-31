@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-relative-import-old-storage
+valid:
+  - from . import atomic, inside
+  - from .atomic import sync_fd
+  - from .observed import note_bytes
+  - from .. import project
+  - from ..project import store
+invalid:
+  - from . import layout
+  - from . import state as state_db
+  - from .bundles import manifest
+  - from .seal.intent import read
+  - from .version_verify import verify_version
+  - from . import atomic, staging

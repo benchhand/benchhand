@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Nothing directly in record/ imports the record store M5.7 slice (f) deleted. Its absolute form is
+# no-import-old-storage; this rule is the relative form, scoped to the one folder where `.store` names the deleted
+# package, since `project.store` is v8's own module.
+id: no-relative-import-record-store
+language: python
+severity: error
+message: Don't import the record store M5.7 slice (f) deleted, by a relative import either.
+note: The v8 project store is benchhand_core.project.
+files:
+  - packages/benchhand-core/src/benchhand_core/record/*.py
+rule:
+  any:
+    # from .store[.x] import y
+    - kind: relative_import
+      all:
+        - has: {kind: import_prefix, regex: ^\.$}
+        - has: {kind: dotted_name, regex: ^store(\.\w+)*$}
+    # from . import store [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: relative_import, regex: ^\.$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^store$}
+              - kind: aliased_import
+                has: {field: name, regex: ^store$}

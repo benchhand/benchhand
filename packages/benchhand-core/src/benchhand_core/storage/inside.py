@@ -48,18 +48,6 @@ _WRITE_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _NOT_A_FOLDER = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 
 
-def resolve_refusing_loops(path: Path) -> Path:
-    """`path` resolved, with a symbolic-link loop an OSError. Python 3.12 raised RuntimeError for a loop; 3.13
-    returns the path unresolved, so a stat finds the loop."""
-    path = path.resolve()
-    try:
-        path.stat()
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise
-    return path
-
-
 class PathOutsideRootError(ValueError):
     """A path that resolves outside its allowed root."""
 

@@ -120,10 +120,6 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
 | storage.LOCK_WAIT_SECONDS | 003 | 10 | seconds |
-| storage.busy_timeout_s | 003 | 5 | seconds |
-| storage.quick_check_s | 003 | 10 | seconds |
-| storage.quick_check_max_pages | 003 | 65,536 | pages |
-| storage.MARKER_MAX_BYTES | 003 | 4,097 | bytes |
 | cel.COMPILE_TIMEOUT_SECONDS | 002 | 10 | seconds |
 | cel.MAX_ARTIFACT_BYTES | 002 | 4,194,304 | bytes |
 | cel.MAX_JSON_DEPTH | 002 | 64 | levels |
@@ -220,8 +216,8 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 - The 29 registry entries and their ceilings: no ceiling was measured, and no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
 - `jobs.journal_max_rows`, `jobs.log_max_bytes`, `jobs.max_running_jobs`, `jobs.writer_wait_ms`: no run fills one.
 - Recheck stamp and verify and their bounds (20,000 entries, 64 MiB, 1 GiB, 30 s of Git, 100 changed inputs): needs a Git project with `design/`. The tool lists that set, and no copy was available.
-- The assembly caps (5,000, 1,000, 2,000, 10,000) and the storage marker cap (4,097 bytes).
-- The storage state checks (`busy_timeout_s`, `quick_check_s`, `quick_check_max_pages`) and the project lock wait.
+- The assembly caps (5,000, 1,000, 2,000, 10,000).
+- The project lock wait. The state database's checks and its marker cap went with the old storage in M5.7 slice (f).
 - The doctor probe caps (`env/probe.py`: 5 s, 64 KiB).
 - Real-record parsing against the YAML and CSV bounds: only the stand-in was scanned.
 

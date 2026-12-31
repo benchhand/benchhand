@@ -811,7 +811,7 @@ entries:
     home: packages/benchhand-core/src/benchhand_core/record/documents.py
     phase: 2
     status: planned
-    note: "paths are in documents.py; sealed bundles come later"
+    note: "paths are in documents.py; the v8 store has no sealed bundles (ADR-0032)"
     basis: inferred
   - path: skills/cad-record/scripts/machine_profile.py
     home: packages/benchhand-core/src/benchhand_core/record/machine_profile.py
@@ -907,12 +907,13 @@ entries:
     phase: 1
     status: partial
     note: >-
-      Ported: the record document paths, the OS and tool junk the reader skips,
-      the sealed history migrate leaves alone, and reading the version and
-      check layout with its seal manifests. Left out: publishing versions and
-      bundles, the cache locations, the layout findings and the full layout API
-      (Phase 2); the release package (Phase 4); the git storage rules setup
-      writes (Phase 3).
+      Ported: the record document paths and the OS and tool junk the reader
+      skips. The version and check layout with its seal manifests went with
+      the old storage in M5.7 slice (f) (bead bhn-dvcjf.7.2), and so did the
+      sealed history: a v8 version is a git commit (ADR-0032). Left out: the
+      cache locations, the layout findings and the full layout API (Phase 2);
+      the release package (Phase 4); the git storage rules setup writes
+      (Phase 3).
     basis: inferred
   - path: skills/cad-record/references/
     home: flow/guides/

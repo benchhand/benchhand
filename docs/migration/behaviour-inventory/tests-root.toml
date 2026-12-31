@@ -213,9 +213,8 @@ reason = "contract tooling (ADR-0017): two parallel contract changes merge with 
 
 [[module]]
 path = "tests/test_contracts.py"
-disposition = "port"
-bead = "M5.7f"
-reason = "every published contract is valid and its examples validate, whatever the set; its record/decision section loads the record store, which M5.7f removes"
+disposition = "keep"
+reason = "every published contract is valid and its examples validate, whatever the set; its record/decision and capabilities cases judge the contracts directly, since the record store's reader went in M5.7f"
 
 [[module]]
 path = "tests/test_contracts_class_names.py"
@@ -293,12 +292,6 @@ path = "tests/test_decision_contract.py"
 disposition = "port"
 bead = "M1.3"
 reason = "the decision front matter shape stays in the generated models: port the owner approval rules (approver, channel and quote refused when blank or auto without a person), a gate decision unable to accept and a design decision unable to commit; the commitment scopes, provisional, void, bundle acceptance and migrated-decision cases retire"
-
-[[module]]
-path = "tests/test_decision_records.py"
-disposition = "port"
-bead = "M1.4"
-reason = "every committed decision file and example validates through the reader; v8 decisions are TOML front matter, so the reader is M1.4's loader and the set is found the same way"
 
 [[module]]
 path = "tests/test_doctor_trace.py"
@@ -492,8 +485,8 @@ reason = "jobs.* tool contract; kept, M3.7 gives the bodies"
 [[module]]
 path = "tests/test_journeys.py"
 disposition = "port"
-bead = "M5.7f"
-reason = "new v8 test module: the user journeys of journeys/ through the relay and the checkout's benchhand mcp, on demand under the journey marker that the addopts leave out, never in CI (task journeys -- <id>); agent mode judges a run with release_eval.agent_judge, which reads the decisions a run wrote through benchhand_core.record.store, so M5.7f ports that read to the v8 decision files"
+bead = "M5.6"
+reason = "new v8 test module: the user journeys of journeys/ through the relay and the checkout's benchhand mcp, on demand under the journey marker that the addopts leave out, never in CI (task journeys -- <id>); agent mode judges a run with release_eval.agent_judge, which reads the v8 decision files a run wrote (bhn-avjc0)"
 
 [[module]]
 path = "tests/test_kernel_contracts.py"
@@ -535,11 +528,6 @@ reason = "limit registry rule; kept"
 path = "tests/test_main_ruleset.py"
 disposition = "keep"
 reason = "merge queue ruleset"
-
-[[module]]
-path = "tests/test_manufacturing_findings_contract.py"
-disposition = "retire"
-reason = "the accepted_not_verified disposition names a sealed result bundle and its manifest sha256; seals and bundles are dropped"
 
 [[module]]
 path = "tests/test_mcp_pin.py"

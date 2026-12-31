@@ -9,12 +9,17 @@ capabilities:
     layer: core
     container: containers.md:store
     phase: 1
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/store/reading.py#read_record
-      - packages/benchhand-core/src/benchhand_core/record/store/writing.py#save_record
-      - packages/benchhand-core/src/benchhand_core/record/documents.py
+    status: dropped
+    scope: deferred
+    note: The old layout's record store, record/store/, went in M5.7
+      slice (f) (design-v8.7 §13, bead bhn-dvcjf.7.2), with the old
+      storage modules. A v8 project's TOML files are read by the
+      project loaders (project/load.py) and written through
+      record.edit and the decision tools (project/edit.py,
+      project/decision_write.py).
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:

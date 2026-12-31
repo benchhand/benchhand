@@ -26,7 +26,7 @@ JsonDict = dict[str, Any]
 
 
 # The kinds and their required fields: the prototype's 10, then record/assembly 1.2.0's `place`, `bench` and `hold` (spec
-# 006 FR-015); SchemaParity in tests/record/test_assembly_order.py holds them to the published record/assembly schema.
+# 006 FR-015).
 KINDS = (
     "press_fit",
     "heat_set",
@@ -228,14 +228,6 @@ class AssemblyOperation:
     @property
     def removes(self) -> bool:
         return self.kind == "disassemble"
-
-    @property
-    def geometric_acceptance(self) -> bool:
-        return self.acceptance in GEOMETRIC_ACCEPTANCE
-
-    @property
-    def tool_names(self) -> tuple[str, ...]:
-        return tuple(tool.name for tool in self.tools)
 
 
 @dataclass(frozen=True)

@@ -352,8 +352,8 @@ def job_place(lane: Lane, scratch_root: Path) -> HostPlace:
 @pytest.fixture(scope="session")
 def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The prototype's layout for F8's CLI-edge refusal: the record tests' sealed project, the template record staged
-    at intent with v1 built and its gate decision approved, which ``recheck.stamp`` stamped until the tool went
-    (M5.7b). It holds ``design/`` and ``.benchhand/sealed/``, so the CLI's edge refuses it before any call."""
+    at intent with v1 built and its gate decision accepted as a v8 decision, which ``recheck.stamp`` stamped until the
+    tool went (M5.7b). It holds ``design/``, so the CLI's edge refuses it before any call."""
     if not CORE_TESTS.is_dir() or shutil.which("git") is None:
         pytest.fail(f"the stampable seed needs the checkout's {CORE_TESTS} and git")
     recheck_support = _core_support("recheck_support")

@@ -26,9 +26,6 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import Product
 from benchhand_contracts.validation import ContractValidator, violations
-from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordSchemaError
-from benchhand_core.record.store import check_document, decision_from_text
 from jsonschema import Draft202012Validator
 from pydantic import Field, TypeAdapter, ValidationError
 from referencing import Registry, Resource
@@ -677,11 +674,6 @@ def _without_version(decision: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in decision.items() if key != "version"}
 
 
-def _read_front(front: dict[str, Any]) -> Any:
-    text = f"---\n{json.dumps(front)}\n---\n"
-    return decision_from_text(f"{front['id']}-layout-freeze.md", text)
-
-
 @pytest.mark.parametrize("decision_id", DECISION_EXAMPLES_BEFORE)
 def test_a_decision_example_without_the_manifest_hash_still_validates(decision_id: str) -> None:
     example = _decision_examples()[decision_id]
@@ -701,18 +693,13 @@ def test_the_decision_examples_hold_a_gate_decision_with_the_manifest_hash() -> 
 def test_a_gate_decision_with_the_manifest_hash_and_a_version_validates() -> None:
     decision = _approved_gate(manifest_sha256=MANIFEST_SHA256)
     assert violations(DECISION, decision) == []
-    assert _read_front(decision).id == "DR-013"
 
 
 def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_record_schema() -> None:
     decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
     # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
     # at the approval that holds the hash, not at the root, where the design branch's /kind would win.
-    with pytest.raises(RecordSchemaError) as refused:
-        _read_front(decision)
-    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
-        ("record.schema", "/approval")
-    ]
+    assert [violation.pointer for violation in violations(DECISION, decision)] == ["/approval"]
 
 
 @pytest.mark.parametrize("title", ["", "   ", "line one\nline two"])
@@ -720,11 +707,6 @@ def test_a_gate_decision_with_an_invalid_title_is_refused_as_record_schema_at_th
     # Both oneOf branches pin kind: the gate branch's title error is the one to report, not the design branch's /kind.
     decision = {**_approved_gate(), "title": title}
     assert [violation.pointer for violation in violations(DECISION, decision)] == ["/title"]
-    with pytest.raises(RecordSchemaError) as refused:
-        _read_front(decision)
-    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
-        ("record.schema", "/title")
-    ]
 
 
 def test_a_gate_decision_without_the_manifest_hash_needs_no_version() -> None:
@@ -818,9 +800,6 @@ def test_a_gate_decision_title_holding_a_line_break_is_refused_as_record_schema(
     }
     assert found == {("/title", "pattern"), ("/title", "not")}
     assert violations(DECISION, decision) != []
-    with pytest.raises(RecordSchemaError) as refused:
-        _read_front(decision)
-    assert {finding.code for finding in refused.value.findings()} == {"record.schema"}
     with pytest.raises(ValidationError):
         DecisionFront.model_validate(decision)
 
@@ -861,7 +840,6 @@ def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_per
 
 # --- record/manufacturing-capabilities: a calibration's samples and revision (spec 005, FR-018, FR-046) ----
 
-CAPABILITIES = documents.manufacturing("capabilities")
 CAPABILITIES_ID = "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
 CAPABILITY_EXAMPLES = CONTRACTS.parent / "examples/record/manufacturing-capabilities.examples.json"
 DATASHEET = "https://example.invalid/tst-datasheet.pdf"
@@ -905,13 +883,9 @@ def _capabilities(*calibrations: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-def _schema_findings(document: dict[str, Any]) -> list[tuple[str, str | None]]:
-    """The record service's findings on capabilities.yaml holding `document`: each code and pointer."""
-    try:
-        check_document(CAPABILITIES, document)
-    except RecordSchemaError as error:
-        return [(finding.code, finding.pointer) for finding in error.findings()]
-    return []
+def _schema_findings(document: dict[str, Any]) -> list[str]:
+    """The pointer of each way `document` breaks the capabilities contract, the most relevant first."""
+    return [violation.pointer for violation in violations(CAPABILITIES_ID, document)]
 
 
 COUPON = {
@@ -940,7 +914,7 @@ def test_a_supplier_calibration_without_samples_or_revision_is_refused_at_that_c
     """A calibration without samples must name the document's revision; the finding points into the second
     calibration, the one that breaks the rule, at its source."""
     document = _capabilities(MEASURED, _calibration(_supplier(**_published())))
-    assert _schema_findings(document) == [("record.schema", "/profiles/0/calibrations/1/source")]
+    assert _schema_findings(document) == ["/profiles/0/calibrations/1/source"]
     assert [(found.pointer, found.schema_path) for found in violations(CAPABILITIES_ID, document)] == [
         (
             "/profiles/0/calibrations/1/source",
@@ -963,7 +937,7 @@ def test_a_non_supplier_calibration_without_samples_is_refused_even_with_a_revis
     """Only a supplier calibration may omit its sample count; a revision doesn't stand in for one."""
     source = {"kind": kind, "reference": "TST source", "revision": "rev C", **MEASURED_KINDS[kind]}
     document = _capabilities(_calibration(source))
-    assert _schema_findings(document) == [("record.schema", "/profiles/0/calibrations/0/result")]
+    assert _schema_findings(document) == ["/profiles/0/calibrations/0/result"]
 
 
 def test_a_supplier_calibration_with_samples_and_no_revision_validates_as_before() -> None:
@@ -1176,27 +1150,16 @@ def test_the_product_line_pattern_and_its_prohibition_read_the_same_break_set() 
     assert _line_break_class(line["not"]["pattern"]) == set(LINE_BREAKS)
 
 
-def _product_schema_findings(product: dict[str, Any]) -> list[tuple[str, str | None]]:
-    """The record service's findings on product.yaml holding `product`: each code and pointer."""
-    try:
-        check_document(documents.PRODUCT, product)
-    except RecordSchemaError as error:
-        return [(finding.code, finding.pointer) for finding in error.findings()]
-    return []
-
-
 @pytest.mark.parametrize(("field", "value"), LINE_BREAK_CASES.values(), ids=LINE_BREAK_CASES.keys())
 def test_a_product_identity_field_holding_a_line_break_is_refused(field: str, value: str) -> None:
     product = _product(**{**IDENTITY, field: value})
     assert {pointer for pointer, _ in _product_violations(product)} == {f"/identity/{field}"}
-    assert set(_product_schema_findings(product)) == {("record.schema", f"/identity/{field}")}
 
 
 @pytest.mark.parametrize("value", LINE_KEPT.values(), ids=LINE_KEPT.keys())
 def test_a_product_identity_field_of_one_line_validates(value: str) -> None:
     product = _product(**{**IDENTITY, "maker": value})
     assert _product_violations(product) == []
-    assert _product_schema_findings(product) == []
 
 
 def test_a_product_profile_without_storage_results_in_git_validates() -> None:

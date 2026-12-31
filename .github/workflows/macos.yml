@@ -11,7 +11,7 @@ name: macos
 # design needs on both hosts too; every other suite and acceptance runs on Linux only
 # (the wheels are pure Python):
 # - storage/atomic.py: durability is F_FULLFSYNC on macOS (B1 and B2), and project/refs.py flushes refs through it;
-# - storage/atomic.py and storage/bundles.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
+# - storage/atomic.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
 #   macOS, not renameat2, and project/onepath.py installs every one-path write with it;
 # - storage/lock.py: the store lock's flock on macOS;
 # - jobs/identity.py: a process's start identity comes from `ps` on macOS, not /proc;
@@ -23,7 +23,7 @@ name: macos
 #   macOS's default APFS ignores case, which no Linux runner's volume does, so test_mesh.py's case tests skip there;
 # - project/git_locks.py: the HEAD.lock hold of a save is a Mac number too, since fsync is F_FULLFSYNC there; the
 #   `hold_cost` test (tests/test_hold_cost.py) installs the wheels and logs the hold of 20 saves of lamp-fdm.
-# The other flock users (middleware/audit.py, storage/state.py and state_folders.py, freecad/install.py,
+# The other flock users (middleware/audit.py, freecad/install.py,
 # providers/environments/builder.py) make the same flock(2) call as storage/lock.py, so its suite stands for them. The
 # FreeCAD dmg unpack (freecad/unpack.py) runs the real hdiutil only in freecad-qualification.yml (spec 015, FR-054);
 # its unit tests use a stand-in hdiutil and behave the same on Linux. The M4.1 report suite is not here: Typst runs with
@@ -65,7 +65,6 @@ jobs:
         run: >-
           uv run pytest -n auto
           packages/benchhand-core/tests/storage/test_atomic.py
-          packages/benchhand-core/tests/storage/test_bundles.py
           packages/benchhand-core/tests/storage/test_project_lock.py
           packages/benchhand-core/tests/storage/test_rename_new.py
           packages/benchhand-core/tests/project/test_one_path.py

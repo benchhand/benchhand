@@ -56,7 +56,7 @@ from benchhand_core.middleware import (
     logs_zone,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
-from benchhand_core.record.store import byte_limit
+from benchhand_core.record.rules.run_limits import yaml_max_bytes
 from benchhand_core.storage.user_folders import UserFolders
 from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
@@ -497,14 +497,14 @@ def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
     value: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
 ) -> None:
     """The project's ``[record] yaml_max_bytes`` reaches the edge's inputs, and the wiring puts it in force
-    around a built body called through the edge's chain, so a record read there applies it (bhn-kbhak)."""
+    around a built body called through the edge's chain, and only there (bhn-kbhak)."""
     project = _project(tmp_path / "project")
     (project / "benchhand.toml").write_text(f"[record]\nyaml_max_bytes = {value}\n")
     monkeypatch.chdir(tmp_path)
     in_force: list[int] = []
 
     def body(_call: CallState) -> Envelope:
-        in_force.append(byte_limit("design/product.yaml").value)
+        in_force.append(yaml_max_bytes(0))
         return Envelope(
             status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
         )
@@ -519,7 +519,7 @@ def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
 
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
     assert in_force == [value]
-    assert byte_limit("design/product.yaml").value == 1_048_576  # the default again outside the call
+    assert yaml_max_bytes(0) == 0  # none in force outside the call
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(

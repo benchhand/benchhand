@@ -3,18 +3,6 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
-path = "packages/benchhand/tests/test_cli_audit_settings.py"
-disposition = "port"
-bead = "M5.7f"
-reason = "audit retention and rotation from benchhand.toml stay; the fixture builds a project through the record store and state database"
-
-[[module]]
-path = "packages/benchhand/tests/test_cli_project.py"
-disposition = "port"
-bead = "M5.7f"
-reason = "the edge's project discovery and flag decisions stay; the fixture opens a project through the record store and state database"
-
-[[module]]
 path = "packages/benchhand/tests/test_cli_readonly.py"
 disposition = "port"
 bead = "M5.7g"

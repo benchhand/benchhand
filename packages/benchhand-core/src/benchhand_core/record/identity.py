@@ -4,7 +4,7 @@
 
 """The product's identity as a reader gives it: each field known with its value, or unknown (spec 005, FR-024).
 
-`read(product)` takes the typed `Product` of the record store. Its `identity` group is optional and so is each
+`read(product)` takes a typed `Product`. Its `identity` group is optional and so is each
 field in it. A field the record doesn't hold, in a product with no `identity` or with one that omits it, is
 `Unknown`. The reader never gives a placeholder such as "UNKNOWN" or "TBD" in its place: a writer that needs
 words for an unknown field chooses them itself. A value that is empty or only blank (a contract-checked record
