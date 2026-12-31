@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.verify.input.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.3.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/verify.schema.json",
-    "version": "0.3.0"
+    "version": "0.3.1"
   },
   "title": "version.verify arguments, provisional",
   "description": "Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: version.not_sealed on the old layout, verify.version_unknown on a v8 project",

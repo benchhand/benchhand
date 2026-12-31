@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.3",
+      note: """
+        `envelope/envelope.schema.json` 0.9.3 changes one `@@example` finding (bead `bhn-am9yq`; PR #1672 review r1). The refused-record example carried `record.version_unsupported`, which went with the record store in M5.7 slice f3; it carries `record.schema` now. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.9.2",
       note: """
         `envelope/envelope.schema.json` 0.9.2 changes two `@@example` next actions (bead `bhn-1frvd`). The `jobs.status` and `jobs.result` next actions carried `{jobId}`, but the input field of both tools is `job_id` (`jobs/tools` `JobIdInput`); they now carry `{job_id}`. The `job` object keeps `jobId`, which is its field in `jobs/job`. No accepted instance changes and no field or constraint changes.
@@ -72,7 +78,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.dev/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.9.2")
+@extension("x-version", "0.9.3")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -357,7 +363,7 @@ model EnvelopeNextAction {
     warm_reason: "no provider ran",
     findings: #[
       #{
-        code: "record.version_unsupported",
+        code: "record.schema",
         severity: "error",
         path: "design/product.yaml",
         pointer: "/record_version",

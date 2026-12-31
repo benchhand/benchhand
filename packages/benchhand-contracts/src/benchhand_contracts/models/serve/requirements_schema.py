@@ -209,7 +209,7 @@ class ServeRequirementUnknown(ContractModel):
     credit: Literal["unknown"]
     reason: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
     """
-    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
     """
     message: Annotated[str, Field(max_length=4000, min_length=1)]
     """

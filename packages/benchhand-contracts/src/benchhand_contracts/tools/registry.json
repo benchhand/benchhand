@@ -1725,11 +1725,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/verify.schema.json",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "input_schema": "version.verify.input.schema.json",
       "output_schema": "version.verify.output.schema.json"

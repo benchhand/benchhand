@@ -142,32 +142,52 @@
           "findings": []
         },
         {
-          "bundles": [
+          "version": "0.1.0",
+          "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+          "checks": [
             {
-              "path": ".benchhand/sealed/versions/v4",
+              "check": "manifest",
+              "verdict": "pass"
+            },
+            {
+              "check": "machines",
+              "verdict": "pass"
+            },
+            {
+              "check": "build",
+              "verdict": "pass"
+            },
+            {
+              "check": "reuse",
+              "verdict": "pass"
+            },
+            {
+              "check": "release_tag",
+              "verdict": "pass"
+            },
+            {
+              "check": "zip",
               "verdict": "fail"
             },
             {
-              "path": ".benchhand/sealed/versions/v5",
-              "verdict": "not_assessed"
+              "check": "entries",
+              "verdict": "pass"
             }
           ],
+          "zip": {
+            "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+            "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+            "present": true
+          },
+          "untagged": [],
           "findings": [
             {
-              "code": "version.file_changed",
+              "code": "zip.changed",
               "severity": "error",
-              "subject": ".benchhand/sealed/versions/v4",
-              "path": ".benchhand/sealed/versions/v4/build/metrics.json",
-              "message": "build/metrics.json changed after it was sealed.",
-              "action": "Restore the bundle from a copy or a Git checkout."
-            },
-            {
-              "code": "version.bytes_absent",
-              "severity": "info",
-              "subject": ".benchhand/sealed/versions/v5",
-              "path": ".benchhand/sealed/versions/v5/build/arm.step",
-              "message": "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
-              "action": "Fetch the binaries, or build the version again."
+              "subject": "0.1.0",
+              "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+              "message": "The zip in exports/ isn't the bytes of the release tag's zip_sha256.",
+              "action": "Restore the zip from the copy that was issued, or compose the release again."
             }
           ]
         }
@@ -402,16 +422,44 @@
           "mutation": "remove-property",
           "pointer": "/findings",
           "instance": {
-            "bundles": [
+            "version": "0.1.0",
+            "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+            "checks": [
               {
-                "path": ".benchhand/sealed/versions/v4",
+                "check": "manifest",
+                "verdict": "pass"
+              },
+              {
+                "check": "machines",
+                "verdict": "pass"
+              },
+              {
+                "check": "build",
+                "verdict": "pass"
+              },
+              {
+                "check": "reuse",
+                "verdict": "pass"
+              },
+              {
+                "check": "release_tag",
+                "verdict": "pass"
+              },
+              {
+                "check": "zip",
                 "verdict": "fail"
               },
               {
-                "path": ".benchhand/sealed/versions/v5",
-                "verdict": "not_assessed"
+                "check": "entries",
+                "verdict": "pass"
               }
-            ]
+            ],
+            "zip": {
+              "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+              "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+              "present": true
+            },
+            "untagged": []
           }
         },
         {
@@ -419,32 +467,52 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "bundles": [
+            "version": "0.1.0",
+            "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+            "checks": [
               {
-                "path": ".benchhand/sealed/versions/v4",
+                "check": "manifest",
+                "verdict": "pass"
+              },
+              {
+                "check": "machines",
+                "verdict": "pass"
+              },
+              {
+                "check": "build",
+                "verdict": "pass"
+              },
+              {
+                "check": "reuse",
+                "verdict": "pass"
+              },
+              {
+                "check": "release_tag",
+                "verdict": "pass"
+              },
+              {
+                "check": "zip",
                 "verdict": "fail"
               },
               {
-                "path": ".benchhand/sealed/versions/v5",
-                "verdict": "not_assessed"
+                "check": "entries",
+                "verdict": "pass"
               }
             ],
+            "zip": {
+              "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+              "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+              "present": true
+            },
+            "untagged": [],
             "findings": [
               {
-                "code": "version.file_changed",
+                "code": "zip.changed",
                 "severity": "error",
-                "subject": ".benchhand/sealed/versions/v4",
-                "path": ".benchhand/sealed/versions/v4/build/metrics.json",
-                "message": "build/metrics.json changed after it was sealed.",
-                "action": "Restore the bundle from a copy or a Git checkout."
-              },
-              {
-                "code": "version.bytes_absent",
-                "severity": "info",
-                "subject": ".benchhand/sealed/versions/v5",
-                "path": ".benchhand/sealed/versions/v5/build/arm.step",
-                "message": "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
-                "action": "Fetch the binaries, or build the version again."
+                "subject": "0.1.0",
+                "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+                "message": "The zip in exports/ isn't the bytes of the release tag's zip_sha256.",
+                "action": "Restore the zip from the copy that was issued, or compose the release again."
               }
             ],
             "x-conformance-unknown": true
@@ -453,27 +521,54 @@
         {
           "example": 2,
           "mutation": "wrong-type",
-          "pointer": "/bundles",
+          "pointer": "/version",
           "instance": {
-            "bundles": {
-              "not": "an-array"
-            },
-            "findings": [
+            "version": 12345,
+            "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+            "checks": [
               {
-                "code": "version.file_changed",
-                "severity": "error",
-                "subject": ".benchhand/sealed/versions/v4",
-                "path": ".benchhand/sealed/versions/v4/build/metrics.json",
-                "message": "build/metrics.json changed after it was sealed.",
-                "action": "Restore the bundle from a copy or a Git checkout."
+                "check": "manifest",
+                "verdict": "pass"
               },
               {
-                "code": "version.bytes_absent",
-                "severity": "info",
-                "subject": ".benchhand/sealed/versions/v5",
-                "path": ".benchhand/sealed/versions/v5/build/arm.step",
-                "message": "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
-                "action": "Fetch the binaries, or build the version again."
+                "check": "machines",
+                "verdict": "pass"
+              },
+              {
+                "check": "build",
+                "verdict": "pass"
+              },
+              {
+                "check": "reuse",
+                "verdict": "pass"
+              },
+              {
+                "check": "release_tag",
+                "verdict": "pass"
+              },
+              {
+                "check": "zip",
+                "verdict": "fail"
+              },
+              {
+                "check": "entries",
+                "verdict": "pass"
+              }
+            ],
+            "zip": {
+              "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+              "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+              "present": true
+            },
+            "untagged": [],
+            "findings": [
+              {
+                "code": "zip.changed",
+                "severity": "error",
+                "subject": "0.1.0",
+                "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+                "message": "The zip in exports/ isn't the bytes of the release tag's zip_sha256.",
+                "action": "Restore the zip from the copy that was issued, or compose the release again."
               }
             ]
           }

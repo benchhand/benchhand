@@ -2,7 +2,7 @@
 // Source: contracts/version/verify.tsp
 
 /**
- * A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link
+ * A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone, so that binary wasn't assessed; fail, any other finding on the bundle
  */
 export type BundleVerdict = "pass" | "not_assessed" | "fail";
 /**
@@ -216,7 +216,7 @@ export interface VerifyZip {
  */
 export interface Finding {
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    *
    * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".

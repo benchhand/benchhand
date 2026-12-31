@@ -49,7 +49,7 @@
           "reason_code": "flow.stage.gate_closed",
           "finding_codes": [
             "flow.stage.gate_closed",
-            "record.version_unsupported"
+            "record.schema"
           ],
           "duration_ms": 9
         },
@@ -242,7 +242,7 @@
             "reason_code": "flow.stage.gate_closed",
             "finding_codes": [
               "flow.stage.gate_closed",
-              "record.version_unsupported"
+              "record.schema"
             ],
             "duration_ms": 9
           }
@@ -262,7 +262,7 @@
             "reason_code": "flow.stage.gate_closed",
             "finding_codes": [
               "flow.stage.gate_closed",
-              "record.version_unsupported"
+              "record.schema"
             ],
             "duration_ms": 9,
             "x-conformance-unknown": true
@@ -283,7 +283,7 @@
             "reason_code": "flow.stage.gate_closed",
             "finding_codes": [
               "flow.stage.gate_closed",
-              "record.version_unsupported"
+              "record.schema"
             ],
             "duration_ms": 9
           }

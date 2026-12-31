@@ -53,8 +53,7 @@ type FindingArgument struct {
 
 // FindingCode is common/finding.schema.json#/$defs/FindingCode.
 //
-// A finding's stable code, which names its rule: lowercase words joined by dots, such as
-// record.version_unsupported
+// A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
 type FindingCode string
 
 // FindingSeverity is common/finding.schema.json#/properties/severity.

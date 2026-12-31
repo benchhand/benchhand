@@ -85,7 +85,7 @@ export interface AuditEntry2 {
   /**
    * Each finding's code, in the envelope's order
    *
-   * Items: A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * Items: A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   finding_codes: string[];
   /**

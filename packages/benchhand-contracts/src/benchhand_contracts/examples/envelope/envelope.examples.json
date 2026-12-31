@@ -134,7 +134,7 @@
           "warm_reason": "no provider ran",
           "findings": [
             {
-              "code": "record.version_unsupported",
+              "code": "record.schema",
               "severity": "error",
               "path": "design/product.yaml",
               "pointer": "/record_version",
@@ -593,7 +593,7 @@
             "warm_reason": "no provider ran",
             "findings": [
               {
-                "code": "record.version_unsupported",
+                "code": "record.schema",
                 "severity": "error",
                 "path": "design/product.yaml",
                 "pointer": "/record_version",
@@ -620,7 +620,7 @@
             "warm_reason": "no provider ran",
             "findings": [
               {
-                "code": "record.version_unsupported",
+                "code": "record.schema",
                 "severity": "error",
                 "path": "design/product.yaml",
                 "pointer": "/record_version",
@@ -648,7 +648,7 @@
             "warm_reason": "no provider ran",
             "findings": [
               {
-                "code": "record.version_unsupported",
+                "code": "record.schema",
                 "severity": "error",
                 "path": "design/product.yaml",
                 "pointer": "/record_version",

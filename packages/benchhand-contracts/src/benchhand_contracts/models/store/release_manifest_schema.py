@@ -32,7 +32,7 @@ class ApprovedResult(ContractModel):
     status: check_result_schema.CheckResultStatus
     reason: Annotated[str | None, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
     """
-    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
     """
     message: Annotated[str, Field(max_length=4000, min_length=1)]
     measured: check_result_schema.CheckResultMeasured | None = None

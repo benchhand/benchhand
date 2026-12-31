@@ -72,7 +72,7 @@ class Recomposed(Enum):
 
 class BundleVerdict(Enum):
     """
-    A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link
+    A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone, so that binary wasn't assessed; fail, any other finding on the bundle
     """
 
     pass_ = "pass"

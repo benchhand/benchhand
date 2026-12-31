@@ -345,7 +345,7 @@ class AuditEntry(RootModel[AuditEntry1 | AuditEntry2]):
                     "arguments_sha256": "8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f",
                     "status": "refused",
                     "reason_code": "flow.stage.gate_closed",
-                    "finding_codes": ["flow.stage.gate_closed", "record.version_unsupported"],
+                    "finding_codes": ["flow.stage.gate_closed", "record.schema"],
                     "duration_ms": 9,
                 },
                 {

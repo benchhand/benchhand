@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `tool/audit.schema.json` 0.3.1 changes one `@@example` (bead `bhn-am9yq`; PR #1672 review r1). The refused `version.seal` entry listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3; it lists `record.schema` now. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `tool/audit.schema.json` (version `0.3.0`) is provisional too. `AuditEntry` is one line of the tool-call audit (spec 011, FR-043 to FR-047). It names the tool, or marks an unknown tool name with `unknown_tool: true` and no name or hash, with the tool's access and stage-gate class. It also holds the time, the call id, the arguments digest, the status, a refusal's reason code, the finding codes, the duration, the job id and the provenance stamp. Each field refers to the shared scalar of its owner: `Timestamp` and `JobId` of `jobs/job`, `ToolName`, `Access` and `StageGateClass` of `tool/descriptor`, `Sha256` of `provider/protocol`, `EnvelopeStatus` of `envelope/envelope` and `FindingCode` of `common/finding`. The object is closed, so it refuses an argument value or a free-text reason. An unknown tool name's entry has status `error`, and its provenance stamp, when present, also holds `unknown_tool: true` and no arguments digest. A refused entry with findings has a `reason_code`, and only such an entry has one. That the code is the first finding code is a producer rule, which `benchhand_contracts.AuditEntry` checks. `AuditSettings` is the `audit` table of `benchhand.toml`, which spec 009 composes into `config/benchhand.schema.json`: `retention_days` and `rotate_bytes`, each at least 1. The ceilings are in spec 009's limit registry, not in the schema. It moves to `1.0.0` with the descriptor and the registry. Migration note for `0.1.0`: none, because no audit existed before this contract. Version `0.2.0` is a breaking change, announced by a minor version before the first release (spec 011, FR-043, FR-066, FR-068 and FR-071; ADR-0026). `tool_sha256` is gone: an unknown tool name is recorded as `unknown_tool: true`, with no name and no hash, and the `oneOf` asks for exactly one of `tool` and `unknown_tool`. `AuditSettings` loses `budget_bytes` and `lock_wait_ms`. The audit has no byte budget, and takes its file lock without waiting. Its `provenance` refers to `tool/provenance` 0.2.0. Migration note: a reader of the audit reads `unknown_tool` in place of `tool_sha256`, and old lines that hold `tool_sha256` stay in their files and no longer validate. Remove `audit.budget_bytes` and `audit.lock_wait_ms` from `benchhand.toml`; the loader warns about each as a retired key and ignores it.\n
@@ -42,7 +48,7 @@ namespace Tool.Audit;
 /** Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text */
 @summary("benchhand audit entry, provisional")
 @id("https://benchhand.dev/contracts/tool/audit.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -201,7 +207,7 @@ model AuditSettings {
     arguments_sha256: "8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f",
     status: "refused",
     reason_code: "flow.stage.gate_closed",
-    finding_codes: #["flow.stage.gate_closed", "record.version_unsupported"],
+    finding_codes: #["flow.stage.gate_closed", "record.schema"],
     duration_ms: 9,
   }
 );

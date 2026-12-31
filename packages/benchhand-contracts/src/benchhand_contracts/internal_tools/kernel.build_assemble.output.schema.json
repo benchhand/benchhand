@@ -4,7 +4,7 @@
   "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
-    "version": "0.9.2"
+    "version": "0.9.3"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json",
@@ -178,7 +178,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "2.0.0",
+      "x-version": "2.0.1",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -319,7 +319,7 @@
       },
       "examples": [
         {
-          "code": "record.version_unsupported",
+          "code": "record.schema",
           "severity": "error",
           "path": "design/product.yaml",
           "pointer": "/record_version",
@@ -409,7 +409,7 @@
       }
     },
     "common.finding.FindingCode": {
-      "description": "A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported",
+      "description": "A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema",
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
     },

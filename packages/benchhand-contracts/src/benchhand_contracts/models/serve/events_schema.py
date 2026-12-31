@@ -174,7 +174,7 @@ class BuildFailedEvent(ContractModel):
     """
     reason: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
     """
-    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
     """
 
 

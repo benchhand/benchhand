@@ -5,7 +5,7 @@
       "schema_id": "https://benchhand.dev/contracts/common/finding.schema.json",
       "valid": [
         {
-          "code": "record.version_unsupported",
+          "code": "record.schema",
           "severity": "error",
           "path": "design/product.yaml",
           "pointer": "/record_version",
@@ -90,7 +90,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "code": "record.version_unsupported",
+            "code": "record.schema",
             "severity": "error",
             "path": "design/product.yaml",
             "pointer": "/record_version",
