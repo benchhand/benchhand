@@ -63,6 +63,7 @@ from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.flag_evaluation import FlagResolutionDetails
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
+from test_cli_help import BUILT
 from typer.testing import CliRunner
 
 MakeEdge = Callable[..., Edge]
@@ -223,8 +224,8 @@ HELP_ENV = {"COLUMNS": "80", "NO_COLOR": "1", "TERM": "dumb"}
 def test_help_needs_neither_a_project_nor_a_readable_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The working directory holds no ``design/`` and the user's file is malformed. The early ``--project`` read
-    adds no option to the root app."""
+    """The working directory holds no ``design/`` and the user's file is malformed. Help still lists every command
+    with a summary, and the early ``--project`` read adds no option to the root app."""
     for key, value in HELP_ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(tmp_path)
@@ -235,6 +236,11 @@ def test_help_needs_neither_a_project_nor_a_readable_configuration(
     printed = capsys.readouterr()
     assert "Usage:" in printed.out
     assert printed.err == ""
+    # A command's row is "│ name  summary... │"; one without a summary splits into three words.
+    summarised = {
+        words[1] for line in printed.out.splitlines() if len(words := line.split()) > 3 and words[0] == "│"
+    }
+    assert {*BUILT, "diff", "versions", "verify", "machine"} <= summarised, printed.out
     assert "--project" not in {name for param in typer.main.get_command(app).params for name in param.opts}
 
 

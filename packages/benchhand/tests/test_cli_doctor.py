@@ -32,6 +32,7 @@ from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_contracts import validation
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
 from benchhand_core.freecad import host as freecad_host
+from benchhand_core.freecad.host import Host
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.providers import builtin as builtin_providers
@@ -258,6 +259,12 @@ def test_allow_unsupported_is_the_tools_argument(
     _run(["doctor", "--json"], capsys)
     _run(["doctor", "--json", "--allow-unsupported"], capsys)
     assert [json.loads(raw) for raw in given] == [{"allow_unsupported": False}, {"allow_unsupported": True}]
+
+
+def test_doctor_reads_the_managed_freecad_root_of_the_tests_own_data_folder(private_user_state: Path) -> None:
+    """``XDG_DATA_HOME``, which the run's environment points into the test's own folder, names the managed root
+    on Linux too (FR-014), so ``doctor`` doesn't find a FreeCAD installed on the host (bead bhn-2w2vg)."""
+    assert Host.current().managed_root == private_user_state / "xdg_data_home" / "benchhand" / "freecad"
 
 
 def test_doctor_reports_spec28_freecad_check(

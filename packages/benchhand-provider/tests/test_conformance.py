@@ -664,6 +664,14 @@ def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
 # Every message the kit sends comes from the schema's examples (FR-059) ---------------------------------
 
 
+def test_the_message_builders_rebuild_no_nested_object() -> None:
+    """``messages.py`` copies each shape from an example and sets single fields; it writes no object with
+    fields (the empty input of a hook without a ``Request`` example aside)."""
+    tree = ast.parse((KIT / "messages.py").read_text(encoding="utf-8"))
+    literals = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Dict) and node.keys]
+    assert literals == []
+
+
 def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_path: Path) -> None:
     kit = Kit([sys.executable, str(RAW)], tmp_path, provider_environment([]), FAST_TIMERS)
     with kit.session() as session:

@@ -8,6 +8,7 @@ regeneration writes, and a public function added without regenerating it shows a
 from __future__ import annotations
 
 import importlib
+import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -34,6 +35,13 @@ def extra_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pa
 
 def test_the_committed_listing_equals_a_regeneration() -> None:
     assert describe.LISTING.read_bytes() == describe.render(), REGENERATE
+
+
+def test_the_committed_listing_gives_each_function_the_kernels_of_its_module() -> None:
+    listed = json.loads(describe.LISTING.read_bytes())["functions"]
+    kernels = {entry["name"]: entry["kernels"] for entry in listed}
+    assert kernels["printed_thread"] == ["build123d"]
+    assert kernels["recorded"] == ["cadquery", "build123d"]
 
 
 def test_a_public_function_added_without_regenerating_fails_the_drift_check(extra_module: Path) -> None:
